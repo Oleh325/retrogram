@@ -156,6 +156,12 @@ the app version, via `src/version.js`):
 Bump the version with every change that ships. Commits that bump it say so,
 e.g. "Release 0.1.0: chat view".
 
+## README
+
+`README.md` is the user-facing recap and local setup guide. Keep it current
+in the same commit as the change: features, setup steps, configuration
+table, the version line and the version history table.
+
 ## Security rules
 
 - Never commit `.env` or `data/`; they hold users' Telegram sessions, the

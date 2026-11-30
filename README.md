@@ -1,0 +1,199 @@
+# Retrogram
+
+A Telegram web client for old iPhones, from the iPhone 2G on iOS 3 to the
+iPhone 4S on iOS 6.
+
+Telegram's apps and libraries need 64-bit devices, and every iPhone up to the
+iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
+Telegram's own library (TDLib) for each user, and the phone only receives
+light server-rendered HTML that works in Safari 4.
+
+**Current version: 0.0.2**
+
+## Features
+
+- Sign in to Telegram: phone number → login code → two-step verification password
+- Chat list with last message, time and unread count, refreshed every few seconds
+- Multi-user: anyone can sign in with their own account, and each visitor gets their own session
+- Optional instance password to make an instance invite-only
+- Works with JavaScript off; JavaScript only refreshes the chat list
+- Two layouts: a light baseline for iOS 3 and a nicer one for iOS 5+
+
+## How it works
+
+- **Server:** Node, Express and [tdl](https://github.com/eilvelia/tdl) with
+  `prebuilt-tdlib`.
+  - Each visitor gets a random session cookie and their own TDLib client and
+    data folder.
+  - Idle clients are closed and reopened from disk when needed, so they don't
+    use memory while nobody is looking.
+- **Phone:** plain HTML pages with forms and full page loads. A small
+  ES3-only script polls the server for chat list changes. There are no
+  WebSockets, no frameworks and no build step.
+- **HTTPS:** Retrogram uses a normal Let's Encrypt certificate. Old phones
+  trust it once they have:
+  - [TLSFix](https://github.com/ObscureMosquito/TLSFix), a jailbreak tweak
+    that gives iOS 3–9 modern TLS
+  - updated root certificates from [tlsroot.litten.ca](http://tlsroot.litten.ca/)
+
+## What you need
+
+- **Server:** Linux, or WSL2 on Windows, with **Node.js 26** (18 or later works)
+  and `openssl`.
+- **Telegram API credentials** (`api_id` and `api_hash`) from
+  [my.telegram.org](https://my.telegram.org) → API development tools.
+- **A domain name** for the HTTPS certificate. Let's Encrypt doesn't issue
+  certificates for LAN IPs, but a free [DuckDNS](https://www.duckdns.org)
+  name pointing at your LAN IP works, and you don't have to open any ports.
+- **On each iPhone:**
+  1. A jailbreak with TLSFix installed from Cydia.
+  2. The updated root certificates from tlsroot.litten.ca: open it in
+     Safari and install the "Unsigned iOS Bundle", which works on any iOS
+     version.
+
+## Local setup
+
+### 1. Install
+
+```bash
+git clone https://github.com/Oleh325/retrogram.git
+cd retrogram
+npm install
+cp .env.example .env
+```
+
+Fill in `TG_API_ID` and `TG_API_HASH` in `.env`. Leave `APP_PASSWORD` empty
+for an open instance, or set one to make it invite-only.
+
+### 2. Get a certificate
+
+1. **DuckDNS:** create a name (e.g. `NAME.duckdns.org`), set its IP to your
+   computer's LAN IP (e.g. `192.168.1.20`), and copy your token.
+2. **Issue the certificate** with [acme.sh](https://github.com/acmesh-official/acme.sh)
+   using the DNS challenge.
+   - `--keylength 2048` gives an RSA key; old iOS can't verify ECDSA.
+   - `--server letsencrypt` is needed because acme.sh uses ZeroSSL by default.
+
+   ```bash
+   curl https://get.acme.sh | sh -s email=you@example.com
+   export DuckDNS_Token="your-token"        # keep this on one line
+   ~/.acme.sh/acme.sh --issue --dns dns_duckdns -d NAME.duckdns.org --keylength 2048 --server letsencrypt
+   mkdir -p data/le
+   ~/.acme.sh/acme.sh --install-cert -d NAME.duckdns.org \
+     --key-file "$PWD/data/le/privkey.pem" \
+     --fullchain-file "$PWD/data/le/fullchain.pem"
+   ```
+
+3. **Point Retrogram at it** in `.env`:
+
+   ```
+   TLS_HOST=NAME.duckdns.org
+   TLS_CERT=data/le/fullchain.pem
+   TLS_KEY=data/le/privkey.pem
+   ```
+
+Let's Encrypt certificates last 90 days. acme.sh renews them through cron;
+in WSL, cron usually isn't running, so run `~/.acme.sh/acme.sh --cron` every
+couple of months. Retrogram picks up the renewed certificate without a restart.
+
+> **No domain?** `npm run certs` creates a private CA and a certificate for
+> `TLS_HOST` (which can then be a LAN IP). Each phone has to install the CA
+> from `http://<TLS_HOST>:8080/ca.crt`. Use this for development only: never
+> ask other people to install your CA.
+
+### 3. Start
+
+```bash
+npm start
+```
+
+It should report `[public certificate]`. The app listens on HTTPS port 8443,
+with a landing page on HTTP port 8080.
+
+### 4. Open it on the phone
+
+Go to `http://NAME.duckdns.org:8080/`. The landing page lists the one-time
+phone setup (TLSFix, root certificates) and links to Retrogram.
+
+### Running on Windows with WSL2
+
+Phones can't reach WSL2 directly. On Windows 11 you can turn on
+`networkingMode=mirrored` in `%UserProfile%\.wslconfig`. On **Windows 10**,
+forward the ports from Windows instead, in PowerShell as Administrator:
+
+```powershell
+$ip = (wsl hostname -I).Trim().Split(' ')[0]
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8080 connectaddress=$ip connectport=8080
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8443 connectaddress=$ip connectport=8443
+New-NetFirewallRule -DisplayName "Retrogram" -Direction Inbound -Protocol TCP -LocalPort 8080,8443 -Action Allow -Profile Private
+```
+
+- Your Wi-Fi network must be set to **Private** in Windows for the firewall
+  rule to apply.
+- Use the **Windows** LAN IP (from `ipconfig`) as the IP of your DuckDNS name.
+- WSL's own IP can change after a reboot. When the phone stops connecting,
+  run `netsh interface portproxy reset` and the lines above again.
+
+### Troubleshooting
+
+- **Phone can't resolve the domain:** your router may block public names that
+  point to private IPs ("DNS rebind protection"). Allow your DuckDNS name.
+- **Certificate warning on the phone:** check that the address you opened
+  matches `TLS_HOST`, and that the root certificates from tlsroot.litten.ca
+  are installed.
+- **"Invalid TLS certificate or key" at startup:** the certificate request
+  failed and left empty files behind. Run the acme.sh commands again.
+
+## Configuration
+
+All settings go in `.env` (see `.env.example`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TG_API_ID`, `TG_API_HASH` | required | Telegram API credentials, shared by all users of the instance |
+| `APP_PASSWORD` | empty | If set (8+ characters), the instance is invite-only |
+| `PORT` | `8443` | HTTPS port |
+| `HTTP_PORT` | `8080` | Landing page and redirect to HTTPS |
+| `TLS_HOST` | | The name the certificate is for; links and redirects use it |
+| `TLS_CERT`, `TLS_KEY` | | Let's Encrypt full chain and key (RSA). Without them, the private CA from `npm run certs` is used |
+| `TLS_LEGACY` | `0` | `1` also accepts TLS 1.0, for stock iOS 3/4 without TLSFix (weak) |
+| `MAX_ACTIVE` | `20` | TDLib clients running at once (~30–50 MB RAM each) |
+| `IDLE_MINUTES` | `10` | Close a client after this long without requests |
+| `SESSION_TTL_DAYS` | `30` | Log out and delete sessions unused for this long |
+| `LOGINS_PER_IP_HOUR` | `10` | New sign-ins per IP per hour |
+
+## Privacy and security
+
+- The server keeps each user's Telegram session in `data/sessions/`. Whoever
+  runs the server could access those accounts, so only sign in on instances
+  you trust.
+- "Log out" ends the Telegram session and deletes its data from the server.
+- Everyone on an instance shares its `api_id`. If someone abuses it, Telegram
+  can ban the `api_id` for everyone, which is why logins per IP are limited.
+- Never commit `.env` or `data/`.
+
+## Versioning
+
+`X.Y.Z`: **X** is a major release, **Y** a new feature release, and **Z**
+bugfixes and improvements. The version is shown in the page footer.
+
+| Version | Changes |
+|---|---|
+| 0.0.2 | Readable error for invalid certificate files |
+| 0.0.1 | First version: login, chat list, multi-user sessions, Let's Encrypt HTTPS |
+
+## Project layout
+
+```
+src/server.js         Express app, routes, HTTPS + HTTP servers
+src/sessions.js       visitor sessions, per-session TDLib clients, limits, cleanup
+src/telegram.js       one TDLib client: login state machine, chat cache
+src/appAuth.js        optional instance password
+src/views/            server-rendered HTML
+public/app.js         ES3 poller for the chat list
+public/style.css      iOS 3 base styles + iOS 6 extras
+scripts/make-certs.js private CA fallback
+```
+
+Rules for contributors (ES3 only, iOS 3 layout limits, security) are in
+[CLAUDE.md](CLAUDE.md).
