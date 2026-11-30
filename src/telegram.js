@@ -11,6 +11,7 @@
 // up on every change, so the poller can get a 204 when nothing changed.
 
 const os = require('node:os');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
@@ -19,6 +20,22 @@ const { VERSION } = require('./version');
 
 const AUTH_WAIT_MS = 10000;
 const INIT_STATE = 'authorizationStateWaitTdlibParameters';
+const HISTORY_MAX_CALLS = 5;
+const MAX_MESSAGE_LENGTH = 4096;
+const SENDS_PER_MINUTE = 20;
+
+// Versions the poller compares. A per-process random prefix plus one counter
+// shared by every client, so a version never repeats: not after a restart,
+// and not when an idle client is reopened.
+const BOOT_ID = crypto.randomBytes(3).toString('hex');
+let versionCounter = 0;
+function nextVersion() {
+  versionCounter++;
+  return BOOT_ID + '-' + versionCounter;
+}
+
+// Thrown for problems the user can fix (too long, sending too fast).
+class UserError extends Error {}
 
 let configured = false;
 
@@ -40,8 +57,12 @@ function create(cfg, dir) {
   let sawLoggingOut = false;
   let closed = false;
   const chats = new Map(); // id -> chat object (as TDLib sends it, patched by updates)
-  let version = 1;
+  const users = new Map(); // id -> display name, for message senders
+  const messageVersions = new Map(); // chat id -> version of its messages
+  let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
+  let openChatId = null; // the chat whose page the user is on (TDLib openChat)
+  const sendTimes = [];
 
   const client = tdl.createClient({
     apiId: cfg.apiId,
@@ -70,7 +91,11 @@ function create(cfg, dir) {
   });
 
   function bump() {
-    version++;
+    version = nextVersion();
+  }
+
+  function bumpMessages(chatId) {
+    messageVersions.set(chatId, nextVersion());
   }
 
   function onUpdate(u) {
@@ -106,6 +131,28 @@ function create(cfg, dir) {
         patch(u.chat_id, function (c) {
           u.positions.forEach(function (p) { setPosition(c, p); });
         });
+        break;
+
+      case 'updateUser': {
+        const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
+        users.set(u.user.id, name || 'Deleted account');
+        break;
+      }
+
+      case 'updateNewMessage':
+      case 'updateMessageSendSucceeded':
+      case 'updateMessageSendFailed':
+        bumpMessages(u.message.chat_id);
+        break;
+
+      case 'updateMessageContent':
+      case 'updateMessageEdited':
+        bumpMessages(u.chat_id);
+        break;
+
+      case 'updateDeleteMessages':
+        // from_cache = only dropped from TDLib's memory, not really deleted.
+        if (u.is_permanent || !u.from_cache) bumpMessages(u.chat_id);
         break;
 
       case 'updateChatReadInbox':
@@ -228,6 +275,105 @@ function create(cfg, dir) {
       return chatsLoaded;
     },
 
+    getChat(chatId) {
+      return chats.get(chatId) || null;
+    },
+
+    // Display name of a message's sender (a user, or a chat for channel posts).
+    senderName(msg) {
+      const s = msg.sender_id;
+      if (!s) return '';
+      if (s._ === 'messageSenderUser') return users.get(s.user_id) || 'Unknown';
+      const c = chats.get(s.chat_id);
+      return c ? c.title : '';
+    },
+
+    getMessagesVersion(chatId) {
+      if (!messageVersions.has(chatId)) messageVersions.set(chatId, nextVersion());
+      return messageVersions.get(chatId);
+    },
+
+    // Up to `limit` messages, oldest first. beforeId = 0 for the newest ones,
+    // otherwise only messages older than beforeId. TDLib may return fewer
+    // messages per call than asked (e.g. while loading from the network), so
+    // we ask a few times.
+    async getHistory(chatId, beforeId, limit) {
+      const out = [];
+      const seen = new Set();
+      let from = beforeId || 0;
+      for (let i = 0; i < HISTORY_MAX_CALLS && out.length < limit; i++) {
+        const r = await client.invoke({
+          _: 'getChatHistory',
+          chat_id: chatId,
+          from_message_id: from,
+          offset: 0,
+          limit: Math.min(100, limit - out.length + (from ? 1 : 0)),
+          only_local: false
+        });
+        let added = 0;
+        for (const m of r.messages) {
+          // offset 0 includes from_message_id itself; skip it and repeats.
+          if (seen.has(m.id) || (beforeId && m.id >= beforeId)) continue;
+          seen.add(m.id);
+          out.push(m);
+          added++;
+        }
+        if (!r.messages.length || !added) break;
+        from = r.messages[r.messages.length - 1].id;
+      }
+      return out.slice(0, limit).reverse();
+    },
+
+    // Tells TDLib which chat is on screen (needed for read status and for
+    // updates in big groups). Opening one chat closes the previous one.
+    async viewChat(chatId) {
+      if (openChatId === chatId) return;
+      await this.leaveChat();
+      openChatId = chatId;
+      await client.invoke({ _: 'openChat', chat_id: chatId }).catch(function () {});
+    },
+
+    async leaveChat() {
+      if (openChatId === null) return;
+      const id = openChatId;
+      openChatId = null;
+      await client.invoke({ _: 'closeChat', chat_id: id }).catch(function () {});
+    },
+
+    // Marks messages as read, also on the user's other devices.
+    async markRead(chatId, messageIds) {
+      if (!messageIds.length) return;
+      await client.invoke({
+        _: 'viewMessages',
+        chat_id: chatId,
+        message_ids: messageIds,
+        source: { _: 'messageSourceChatHistory' },
+        force_read: true
+      }).catch(function (err) {
+        console.error('[tdl] viewMessages failed:', err.message || err);
+      });
+    },
+
+    async sendText(chatId, text) {
+      if (text.length > MAX_MESSAGE_LENGTH) {
+        throw new UserError('That message is too long (at most ' + MAX_MESSAGE_LENGTH + ' characters).');
+      }
+      const now = Date.now();
+      while (sendTimes.length && now - sendTimes[0] > 60000) sendTimes.shift();
+      if (sendTimes.length >= SENDS_PER_MINUTE) {
+        throw new UserError('You are sending messages too fast. Wait a minute.');
+      }
+      sendTimes.push(now);
+      await client.invoke({
+        _: 'sendMessage',
+        chat_id: chatId,
+        input_message_content: {
+          _: 'inputMessageText',
+          text: { _: 'formattedText', text: text }
+        }
+      });
+    },
+
     // Chats in the main list, newest first.
     getMainChats(limit) {
       const out = [];
@@ -241,4 +387,4 @@ function create(cfg, dir) {
   };
 }
 
-module.exports = { create };
+module.exports = { create, UserError };

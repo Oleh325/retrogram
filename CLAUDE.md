@@ -15,7 +15,19 @@ their own session.
   never run in the browser.
 - **Updates:** the page polls the server with `XMLHttpRequest` (no WebSockets).
   Poll endpoints answer `204` when nothing changed, otherwise an **HTML
-  fragment** to swap in with `innerHTML` (not JSON).
+  fragment** to swap in with `innerHTML` (not JSON). `public/app.js` keeps
+  the element with `id="live"` updated (`data-poll`, `data-version`;
+  `data-stick="1"` keeps a chat scrolled to the bottom).
+  - Versions come from `nextVersion()` in `src/telegram.js`: a per-process
+    prefix plus a counter shared by all clients, so they never repeat.
+  - The chat list has one version; each chat has its own messages version,
+    bumped by new, edited, deleted and sent messages.
+- **Chat page** (`/chat/:id`): 30 messages per page, oldest first.
+  `?before=<id>` shows older pages, which aren't live. The newest page is
+  live, calls `openChat` (the previous chat gets `closeChat`) and marks the
+  shown messages as read. Sending is a plain form POST with a 303 redirect
+  to `#bottom`. Message length (4096) and send rate (20/min per session) are
+  checked on the server.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
   TDLib data lives in `data/sessions/<key>/`, where key = HMAC(server secret,
   sid), so folder names can't be turned back into cookies. The secret is
@@ -127,7 +139,7 @@ src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
-src/views/*.js       HTML rendering
+src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels)
 public/app.js        ES3 poller
 public/style.css     base (iOS 3) + .ios6 styles
 scripts/make-certs.js  private CA + server cert via system openssl

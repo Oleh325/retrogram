@@ -8,12 +8,16 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 4.
 
-**Current version: 0.0.2**
+**Current version: 0.1.0**
 
 ## Features
 
 - Sign in to Telegram: phone number → login code → two-step verification password
 - Chat list with last message, time and unread count, refreshed every few seconds
+- Chats: read messages (30 per page, with older pages), with sender names in
+  groups, date separators, and labels for media and service messages
+- Send text messages; new messages appear live while a chat is open
+- Opening a chat marks it as read, also on your other devices
 - Multi-user: anyone can sign in with their own account, and each visitor gets their own session
 - Optional instance password to make an instance invite-only
 - Works with JavaScript off; JavaScript only refreshes the chat list
@@ -179,6 +183,7 @@ bugfixes and improvements. The version is shown in the page footer.
 
 | Version | Changes |
 |---|---|
+| 0.1.0 | Chat view: read messages with paging, send text, live updates, mark as read |
 | 0.0.2 | Readable error for invalid certificate files |
 | 0.0.1 | First version: login, chat list, multi-user sessions, Let's Encrypt HTTPS |
 
@@ -189,8 +194,8 @@ src/server.js         Express app, routes, HTTPS + HTTP servers
 src/sessions.js       visitor sessions, per-session TDLib clients, limits, cleanup
 src/telegram.js       one TDLib client: login state machine, chat cache
 src/appAuth.js        optional instance password
-src/views/            server-rendered HTML
-public/app.js         ES3 poller for the chat list
+src/views/            server-rendered HTML (chat list, chat page, login)
+public/app.js         ES3 poller for the chat list and the open chat
 public/style.css      iOS 3 base styles + iOS 6 extras
 scripts/make-certs.js private CA fallback
 ```

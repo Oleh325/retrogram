@@ -1,18 +1,38 @@
 /* Retrogram client script. ES3 ONLY: this has to run on Safari 4 (iOS 3).
    No let/const, arrow functions, forEach, JSON, classList or trailing commas.
 
-   Polls the chat list. The server answers 204 if nothing changed, or the
-   new list markup (plus X-List-Version) to swap in. */
+   Keeps the element with id="live" up to date (chat list or chat messages):
+   polls data-poll; the server answers 204 if nothing changed, or new markup
+   (plus X-List-Version) to swap in.
+   With data-stick="1" (chat page) the page starts at the bottom and stays
+   there when new messages arrive, unless the user scrolled up to read. */
 (function () {
-  var list = document.getElementById('chat-list');
-  if (!list) {
+  var live = document.getElementById('live');
+  if (!live) {
     return;
   }
 
-  var url = list.getAttribute('data-poll');
-  var version = list.getAttribute('data-version');
-  var INTERVAL = 5000;
+  var url = live.getAttribute('data-poll');
+  var version = live.getAttribute('data-version');
+  var stick = live.getAttribute('data-stick') === '1';
+  var INTERVAL = stick ? 4000 : 5000;
   var busy = false;
+
+  function pageHeight() {
+    return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+  }
+
+  function scrollTop() {
+    return window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  }
+
+  function atBottom() {
+    return scrollTop() + window.innerHeight >= pageHeight() - 80;
+  }
+
+  function toBottom() {
+    window.scrollTo(0, pageHeight());
+  }
 
   function schedule() {
     setTimeout(poll, INTERVAL);
@@ -31,12 +51,16 @@
       busy = false;
       if (xhr.status === 200) {
         var v = xhr.getResponseHeader('X-List-Version');
+        var wasAtBottom = stick && atBottom();
         if (v) {
           version = v;
         }
-        list.innerHTML = xhr.responseText;
+        live.innerHTML = xhr.responseText;
+        if (wasAtBottom) {
+          toBottom();
+        }
       } else if (xhr.status === 401 || xhr.status === 409) {
-        // App locked or Telegram logged out: let the server decide where to go.
+        // Instance locked or Telegram logged out: let the server decide where to go.
         window.location.href = '/';
         return;
       }
@@ -48,5 +72,11 @@
     xhr.send(null);
   }
 
+  if (stick) {
+    // The #bottom anchor already does this without JS; this covers old
+    // Safari versions that drop the anchor after a redirect.
+    toBottom();
+    window.onload = toBottom;
+  }
   schedule();
 })();

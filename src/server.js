@@ -15,6 +15,8 @@ const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems } = require('./views/chats');
+const { chatPage, messageItems } = require('./views/chat');
+const { UserError } = require('./telegram');
 const { messagePage } = require('./views/message');
 
 const cfg = config.load();
@@ -22,6 +24,7 @@ const gate = cfg.appPassword ? appAuthLib.create(cfg.appPassword) : null;
 const sessions = sessionsLib.create(cfg);
 
 const CHAT_LIMIT = 100;
+const CHAT_PAGE = 30; // messages per chat page
 const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
 
 if (fs.existsSync(cfg.legacyTdlibDir)) {
@@ -74,7 +77,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '1h' }));
 app.get('/ca.crt', sendCaCert);
-app.use(express.urlencoded({ extended: false, limit: '16kb' }));
+app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(platform.middleware);
 app.use(function (req, res, next) {
   res.set('Cache-Control', 'no-store');
@@ -211,6 +214,7 @@ function describeError(err) {
 app.get('/chats', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
+  tg.leaveChat();
   send(res, chatsPage(res.locals.platform, req.rgSession.csrf,
     tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg.getVersion(), !!gate));
 });
@@ -224,6 +228,98 @@ app.get('/chats/list', async function (req, res) {
   if (String(req.query.v) === String(version)) return res.status(204).end();
   res.set('X-List-Version', String(version));
   send(res, chatListItems(tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded()).__raw);
+});
+
+// ---- One chat --------------------------------------------------------------
+
+// The visitor's logged-in client, or null.
+async function readyClient(req) {
+  const tg = await currentClient(req);
+  return tg && tg.isReady() ? tg : null;
+}
+
+// TDLib chat ids are integers (negative for groups and channels).
+function parseId(value) {
+  if (typeof value !== 'string' || !/^-?\d{1,19}$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function nameOf(tg) {
+  return function (m) { return tg.senderName(m); };
+}
+
+// Renders a chat page. opts: { beforeId, error, draft }
+async function renderChat(req, res, tg, chat, opts, status) {
+  opts = opts || {};
+  const isLatest = !opts.beforeId;
+  // Read the version before the messages, so changes made meanwhile still
+  // trigger a refresh on the next poll.
+  const version = tg.getMessagesVersion(chat.id);
+  const messages = await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE);
+  if (isLatest) {
+    await tg.viewChat(chat.id);
+    tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
+  }
+  send(res, chatPage({
+    platform: res.locals.platform,
+    csrf: req.rgSession.csrf,
+    chat: chat,
+    messages: messages,
+    nameOf: nameOf(tg),
+    version: version,
+    olderId: messages.length >= CHAT_PAGE ? messages[0].id : null,
+    isLatest: isLatest,
+    error: opts.error,
+    draft: opts.draft
+  }), status);
+}
+
+function chatNotFound(res) {
+  send(res, messagePage(res.locals.platform, 'Not found', 'This chat is not available.', '/chats', 'Chats'), 404);
+}
+
+app.get('/chat/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const beforeId = req.query.before !== undefined ? parseId(String(req.query.before)) : 0;
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0 });
+});
+
+// Poll endpoint: 204 if nothing changed since ?v=, else the newest messages.
+app.get('/chat/:id/messages', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  const version = tg.getMessagesVersion(chat.id);
+  if (String(req.query.v) === String(version)) return res.status(204).end();
+  const messages = await tg.getHistory(chat.id, 0, CHAT_PAGE);
+  await tg.viewChat(chat.id);
+  tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
+  res.set('X-List-Version', String(version));
+  send(res, messageItems(chat, messages, nameOf(tg)).__raw);
+});
+
+app.post('/chat/:id/send', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
+  if (!text) return res.redirect(303, '/chat/' + chat.id + '#bottom');
+  try {
+    await tg.sendText(chat.id, text);
+  } catch (err) {
+    const msg = err instanceof UserError ? err.message : describeError(err);
+    return renderChat(req, res, tg, chat, { error: msg, draft: text }, 400);
+  }
+  res.redirect(303, '/chat/' + chat.id + '#bottom');
 });
 
 app.use(function (req, res) {

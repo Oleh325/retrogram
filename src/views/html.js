@@ -37,7 +37,7 @@ function csrfField(token) {
   return html`<input type="hidden" name="_csrf" value="${token}">`;
 }
 
-// opts: { title, platform, body, scripts?: [paths], headerRight?: raw }
+// opts: { title, platform, body, scripts?: [paths], back?: { href, label } }
 function layout(opts) {
   const scripts = (opts.scripts || []).map(function (src) {
     return html`<script type="text/javascript" src="${src}"></script>`;
@@ -50,7 +50,7 @@ function layout(opts) {
 <link rel="stylesheet" type="text/css" href="/static/style.css">
 </head>
 <body>
-<div id="header"><h1>${opts.title}</h1>${opts.headerRight || ''}</div>
+<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back">${opts.back.label}</a>` : ''}<h1>${opts.title}</h1></div>
 <div id="content">
 ${opts.body}
 </div>
