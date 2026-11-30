@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const tls = require('node:tls');
 const express = require('express');
 
 const config = require('./config');
@@ -55,6 +56,14 @@ function loadTls() {
     opts.honorCipherOrder = true;
   } else {
     opts.minVersion = 'TLSv1.2';
+  }
+  // Fail with a readable message instead of an OpenSSL stack trace,
+  // e.g. when a certificate request failed and left empty files behind.
+  try {
+    tls.createSecureContext(opts);
+  } catch (err) {
+    throw new Error('Invalid TLS certificate or key (' + certPath + ', ' + keyPath + '): ' +
+      err.message + '. Check that both files are complete PEM files.');
   }
   return opts;
 }
