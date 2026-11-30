@@ -22,12 +22,40 @@ their own session.
     prefix plus a counter shared by all clients, so they never repeat.
   - The chat list has one version; each chat has its own messages version,
     bumped by new, edited, deleted and sent messages.
-- **Chat page** (`/chat/:id`): 30 messages per page, oldest first.
-  `?before=<id>` shows older pages, which aren't live. The newest page is
-  live, calls `openChat` (the previous chat gets `closeChat`) and marks the
-  shown messages as read. Sending is a plain form POST with a 303 redirect
-  to `#bottom`. Message length (4096) and send rate (20/min per session) are
-  checked on the server.
+- **Chat page** (`/chat/:id`): the newest 30 messages, oldest first. The
+  page is live, calls `openChat` (the previous chat gets `closeChat`) and
+  marks the newest messages as read.
+  - **With JavaScript:** "Older messages" (or scrolling near the top) fetches
+    `/chat/:id/messages?before=<oldest>` and prepends the result to the same
+    list, keeping the scroll position. Headers: `X-Oldest`, `X-Has-More`,
+    `X-Last-Day` (drops a duplicate date line). After that, polls send
+    `since=<oldest>` and get the whole list from there (at most `LIVE_MAX`,
+    500), so a refresh keeps older messages.
+  - **Sending with JavaScript:** an XHR POST to `/chat/:id/send` (with `since`).
+    The answer is 200 with the updated live list, or 400 with a plain-text error.
+    `sendText` waits up to 3 s for Telegram's confirmation, so the reply
+    already shows the message as sent.
+  - **Message box:** a single-line `<input type="text">` in the form, so the
+    keyboard's return key shows "Go" and submits. iOS 3–6 can't label it
+    "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
+  - **Scrolling:** never scroll the page from JS while the message box has
+    focus (it breaks iOS autocorrect); `app.js` defers it to blur or the next
+    send. Older messages start loading when the user scrolls within one
+    screen of the top, so they're usually there before the user arrives. On
+    iOS 6 the address bar only shows at scroll position 0 and can't be made
+    to appear anywhere else (that came with iOS 7).
+  - **Keyboard open on iOS 6:** `app.js` adds `typing` to `<html>` while the
+    message box has focus; `.ios6.typing` unfixes the header (fixed elements
+    jump around with the keyboard up) and hides the jump button.
+  - **Without JavaScript:** `?before=<id>` pages (not live) and a normal form
+    POST with a 303 redirect to `#bottom`.
+  - **Layout:** the send bar is `position: fixed` at the bottom, with a round ↓
+    jump button (`#jump`) shown when not at the bottom. (The paused iOS 3 path
+    keeps everything in page flow, with a "Latest" header button.)
+  - **Limits:** message length (4096) and send rate (20/min per session) are
+    checked on the server.
+- **Footer:** the version footer is only on the chat list (`footer: true` in
+  `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
   TDLib data lives in `data/sessions/<key>/`, where key = HMAC(server secret,
   sid), so folder names can't be turned back into cookies. The secret is
@@ -50,40 +78,43 @@ their own session.
 
 ## Target devices
 
-| Class  | Device            | Browser   | Role     |
-|--------|-------------------|-----------|----------|
-| `ios3` | iPhone 2G, iOS 3  | Safari 4  | Baseline: everything must work here |
-| `ios6` | iPhone 4S, iOS 6  | Safari 6  | Enhanced |
+**iOS 6 (iPhone 4S, Safari 6) is the target.** Make everything work and look
+good there. iOS 3 support is paused (2026-12-01): the `ios3` class and its
+CSS/markup paths are still in the code but aren't maintained or tested, so
+don't spend effort on iOS 3 workarounds unless that decision changes.
 
-- `src/platform.js` puts the class on `<html>` from the user agent: iPhone OS
-  2–4 → `ios3`, everything else → `ios6`.
-- Add `?force=ios3` (or `ios6`, `auto`) to any URL to override detection with
-  a cookie, for example to test the iOS 3 layout on a desktop.
-- Write base CSS for iOS 3 and put extras under `.ios6`.
+- `src/platform.js` puts a class on `<html>` from the user agent: iPhone OS
+  2–4 → `ios3`, everything else → `ios6`. `?force=ios6` (or `ios3`, `auto`)
+  overrides it with a cookie, e.g. for desktop testing.
+- New styles can go straight under `.ios6`, or into the base styles if they
+  work on Safari 6.
 
 ## Hard rules for the browser side (`public/`, view markup)
 
-**JavaScript is ES3 only** (Safari 4):
-- `var` only: no `let`/`const`, arrow functions, classes, template literals,
-  destructuring, default parameters or spread
-- no `Array.prototype.forEach/map/filter/indexOf`, `Object.keys`,
-  `Function.prototype.bind`, `String.prototype.trim`, `JSON`, `classList`,
-  `dataset`, `addEventListener` options, Promises or `fetch`
-- no trailing commas in object or array literals
-- no reserved words as property names with dot access (`obj.class`,
-  `obj['delete']` is fine)
+**JavaScript is ES5** (Safari 6):
+- allowed: `forEach/map/filter/indexOf`, `Object.keys`, `bind`, `trim`,
+  `JSON`, `classList`, `dataset`, `addEventListener`
+- not available, so don't use: `let`/`const`, arrow functions, classes,
+  template literals, destructuring, default parameters, spread, Promises,
+  `fetch` (use `XMLHttpRequest`)
 - no build step and no frameworks: what is in `public/` is what ships
+- `public/app.js` is still written in ES3 style, which is fine, and doesn't
+  need rewriting
 
-**iOS 3 layout rules:**
-- no `position: fixed` (allowed only under `.ios6`)
-- no scrolling inside panels (`overflow: scroll/auto`, `-webkit-overflow-scrolling`):
-  the page itself scrolls
-- light pages: aim for under 15 KB of HTML+CSS+JS per page; no images,
-  avatars, web fonts or icon fonts
-- every page must work with JavaScript off: forms are plain
-  `<form method="post">` with full page loads and a 303 redirect after POST
-- only CSS that Safari 4 understands in the base styles (prefixed `-webkit-`
-  forms are fine)
+**CSS for Safari 6:**
+- flexbox only in the old syntax (`display: -webkit-box`, `-webkit-box-flex`);
+  no `display: flex`
+- gradients, transforms, transitions and animations with the `-webkit-` prefix
+- `position: fixed` works, but jumps around while the keyboard is open:
+  `app.js` adds `typing` to `<html>` while the message box has focus, so
+  fixed bars can be unfixed under `.ios6.typing`
+- the page itself scrolls (no inner scrolling panels): on iOS 6 the address
+  bar only shows at the top of the page
+
+**Pages:**
+- keep pages light: no avatars or other images yet, and no web fonts
+- keep the no-JavaScript fallbacks working where they exist (plain forms
+  with a 303 redirect after POST)
 
 **Server-side rendering:**
 - views are plain functions returning strings, written with the `html`
@@ -140,8 +171,8 @@ src/telegram.js      one tdl client: auth state machine, chat cache + version co
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
 src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels)
-public/app.js        ES3 poller
-public/style.css     base (iOS 3) + .ios6 styles
+public/app.js        polling, older messages, sending (ES5 allowed)
+public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)
 scripts/make-certs.js  private CA + server cert via system openssl
 data/                sessions/, secret.key, certs/ (gitignored)
 ```

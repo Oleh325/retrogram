@@ -17,6 +17,7 @@ const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems } = require('./views/chats');
 const { chatPage, messageItems } = require('./views/chat');
 const { UserError } = require('./telegram');
+const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
 
 const cfg = config.load();
@@ -25,6 +26,7 @@ const sessions = sessionsLib.create(cfg);
 
 const CHAT_LIMIT = 100;
 const CHAT_PAGE = 30; // messages per chat page
+const LIVE_MAX = 500; // most messages a live chat page keeps after loading older ones
 const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
 
 if (fs.existsSync(cfg.legacyTdlibDir)) {
@@ -289,37 +291,73 @@ app.get('/chat/:id', async function (req, res) {
   await renderChat(req, res, tg, chat, { beforeId: beforeId || 0 });
 });
 
-// Poll endpoint: 204 if nothing changed since ?v=, else the newest messages.
+function isXhr(req) {
+  return req.get('x-requested-with') === 'XMLHttpRequest';
+}
+
+// Sends the live message list: every message from `since` (the oldest one
+// the page has loaded) to the newest, or the newest page if `since` is null.
+// Marks the newest ones as read.
+async function sendLiveList(res, tg, chat, since) {
+  // Version first, so changes made while fetching trigger another refresh.
+  const version = tg.getMessagesVersion(chat.id);
+  const messages = since
+    ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
+    : await tg.getHistory(chat.id, 0, CHAT_PAGE);
+  await tg.viewChat(chat.id);
+  tg.markRead(chat.id, messages.slice(-CHAT_PAGE).map(function (m) { return m.id; }));
+  res.set('X-List-Version', String(version));
+  send(res, messageItems(chat, messages, nameOf(tg)).__raw);
+}
+
+// Chat XHR endpoint:
+//   ?before=<id>          the CHAT_PAGE messages older than <id>, to prepend
+//                         (X-Oldest, X-Has-More, X-Last-Day headers)
+//   ?v=<version>&since=<id>  204 if nothing changed, else the live list
 app.get('/chat/:id/messages', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
-  const version = tg.getMessagesVersion(chat.id);
-  if (String(req.query.v) === String(version)) return res.status(204).end();
-  const messages = await tg.getHistory(chat.id, 0, CHAT_PAGE);
-  await tg.viewChat(chat.id);
-  tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
-  res.set('X-List-Version', String(version));
-  send(res, messageItems(chat, messages, nameOf(tg)).__raw);
+
+  if (req.query.before !== undefined) {
+    const before = parseId(String(req.query.before));
+    if (!before) return res.status(400).end();
+    const older = await tg.getHistory(chat.id, before, CHAT_PAGE);
+    res.set('X-Oldest', older.length ? String(older[0].id) : '');
+    res.set('X-Has-More', older.length >= CHAT_PAGE ? '1' : '0');
+    res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
+    return send(res, older.length ? messageItems(chat, older, nameOf(tg)).__raw : '');
+  }
+
+  if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
+  const since = req.query.since !== undefined ? parseId(String(req.query.since)) : null;
+  await sendLiveList(res, tg, chat, since);
 });
 
+// Sending. From the page script (XHR): 200 with the updated live list, or
+// 400 with a plain-text error. Without JavaScript: a normal form post.
 app.post('/chat/:id/send', async function (req, res) {
+  const xhr = isXhr(req);
   const tg = await readyClient(req);
-  if (!tg) return res.redirect(303, '/tg');
+  if (!tg) return xhr ? res.status(409).end() : res.redirect(303, '/tg');
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
-  if (!chat) return chatNotFound(res);
+  if (!chat) return xhr ? res.status(404).end() : chatNotFound(res);
   const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
-  if (!text) return res.redirect(303, '/chat/' + chat.id + '#bottom');
-  try {
-    await tg.sendText(chat.id, text);
-  } catch (err) {
-    const msg = err instanceof UserError ? err.message : describeError(err);
-    return renderChat(req, res, tg, chat, { error: msg, draft: text }, 400);
+  if (text) {
+    try {
+      await tg.sendText(chat.id, text);
+    } catch (err) {
+      const msg = err instanceof UserError ? err.message : describeError(err);
+      if (xhr) return res.status(400).type('text/plain').send(msg);
+      return renderChat(req, res, tg, chat, { error: msg, draft: text }, 400);
+    }
   }
-  res.redirect(303, '/chat/' + chat.id + '#bottom');
+  if (!xhr) return res.redirect(303, '/chat/' + chat.id + '#bottom');
+  const since = req.body.since ? parseId(String(req.body.since)) : null;
+  await sendLiveList(res, tg, chat, since);
 });
 
 app.use(function (req, res) {

@@ -53,6 +53,23 @@ body {
   -webkit-border-radius: 5px;
 }
 
+/* Header button on the right ("Latest" in a chat on iOS 3) */
+#header .action {
+  position: absolute;
+  right: 6px;
+  top: 7px;
+  height: 28px;
+  line-height: 28px;
+  padding: 0 10px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: none;
+  background: #36597f;
+  border: 1px solid #2d4d70;
+  -webkit-border-radius: 5px;
+}
+
 #content {
   padding: 10px 0;
 }
@@ -319,16 +336,91 @@ input[type="password"] {
   margin: 0 10px 10px;
 }
 
-.compose textarea {
-  display: block;
-  width: 100%;
-  -webkit-box-sizing: border-box;
-  box-sizing: border-box;
-  margin: 0 0 10px;
-  padding: 8px;
+.compose {
+  margin: 0 10px 10px;
+}
+
+.compose .error {
+  margin: 0 0 8px;
+}
+
+.compose .text-input {
   font-family: Helvetica, Arial, sans-serif;
   font-size: 16px;
+}
+
+/* iOS 6 only: the send bar and the jump button are fixed to the bottom */
+.compose-spacer,
+.jump {
+  display: none;
+}
+
+.ios6 #header .action {
+  display: none;
+}
+
+.ios6 .compose-spacer {
+  display: block;
+  height: 56px;
+}
+
+.ios6 .compose {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  margin: 0;
+  padding: 6px 8px;
+  background: #eef1f4;
+  border-top: 1px solid #c3c9d0;
+}
+
+.ios6 .compose .row {
+  display: -webkit-box;
+  -webkit-box-align: center;
+}
+
+.ios6 .compose .text-input {
+  width: 10px;
+  height: 36px;
+  margin: 0;
+  padding: 7px 8px;
+  -webkit-box-flex: 1;
+}
+
+.ios6 .compose .send {
+  width: auto;
+  margin-left: 6px;
+  padding: 8px 14px;
+}
+
+.ios6 .jump.show {
+  display: block;
+  position: fixed;
+  right: 12px;
+  bottom: 62px;
+  z-index: 10;
+  width: 40px;
+  height: 40px;
+  line-height: 38px;
+  color: #4a6f96;
+  font-size: 22px;
+  font-weight: bold;
+  text-align: center;
+  text-decoration: none;
+  background: #fff;
   border: 1px solid #a9b2bc;
-  -webkit-border-radius: 6px;
-  -webkit-appearance: none;
+  -webkit-border-radius: 20px;
+  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* iOS 6 with the keyboard open (message box focused): fixed elements jump
+   around, so the header scrolls with the page and the jump button hides. */
+.ios6.typing #header {
+  position: absolute;
+}
+
+.ios6.typing .jump.show {
+  display: none;
 }

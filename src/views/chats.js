@@ -31,6 +31,7 @@ function chatsPage(platform, csrf, chats, loaded, version, gate) {
   return layout({
     title: 'Chats',
     platform: platform,
+    footer: true,
     scripts: ['/static/app.js'],
     body: html`
 <ul id="live" class="list" data-poll="/chats/list" data-version="${version}">${chatListItems(chats, loaded)}</ul>

@@ -1,27 +1,30 @@
 # Retrogram
 
-A Telegram web client for old iPhones, from the iPhone 2G on iOS 3 to the
-iPhone 4S on iOS 6.
+A Telegram web client for old iPhones, built for iOS 6 (iPhone 4S) and other
+32-bit iPhones that can run it. iOS 3 support is paused for now.
 
 Telegram's apps and libraries need 64-bit devices, and every iPhone up to the
 iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
-light server-rendered HTML that works in Safari 4.
+light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.1.0**
+**Current version: 0.1.1**
 
 ## Features
 
 - Sign in to Telegram: phone number → login code → two-step verification password
 - Chat list with last message, time and unread count, refreshed every few seconds
-- Chats: read messages (30 per page, with older pages), with sender names in
-  groups, date separators, and labels for media and service messages
-- Send text messages; new messages appear live while a chat is open
+- Chats: read messages with sender names in groups, date separators, and
+  labels for media and service messages. Older messages load into the top
+  of the same list as you scroll up (or tap "Older messages").
+- Send text messages without reloading the page; the keyboard's Go key
+  sends. New messages appear live while a chat is open.
+- The message bar stays at the bottom of the screen, and a ↓ button jumps to
+  the latest message
 - Opening a chat marks it as read, also on your other devices
 - Multi-user: anyone can sign in with their own account, and each visitor gets their own session
 - Optional instance password to make an instance invite-only
 - Works with JavaScript off; JavaScript only refreshes the chat list
-- Two layouts: a light baseline for iOS 3 and a nicer one for iOS 5+
 
 ## How it works
 
@@ -31,8 +34,8 @@ light server-rendered HTML that works in Safari 4.
     data folder.
   - Idle clients are closed and reopened from disk when needed, so they don't
     use memory while nobody is looking.
-- **Phone:** plain HTML pages with forms and full page loads. A small
-  ES3-only script polls the server for chat list changes. There are no
+- **Phone:** plain HTML pages with forms. A small script polls the server
+  for changes and sends messages without page reloads. There are no
   WebSockets, no frameworks and no build step.
 - **HTTPS:** Retrogram uses a normal Let's Encrypt certificate. Old phones
   trust it once they have:
@@ -183,6 +186,7 @@ bugfixes and improvements. The version is shown in the page footer.
 
 | Version | Changes |
 |---|---|
+| 0.1.1 | Older messages load into the same list, sending without a page reload (the keyboard's Go key sends), sent status shows right away, fixed message bar and jump-to-latest button on iOS 5+, address bar reachable again at the top of a chat, version footer only on the chat list |
 | 0.1.0 | Chat view: read messages with paging, send text, live updates, mark as read |
 | 0.0.2 | Readable error for invalid certificate files |
 | 0.0.1 | First version: login, chat list, multi-user sessions, Let's Encrypt HTTPS |
@@ -195,10 +199,10 @@ src/sessions.js       visitor sessions, per-session TDLib clients, limits, clean
 src/telegram.js       one TDLib client: login state machine, chat cache
 src/appAuth.js        optional instance password
 src/views/            server-rendered HTML (chat list, chat page, login)
-public/app.js         ES3 poller for the chat list and the open chat
-public/style.css      iOS 3 base styles + iOS 6 extras
+public/app.js         polling, older messages and sending, for the chat list and the open chat
+public/style.css      styles (iOS 6 under .ios6)
 scripts/make-certs.js private CA fallback
 ```
 
-Rules for contributors (ES3 only, iOS 3 layout limits, security) are in
+Rules for contributors (iOS 6 target, ES5, security) are in
 [CLAUDE.md](CLAUDE.md).

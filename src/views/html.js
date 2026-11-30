@@ -37,7 +37,8 @@ function csrfField(token) {
   return html`<input type="hidden" name="_csrf" value="${token}">`;
 }
 
-// opts: { title, platform, body, scripts?: [paths], back?: { href, label } }
+// opts: { title, platform, body, scripts?: [paths], back?: { href, label },
+//         action?: { href, label, id } (header button on the right), footer?: bool }
 function layout(opts) {
   const scripts = (opts.scripts || []).map(function (src) {
     return html`<script type="text/javascript" src="${src}"></script>`;
@@ -50,11 +51,11 @@ function layout(opts) {
 <link rel="stylesheet" type="text/css" href="/static/style.css">
 </head>
 <body>
-<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back">${opts.back.label}</a>` : ''}<h1>${opts.title}</h1></div>
+<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back">${opts.back.label}</a>` : ''}<h1>${opts.title}</h1>${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}</div>
 <div id="content">
 ${opts.body}
 </div>
-<div id="footer">Retrogram ${VERSION}</div>
+${opts.footer ? html`<div id="footer">Retrogram ${VERSION}</div>` : ''}
 ${scripts}
 </body>
 </html>

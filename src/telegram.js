@@ -23,6 +23,7 @@ const INIT_STATE = 'authorizationStateWaitTdlibParameters';
 const HISTORY_MAX_CALLS = 5;
 const MAX_MESSAGE_LENGTH = 4096;
 const SENDS_PER_MINUTE = 20;
+const SEND_CONFIRM_MS = 3000; // how long sendText waits for Telegram to confirm
 
 // Versions the poller compares. A per-process random prefix plus one counter
 // shared by every client, so a version never repeats: not after a restart,
@@ -63,6 +64,10 @@ function create(cfg, dir) {
   let chatsLoaded = false;
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
   const sendTimes = [];
+  // Temporary ids of sent messages that Telegram has already confirmed (or
+  // rejected), for sendText's wait. The update can arrive before
+  // sendMessage's own reply, so results are remembered for a short while.
+  const sendResults = new Map(); // temporary id -> true
 
   const client = tdl.createClient({
     apiId: cfg.apiId,
@@ -140,9 +145,15 @@ function create(cfg, dir) {
       }
 
       case 'updateNewMessage':
+        bumpMessages(u.message.chat_id);
+        break;
+
       case 'updateMessageSendSucceeded':
       case 'updateMessageSendFailed':
         bumpMessages(u.message.chat_id);
+        sendResults.set(u.old_message_id, true);
+        if (sendResults.size > 50) sendResults.delete(sendResults.keys().next().value);
+        events.emit('sent', u.old_message_id);
         break;
 
       case 'updateMessageContent':
@@ -210,6 +221,24 @@ function create(cfg, dir) {
         resolve(state);
       }
       events.on('auth', onAuth);
+    });
+  }
+
+  // Resolves when the message with this temporary id was sent or failed,
+  // or after SEND_CONFIRM_MS.
+  function waitForSent(tempId) {
+    if (sendResults.has(tempId)) return Promise.resolve();
+    return new Promise(function (resolve) {
+      const timer = setTimeout(done, SEND_CONFIRM_MS);
+      function onSent(id) {
+        if (id === tempId) done();
+      }
+      function done() {
+        clearTimeout(timer);
+        events.off('sent', onSent);
+        resolve();
+      }
+      events.on('sent', onSent);
     });
   }
 
@@ -324,6 +353,41 @@ function create(cfg, dir) {
       return out.slice(0, limit).reverse();
     },
 
+    // All messages from sinceId (inclusive) to the newest, oldest first, at
+    // most `cap`. Used by the live chat page once older messages were loaded
+    // into it, so a refresh keeps them.
+    async getHistorySince(chatId, sinceId, cap) {
+      const out = [];
+      const seen = new Set();
+      let from = 0;
+      const maxCalls = Math.ceil(cap / 50) + HISTORY_MAX_CALLS;
+      for (let i = 0; i < maxCalls && out.length < cap; i++) {
+        const r = await client.invoke({
+          _: 'getChatHistory',
+          chat_id: chatId,
+          from_message_id: from,
+          offset: 0,
+          limit: 100,
+          only_local: false
+        });
+        let added = 0;
+        let reached = false;
+        for (const m of r.messages) {
+          if (seen.has(m.id)) continue;
+          seen.add(m.id);
+          if (m.id < sinceId) {
+            reached = true;
+            break;
+          }
+          out.push(m);
+          added++;
+        }
+        if (reached || !r.messages.length || !added) break;
+        from = r.messages[r.messages.length - 1].id;
+      }
+      return out.slice(0, cap).reverse();
+    },
+
     // Tells TDLib which chat is on screen (needed for read status and for
     // updates in big groups). Opening one chat closes the previous one.
     async viewChat(chatId) {
@@ -364,7 +428,7 @@ function create(cfg, dir) {
         throw new UserError('You are sending messages too fast. Wait a minute.');
       }
       sendTimes.push(now);
-      await client.invoke({
+      const pending = await client.invoke({
         _: 'sendMessage',
         chat_id: chatId,
         input_message_content: {
@@ -372,6 +436,9 @@ function create(cfg, dir) {
           text: { _: 'formattedText', text: text }
         }
       });
+      // Wait for Telegram to confirm, so the page can show the message as
+      // sent right away instead of "sending..." until the next poll.
+      await waitForSent(pending.id);
     },
 
     // Chats in the main list, newest first.
