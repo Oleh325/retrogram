@@ -1,0 +1,64 @@
+'use strict';
+
+// Escaping and the page layout. Views are plain functions that return
+// strings, and every value from a user or Telegram goes through esc().
+
+const { VERSION } = require('../version');
+
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Tagged template: interpolated values are escaped unless wrapped in raw().
+function html(strings) {
+  let out = strings[0];
+  for (let i = 1; i < arguments.length; i++) {
+    const v = arguments[i];
+    out += (v && v.__raw !== undefined ? v.__raw : Array.isArray(v) ? v.map(rawOf).join('') : esc(v));
+    out += strings[i];
+  }
+  return raw(out);
+}
+
+function rawOf(v) {
+  return v && v.__raw !== undefined ? v.__raw : esc(v);
+}
+
+function raw(s) {
+  return { __raw: String(s), toString: function () { return this.__raw; } };
+}
+
+function csrfField(token) {
+  return html`<input type="hidden" name="_csrf" value="${token}">`;
+}
+
+// opts: { title, platform, body, scripts?: [paths], headerRight?: raw }
+function layout(opts) {
+  const scripts = (opts.scripts || []).map(function (src) {
+    return html`<script type="text/javascript" src="${src}"></script>`;
+  });
+  return '<!DOCTYPE html>\n' + html`<html class="${opts.platform}">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${opts.title} - Retrogram</title>
+<link rel="stylesheet" type="text/css" href="/static/style.css">
+</head>
+<body>
+<div id="header"><h1>${opts.title}</h1>${opts.headerRight || ''}</div>
+<div id="content">
+${opts.body}
+</div>
+<div id="footer">Retrogram ${VERSION}</div>
+${scripts}
+</body>
+</html>
+`.__raw;
+}
+
+module.exports = { esc, html, raw, csrfField, layout };

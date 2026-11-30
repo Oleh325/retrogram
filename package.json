@@ -1,0 +1,20 @@
+{
+  "name": "retrogram",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Thin-client Telegram web client for old iPhones (iOS 3 / iOS 6)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "certs": "node scripts/make-certs.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "express": "^5.3.0",
+    "prebuilt-tdlib": "^0.1008071.0",
+    "tdl": "^8.1.0"
+  }
+}

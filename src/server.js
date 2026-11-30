@@ -1,0 +1,330 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const https = require('node:https');
+const express = require('express');
+
+const config = require('./config');
+const appAuthLib = require('./appAuth');
+const platform = require('./platform');
+const sessionsLib = require('./sessions');
+const { layout, html } = require('./views/html');
+const { unlockPage } = require('./views/unlock');
+const { loginPage } = require('./views/login');
+const { chatsPage, chatListItems } = require('./views/chats');
+const { messagePage } = require('./views/message');
+
+const cfg = config.load();
+const gate = cfg.appPassword ? appAuthLib.create(cfg.appPassword) : null;
+const sessions = sessionsLib.create(cfg);
+
+const CHAT_LIMIT = 100;
+const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
+
+if (fs.existsSync(cfg.legacyTdlibDir)) {
+  console.warn('Note: data/tdlib/ is from the single-user version and is no longer used. ' +
+    'End that session in Telegram (Settings > Devices), then delete the folder.');
+}
+
+// ---- TLS ------------------------------------------------------------------
+
+// A public certificate (TLS_CERT/TLS_KEY, e.g. Let's Encrypt) if configured,
+// otherwise the private CA's server certificate from `npm run certs`.
+const publicCert = !!cfg.tlsCert;
+const certPath = publicCert ? cfg.tlsCert : path.join(cfg.certDir, 'server.crt');
+const keyPath = publicCert ? cfg.tlsKey : path.join(cfg.certDir, 'server.key');
+
+function loadTls() {
+  if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
+    throw new Error(publicCert
+      ? 'TLS_CERT or TLS_KEY not found: ' + certPath + ', ' + keyPath
+      : 'No TLS certificate in ' + cfg.certDir + '. Run: npm run certs');
+  }
+  const opts = { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
+  if (cfg.tlsLegacy) {
+    // Stock iOS 3/4 Safari (no TLSFix) only speaks TLS 1.0 with RSA key
+    // exchange. Modern suites stay first so newer clients pick them.
+    opts.minVersion = 'TLSv1';
+    opts.ciphers = [
+      'ECDHE-RSA-AES128-GCM-SHA256', 'ECDHE-RSA-AES256-GCM-SHA384',
+      'ECDHE-RSA-AES128-SHA256', 'ECDHE-RSA-AES128-SHA', 'ECDHE-RSA-AES256-SHA',
+      'AES128-SHA', 'AES256-SHA', 'DES-CBC3-SHA', '@SECLEVEL=0'
+    ].join(':');
+    opts.honorCipherOrder = true;
+  } else {
+    opts.minVersion = 'TLSv1.2';
+  }
+  return opts;
+}
+
+// ---- App ------------------------------------------------------------------
+
+const app = express();
+app.disable('x-powered-by');
+app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '1h' }));
+app.get('/ca.crt', sendCaCert);
+app.use(express.urlencoded({ extended: false, limit: '16kb' }));
+app.use(platform.middleware);
+app.use(function (req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+function send(res, body, status) {
+  res.status(status || 200).type('html').send(body);
+}
+
+// Optional instance password.
+if (gate) {
+  app.get('/unlock', function (req, res) {
+    if (gate.isUnlocked(req)) return res.redirect(303, '/');
+    send(res, unlockPage(res.locals.platform));
+  });
+
+  app.post('/unlock', function (req, res) {
+    const result = gate.tryUnlock(req, res, req.body.password);
+    if (result === 'ok') return res.redirect(303, '/');
+    const msg = result === 'locked' ? 'Too many attempts. Try again in 15 minutes.' : 'Wrong password.';
+    send(res, unlockPage(res.locals.platform, msg), result === 'locked' ? 429 : 401);
+  });
+
+  app.use(gate.requireUnlocked);
+}
+
+// Everything below has a visitor session (req.rgSession) and checks CSRF on POST.
+app.use(sessions.attach);
+app.use(function (req, res, next) {
+  if (req.method !== 'POST') return next();
+  const t = req.body && req.body._csrf;
+  if (typeof t === 'string' && t === req.rgSession.csrf) return next();
+  send(res, messagePage(res.locals.platform, 'Expired form',
+    'This form has expired. Go back, reload the page and try again.'), 403);
+});
+
+if (gate) {
+  app.post('/lock', function (req, res) {
+    gate.lock(res);
+    res.redirect(303, '/unlock');
+  });
+}
+
+// The visitor's TDLib client, or null if they haven't started logging in.
+function currentClient(req) {
+  return sessions.getClient(req.rgSession);
+}
+
+app.get('/', async function (req, res) {
+  const tg = await currentClient(req);
+  res.redirect(303, tg && tg.isReady() ? '/chats' : '/tg');
+});
+
+// ---- Telegram login -------------------------------------------------------
+
+function renderLogin(res, req, state, opts, status) {
+  opts = Object.assign({ gate: !!gate }, opts);
+  send(res, loginPage(res.locals.platform, req.rgSession.csrf, state, opts), status);
+}
+
+app.get('/tg', async function (req, res) {
+  const tg = await currentClient(req);
+  if (tg && tg.isReady()) return res.redirect(303, '/chats');
+  renderLogin(res, req, tg ? tg.getAuthState() : WAIT_PHONE);
+});
+
+// Runs one login step. On a TDLib error, shows the same form with the message.
+// Only the phone step may start a new TDLib client.
+function loginStep(expectedState, field, method) {
+  const isPhone = expectedState === WAIT_PHONE._;
+  return async function (req, res) {
+    const value = String(req.body[field] || '').trim();
+    let tg = await currentClient(req);
+    if (!tg && !isPhone) return res.redirect(303, '/tg');
+    const state = tg ? tg.getAuthState() : WAIT_PHONE;
+    if (state._ !== expectedState) return res.redirect(303, '/tg');
+    if (!value) return renderLogin(res, req, state, { error: 'This field is required.' }, 400);
+    if (!tg) tg = await sessions.getClient(req.rgSession, { create: true, ip: req.ip });
+    try {
+      await tg[method](value);
+    } catch (err) {
+      return renderLogin(res, req, tg.getAuthState(),
+        { error: describeError(err), phone: isPhone ? value : '' }, 400);
+    }
+    res.redirect(303, '/tg');
+  };
+}
+
+app.post('/tg/phone', loginStep(WAIT_PHONE._, 'phone', 'submitPhone'));
+app.post('/tg/code', loginStep('authorizationStateWaitCode', 'code', 'submitCode'));
+app.post('/tg/password', loginStep('authorizationStateWaitPassword', 'password', 'submitPassword'));
+
+app.post('/tg/resend', async function (req, res) {
+  const tg = await currentClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  try {
+    await tg.resendCode();
+  } catch (err) {
+    return renderLogin(res, req, tg.getAuthState(), { error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/tg');
+});
+
+// "Log out" and "Start over": end the Telegram session, delete its data,
+// and give the visitor a fresh session id.
+async function endSession(req, res) {
+  await sessions.end(req.rgSession);
+  sessions.newSession(req, res);
+  res.redirect(303, '/tg');
+}
+app.post('/tg/logout', endSession);
+app.post('/tg/reset', endSession);
+
+const FRIENDLY_ERRORS = {
+  PHONE_NUMBER_INVALID: 'That phone number is not valid.',
+  PHONE_NUMBER_BANNED: 'This phone number is banned from Telegram.',
+  PHONE_CODE_INVALID: 'Wrong code. Try again.',
+  PHONE_CODE_EXPIRED: 'The code has expired. Tap "Start over".',
+  PASSWORD_HASH_INVALID: 'Wrong password.',
+  FLOOD_WAIT: 'Too many attempts. Wait a while and try again.'
+};
+
+function describeError(err) {
+  const msg = (err && err.message) || String(err);
+  for (const key of Object.keys(FRIENDLY_ERRORS)) {
+    if (msg.indexOf(key) !== -1) return FRIENDLY_ERRORS[key];
+  }
+  return 'Telegram error: ' + msg;
+}
+
+// ---- Chats ----------------------------------------------------------------
+
+app.get('/chats', async function (req, res) {
+  const tg = await currentClient(req);
+  if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
+  send(res, chatsPage(res.locals.platform, req.rgSession.csrf,
+    tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg.getVersion(), !!gate));
+});
+
+// Poll endpoint: 204 if nothing changed since ?v=, else the list markup.
+// 409 if this session isn't logged in, so the page can reload.
+app.get('/chats/list', async function (req, res) {
+  const tg = await currentClient(req);
+  if (!tg || !tg.isReady()) return res.status(409).end();
+  const version = tg.getVersion();
+  if (String(req.query.v) === String(version)) return res.status(204).end();
+  res.set('X-List-Version', String(version));
+  send(res, chatListItems(tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded()).__raw);
+});
+
+app.use(function (req, res) {
+  send(res, messagePage(res.locals.platform, 'Not found', 'Page not found.', '/', 'Home'), 404);
+});
+
+app.use(function (err, req, res, next) { // eslint-disable-line no-unused-vars
+  const p = res.locals.platform || 'ios6';
+  const xhr = req.get('x-requested-with') === 'XMLHttpRequest';
+  if (err instanceof sessionsLib.ServerBusyError) {
+    if (xhr) return res.status(503).end();
+    return send(res, messagePage(p, 'Server busy',
+      'This Retrogram server is full right now. Try again in a few minutes.', req.originalUrl), 503);
+  }
+  if (err instanceof sessionsLib.RateLimitError) {
+    return send(res, messagePage(p, 'Slow down',
+      'Too many sign-ins from your network. Try again in an hour.', '/tg'), 429);
+  }
+  console.error(err);
+  if (xhr) return res.status(500).end();
+  send(res, messagePage(p, 'Error', 'Something went wrong on the server.', '/', 'Home'), 500);
+});
+
+// ---- Plain HTTP: setup page, CA download, redirect -----------------------
+
+function sendCaCert(req, res) {
+  const der = path.join(cfg.certDir, 'ca.der');
+  // Private-CA mode only, for development; the landing page doesn't link it.
+  if (publicCert || !fs.existsSync(der)) return res.status(404).type('text/plain').send('Not available.');
+  // This content type makes iOS Safari offer "Install Profile".
+  res.type('application/x-x509-ca-cert').sendFile(der);
+}
+
+// The landing page on plain HTTP: what a phone needs before it can use HTTPS.
+function setupBody(host) {
+  return html`
+<div class="panel">
+  <p><b>Step 1.</b> On iOS 3 to 9, install <b>TLSFix</b> from Cydia, so the phone can use modern HTTPS.</p>
+  <p><b>Step 2.</b> Install the updated root certificates. The "Unsigned iOS Bundle" works on any iOS version.</p>
+  <p><a href="http://tlsroot.litten.ca/" class="button">Get root certificates</a></p>
+  <p><b>Step 3.</b> Open Retrogram.</p>
+  <p><a href="https://${host}/" class="button">Open Retrogram</a></p>
+</div>`;
+}
+
+function httpApp() {
+  const a = express();
+  a.disable('x-powered-by');
+  a.get('/ca.crt', sendCaCert);
+  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '1h' }));
+  a.use(platform.middleware);
+  a.get('/', function (req, res) {
+    send(res, layout({ title: 'Retrogram setup', platform: res.locals.platform, body: setupBody(httpsHost(req)) }));
+  });
+  a.use(function (req, res) {
+    res.redirect(301, 'https://' + httpsHost(req) + req.originalUrl);
+  });
+  return a;
+}
+
+function httpsHost(req) {
+  // Prefer TLS_HOST: the certificate is issued for that name, not for
+  // whatever address the phone typed.
+  const hostHeader = (req.headers.host || '').replace(/:\d+$/, '');
+  const host = cfg.tlsHost || hostHeader || 'localhost';
+  return cfg.port === 443 ? host : host + ':' + cfg.port;
+}
+
+// ---- Start ----------------------------------------------------------------
+
+let initialTls;
+try {
+  initialTls = loadTls();
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const httpsServer = https.createServer(initialTls, app);
+const httpServer = http.createServer(httpApp());
+
+// Pick up renewed certificates (e.g. certbot) without a restart.
+fs.watchFile(certPath, { interval: 60 * 1000 }, function () {
+  try {
+    httpsServer.setSecureContext(loadTls());
+    console.log('TLS certificate reloaded');
+  } catch (err) {
+    console.error('TLS reload failed:', err.message);
+  }
+});
+
+httpsServer.listen(cfg.port, function () {
+  console.log('Retrogram (HTTPS) on port ' + cfg.port +
+    (publicCert ? ' [public certificate]' : ' [private CA]') +
+    (cfg.tlsLegacy ? ' [TLS 1.0 legacy mode]' : '') +
+    (gate ? ' [password protected]' : ' [open to everyone]'));
+});
+httpServer.listen(cfg.httpPort, function () {
+  console.log('Setup page (HTTP) on port ' + cfg.httpPort);
+});
+
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  console.log('Shutting down...');
+  fs.unwatchFile(certPath);
+  httpsServer.close();
+  httpServer.close();
+  await sessions.closeAll();
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

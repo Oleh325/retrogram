@@ -1,0 +1,14 @@
+node_modules/
+
+# Secrets
+.env
+
+# TDLib session (database + files) and TLS keys
+data/
+
+# tdl's default folders, in case it's ever run without our paths
+_td_database/
+_td_files/
+
+npm-debug.log*
+.DS_Store
