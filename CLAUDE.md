@@ -60,8 +60,10 @@ their own session.
     keyboard's return key shows "Go" and submits. iOS 3–6 can't label it
     "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
   - **Scrolling:** never scroll the page from JS while the message box has
-    focus (it breaks iOS autocorrect); `app.js` defers it to blur or the next
-    send. Older messages start loading when only 25 loaded messages are left
+    focus, so it doesn't jump under the keyboard; `app.js` defers it to blur
+    or the next send. (Autocorrect joining words, "woed" + Space ->
+    "woedword", was the "WebPort" jailbreak tweak by lululab, not Retrogram:
+    it happened on Google too, and disabling the tweak for Safari fixed it.) Older messages start loading when only 25 loaded messages are left
     above the screen, so they're usually there before the user arrives. On
     iOS 6 the address bar only shows at scroll position 0 and can't be made
     to appear anywhere else (that came with iOS 7).

@@ -16,9 +16,8 @@
      iOS only reports scrolling when a swipe ends, so this runs then.
    - sends messages without reloading the page (the keyboard's Go key sends)
    - shows the jump-to-latest button (#jump) when not at the bottom
-   - never scrolls the page while the message box has focus: moving the
-     page under the keyboard breaks iOS autocorrect (an accepted suggestion
-     gets added after the word instead of replacing it)
+   - never scrolls the page while the message box has focus, so the page
+     doesn't jump around under the keyboard while typing
    - marks <html> with "typing" while the message box has focus, so CSS can
      unfix the iOS 6 header (fixed elements jump around with the keyboard open) */
 (function () {
@@ -832,7 +831,7 @@
           showError('');
           forceBottom = true;
           applyList(xhr);
-          // Sending is between words, so scrolling now is safe for autocorrect.
+          // Sent: catch up on the scrolling skipped while typing.
           if (bottomLater) {
             bottomLater = false;
             toBottom();
