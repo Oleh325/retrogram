@@ -116,6 +116,11 @@ their own session.
   full-screen viewer. Loaded photos are remembered (`loadedPhotos`) and
   restored after list refreshes and older batches. Without JS, the photo
   links to the largest file. Stickers stay a label: WebP doesn't display on iOS 6.
+  The viewer zooms with its own touch handling (`zoomable` in `app.js`),
+  because the page has `user-scalable=no`: pinch around the fingers' midpoint
+  (1–4×), one-finger pan within the edges, double tap to 2.5×/back, single
+  tap closes (after 300 ms, in case of a double tap). It uses a
+  `translate3d` + `scale` transform on the image so iOS 6 draws it on the GPU.
   Loaded photos are set as a cropped background image, not an `<img>`
   (iOS 6 has no `object-fit`, so an `<img>` would stretch in grid tiles).
 - **Albums** (messages sharing a `media_album_id`, photos/videos) render as one

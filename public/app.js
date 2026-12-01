@@ -452,14 +452,174 @@
     var viewer = document.createElement('div');
     viewer.id = 'viewer';
     viewer.innerHTML = '<span class="viewer-loading">Loading...</span><img alt="">';
-    viewer.lastChild.onload = function () {
+    var img = viewer.lastChild;
+    img.onload = function () {
       viewer.classList.add('ready');
     };
-    viewer.lastChild.src = src;
-    viewer.onclick = function () {
-      viewer.parentNode.removeChild(viewer);
-    };
+    img.src = src;
+    function close() {
+      if (viewer.parentNode) {
+        viewer.parentNode.removeChild(viewer);
+      }
+    }
+    // Without touch (desktop testing) a click closes; on the phone, taps
+    // are handled by zoomable (which stops the click).
+    viewer.onclick = close;
+    zoomable(viewer, img, close);
     document.body.appendChild(viewer);
+  }
+
+  // Pinch to zoom for the full-screen viewer. The page itself can't zoom
+  // (user-scalable=no), so this is done with touch events and a GPU
+  // transform (translate3d + scale) on the image:
+  //   - two fingers: zoom around the point between them (1x-4x), and move
+  //   - one finger: move the zoomed image, within its edges
+  //   - double tap: zoom to 2.5x at that point, or back to 1x
+  //   - single tap: close (after a short wait, in case it's a double tap)
+  var ZOOM_MAX = 4;
+  var ZOOM_DOUBLE_TAP = 2.5;
+
+  function zoomable(viewer, img, close) {
+    var scale = 1;
+    var x = 0; // translation, in screen pixels, from the centered position
+    var y = 0;
+    var start = null;
+    var moved = false;
+    var lastTap = 0;
+    var tapTimer = null;
+    var lastPoint = null;
+
+    function clamp(v, lo, hi) {
+      return Math.min(hi, Math.max(lo, v));
+    }
+
+    function apply(animate) {
+      img.style.webkitTransition = animate ? '-webkit-transform 0.2s ease-out' : 'none';
+      img.style.webkitTransform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+    }
+
+    // Point relative to the screen center (where the image is centered).
+    function point(t) {
+      return { x: t.clientX - window.innerWidth / 2, y: t.clientY - window.innerHeight / 2 };
+    }
+
+    // Changes the scale so that the image point under p stays under p.
+    function zoomAt(p, from, newScale) {
+      x = p.x - (p.x - from.x) * newScale / from.scale;
+      y = p.y - (p.y - from.y) * newScale / from.scale;
+      scale = newScale;
+    }
+
+    // Snaps back into range: scale 1-4, and no empty space past the edges.
+    function settle() {
+      if (scale < 1) {
+        scale = 1;
+      } else if (scale > ZOOM_MAX) {
+        zoomAt(lastPoint || { x: 0, y: 0 }, { x: x, y: y, scale: scale }, ZOOM_MAX);
+      }
+      var maxX = Math.max(0, (img.offsetWidth * scale - window.innerWidth) / 2);
+      var maxY = Math.max(0, (img.offsetHeight * scale - window.innerHeight) / 2);
+      x = clamp(x, -maxX, maxX);
+      y = clamp(y, -maxY, maxY);
+      apply(true);
+    }
+
+    function pinchState(touches) {
+      var a = point(touches[0]);
+      var b = point(touches[1]);
+      return {
+        dist: Math.max(1, Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))),
+        mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        x: x,
+        y: y,
+        scale: scale
+      };
+    }
+
+    function panState(t) {
+      var p = point(t);
+      return { px: p.x, py: p.y, x: x, y: y, scale: scale };
+    }
+
+    function tap(p) {
+      var now = new Date().getTime();
+      if (now - lastTap < 300) {
+        clearTimeout(tapTimer);
+        lastTap = 0;
+        if (scale > 1) {
+          scale = 1;
+          x = 0;
+          y = 0;
+          apply(true);
+        } else {
+          zoomAt(p, { x: x, y: y, scale: scale }, ZOOM_DOUBLE_TAP);
+          settle();
+        }
+        return;
+      }
+      lastTap = now;
+      tapTimer = setTimeout(close, 300);
+    }
+
+    viewer.addEventListener('touchstart', function (e) {
+      e.preventDefault(); // no page scrolling under the viewer, no click
+      if (e.touches.length >= 2) {
+        start = pinchState(e.touches);
+        moved = true;
+      } else if (e.touches.length === 1) {
+        start = panState(e.touches[0]);
+        moved = false;
+      }
+    }, false);
+
+    viewer.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      if (!start) {
+        return;
+      }
+      if (e.touches.length >= 2 && start.dist) {
+        var now = pinchState(e.touches);
+        // A little past the limits while pinching; settle() snaps back.
+        var newScale = clamp(start.scale * now.dist / start.dist, 0.8, ZOOM_MAX * 1.25);
+        x = start.x;
+        y = start.y;
+        zoomAt(start.mid, start, newScale);
+        // Moving the fingers together moves the image too.
+        x += now.mid.x - start.mid.x;
+        y += now.mid.y - start.mid.y;
+        lastPoint = now.mid;
+        apply(false);
+      } else if (e.touches.length === 1 && start.px !== undefined) {
+        var p = point(e.touches[0]);
+        if (Math.abs(p.x - start.px) > 6 || Math.abs(p.y - start.py) > 6) {
+          moved = true;
+        }
+        if (scale > 1) {
+          x = start.x + p.x - start.px;
+          y = start.y + p.y - start.py;
+          apply(false);
+        }
+      }
+    }, false);
+
+    function touchEnd(e) {
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        // One finger lifted from a pinch: keep moving with the other one.
+        start = panState(e.touches[0]);
+        return;
+      }
+      if (e.touches.length === 0) {
+        if (!moved && e.changedTouches.length) {
+          tap(point(e.changedTouches[0]));
+        } else {
+          settle();
+        }
+        start = null;
+      }
+    }
+    viewer.addEventListener('touchend', touchEnd, false);
+    viewer.addEventListener('touchcancel', touchEnd, false);
   }
 
   if (stick) {

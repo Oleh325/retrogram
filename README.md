@@ -8,14 +8,14 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.3.1**
+**Current version: 0.3.2**
 
 ## Features
 
 - Sign in to Telegram: phone number → login code → two-step verification password
 - Profile photos for chats and group members (letter avatars as fallback)
 - Photos in chats: a blurred preview right away, a download button for the
-  real photo, and tap again for full screen. Albums (several photos or videos
+  real photo, and tap again for full screen (pinch or double-tap to zoom). Albums (several photos or videos
   sent together) show as one bubble with a grid.
 - Chat list with last message ("You:" / sender name), time,
   read ticks, pinned chats, and an unread badge (blue, or gray for muted
@@ -194,6 +194,7 @@ bugfixes and improvements. The version is shown in the page footer.
 
 | Version | Changes |
 |---|---|
+| 0.3.2 | Pinch to zoom, double-tap zoom and panning in the photo viewer |
 | 0.3.1 | Albums show as one message with a photo grid (videos as preview tiles); Telegram-style download button on each photo |
 | 0.3.0 | Profile photos; photos in chats (tap to load, full-screen viewer), cached on the server and the phone |
 | 0.2.2 | Fix the oversized Saved Messages icon in the chat header and the bubble tail covering group avatars; phones now always get the newest styles and script after an update |

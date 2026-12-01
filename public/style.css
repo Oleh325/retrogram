@@ -801,11 +801,18 @@ body.chat-page {
   background: #000;
 }
 
+#viewer {
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Zoomed and moved by app.js (translate3d + scale, drawn by the GPU) */
 #viewer img {
   display: block;
   max-width: 100%;
   max-height: 100%;
   opacity: 0;
+  -webkit-transform-origin: 50% 50%;
 }
 
 #viewer.ready img {
