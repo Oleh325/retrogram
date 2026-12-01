@@ -8,14 +8,17 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.1.1**
+**Current version: 0.2.0**
 
 ## Features
 
 - Sign in to Telegram: phone number → login code → two-step verification password
-- Chat list with last message, time and unread count, refreshed every few seconds
-- Chats: read messages with sender names in groups, date separators, and
-  labels for media and service messages. Older messages load into the top
+- Chat list with letter avatars, last message ("You:" / sender name), time,
+  read ticks, pinned chats, and an unread badge (blue, or gray for muted
+  chats), refreshed every few seconds
+- Chats: message bubbles grouped like Telegram (same sender, under 15 minutes
+  apart), sender names and avatars in groups, read ticks, "Forwarded from",
+  date separators, and labels for media and service messages. Older messages load into the top
   of the same list as you scroll up (or tap "Older messages").
 - Send text messages without reloading the page; the keyboard's Go key
   sends. New messages appear live while a chat is open.
@@ -186,6 +189,7 @@ bugfixes and improvements. The version is shown in the page footer.
 
 | Version | Changes |
 |---|---|
+| 0.2.0 | iOS 6 look: glossy bars, letter avatars, mute-aware badges, pins, grouped bubbles with tails, read ticks, paper-plane send button, smooth jump to latest |
 | 0.1.1 | Older messages load into the same list, sending without a page reload (the keyboard's Go key sends), sent status shows right away, fixed message bar and jump-to-latest button on iOS 5+, address bar reachable again at the top of a chat, version footer only on the chat list |
 | 0.1.0 | Chat view: read messages with paging, send text, live updates, mark as read |
 | 0.0.2 | Readable error for invalid certificate files |
@@ -198,7 +202,7 @@ src/server.js         Express app, routes, HTTPS + HTTP servers
 src/sessions.js       visitor sessions, per-session TDLib clients, limits, cleanup
 src/telegram.js       one TDLib client: login state machine, chat cache
 src/appAuth.js        optional instance password
-src/views/            server-rendered HTML (chat list, chat page, login)
+src/views/            server-rendered HTML (chat list, chat page, login, avatars, icons)
 public/app.js         polling, older messages and sending, for the chat list and the open chat
 public/style.css      styles (iOS 6 under .ios6)
 scripts/make-certs.js private CA fallback

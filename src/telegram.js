@@ -58,7 +58,9 @@ function create(cfg, dir) {
   let sawLoggingOut = false;
   let closed = false;
   const chats = new Map(); // id -> chat object (as TDLib sends it, patched by updates)
-  const users = new Map(); // id -> display name, for message senders
+  const users = new Map(); // id -> { name, accent }, for message senders
+  const scopeMuteFor = new Map(); // notification scope type -> mute_for (seconds)
+  let myId = 0; // the logged-in user's id (for Saved Messages)
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
@@ -140,9 +142,32 @@ function create(cfg, dir) {
 
       case 'updateUser': {
         const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
-        users.set(u.user.id, name || 'Deleted account');
+        users.set(u.user.id, { name: name || 'Deleted account', accent: u.user.accent_color_id });
         break;
       }
+
+      case 'updateOption':
+        if (u.name === 'my_id' && u.value && u.value.value !== undefined) myId = Number(u.value.value);
+        break;
+
+      case 'updateScopeNotificationSettings':
+        scopeMuteFor.set(u.scope._, u.notification_settings.mute_for);
+        bump();
+        break;
+
+      case 'updateChatNotificationSettings':
+        patch(u.chat_id, function (c) { c.notification_settings = u.notification_settings; });
+        break;
+
+      case 'updateChatAccentColors':
+        patch(u.chat_id, function (c) { c.accent_color_id = u.accent_color_id; });
+        break;
+
+      case 'updateChatReadOutbox':
+        // Our messages up to this id were read: ticks change in the list and the chat.
+        patch(u.chat_id, function (c) { c.last_read_outbox_message_id = u.last_read_outbox_message_id; });
+        bumpMessages(u.chat_id);
+        break;
 
       case 'updateNewMessage':
         bumpMessages(u.message.chat_id);
@@ -312,9 +337,65 @@ function create(cfg, dir) {
     senderName(msg) {
       const s = msg.sender_id;
       if (!s) return '';
-      if (s._ === 'messageSenderUser') return users.get(s.user_id) || 'Unknown';
+      if (s._ === 'messageSenderUser') {
+        const u = users.get(s.user_id);
+        return u ? u.name : 'Unknown';
+      }
       const c = chats.get(s.chat_id);
       return c ? c.title : '';
+    },
+
+    // Accent color id of a message's sender (for names and avatars in groups).
+    senderAccent(msg) {
+      const s = msg.sender_id;
+      if (!s) return 0;
+      if (s._ === 'messageSenderUser') {
+        const u = users.get(s.user_id);
+        return u ? u.accent : s.user_id;
+      }
+      const c = chats.get(s.chat_id);
+      return c ? c.accent_color_id : s.chat_id;
+    },
+
+    // "Forwarded from" name, or '' if unknown.
+    forwardedFrom(msg) {
+      const o = msg.forward_info && msg.forward_info.origin;
+      if (!o) return '';
+      switch (o._) {
+        case 'messageOriginUser': {
+          const u = users.get(o.sender_user_id);
+          return u ? u.name : '';
+        }
+        case 'messageOriginHiddenUser': return o.sender_name;
+        case 'messageOriginChat': {
+          const c = chats.get(o.sender_chat_id);
+          return c ? c.title : '';
+        }
+        case 'messageOriginChannel': {
+          const c = chats.get(o.chat_id);
+          return c ? c.title : '';
+        }
+        default: return '';
+      }
+    },
+
+    // Muted chats get a gray unread badge. A chat either has its own setting
+    // or follows the default for its kind (private chats, groups, channels).
+    isMuted(chat) {
+      const ns = chat.notification_settings;
+      if (ns && !ns.use_default_mute_for) return ns.mute_for > 0;
+      const t = chat.type ? chat.type._ : '';
+      const scope = t === 'chatTypePrivate' || t === 'chatTypeSecret'
+        ? 'notificationSettingsScopePrivateChats'
+        : (t === 'chatTypeSupergroup' && chat.type.is_channel)
+          ? 'notificationSettingsScopeChannelChats'
+          : 'notificationSettingsScopeGroupChats';
+      return (scopeMuteFor.get(scope) || 0) > 0;
+    },
+
+    // The chat with yourself.
+    isSavedMessages(chat) {
+      return !!myId && chat.type && chat.type._ === 'chatTypePrivate' && chat.type.user_id === myId;
     },
 
     getMessagesVersion(chatId) {
@@ -386,6 +467,15 @@ function create(cfg, dir) {
         from = r.messages[r.messages.length - 1].id;
       }
       return out.slice(0, cap).reverse();
+    },
+
+    // One message, or null if it's not available.
+    async getMessage(chatId, messageId) {
+      try {
+        return await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId });
+      } catch (err) {
+        return null;
+      }
     },
 
     // Tells TDLib which chat is on screen (needed for read status and for

@@ -1,0 +1,24 @@
+'use strict';
+
+// Small inline SVG icons (iOS 6 Safari renders inline SVG). They use
+// currentColor, so CSS sets their color. Our own simple shapes.
+
+const { raw } = require('./html');
+
+function svg(viewBox, body, cls) {
+  return raw('<svg class="icon ' + cls + '" viewBox="' + viewBox + '" width="16" height="16" aria-hidden="true">' + body + '</svg>');
+}
+
+// Paper plane, for the send button.
+const send = svg('0 0 24 24', '<path fill="currentColor" d="M2.5 20.6 22 12 2.5 3.4 2.5 10.2 15.5 12 2.5 13.8z"/>', 'icon-send');
+
+// Pin, for pinned chats.
+const pin = svg('0 0 16 16', '<path fill="currentColor" d="M10.6 1.4 14.6 5.4 13.2 6.1 10.9 8.4 11.3 11.6 10.3 12.6 7.5 9.8 3.2 14.1 1.9 14.1 1.9 12.8 6.2 8.5 3.4 5.7 4.4 4.7 7.6 5.1 9.9 2.8z"/>', 'icon-pin');
+
+// Crossed-out speaker, for muted chats.
+const mute = svg('0 0 16 16', '<path fill="currentColor" d="M2 5.5h2.6L8 2.5v11L4.6 10.5H2z"/><path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M10.5 6l4 4M14.5 6l-4 4"/>', 'icon-mute');
+
+// Bookmark, the avatar of Saved Messages.
+const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M6 3h12v18l-6-4.5L6 21z"/>', 'icon-bookmark');
+
+module.exports = { send, pin, mute, bookmark };

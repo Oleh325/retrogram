@@ -1,8 +1,15 @@
 'use strict';
 
+// The chat list. Each row: avatar, title (+ mute icon), time (+ read ticks
+// for our own last message), a one-line preview ("Alice: hi" in groups,
+// "You: hi" for our own), and the unread badge (blue, or gray when the chat
+// is muted) or a pin for pinned chats.
+
 const { html, csrfField, layout } = require('./html');
-const { previewText } = require('./content');
+const { previewText, contentText } = require('./content');
 const { shortLabel } = require('./time');
+const { avatar, savedMessagesAvatar } = require('./avatar');
+const icons = require('./icons');
 
 const PREVIEW_MAX = 80;
 
@@ -11,38 +18,84 @@ function shorten(s) {
   return s.length > PREVIEW_MAX ? s.slice(0, PREVIEW_MAX - 1) + '…' : s;
 }
 
+function isGroup(chat) {
+  const t = chat.type ? chat.type._ : '';
+  return t === 'chatTypeBasicGroup' || (t === 'chatTypeSupergroup' && !chat.type.is_channel);
+}
+
+function isPinned(chat) {
+  return (chat.positions || []).some(function (p) {
+    return p.list._ === 'chatListMain' && p.is_pinned;
+  });
+}
+
+function isService(msg) {
+  return !!msg.content && contentText(msg.content) === null;
+}
+
+// Ticks for our own message: one when sent, two when read. None in Saved
+// Messages, where there's nobody else to read them.
+function ticks(chat, msg, saved) {
+  if (!msg || !msg.is_outgoing || msg.sending_state || saved) return '';
+  const read = msg.id <= (chat.last_read_outbox_message_id || 0);
+  return html`<span class="ticks${read ? ' read' : ''}"></span>`;
+}
+
+// Who wrote the last message, for the preview: "You" for our own messages
+// (except in Saved Messages and channels), the first name in groups.
+function previewAuthor(chat, msg, peers, saved) {
+  if (!msg || saved || isService(msg)) return '';
+  const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
+  if (msg.is_outgoing) return isChannel ? '' : 'You';
+  return isGroup(chat) ? peers.senderName(msg).split(' ')[0] : '';
+}
+
+// peers: the session's Telegram client (isMuted, isSavedMessages, senderName)
+function chatRow(chat, peers) {
+  const msg = chat.last_message;
+  const saved = peers.isSavedMessages(chat);
+  const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
+  const muted = peers.isMuted(chat);
+  const who = previewAuthor(chat, msg, peers, saved);
+  const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
+  return html`<li class="chat"><a href="/chat/${chat.id}#bottom">
+${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id)}
+<span class="row-body">
+<span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
+<span class="row-bottom">${chat.unread_count > 0
+    ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>`
+    : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${shorten(previewText(msg))}</span></span>
+</span>
+</a></li>`;
+}
+
 // Just the list markup: used in the page and by the poller.
-function chatListItems(chats, loaded) {
+function chatListItems(chats, loaded, peers) {
   if (chats.length === 0) {
     return html`<li class="empty">${loaded ? 'No chats.' : 'Loading chats...'}</li>`;
   }
-  return html`${chats.map(function (c) {
-    const msg = c.last_message;
-    return html`<li class="chat"><a href="/chat/${c.id}#bottom">
-<span class="time">${shortLabel(msg && msg.date)}</span>
-${c.unread_count > 0 ? html`<span class="badge">${c.unread_count > 999 ? '999+' : c.unread_count}</span>` : ''}
-<span class="title">${c.title || 'Deleted account'}</span>
-<span class="preview">${shorten(previewText(msg))}</span>
-</a></li>`;
-  })}`;
+  return html`${chats.map(function (c) { return chatRow(c, peers); })}`;
 }
 
-function chatsPage(platform, csrf, chats, loaded, version, gate) {
+function chatsPage(platform, csrf, chats, loaded, version, gate, peers) {
   return layout({
     title: 'Chats',
     platform: platform,
     footer: true,
+    bodyClass: 'list-page',
     scripts: ['/static/app.js'],
     body: html`
-<ul id="live" class="list" data-poll="/chats/list" data-version="${version}">${chatListItems(chats, loaded)}</ul>
-<form method="post" action="/tg/logout" class="panel subtle" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">
+<ul id="live" class="list chats" data-poll="/chats/list" data-version="${version}">${chatListItems(chats, loaded, peers)}</ul>
+<div class="actions">
+<form method="post" action="/tg/logout" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">
   ${csrfField(csrf)}
   <input type="submit" class="button danger" value="Log out">
 </form>
-${gate ? html`<form method="post" action="/lock" class="panel subtle">
+${gate ? html`<form method="post" action="/lock">
   ${csrfField(csrf)}
   <input type="submit" class="button secondary" value="Lock Retrogram">
-</form>` : ''}`
+</form>` : ''}
+</div>`
   });
 }
 

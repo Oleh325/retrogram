@@ -38,7 +38,9 @@ function csrfField(token) {
 }
 
 // opts: { title, platform, body, scripts?: [paths], back?: { href, label },
-//         action?: { href, label, id } (header button on the right), footer?: bool }
+//         action?: { href, label, id } (header text button on the right, iOS 3 only),
+//         right?: raw markup for the right of the header (e.g. an avatar),
+//         bodyClass?: string, footer?: bool }
 function layout(opts) {
   const scripts = (opts.scripts || []).map(function (src) {
     return html`<script type="text/javascript" src="${src}"></script>`;
@@ -46,12 +48,12 @@ function layout(opts) {
   return '<!DOCTYPE html>\n' + html`<html class="${opts.platform}">
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>${opts.title} - Retrogram</title>
 <link rel="stylesheet" type="text/css" href="/static/style.css">
 </head>
-<body>
-<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back">${opts.back.label}</a>` : ''}<h1>${opts.title}</h1>${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}</div>
+<body class="${opts.bodyClass || ''}" ontouchstart="">
+<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}<h1>${opts.title}</h1>${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}${opts.right ? html`<span class="header-right">${opts.right}</span>` : ''}</div>
 <div id="content">
 ${opts.body}
 </div>

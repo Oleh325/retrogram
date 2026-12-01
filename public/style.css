@@ -1,8 +1,12 @@
-/* Base styles = iOS 3 / Safari 4 rules:
-   - normal page flow only: no position: fixed, no scrolling panels
-   - system font, no images, no web fonts
-   - only -webkit- prefixed extras that Safari 4 understands
-   .ios6 adds enhancements at the bottom. */
+/* Retrogram styles, for iOS 6 Safari (Safari 6).
+   - flexbox only in the old syntax (display: -webkit-box)
+   - gradients, transforms and shadows with the -webkit- prefix where needed
+   - position: fixed works, but jumps around while the keyboard is open, so
+     fixed bars are unfixed under .typing (set by app.js)
+   - the page itself scrolls (on iOS 6 the address bar only shows at the top)
+   iOS 3 support is paused; this file no longer keeps iOS 3 working. */
+
+/* ---- Base ---- */
 
 html, body {
   margin: 0;
@@ -10,97 +14,144 @@ html, body {
 }
 
 body {
-  background: #dfe3e8;
-  color: #1a1a1a;
+  background: #efeff4;
+  color: #000;
   font-family: Helvetica, Arial, sans-serif;
   font-size: 16px;
   -webkit-text-size-adjust: none;
 }
 
+a {
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+
+.icon {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* ---- Header (iOS 6 style navigation bar) ---- */
+
 #header {
-  position: relative;
-  background: #4a6f96;
-  color: #fff;
-  padding: 0 10px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
   height: 44px;
-  border-bottom: 1px solid #2d4d70;
+  color: #fff;
+  background: #4a7fbb;
+  background: -webkit-linear-gradient(top, #6a9dd6 0%, #4a7fbb 50%, #3f72ad 51%, #3a6aa3 100%);
+  border-bottom: 1px solid #2a5384;
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 #header h1 {
-  margin: 0 70px;
-  font-size: 20px;
+  margin: 0 80px;
+  font-size: 19px;
   line-height: 44px;
   text-align: center;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Back button in the header (position: absolute is fine on iOS 3; only fixed isn't) */
+/* Arrow-shaped back button: a rounded box plus a rotated square for the point. */
 #header .back {
   position: absolute;
-  left: 6px;
+  left: 14px;
   top: 7px;
   height: 28px;
+  padding: 0 9px 0 4px;
   line-height: 28px;
-  padding: 0 10px;
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: bold;
   text-decoration: none;
-  background: #36597f;
-  border: 1px solid #2d4d70;
-  -webkit-border-radius: 5px;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4);
+  background: -webkit-linear-gradient(top, #4f86c2, #2c5f97);
+  border: 1px solid #23507f;
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
-/* Header button on the right ("Latest" in a chat on iOS 3) */
-#header .action {
+#header .back:before {
+  content: '';
   position: absolute;
-  right: 6px;
-  top: 7px;
-  height: 28px;
-  line-height: 28px;
-  padding: 0 10px;
-  color: #fff;
-  font-size: 13px;
-  font-weight: bold;
-  text-decoration: none;
-  background: #36597f;
-  border: 1px solid #2d4d70;
-  -webkit-border-radius: 5px;
+  left: -10px;
+  top: 3px;
+  width: 21px;
+  height: 21px;
+  background: -webkit-linear-gradient(top left, #4f86c2, #2c5f97);
+  border-left: 1px solid #23507f;
+  border-bottom: 1px solid #23507f;
+  border-radius: 0 0 0 3px;
+  -webkit-transform: rotate(45deg);
+}
+
+#header .back span {
+  position: relative;
+}
+
+#header .back:active,
+#header .back:active:before {
+  background: #2a5788;
+}
+
+/* iOS 3 only (paused): text "Latest" button */
+#header .action {
+  display: none;
+}
+
+#header .header-right {
+  position: absolute;
+  right: 8px;
+  top: 6px;
 }
 
 #content {
-  padding: 10px 0;
+  padding: 45px 0 0;
 }
 
-/* Panels and forms */
+/* ---- Buttons and forms (login pages) ---- */
 
 .panel {
-  margin: 0 10px 10px;
-  padding: 10px;
+  margin: 15px 10px;
+  padding: 14px;
   background: #fff;
-  border: 1px solid #c3c9d0;
-  -webkit-border-radius: 8px;
+  border: 1px solid #c8c7cc;
+  border-radius: 10px;
+  -webkit-box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .panel.subtle {
+  margin-top: 0;
+  padding: 0;
   background: transparent;
   border: 0;
-  padding: 0 0 0 0;
+  -webkit-box-shadow: none;
 }
 
 .panel p {
-  margin: 0 0 10px;
-  line-height: 1.3;
+  margin: 0 0 12px;
+  line-height: 1.35;
 }
 
 .error {
-  color: #b00020;
+  color: #d0021b;
 }
 
 .hint {
-  color: #666;
+  color: #6d6d72;
+}
+
+.note {
+  margin: 0 15px 15px;
+  color: #6d6d72;
+  font-size: 13px;
+  line-height: 1.35;
 }
 
 input[type="text"],
@@ -110,11 +161,13 @@ input[type="password"] {
   width: 100%;
   -webkit-box-sizing: border-box;
   box-sizing: border-box;
-  margin: 0 0 10px;
-  padding: 8px;
+  margin: 0 0 12px;
+  padding: 9px 10px;
+  font-family: Helvetica, Arial, sans-serif;
   font-size: 18px;
-  border: 1px solid #a9b2bc;
-  -webkit-border-radius: 6px;
+  border: 1px solid #b9c0c7;
+  border-radius: 8px;
+  -webkit-box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
   -webkit-appearance: none;
 }
 
@@ -123,304 +176,591 @@ input[type="password"] {
   width: 100%;
   -webkit-box-sizing: border-box;
   box-sizing: border-box;
-  padding: 10px;
+  padding: 11px;
+  color: #fff;
   font-size: 17px;
   font-weight: bold;
   text-align: center;
   text-decoration: none;
-  color: #fff;
-  background: #4a6f96;
-  border: 1px solid #2d4d70;
-  -webkit-border-radius: 8px;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.3);
+  background: -webkit-linear-gradient(top, #64a8ea, #3a84cf);
+  border: 1px solid #2f6fae;
+  border-radius: 8px;
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
   -webkit-appearance: none;
 }
 
+.button:active {
+  background: #3576b8;
+}
+
 .button.secondary {
-  color: #2d4d70;
-  background: #fff;
-  border-color: #a9b2bc;
+  color: #2d5f96;
+  text-shadow: 0 1px 0 #fff;
+  background: -webkit-linear-gradient(top, #fff, #e9ecef);
+  border-color: #b9c0c7;
+}
+
+.button.secondary:active {
+  background: #dfe3e8;
 }
 
 .button.danger {
-  background: #b23a3a;
-  border-color: #7d2424;
+  background: -webkit-linear-gradient(top, #e66a6a, #c93b3b);
+  border-color: #9c2a2a;
 }
 
-/* Chat list */
-
-.list {
-  list-style: none;
-  margin: 0 0 20px;
-  padding: 0;
-  background: #fff;
-  border-top: 1px solid #c3c9d0;
+.button.danger:active {
+  background: #b33434;
 }
 
-.list li {
-  padding: 8px 10px;
-  border-bottom: 1px solid #d9dde2;
-  overflow: hidden;
+.actions {
+  padding: 20px 10px 5px;
 }
 
-.list li.chat {
-  padding: 0;
-}
-
-.chat a {
-  display: block;
-  padding: 8px 10px;
-  color: #1a1a1a;
-  text-decoration: none;
-  overflow: hidden;
-}
-
-.list .empty {
-  color: #666;
-  text-align: center;
-}
-
-.chat .title {
-  display: block;
-  font-weight: bold;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat .preview {
-  display: block;
-  color: #666;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat .time {
-  float: right;
-  margin-left: 6px;
-  color: #888;
-  font-size: 13px;
-}
-
-.chat .badge {
-  float: right;
-  clear: right;
-  margin: 2px 0 0 6px;
-  padding: 0 6px;
-  min-width: 10px;
-  color: #fff;
-  background: #4a6f96;
-  font-size: 13px;
-  line-height: 18px;
-  text-align: center;
-  -webkit-border-radius: 9px;
-}
-
-/* ---- iOS 6 enhancements ---- */
-
-.ios6 #header {
-  background: -webkit-linear-gradient(top, #6d8fb3, #4a6f96);
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 10;
-}
-
-.ios6 #content {
-  padding-top: 55px;
-}
-
-.ios6 .button {
-  background: -webkit-linear-gradient(top, #6d8fb3, #4a6f96);
-}
-
-.ios6 .button.secondary {
-  background: #fff;
-}
-
-.ios6 .button.danger {
-  background: -webkit-linear-gradient(top, #cf5555, #b23a3a);
-}
-
-.note {
-  margin: 0 10px 10px;
-  color: #666;
-  font-size: 13px;
-  line-height: 1.3;
+.actions form {
+  margin: 0 0 10px;
 }
 
 #footer {
-  padding: 0 10px 15px;
-  color: #8a939c;
+  padding: 0 10px 20px;
+  color: #8e8e93;
   font-size: 12px;
   text-align: center;
 }
 
-/* Chat page */
+/* ---- Avatars (initials on Telegram's 7 accent colors) ---- */
+
+.avatar {
+  display: block;
+  width: 52px;
+  height: 52px;
+  color: #fff;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 52px;
+  text-align: center;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.avatar.small {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+  line-height: 32px;
+}
+
+.avatar .icon-bookmark {
+  width: 50%;
+  height: 50%;
+  margin-top: -2px;
+}
+
+.c0 { background: -webkit-linear-gradient(top, #ff885e, #ff516a); }
+.c1 { background: -webkit-linear-gradient(top, #ffcd6a, #ffa85c); }
+.c2 { background: -webkit-linear-gradient(top, #82b1ff, #665fff); }
+.c3 { background: -webkit-linear-gradient(top, #a0de7e, #54cb68); }
+.c4 { background: -webkit-linear-gradient(top, #53edd6, #28c9b7); }
+.c5 { background: -webkit-linear-gradient(top, #72d5fd, #2a9ef1); }
+.c6 { background: -webkit-linear-gradient(top, #e0a2f3, #d669ed); }
+
+/* Sender name colors in groups (darker versions of the avatar colors) */
+.n0 { color: #d9534a; }
+.n1 { color: #d9770f; }
+.n2 { color: #7357d1; }
+.n3 { color: #3a9a2c; }
+.n4 { color: #14a09c; }
+.n5 { color: #2b86d4; }
+.n6 { color: #bf4dae; }
+
+/* ---- Read ticks and sending clock (drawn with CSS) ---- */
+
+.ticks {
+  display: inline-block;
+  position: relative;
+  width: 11px;
+  height: 10px;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+
+.ticks.read {
+  width: 15px;
+}
+
+.ticks:before,
+.ticks.read:after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 3px;
+  width: 3px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  -webkit-transform: rotate(45deg);
+}
+
+.ticks.read:after {
+  left: 7px;
+}
+
+.clock {
+  display: inline-block;
+  position: relative;
+  width: 8px;
+  height: 8px;
+  margin-left: 3px;
+  vertical-align: -1px;
+  border: 1.2px solid currentColor;
+  border-radius: 50%;
+}
+
+.clock:before,
+.clock:after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 1px;
+  width: 1.2px;
+  height: 3.5px;
+  background: currentColor;
+}
+
+.clock:after {
+  top: 3.8px;
+  width: 2.5px;
+  height: 1.2px;
+}
+
+.failed {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 3px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 12px;
+  text-align: center;
+  background: #e0393e;
+  border-radius: 50%;
+}
+
+/* ---- Chat list ---- */
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  border-bottom: 1px solid #c8c7cc;
+}
+
+.list .empty {
+  padding: 30px 10px;
+  color: #8e8e93;
+  text-align: center;
+}
+
+.chats li {
+  position: relative;
+}
+
+.chats a {
+  display: block;
+  position: relative;
+  min-height: 52px;
+  padding: 9px 10px 9px 74px;
+  color: #000;
+  text-decoration: none;
+}
+
+.chats a:active {
+  background: #d9e6f3;
+}
+
+/* Separator line, starting after the avatar */
+.chats li + li a:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 74px;
+  right: 0;
+  border-top: 1px solid #e0e0e4;
+}
+
+.chats .avatar {
+  position: absolute;
+  left: 10px;
+  top: 9px;
+}
+
+.row-top {
+  display: block;
+  overflow: hidden;
+}
+
+.row-top .title {
+  display: block;
+  font-size: 16px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-top .title .icon-mute {
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  color: #a5acb3;
+  vertical-align: -1px;
+}
+
+.row-top .time {
+  float: right;
+  margin: 1px 0 0 8px;
+  color: #8e8e93;
+  font-size: 13px;
+}
+
+.row-top .ticks {
+  margin: 0 4px 0 0;
+  color: #47b04b;
+}
+
+.row-bottom {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+}
+
+.row-bottom .preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: #8e8e93;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.row-bottom .who {
+  color: #3a3a3c;
+}
+
+.badge {
+  float: right;
+  min-width: 10px;
+  height: 20px;
+  margin: 8px 0 0 8px;
+  padding: 0 5px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 20px;
+  text-align: center;
+  background: -webkit-linear-gradient(top, #5aaaf0, #3a8ad8);
+  border-radius: 10px;
+}
+
+.badge.muted {
+  background: -webkit-linear-gradient(top, #c2c8ce, #a9b0b7);
+}
+
+.pinned {
+  float: right;
+  margin: 8px 0 0 8px;
+  color: #b0b6bc;
+}
+
+.pinned .icon-pin {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---- Chat page ---- */
+
+body.chat-page {
+  background: #cfdce8;
+}
 
 .messages {
   list-style: none;
-  margin: 0 0 10px;
-  padding: 0 10px;
+  margin: 0;
+  padding: 4px 8px 6px;
 }
 
 .messages .msg {
-  margin: 0 0 6px;
-  padding: 6px 9px;
-  word-wrap: break-word;
-  -webkit-border-radius: 10px;
+  position: relative;
+  margin-top: 2px;
+  text-align: left;
 }
 
-.messages .in {
-  margin-right: 15%;
-  background: #fff;
-  border: 1px solid #c3c9d0;
+/* A new group starts with a bigger gap */
+.messages .msg.first {
+  margin-top: 8px;
 }
 
-.messages .out {
-  margin-left: 15%;
-  background: #d3e5f7;
-  border: 1px solid #a9c3dd;
-}
-
-.msg .from {
-  display: block;
-  color: #36597f;
-  font-size: 13px;
-  font-weight: bold;
-}
-
-.msg .fwd {
-  display: block;
-  color: #888;
-  font-size: 12px;
-  font-style: italic;
-}
-
-.msg .text {
-  display: block;
-  line-height: 1.3;
-}
-
-.msg .meta {
-  display: block;
-  color: #888;
-  font-size: 11px;
+.messages .msg.out {
   text-align: right;
 }
 
-.messages .day {
-  margin: 8px 0;
-  color: #666;
-  font-size: 12px;
+.messages .msg.with-avatar {
+  padding-left: 38px;
+}
+
+.messages .msg .avatar.small {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+
+.bubble {
+  display: inline-block;
+  position: relative;
+  max-width: 78%;
+  padding: 6px 10px 7px;
+  text-align: left;
+  font-size: 16px;
+  line-height: 1.3;
+  word-wrap: break-word;
+  background: #fff;
+  border-radius: 16px;
+  -webkit-box-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
+}
+
+.out .bubble {
+  background: #e3fbcd;
+}
+
+/* Inside a group, the corners next to the neighbouring bubbles are tighter */
+.in:not(.first) .bubble { border-top-left-radius: 6px; }
+.in:not(.last) .bubble { border-bottom-left-radius: 6px; }
+.out:not(.first) .bubble { border-top-right-radius: 6px; }
+.out:not(.last) .bubble { border-bottom-right-radius: 6px; }
+
+/* Tail on the last bubble of a group: a curved piece in the bubble color,
+   trimmed by a piece in the page background color. */
+.last .bubble:before,
+.last .bubble:after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+}
+
+.in.last .bubble:before {
+  left: -7px;
+  width: 15px;
+  height: 18px;
+  background: #fff;
+  border-bottom-right-radius: 14px;
+}
+
+.in.last .bubble:after {
+  left: -10px;
+  width: 10px;
+  height: 18px;
+  background: #cfdce8;
+  border-bottom-right-radius: 10px;
+}
+
+.out.last .bubble:before {
+  right: -7px;
+  width: 15px;
+  height: 18px;
+  background: #e3fbcd;
+  border-bottom-left-radius: 14px;
+}
+
+.out.last .bubble:after {
+  right: -10px;
+  width: 10px;
+  height: 18px;
+  background: #cfdce8;
+  border-bottom-left-radius: 10px;
+}
+
+.bubble .from {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 14px;
   font-weight: bold;
-  text-align: center;
 }
 
-.messages .service {
-  margin: 6px 20px;
-  color: #555;
-  font-size: 12px;
-  text-align: center;
+.bubble .fwd {
+  display: block;
+  margin-bottom: 2px;
+  color: #3a7ec4;
+  font-size: 13px;
 }
 
+/* Time and ticks float at the end of the last line, like Telegram */
+.bubble .meta {
+  float: right;
+  position: relative;
+  top: 7px;
+  margin: 0 -3px 0 10px;
+  color: #93a1ae;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.out .bubble .meta {
+  color: #5fa958;
+}
+
+.messages .day,
+.messages .service,
 .messages .empty {
-  padding: 20px 0;
-  color: #666;
+  margin: 10px 0 4px;
   text-align: center;
+}
+
+.messages .day span,
+.messages .service span,
+.messages .empty span {
+  display: inline-block;
+  max-width: 80%;
+  padding: 3px 10px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 17px;
+  background: rgba(78, 104, 132, 0.45);
+  border-radius: 11px;
 }
 
 .more {
-  margin: 0 10px 10px;
+  margin: 10px 0 0;
+  text-align: center;
+}
+
+.more a {
+  display: inline-block;
+  padding: 5px 14px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: none;
+  background: rgba(78, 104, 132, 0.55);
+  border-radius: 13px;
+}
+
+.more a:active {
+  background: rgba(78, 104, 132, 0.8);
+}
+
+/* ---- Send bar (fixed to the bottom) ---- */
+
+.compose-spacer {
+  height: 50px;
 }
 
 .compose {
-  margin: 0 10px 10px;
-}
-
-.compose .error {
-  margin: 0 0 8px;
-}
-
-.compose .text-input {
-  font-family: Helvetica, Arial, sans-serif;
-  font-size: 16px;
-}
-
-/* iOS 6 only: the send bar and the jump button are fixed to the bottom */
-.compose-spacer,
-.jump {
-  display: none;
-}
-
-.ios6 #header .action {
-  display: none;
-}
-
-.ios6 .compose-spacer {
-  display: block;
-  height: 56px;
-}
-
-.ios6 .compose {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 10;
+  z-index: 20;
   margin: 0;
   padding: 6px 8px;
-  background: #eef1f4;
-  border-top: 1px solid #c3c9d0;
+  background: -webkit-linear-gradient(top, #f7f7f8, #dfe2e6);
+  border-top: 1px solid #aeb4bb;
 }
 
-.ios6 .compose .row {
+.compose .error {
+  margin: 0 4px 6px;
+  font-size: 14px;
+}
+
+.compose .row {
   display: -webkit-box;
   -webkit-box-align: center;
 }
 
-.ios6 .compose .text-input {
+.compose .text-input {
   width: 10px;
-  height: 36px;
+  height: 34px;
   margin: 0;
-  padding: 7px 8px;
+  padding: 0 14px;
+  font-size: 16px;
+  background: #fff;
+  border: 1px solid #b4bbc2;
+  border-radius: 17px;
   -webkit-box-flex: 1;
 }
 
-.ios6 .compose .send {
-  width: auto;
-  margin-left: 6px;
-  padding: 8px 14px;
+.compose .send {
+  display: block;
+  width: 34px;
+  height: 34px;
+  margin: 0 0 0 8px;
+  padding: 0;
+  color: #fff;
+  background: -webkit-linear-gradient(top, #64a8ea, #3a84cf);
+  border: 1px solid #2f6fae;
+  border-radius: 50%;
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  -webkit-appearance: none;
 }
 
-.ios6 .jump.show {
+.compose .send:active {
+  background: #3576b8;
+}
+
+.compose .send[disabled] {
+  opacity: 0.6;
+}
+
+.compose .icon-send {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 0 auto 0 9px;
+}
+
+/* Jump-to-latest button above the send bar, shown when scrolled up */
+.jump {
+  display: none;
+}
+
+.jump.show {
   display: block;
   position: fixed;
-  right: 12px;
-  bottom: 62px;
-  z-index: 10;
-  width: 40px;
-  height: 40px;
-  line-height: 38px;
-  color: #4a6f96;
-  font-size: 22px;
-  font-weight: bold;
-  text-align: center;
-  text-decoration: none;
-  background: #fff;
-  border: 1px solid #a9b2bc;
-  -webkit-border-radius: 20px;
-  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  right: 10px;
+  bottom: 58px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #b4bbc2;
+  border-radius: 50%;
+  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
-/* iOS 6 with the keyboard open (message box focused): fixed elements jump
-   around, so the header scrolls with the page and the jump button hides. */
-.ios6.typing #header {
+.jump .chevron {
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin: 11px auto 0;
+  border: solid #6b7d8f;
+  border-width: 0 2px 2px 0;
+  -webkit-transform: rotate(45deg);
+}
+
+/* ---- Keyboard open (message box focused) ----
+   Fixed elements jump around with the keyboard up, so the header scrolls
+   with the page and the jump button hides. */
+
+.typing #header {
   position: absolute;
 }
 
-.ios6.typing .jump.show {
+.typing .jump.show {
   display: none;
 }

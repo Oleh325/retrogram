@@ -9,8 +9,9 @@
    - starts at the bottom and stays there when messages arrive, unless the
      user scrolled up to read
    - adds older messages to the top of the list ("Older messages", or by
-     scrolling within one screen of the top, so they're usually there before
-     the user arrives), keeping the scroll position; the live list then
+     scrolling within two screens of the top, so they're usually there before
+     the user arrives; only the new batch is inserted, never while a finger
+     is on the screen), keeping the scroll position; the live list then
      covers everything from the oldest loaded message (data-oldest / since=).
      iOS only reports scrolling when a swipe ends, so this runs then.
    - sends messages without reloading the page (the keyboard's Go key sends)
@@ -37,7 +38,7 @@
   var forceBottom = false;
   var typing = false;      // the message box has focus
   var bottomLater = false; // scroll to the bottom once typing stops
-  var PENDING = /class="msg out pending"/;
+  var PENDING = /class="[^"]*\bpending\b/;
 
   function byId(id) {
     return document.getElementById(id);
@@ -89,9 +90,20 @@
     }
   }
 
+  // Smooth scroll to the bottom (about 300 ms, easing out).
   function jumpToLatest() {
-    toBottom();
-    updateJump();
+    var start = scrollTop();
+    var began = now();
+    var step = setInterval(function () {
+      var t = Math.min(1, (now() - began) / 300);
+      var target = pageHeight() - window.innerHeight;
+      window.scrollTo(0, start + (target - start) * (1 - Math.pow(1 - t, 3)));
+      if (t >= 1) {
+        clearInterval(step);
+        toBottom();
+        updateJump();
+      }
+    }, 16);
     return false;
   }
 
@@ -112,6 +124,9 @@
     if (v) {
       version = v;
     }
+    // Keep the messages the user is reading in place, even if things above
+    // them change (e.g. grouping redone after older messages were added).
+    var fromBottom = pageHeight() - scrollTop();
     live.innerHTML = xhr.responseText;
     if (keepBottom) {
       if (typing) {
@@ -119,6 +134,8 @@
       } else {
         toBottom();
       }
+    } else if (stick && !typing) {
+      window.scrollTo(0, pageHeight() - fromBottom);
     }
     updateJump();
   }
@@ -168,6 +185,77 @@
   var olderLink = byId('older');
   var loadingOlder = false;
 
+  // Finger on the screen: wait with page changes until it's lifted, or the
+  // scroll position correction lands in the middle of the user's swipe.
+  var touching = false;
+  var afterTouch = null;
+
+  function whenNotTouching(fn) {
+    if (touching) {
+      afterTouch = fn;
+    } else {
+      fn();
+    }
+  }
+
+  document.ontouchstart = function () {
+    touching = true;
+  };
+  document.ontouchend = document.ontouchcancel = function () {
+    touching = false;
+    if (afterTouch) {
+      var fn = afterTouch;
+      afterTouch = null;
+      setTimeout(fn, 0);
+    }
+  };
+
+  function firstElement(node) {
+    var n = node.firstChild;
+    while (n && n.nodeType !== 1) {
+      n = n.nextSibling;
+    }
+    return n;
+  }
+
+  // Adds an older batch to the top of the list. Only the new messages are
+  // parsed and inserted (no rebuild of the whole list), and the server has
+  // already rendered the join correctly:
+  //   X-Last-Day  the date line at the top of the list is dropped if the batch
+  //               ends on that day (the batch has its own date line)
+  //   X-Attach    the top message continues the batch's last group, so it
+  //               loses its "first" look (gap and sender name)
+  function insertOlder(xhr) {
+    var holder = document.createElement('ul');
+    holder.innerHTML = xhr.responseText;
+    var height = pageHeight();
+    var top = scrollTop();
+
+    var first = firstElement(live);
+    if (first && first.className === 'day' && first.getAttribute('data-day') === xhr.getResponseHeader('X-Last-Day')) {
+      live.removeChild(first);
+      first = firstElement(live);
+    }
+    if (xhr.getResponseHeader('X-Attach') === '1' && first && first.classList.contains('msg')) {
+      first.classList.remove('first');
+      var from = first.querySelector('.from');
+      if (from) {
+        from.parentNode.removeChild(from);
+      }
+    }
+
+    var batch = document.createDocumentFragment();
+    while (holder.firstChild) {
+      batch.appendChild(holder.firstChild);
+    }
+    live.insertBefore(batch, live.firstChild);
+
+    oldest = xhr.getResponseHeader('X-Oldest');
+    olderLink.href = url.replace('/messages', '') + '?before=' + oldest;
+    // Keep the same messages on screen.
+    window.scrollTo(0, top + pageHeight() - height);
+  }
+
   function loadOlder() {
     if (loadingOlder || !olderLink || !oldest || olderWrap.style.display === 'none') {
       return false;
@@ -175,30 +263,21 @@
     loadingOlder = true;
     olderLink.innerHTML = 'Loading...';
     request('GET', url + '?before=' + encodeURIComponent(oldest) + '&t=' + now(), null, function (xhr) {
-      loadingOlder = false;
-      olderLink.innerHTML = 'Older messages';
       if (xhr.status !== 200) {
+        loadingOlder = false;
+        olderLink.innerHTML = 'Older messages';
         return;
       }
-      var newOldest = xhr.getResponseHeader('X-Oldest');
-      if (newOldest) {
-        var lastDay = xhr.getResponseHeader('X-Last-Day');
-        var first = live.getElementsByTagName('li')[0];
-        var height = pageHeight();
-        var top = scrollTop();
-        // The list starts with a date line; drop it if the older messages end on that day.
-        if (first && first.className === 'day' && first.getAttribute('data-day') === lastDay) {
-          live.removeChild(first);
+      whenNotTouching(function () {
+        if (xhr.getResponseHeader('X-Oldest')) {
+          insertOlder(xhr);
         }
-        live.innerHTML = xhr.responseText + live.innerHTML;
-        oldest = newOldest;
-        olderLink.href = url.replace('/messages', '') + '?before=' + oldest;
-        // Keep the same messages on screen.
-        window.scrollTo(0, top + pageHeight() - height);
-      }
-      if (xhr.getResponseHeader('X-Has-More') !== '1') {
-        olderWrap.style.display = 'none';
-      }
+        if (xhr.getResponseHeader('X-Has-More') !== '1') {
+          olderWrap.style.display = 'none';
+        }
+        loadingOlder = false;
+        olderLink.innerHTML = 'Older messages';
+      });
     });
     return false;
   }
@@ -210,7 +289,9 @@
   if (stick) {
     window.onscroll = function () {
       updateJump();
-      if (scrollTop() < window.innerHeight) {
+      // Start two screens early, so the batch is usually there before the
+      // user reaches the top.
+      if (scrollTop() < window.innerHeight * 2) {
         loadOlder();
       }
     };

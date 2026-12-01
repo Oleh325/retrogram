@@ -25,10 +25,15 @@ their own session.
 - **Chat page** (`/chat/:id`): the newest 30 messages, oldest first. The
   page is live, calls `openChat` (the previous chat gets `closeChat`) and
   marks the newest messages as read.
-  - **With JavaScript:** "Older messages" (or scrolling near the top) fetches
-    `/chat/:id/messages?before=<oldest>` and prepends the result to the same
-    list, keeping the scroll position. Headers: `X-Oldest`, `X-Has-More`,
-    `X-Last-Day` (drops a duplicate date line). After that, polls send
+  - **With JavaScript:** "Older messages" (or scrolling within two screens of
+    the top) fetches `/chat/:id/messages?before=<oldest>` and inserts only
+    that batch at the top of the same list (no rebuild of the whole list),
+    keeping the scroll position, and never while a finger is on the screen
+    (that interrupts scrolling on iOS 6). The server renders the join
+    correctly (it passes the top message as `next` to `messageItems`).
+    Headers: `X-Oldest`, `X-Has-More`, `X-Last-Day` (drops a duplicate date
+    line), `X-Attach` (the top message continues the batch's last group, so
+    it loses its `first` class and sender name). After that, polls send
     `since=<oldest>` and get the whole list from there (at most `LIVE_MAX`,
     500), so a refresh keeps older messages.
   - **Sending with JavaScript:** an XHR POST to `/chat/:id/send` (with `since`).
@@ -40,8 +45,8 @@ their own session.
     "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
   - **Scrolling:** never scroll the page from JS while the message box has
     focus (it breaks iOS autocorrect); `app.js` defers it to blur or the next
-    send. Older messages start loading when the user scrolls within one
-    screen of the top, so they're usually there before the user arrives. On
+    send. Older messages start loading when the user scrolls within two
+    screens of the top, so they're usually there before the user arrives. On
     iOS 6 the address bar only shows at scroll position 0 and can't be made
     to appear anywhere else (that came with iOS 7).
   - **Keyboard open on iOS 6:** `app.js` adds `typing` to `<html>` while the
@@ -54,6 +59,20 @@ their own session.
     keeps everything in page flow, with a "Latest" header button.)
   - **Limits:** message length (4096) and send rate (20/min per session) are
     checked on the server.
+- **Chat list rows:** a letter avatar (`views/avatar.js`: initials on one of
+  Telegram's 7 accent colors, from `accent_color_id` 0–6, else derived from
+  the id), "Saved Messages" for the chat with yourself (`my_id` option), "You:"
+  or the sender's first name in previews, read ticks from
+  `last_read_outbox_message_id`, and a pin for pinned chats. The unread badge
+  is gray when muted: the chat's own `mute_for`, or its scope default from
+  `updateScopeNotificationSettings` (`tg.isMuted`).
+- **Message grouping** (`views/chat.js`) follows Telegram Desktop
+  (`kAttachMessageToPreviousSecondsDelta`): a message attaches to the
+  previous one when both are normal messages from the same sender, on the
+  same day, less than 900 s apart. Groups get a bigger gap; the sender name
+  goes on the first bubble, and the tail and (in groups) the avatar on the last.
+- **Icons** are small inline SVGs (`views/icons.js`, our own shapes, colored
+  with `currentColor`); ticks and the sending clock are drawn with CSS.
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
@@ -170,7 +189,8 @@ src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
-src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels)
+src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels,
+                     avatar.js: letter avatars, icons.js: inline SVG icons)
 public/app.js        polling, older messages, sending (ES5 allowed)
 public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)
 scripts/make-certs.js  private CA + server cert via system openssl

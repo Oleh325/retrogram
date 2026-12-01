@@ -15,7 +15,7 @@ const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems } = require('./views/chats');
-const { chatPage, messageItems } = require('./views/chat');
+const { chatPage, messageItems, attached } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -218,7 +218,7 @@ app.get('/chats', async function (req, res) {
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
   send(res, chatsPage(res.locals.platform, req.rgSession.csrf,
-    tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg.getVersion(), !!gate));
+    tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg.getVersion(), !!gate, tg));
 });
 
 // Poll endpoint: 204 if nothing changed since ?v=, else the list markup.
@@ -229,7 +229,7 @@ app.get('/chats/list', async function (req, res) {
   const version = tg.getVersion();
   if (String(req.query.v) === String(version)) return res.status(204).end();
   res.set('X-List-Version', String(version));
-  send(res, chatListItems(tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded()).__raw);
+  send(res, chatListItems(tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg).__raw);
 });
 
 // ---- One chat --------------------------------------------------------------
@@ -245,10 +245,6 @@ function parseId(value) {
   if (typeof value !== 'string' || !/^-?\d{1,19}$/.test(value)) return null;
   const n = Number(value);
   return Number.isSafeInteger(n) ? n : null;
-}
-
-function nameOf(tg) {
-  return function (m) { return tg.senderName(m); };
 }
 
 // Renders a chat page. opts: { beforeId, error, draft }
@@ -268,7 +264,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     csrf: req.rgSession.csrf,
     chat: chat,
     messages: messages,
-    nameOf: nameOf(tg),
+    peers: tg,
     version: version,
     olderId: messages.length >= CHAT_PAGE ? messages[0].id : null,
     isLatest: isLatest,
@@ -307,7 +303,7 @@ async function sendLiveList(res, tg, chat, since) {
   await tg.viewChat(chat.id);
   tg.markRead(chat.id, messages.slice(-CHAT_PAGE).map(function (m) { return m.id; }));
   res.set('X-List-Version', String(version));
-  send(res, messageItems(chat, messages, nameOf(tg)).__raw);
+  send(res, messageItems(chat, messages, tg).__raw);
 }
 
 // Chat XHR endpoint:
@@ -325,10 +321,14 @@ app.get('/chat/:id/messages', async function (req, res) {
     const before = parseId(String(req.query.before));
     if (!before) return res.status(400).end();
     const older = await tg.getHistory(chat.id, before, CHAT_PAGE);
+    // The message currently at the top of the page, so grouping across the
+    // join is right: X-Attach tells the page to merge it into the new group.
+    const next = older.length ? await tg.getMessage(chat.id, before) : null;
     res.set('X-Oldest', older.length ? String(older[0].id) : '');
     res.set('X-Has-More', older.length >= CHAT_PAGE ? '1' : '0');
     res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
-    return send(res, older.length ? messageItems(chat, older, nameOf(tg)).__raw : '');
+    res.set('X-Attach', older.length && attached(older[older.length - 1], next) ? '1' : '0');
+    return send(res, older.length ? messageItems(chat, older, tg, { next: next }).__raw : '');
   }
 
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();

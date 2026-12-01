@@ -1,98 +1,159 @@
 'use strict';
 
-// One chat: messages (oldest at the top), an "Older messages" button, and
-// the send form.
-//   iOS 3: everything in normal page flow (no fixed bars, no inner scrolling);
-//          the header's "Latest" button jumps to the bottom.
-//   iOS 6: the send form is fixed to the bottom of the screen, with a round
-//          "jump to latest" button above it (CSS under .ios6).
+// One chat: messages as bubbles (oldest at the top), an "Older messages"
+// button, and the send bar (fixed to the bottom on iOS 6).
 // With JavaScript (public/app.js), older messages are added to the top of
 // the same list, and sending doesn't reload the page. Without it, the links
 // and the form still work with full page loads.
+//
+// Grouping follows Telegram Desktop: a message attaches to the previous one
+// when both are normal (not service) messages from the same sender, on the
+// same day, less than 15 minutes apart. Attached messages sit close together;
+// a new group starts with a bigger gap. In a group, the sender's name shows
+// on the first bubble, and the tail and (in group chats) the avatar on the last.
 
 const { html, raw, esc, csrfField, layout } = require('./html');
 const { contentText, serviceText } = require('./content');
 const { timeOfDay, dayLabel, dayKey } = require('./time');
+const { avatar, savedMessagesAvatar, colorIndex } = require('./avatar');
+const icons = require('./icons');
+
+const ATTACH_SECONDS = 900; // Telegram Desktop's kAttachMessageToPreviousSecondsDelta
 
 function multiline(text) {
   return raw(esc(text).replace(/\r?\n/g, '<br>'));
 }
 
-// Groups show sender names; private chats and channels don't need them.
+// Groups show sender names and avatars; private chats and channels don't.
 function showsSenders(chat) {
   const t = chat.type ? chat.type._ : '';
   return t === 'chatTypeBasicGroup' || (t === 'chatTypeSupergroup' && !chat.type.is_channel);
 }
 
-function sendingLabel(m) {
-  if (!m.sending_state) return '';
-  return m.sending_state._ === 'messageSendingStateFailed' ? 'not sent' : 'sending...';
+function isService(m) {
+  return contentText(m.content) === null;
 }
 
-function messageItem(m, nameOf, withSender) {
-  const who = nameOf(m);
-  const service = serviceText(m.content, who);
-  if (service !== null) return html`<li class="service">${service}</li>`;
+function sameSender(a, b) {
+  const x = a.sender_id;
+  const y = b.sender_id;
+  if (!x || !y || x._ !== y._) return false;
+  return x._ === 'messageSenderUser' ? x.user_id === y.user_id : x.chat_id === y.chat_id;
+}
 
-  const meta = [timeOfDay(m.date), m.edit_date ? 'edited' : '', sendingLabel(m)]
-    .filter(Boolean).join(' · ');
-  return html`<li class="msg ${m.is_outgoing ? 'out' : 'in'}${m.sending_state ? ' pending' : ''}">
-${withSender && !m.is_outgoing ? html`<span class="from">${who}</span>` : ''}
-${m.forward_info ? html`<span class="fwd">Forwarded</span>` : ''}
-<span class="text">${multiline(contentText(m.content))}</span>
-<span class="meta">${meta}</span>
+// Does message m attach to the message before it?
+function attached(prev, m) {
+  return !!prev && !!m && !isService(prev) && !isService(m) &&
+    sameSender(prev, m) && prev.is_outgoing === m.is_outgoing &&
+    Math.abs(m.date - prev.date) < ATTACH_SECONDS &&
+    dayKey(prev.date) === dayKey(m.date);
+}
+
+function senderKey(m) {
+  return m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id) : 0;
+}
+
+// Clock while sending, "!" if it failed, one tick when sent, two when read.
+// No ticks in Saved Messages (pos.saved).
+function status(chat, m, saved) {
+  if (!m.is_outgoing) return '';
+  if (m.sending_state) {
+    return m.sending_state._ === 'messageSendingStateFailed'
+      ? html`<span class="failed" title="Not sent">!</span>`
+      : html`<span class="clock" title="Sending"></span>`;
+  }
+  if (saved) return '';
+  const read = m.id <= (chat.last_read_outbox_message_id || 0);
+  return html`<span class="ticks${read ? ' read' : ''}"></span>`;
+}
+
+function bubble(m, chat, peers, pos) {
+  const out = m.is_outgoing;
+  const groupAvatars = pos.withSenders && !out;
+  const classes = ['msg', out ? 'out' : 'in'];
+  if (pos.first) classes.push('first');
+  if (pos.last) classes.push('last');
+  if (groupAvatars) classes.push('with-avatar');
+  if (m.sending_state) classes.push('pending');
+
+  const fwd = m.forward_info ? peers.forwardedFrom(m) : '';
+  return html`<li class="${classes.join(' ')}">
+${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small') : ''}
+<div class="bubble">
+${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(m), senderKey(m))}">${peers.senderName(m)}</span>` : ''}
+${m.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
+<span class="text">${multiline(contentText(m.content))}</span><span class="meta">${m.edit_date ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+</div>
 </li>`;
 }
 
 // Just the message list markup: used in the page and by the poller.
-// nameOf(message) returns the sender's display name.
-function messageItems(chat, messages, nameOf) {
-  if (!messages.length) return html`<li class="empty">No messages here yet.</li>`;
-  const withSender = showsSenders(chat);
+// peers: the session's Telegram client (senderName, senderAccent, forwardedFrom).
+// opts.next: the message right after the last one, if it's already on the
+// page (for older batches), so the last bubble knows whether it ends a group.
+function messageItems(chat, messages, peers, opts) {
+  opts = opts || {};
+  if (!messages.length) return html`<li class="empty"><span>No messages here yet.</span></li>`;
+  const withSenders = showsSenders(chat);
+  const saved = peers.isSavedMessages(chat);
   const parts = [];
   let lastDay = null;
-  messages.forEach(function (m) {
+  messages.forEach(function (m, i) {
     const day = dayKey(m.date);
     if (day !== lastDay) {
-      parts.push(html`<li class="day" data-day="${day}">${dayLabel(m.date)}</li>`);
+      parts.push(html`<li class="day" data-day="${day}"><span>${dayLabel(m.date)}</span></li>`);
       lastDay = day;
     }
-    parts.push(messageItem(m, nameOf, withSender));
+    if (isService(m)) {
+      parts.push(html`<li class="service"><span>${serviceText(m.content, peers.senderName(m))}</span></li>`);
+      return;
+    }
+    parts.push(bubble(m, chat, peers, {
+      first: !attached(messages[i - 1], m),
+      last: !attached(m, i + 1 < messages.length ? messages[i + 1] : opts.next),
+      withSenders: withSenders,
+      saved: saved
+    }));
   });
   return html`${parts}`;
 }
 
-// opts: { platform, csrf, chat, messages, nameOf, version, olderId, isLatest, error, draft }
+// opts: { platform, csrf, chat, messages, peers, version, olderId, isLatest, error, draft }
 //   olderId: id of the oldest message shown, if there may be older ones
 //   isLatest: showing the newest messages (live updates, sticks to the bottom)
 function chatPage(opts) {
   const chat = opts.chat;
+  const peers = opts.peers;
+  const saved = peers.isSavedMessages(chat);
+  const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const oldest = opts.messages.length ? opts.messages[0].id : '';
   const live = opts.isLatest
     ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}"`
     : '';
   return layout({
-    title: chat.title || 'Deleted account',
+    title: title,
     platform: opts.platform,
+    bodyClass: 'chat-page',
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
+    right: saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, 'small'),
     scripts: opts.isLatest ? ['/static/app.js'] : [],
     body: html`
-${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older" class="button secondary">Older messages</a></p>` : ''}
-<ul class="messages" ${live}>${messageItems(chat, opts.messages, opts.nameOf)}</ul>
-${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom" class="button secondary">Latest messages</a></p>`}
+${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}
+<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers)}</ul>
+${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
-${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump">&#8595;</a>` : ''}
+${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 <form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
   <div class="row">
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
-    <input type="submit" class="button send" id="send" value="Send">
+    <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>
   </div>
 </form>
 <a name="bottom" id="bottom"></a>`
   });
 }
 
-module.exports = { chatPage, messageItems };
+module.exports = { chatPage, messageItems, attached };
