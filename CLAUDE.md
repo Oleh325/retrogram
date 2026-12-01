@@ -141,6 +141,34 @@ their own session.
 - **Chat list previews** for photos and videos (`mediaPreview` in
   `views/content.js`): a small thumbnail (minithumbnail inline, smallest real
   size on top) and the caption, or "Photo", "Video" or "Album".
+- **Replies:** quotes come from `tg.replyTargets(chatId, messages)`: messages
+  on the page first, then a per-session cache, then one `getMessages` for the
+  rest; kept current on edits and deletions. Pass the result as
+  `opts.replies` to `messageItems` (page, polls, older batches). A deleted
+  original shows "Deleted message"; replies to other chats don't link.
+- **Message actions:** tapping a bubble fetches `GET /chat/:id/msg/:mid`
+  (TDLib `getMessageProperties` and the text, as JSON) and opens an iOS 6
+  style action sheet with only the allowed actions: Reply, Forward,
+  Pin/Unpin, Edit (text messages), and Delete (a second sheet: for everyone
+  and/or for me). An album acts as one message (`data-ids`).
+  - Reply and Edit use the strip in the send bar (hidden `reply_to` / `edit`
+    fields of the send form).
+  - Delete and pin are XHR POSTs (`/chat/:id/delete`, `/chat/:id/pin`).
+  - Forward goes to `/forward`, a chat picker of plain forms.
+  - **No Copy action** (iOS 6 can't write the clipboard): text must stay
+    selectable with a long press, so never put `-webkit-user-select: none` or
+    `-webkit-touch-callout: none` on bubbles. A tap while text is selected
+    doesn't open the sheet.
+  - Bubbles have `cursor: pointer`: iOS only sends `click` to elements that
+    look clickable.
+- **Opening a chat at a message** (`/chat/:id?at=<id>`, `getHistoryAround`):
+  about 50 messages around it, highlighted and scrolled to, with no live
+  updates (no `data-version`). The ↓ button links to the latest page, and
+  sending from there goes to the latest page. Reply quotes and the pinned
+  banner jump within the page when the message is loaded, and use this
+  otherwise. An unknown id opens the chat normally.
+- **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
+  under the header. Pinning/unpinning reloads the page.
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.

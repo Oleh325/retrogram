@@ -27,6 +27,8 @@ const SEND_CONFIRM_MS = 3000; // how long sendText waits for Telegram to confirm
 const DOWNLOAD_TIMEOUT_MS = 30000;
 const STORAGE_CHECK_MS = 6 * 3600 * 1000; // how often downloaded files are trimmed
 const FILE_TTL_SECONDS = 7 * 24 * 3600;   // files unused this long are deleted
+const REPLY_CACHE_MAX = 500;  // replied-to messages remembered per session
+const AROUND_LIMIT = 50;      // messages shown when opening a chat at a message
 
 // Versions the poller compares. A per-process random prefix plus one counter
 // shared by every client, so a version never repeats: not after a restart,
@@ -73,6 +75,30 @@ function create(cfg, dir) {
   // rejected), for sendText's wait. The update can arrive before
   // sendMessage's own reply, so results are remembered for a short while.
   const sendResults = new Map(); // temporary id -> true
+  // Messages that others reply to, for the quotes in bubbles: "chat:id" ->
+  // message, or null if it's gone. Kept current by edits and deletions.
+  const replyCache = new Map();
+
+  function cacheReply(chatId, id, message) {
+    replyCache.set(chatId + ':' + id, message);
+    if (replyCache.size > REPLY_CACHE_MAX) replyCache.delete(replyCache.keys().next().value);
+  }
+
+  // Counts toward the per-session send limit (sending and forwarding).
+  function countSend() {
+    const now = Date.now();
+    while (sendTimes.length && now - sendTimes[0] > 60000) sendTimes.shift();
+    if (sendTimes.length >= SENDS_PER_MINUTE) {
+      throw new UserError('You are sending messages too fast. Wait a minute.');
+    }
+    sendTimes.push(now);
+  }
+
+  function checkLength(text) {
+    if (text.length > MAX_MESSAGE_LENGTH) {
+      throw new UserError('That message is too long (at most ' + MAX_MESSAGE_LENGTH + ' characters).');
+    }
+  }
 
   const client = tdl.createClient({
     apiId: cfg.apiId,
@@ -217,14 +243,25 @@ function create(cfg, dir) {
         events.emit('sent', u.old_message_id);
         break;
 
-      case 'updateMessageContent':
+      case 'updateMessageContent': {
+        const cached = replyCache.get(u.chat_id + ':' + u.message_id);
+        if (cached) cached.content = u.new_content;
+        bumpMessages(u.chat_id);
+        break;
+      }
+
       case 'updateMessageEdited':
         bumpMessages(u.chat_id);
         break;
 
       case 'updateDeleteMessages':
         // from_cache = only dropped from TDLib's memory, not really deleted.
-        if (u.is_permanent || !u.from_cache) bumpMessages(u.chat_id);
+        if (u.is_permanent || !u.from_cache) {
+          u.message_ids.forEach(function (id) {
+            if (replyCache.has(u.chat_id + ':' + id)) cacheReply(u.chat_id, id, null);
+          });
+          bumpMessages(u.chat_id);
+        }
         break;
 
       case 'updateChatReadInbox':
@@ -632,27 +669,123 @@ function create(cfg, dir) {
       });
     },
 
-    async sendText(chatId, text) {
-      if (text.length > MAX_MESSAGE_LENGTH) {
-        throw new UserError('That message is too long (at most ' + MAX_MESSAGE_LENGTH + ' characters).');
-      }
-      const now = Date.now();
-      while (sendTimes.length && now - sendTimes[0] > 60000) sendTimes.shift();
-      if (sendTimes.length >= SENDS_PER_MINUTE) {
-        throw new UserError('You are sending messages too fast. Wait a minute.');
-      }
-      sendTimes.push(now);
-      const pending = await client.invoke({
+    // replyToId: the message this one replies to, or 0.
+    async sendText(chatId, text, replyToId) {
+      checkLength(text);
+      countSend();
+      const request = {
         _: 'sendMessage',
         chat_id: chatId,
         input_message_content: {
           _: 'inputMessageText',
           text: { _: 'formattedText', text: text }
         }
-      });
+      };
+      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      const pending = await client.invoke(request);
       // Wait for Telegram to confirm, so the page can show the message as
       // sent right away instead of "sending..." until the next poll.
       await waitForSent(pending.id);
+    },
+
+    // The messages replied to by `messages` (same chat only), as a Map
+    // id -> message (or null if deleted). Uses the messages themselves and
+    // the cache first; the rest is fetched in one request.
+    async replyTargets(chatId, messages) {
+      const out = new Map();
+      const onPage = new Map(messages.map(function (m) { return [m.id, m]; }));
+      const missing = [];
+      messages.forEach(function (m) {
+        const r = m.reply_to;
+        if (!r || r._ !== 'messageReplyToMessage' || !r.message_id || (r.chat_id && r.chat_id !== chatId)) return;
+        const id = r.message_id;
+        if (out.has(id) || missing.indexOf(id) !== -1) return;
+        if (onPage.has(id)) out.set(id, onPage.get(id));
+        else if (replyCache.has(chatId + ':' + id)) out.set(id, replyCache.get(chatId + ':' + id));
+        else missing.push(id);
+      });
+      if (missing.length) {
+        const r = await client.invoke({ _: 'getMessages', chat_id: chatId, message_ids: missing })
+          .catch(function () { return { messages: [] }; });
+        missing.forEach(function (id, i) {
+          const m = r.messages[i] || null;
+          cacheReply(chatId, id, m);
+          out.set(id, m);
+        });
+      }
+      return out;
+    },
+
+    // What may be done with a message (TDLib messageProperties), or null.
+    async messageProperties(chatId, messageId) {
+      try {
+        return await client.invoke({ _: 'getMessageProperties', chat_id: chatId, message_id: messageId });
+      } catch (err) {
+        return null;
+      }
+    },
+
+    async editText(chatId, messageId, text) {
+      checkLength(text);
+      await client.invoke({
+        _: 'editMessageText',
+        chat_id: chatId,
+        message_id: messageId,
+        input_message_content: {
+          _: 'inputMessageText',
+          text: { _: 'formattedText', text: text }
+        }
+      });
+    },
+
+    // revoke: also for the other people in the chat.
+    async deleteMessages(chatId, messageIds, revoke) {
+      await client.invoke({ _: 'deleteMessages', chat_id: chatId, message_ids: messageIds, revoke: !!revoke });
+    },
+
+    async setPinned(chatId, messageId, pinned) {
+      if (pinned) {
+        await client.invoke({ _: 'pinChatMessage', chat_id: chatId, message_id: messageId, disable_notification: false, only_for_self: false });
+      } else {
+        await client.invoke({ _: 'unpinChatMessage', chat_id: chatId, message_id: messageId });
+      }
+    },
+
+    async forwardMessages(toChatId, fromChatId, messageIds) {
+      countSend();
+      await client.invoke({
+        _: 'forwardMessages',
+        chat_id: toChatId,
+        from_chat_id: fromChatId,
+        message_ids: messageIds,
+        send_copy: false,
+        remove_caption: false
+      });
+    },
+
+    // The newest pinned message of a chat, or null.
+    async pinnedMessage(chatId) {
+      try {
+        return await client.invoke({ _: 'getChatPinnedMessage', chat_id: chatId });
+      } catch (err) {
+        return null;
+      }
+    },
+
+    // About AROUND_LIMIT messages around messageId (oldest first), for
+    // opening a chat at a message (replies, the pinned banner).
+    async getHistoryAround(chatId, messageId) {
+      const r = await client.invoke({
+        _: 'getChatHistory',
+        chat_id: chatId,
+        from_message_id: messageId,
+        offset: -Math.floor(AROUND_LIMIT / 2),
+        limit: AROUND_LIMIT,
+        only_local: false
+      });
+      const page = r.messages.slice();
+      await completeAlbum(chatId, page);
+      return page.reverse();
     },
 
     // Chats in the main list, newest first.

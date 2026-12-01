@@ -571,6 +571,114 @@ body.chat-page {
   background: #e3fbcd;
 }
 
+/* Bubbles are tappable (action sheet). iOS only sends taps (click) to
+   elements that look clickable, hence cursor: pointer. Text stays
+   selectable with a long press. */
+.bubble {
+  cursor: pointer;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+
+/* Reply quote at the top of a bubble */
+.bubble .reply {
+  display: block;
+  margin: 1px 0 4px;
+  padding: 0 0 0 7px;
+  color: #000;
+  text-decoration: none;
+  border-left: 2px solid #3a84cf;
+}
+
+.out .bubble .reply {
+  border-left-color: #5fa958;
+}
+
+.bubble.media .reply {
+  margin: 4px 7px 5px;
+}
+
+.bubble .reply-name {
+  display: block;
+  font-size: 13px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.out .bubble .reply-name {
+  color: #4a9a43;
+}
+
+.bubble .reply-text {
+  display: block;
+  color: #555;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A message that was jumped to flashes */
+.messages .msg.highlight {
+  -webkit-animation: flash 1.6s ease-out;
+}
+
+@-webkit-keyframes flash {
+  0%, 30% { background: rgba(58, 132, 207, 0.25); }
+  100% { background: rgba(58, 132, 207, 0); }
+}
+
+/* Pinned message banner under the header */
+.pinned-bar {
+  position: fixed;
+  top: 45px;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  display: block;
+  height: 36px;
+  padding: 3px 10px 3px 18px;
+  color: #000;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.97);
+  border-bottom: 1px solid #c3cbd3;
+  -webkit-box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.pinned-bar:before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 6px;
+  bottom: 6px;
+  border-left: 2px solid #3a84cf;
+}
+
+.pinned-title {
+  display: block;
+  color: #3a84cf;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.pinned-text {
+  display: block;
+  color: #333;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.has-pinned #content {
+  padding-top: 88px;
+}
+
+.typing .pinned-bar {
+  position: absolute;
+}
+
 /* Inside a group, the corners next to the neighbouring bubbles are tighter */
 .in:not(.first) .bubble { border-top-left-radius: 6px; }
 .in:not(.last) .bubble { border-bottom-left-radius: 6px; }
@@ -895,6 +1003,46 @@ body.chat-page {
   border-top: 1px solid #aeb4bb;
 }
 
+/* "Reply to ..." / "Edit message" strip above the message box */
+.compose-mode {
+  position: relative;
+  margin: 0 0 6px 2px;
+  padding: 0 30px 0 8px;
+  border-left: 2px solid #3a84cf;
+}
+
+.compose-title {
+  display: block;
+  color: #3a84cf;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.compose-text {
+  display: block;
+  color: #555;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compose-cancel {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  width: 28px;
+  color: #8a939c;
+  font-size: 24px;
+  line-height: 28px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.compose-extra .compose-spacer {
+  height: 92px;
+}
+
 .compose .error {
   margin: 0 4px 6px;
   font-size: 14px;
@@ -985,4 +1133,122 @@ body.chat-page {
 
 .typing .jump.show {
   display: none;
+}
+
+/* ---- Action sheet (like iOS 6's) ---- */
+
+#sheet-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0);
+  -webkit-transition: background 0.25s;
+}
+
+#sheet-backdrop.open {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+#sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 41;
+  padding: 14px 18px 10px;
+  background: -webkit-linear-gradient(top, rgba(70, 82, 98, 0.95), rgba(28, 34, 44, 0.97));
+  border-top: 1px solid #1a1f27;
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  -webkit-transform: translate3d(0, 100%, 0);
+  -webkit-transition: -webkit-transform 0.25s ease-out;
+}
+
+#sheet.open {
+  -webkit-transform: translate3d(0, 0, 0);
+}
+
+.sheet-button {
+  display: block;
+  height: 44px;
+  margin: 0 0 9px;
+  color: #000;
+  font-size: 18px;
+  font-weight: bold;
+  line-height: 44px;
+  text-align: center;
+  text-decoration: none;
+  text-shadow: 0 1px 0 #fff;
+  background: -webkit-linear-gradient(top, #fff, #d6d9dd);
+  border: 1px solid #1c222b;
+  border-radius: 9px;
+  -webkit-box-shadow: inset 0 1px 0 #fff;
+}
+
+.sheet-button:active {
+  background: #3a84cf;
+  color: #fff;
+  text-shadow: none;
+}
+
+.sheet-button.danger {
+  color: #fff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.35);
+  background: -webkit-linear-gradient(top, #e66a6a, #c22f2f);
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.sheet-button.cancel {
+  margin-top: 14px;
+  color: #fff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5);
+  background: -webkit-linear-gradient(top, #5c6673, #333a44);
+  -webkit-box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* ---- Forward: pick a chat ---- */
+
+.forward-list form {
+  margin: 0;
+}
+
+.forward-list .pick {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-height: 70px;
+  margin: 0;
+  padding: 9px 10px 9px 74px;
+  color: #000;
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  text-align: left;
+  background: none;
+  border: 0;
+  -webkit-appearance: none;
+}
+
+.forward-list .pick:active {
+  background: #d9e6f3;
+}
+
+.forward-list .pick .avatar {
+  position: absolute;
+  left: 10px;
+  top: 9px;
+}
+
+.forward-list .row-top {
+  line-height: 52px;
+}
+
+.forward-list li + li .pick:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 74px;
+  right: 0;
+  border-top: 1px solid #e0e0e4;
 }

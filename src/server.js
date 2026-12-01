@@ -19,6 +19,8 @@ const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
+const { forwardPage } = require('./views/forward');
+const { previewText, mediaPreview } = require('./views/content');
 
 const cfg = config.load();
 const gate = cfg.appPassword ? appAuthLib.create(cfg.appPassword) : null;
@@ -251,17 +253,30 @@ function parseId(value) {
 }
 
 // Renders a chat page. opts: { beforeId, error, draft }
+// opts: { beforeId (no-JS older page), aroundId (open at a message), error, draft }
 async function renderChat(req, res, tg, chat, opts, status) {
   opts = opts || {};
-  const isLatest = !opts.beforeId;
+  const isLatest = !opts.beforeId && !opts.aroundId;
   // Read the version before the messages, so changes made meanwhile still
   // trigger a refresh on the next poll.
   const version = tg.getMessagesVersion(chat.id);
-  const messages = await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE);
-  if (isLatest) {
+  let messages = opts.aroundId
+    ? await tg.getHistoryAround(chat.id, opts.aroundId).catch(function () { return []; })
+    : await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE);
+  let aroundId = opts.aroundId;
+  if (aroundId && !messages.some(function (m) { return m.id === aroundId; })) {
+    // The message is gone (or never existed): open the chat normally.
+    messages = await tg.getHistory(chat.id, 0, CHAT_PAGE);
+    aroundId = 0;
+  }
+  if (isLatest || !aroundId) {
     await tg.viewChat(chat.id);
     tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
+  } else {
+    await tg.viewChat(chat.id);
   }
+  const replies = await tg.replyTargets(chat.id, messages);
+  const pinned = await tg.pinnedMessage(chat.id);
   send(res, chatPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
@@ -269,8 +284,11 @@ async function renderChat(req, res, tg, chat, opts, status) {
     messages: messages,
     peers: tg,
     version: version,
-    olderId: messages.length >= CHAT_PAGE ? messages[0].id : null,
-    isLatest: isLatest,
+    olderId: messages.length >= (aroundId ? 10 : CHAT_PAGE) ? messages[0].id : null,
+    isLatest: isLatest || (!!opts.aroundId && !aroundId),
+    aroundId: aroundId,
+    replies: replies,
+    pinned: pinned,
     error: opts.error,
     draft: opts.draft
   }), status);
@@ -287,7 +305,8 @@ app.get('/chat/:id', async function (req, res) {
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return chatNotFound(res);
   const beforeId = req.query.before !== undefined ? parseId(String(req.query.before)) : 0;
-  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0 });
+  const aroundId = req.query.at !== undefined ? parseId(String(req.query.at)) : 0;
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0 });
 });
 
 function isXhr(req) {
@@ -305,8 +324,9 @@ async function sendLiveList(res, tg, chat, since) {
     : await tg.getHistory(chat.id, 0, CHAT_PAGE);
   await tg.viewChat(chat.id);
   tg.markRead(chat.id, messages.slice(-CHAT_PAGE).map(function (m) { return m.id; }));
+  const replies = await tg.replyTargets(chat.id, messages);
   res.set('X-List-Version', String(version));
-  send(res, messageItems(chat, messages, tg).__raw);
+  send(res, messageItems(chat, messages, tg, { replies: replies }).__raw);
 }
 
 // Chat XHR endpoint:
@@ -331,7 +351,8 @@ app.get('/chat/:id/messages', async function (req, res) {
     res.set('X-Has-More', older.length >= OLDER_BATCH ? '1' : '0');
     res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
     res.set('X-Attach', older.length && attached(older[older.length - 1], next) ? '1' : '0');
-    return send(res, older.length ? messageItems(chat, older, tg, { next: next }).__raw : '');
+    const replies = await tg.replyTargets(chat.id, older);
+    return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies }).__raw : '');
   }
 
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
@@ -381,9 +402,12 @@ app.post('/chat/:id/send', async function (req, res) {
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return xhr ? res.status(404).end() : chatNotFound(res);
   const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
+  const replyTo = parseId(String(req.body.reply_to || '')) || 0;
+  const editId = parseId(String(req.body.edit || '')) || 0;
   if (text) {
     try {
-      await tg.sendText(chat.id, text);
+      if (editId) await tg.editText(chat.id, editId, text);
+      else await tg.sendText(chat.id, text, replyTo);
     } catch (err) {
       const msg = err instanceof UserError ? err.message : describeError(err);
       if (xhr) return res.status(400).type('text/plain').send(msg);
@@ -393,6 +417,111 @@ app.post('/chat/:id/send', async function (req, res) {
   if (!xhr) return res.redirect(303, '/chat/' + chat.id + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await sendLiveList(res, tg, chat, since);
+});
+
+// ---- Message actions ---------------------------------------------------------
+
+// The chat of a POST to /chat/:id/..., or null after answering with an error.
+async function chatForAction(req, res) {
+  const tg = await readyClient(req);
+  if (!tg) {
+    res.status(409).end();
+    return null;
+  }
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) {
+    res.status(404).end();
+    return null;
+  }
+  return { tg: tg, chat: chat };
+}
+
+function idList(value) {
+  return String(value || '').split(',').map(function (v) { return parseId(v.trim()); })
+    .filter(function (v) { return v; }).slice(0, 20);
+}
+
+// What the action sheet may offer for a message (JSON). For edit, the
+// current text; for reply, the sender and a line of the message.
+app.get('/chat/:id/msg/:mid', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  const m = mid ? await c.tg.getMessage(c.chat.id, mid) : null;
+  if (!m) return res.status(404).end();
+  const p = await c.tg.messageProperties(c.chat.id, mid) || {};
+  res.json({
+    reply: !!p.can_be_replied,
+    forward: !!p.can_be_forwarded,
+    pin: !!p.can_be_pinned && !m.is_pinned,
+    unpin: !!p.can_be_pinned && !!m.is_pinned,
+    edit: !!p.can_be_edited && m.content._ === 'messageText',
+    deleteForMe: !!p.can_be_deleted_only_for_self,
+    deleteForAll: !!p.can_be_deleted_for_all_users,
+    name: c.tg.senderName(m),
+    preview: quoteLine(m),
+    text: m.content._ === 'messageText' ? m.content.text.text : ''
+  });
+});
+
+function quoteLine(m) {
+  const media = mediaPreview(m);
+  return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+
+// Deletes messages (an album: all its items). revoke=1: for everyone.
+app.post('/chat/:id/delete', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const ids = idList(req.body.ids);
+  if (!ids.length) return res.status(400).end();
+  try {
+    await c.tg.deleteMessages(c.chat.id, ids, req.body.revoke === '1');
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
+});
+
+// Pins (pin=1) or unpins (pin=0) a message.
+app.post('/chat/:id/pin', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const mid = parseId(String(req.body.msg || ''));
+  if (!mid) return res.status(400).end();
+  try {
+    await c.tg.setPinned(c.chat.id, mid, req.body.pin === '1');
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
+});
+
+// Forwarding: pick a chat (a plain page with forms), then forward and open it.
+app.get('/forward', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const from = parseId(String(req.query.from || ''));
+  const ids = idList(req.query.ids);
+  if (!from || !tg.getChat(from) || !ids.length) return res.redirect(303, '/chats');
+  send(res, forwardPage(res.locals.platform, req.rgSession.csrf, from, ids, tg.getMainChats(CHAT_LIMIT), tg));
+});
+
+app.post('/forward', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const from = parseId(String(req.body.from || ''));
+  const to = parseId(String(req.body.to || ''));
+  const ids = idList(req.body.ids);
+  if (!from || !to || !tg.getChat(from) || !tg.getChat(to) || !ids.length) return res.redirect(303, '/chats');
+  try {
+    await tg.forwardMessages(to, from, ids);
+  } catch (err) {
+    const msg = err instanceof UserError ? err.message : describeError(err);
+    return send(res, messagePage(res.locals.platform, 'Not forwarded', msg, '/chat/' + from + '#bottom', 'Back'), 400);
+  }
+  res.redirect(303, '/chat/' + to + '#bottom');
 });
 
 // ---- Files (photos, avatars) -----------------------------------------------

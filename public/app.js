@@ -30,6 +30,10 @@
   var url = live.getAttribute('data-poll');
   var version = live.getAttribute('data-version');
   var stick = live.getAttribute('data-stick') === '1';
+  // Opened at a message (data-around): no live updates, no sticking to the
+  // bottom; the page scrolls to that message, and ↓ goes to the latest page.
+  var around = live.getAttribute('data-around') || '';
+  var chatUrl = url ? url.replace(/\/messages$/, '') : '';
   var oldest = live.getAttribute('data-oldest') || '';
   var INTERVAL = stick ? 4000 : 5000;
   var timer = null;
@@ -170,7 +174,7 @@
   var jump = byId('jump');
 
   function updateJump() {
-    if (jump) {
+    if (jump && !around) {
       jump.className = atBottom() ? 'jump' : 'jump show';
     }
   }
@@ -192,7 +196,7 @@
     return false;
   }
 
-  if (jump) {
+  if (jump && !around) {
     jump.onclick = jumpToLatest;
   }
   if (byId('latest')) {
@@ -808,12 +812,20 @@
       sendButton.disabled = true;
       var body = '_csrf=' + encodeURIComponent(form.elements._csrf.value) +
         '&text=' + encodeURIComponent(text) +
+        '&reply_to=' + encodeURIComponent(byId('compose-reply').value) +
+        '&edit=' + encodeURIComponent(byId('compose-edit').value) +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '');
       request('POST', form.action, body, function (xhr) {
         sending = false;
         sendButton.disabled = false;
+        if (xhr.status === 200 && around) {
+          // Sent from a page opened at an older message: go to the latest.
+          window.location.href = chatUrl + '#bottom';
+          return;
+        }
         if (xhr.status === 200) {
           input.value = '';
+          setMode(null);
           showError('');
           forceBottom = true;
           applyList(xhr);
@@ -836,7 +848,260 @@
     };
   }
 
+  // ---- replies, jumping to messages ----
+
+  // The list item of a message (also an album item, via data-ids), or null.
+  function findMessage(id) {
+    var el = byId('m' + id);
+    if (el) {
+      return el;
+    }
+    var items = live.querySelectorAll('li[data-ids]');
+    for (var i = 0; i < items.length; i++) {
+      if ((',' + items[i].getAttribute('data-ids') + ',').indexOf(',' + id + ',') !== -1) {
+        return items[i];
+      }
+    }
+    return null;
+  }
+
+  function pageTopOf(el) {
+    var y = 0;
+    for (var n = el; n; n = n.offsetParent) {
+      y += n.offsetTop;
+    }
+    return y;
+  }
+
+  // Scrolls a message into the middle of the screen and flashes it.
+  function showMessage(el) {
+    scrollToQuietly(Math.max(0, pageTopOf(el) - window.innerHeight / 3));
+    updateJump();
+    el.classList.remove('highlight');
+    setTimeout(function () {
+      el.classList.add('highlight');
+    }, 20);
+  }
+
+  // A reply quote or the pinned banner: go to the message if it's on the
+  // page, otherwise let the link open the chat around it.
+  function openReply(link, e) {
+    var el = findMessage(link.getAttribute('data-reply'));
+    if (el) {
+      e.preventDefault();
+      showMessage(el);
+    }
+  }
+
+  // ---- message actions ----
+  // Tapping a message opens an action sheet (like iOS 6's) with what
+  // Telegram allows for it: Reply, Forward, Pin/Unpin, Edit, Delete. A long
+  // press still selects text, so text can be copied the normal way.
+
+  var composeMode = byId('compose-mode');
+
+  // mode: null, or { kind: 'reply' | 'edit', id, title, text }
+  function setMode(mode) {
+    if (!composeMode) {
+      return;
+    }
+    byId('compose-reply').value = mode && mode.kind === 'reply' ? mode.id : '';
+    byId('compose-edit').value = mode && mode.kind === 'edit' ? mode.id : '';
+    byId('compose-title').textContent = mode ? mode.title : '';
+    byId('compose-mode-text').textContent = mode ? mode.text : '';
+    composeMode.style.display = mode ? 'block' : 'none';
+    // The send bar is taller with the strip: keep the last message clear of it.
+    if (mode) {
+      document.body.classList.add('compose-extra');
+    } else {
+      document.body.classList.remove('compose-extra');
+    }
+    if (!mode && form) {
+      form.classList.remove('editing');
+    } else if (mode && mode.kind === 'edit') {
+      form.classList.add('editing');
+    }
+  }
+
+  if (byId('compose-cancel')) {
+    byId('compose-cancel').onclick = function () {
+      if (byId('compose-edit').value) {
+        input.value = '';
+      }
+      setMode(null);
+      return false;
+    };
+  }
+
+  function post(path, fields, done) {
+    var body = '_csrf=' + encodeURIComponent(form.elements._csrf.value);
+    Object.keys(fields).forEach(function (k) {
+      body += '&' + k + '=' + encodeURIComponent(fields[k]);
+    });
+    request('POST', chatUrl + path, body, done);
+  }
+
+  function closeSheet() {
+    var sheet = byId('sheet');
+    var backdrop = byId('sheet-backdrop');
+    if (sheet) {
+      sheet.parentNode.removeChild(sheet);
+    }
+    if (backdrop) {
+      backdrop.parentNode.removeChild(backdrop);
+    }
+  }
+
+  // buttons: [{ label, danger, run }]
+  function openSheet(buttons) {
+    closeSheet();
+    var backdrop = document.createElement('div');
+    backdrop.id = 'sheet-backdrop';
+    backdrop.onclick = closeSheet;
+    var sheet = document.createElement('div');
+    sheet.id = 'sheet';
+    buttons.concat([{ label: 'Cancel', cancel: true, run: function () {} }]).forEach(function (b) {
+      var button = document.createElement('a');
+      button.href = '#';
+      button.className = 'sheet-button' + (b.danger ? ' danger' : '') + (b.cancel ? ' cancel' : '');
+      button.textContent = b.label;
+      button.onclick = function () {
+        closeSheet();
+        b.run();
+        return false;
+      };
+      sheet.appendChild(button);
+    });
+    document.body.appendChild(backdrop);
+    document.body.appendChild(sheet);
+    setTimeout(function () {
+      sheet.classList.add('open');
+      backdrop.classList.add('open');
+    }, 10);
+  }
+
+  function deleteMessages(ids, revoke) {
+    post('/delete', { ids: ids, revoke: revoke ? '1' : '0' }, function (xhr) {
+      if (xhr.status === 204 && around) {
+        // No live updates on this page: take the message out directly.
+        var li = findMessage(ids.split(',')[0]);
+        if (li) {
+          li.parentNode.removeChild(li);
+        }
+      } else if (xhr.status === 204) {
+        poll();
+      } else {
+        alert(xhr.status === 400 && xhr.responseText ? xhr.responseText : 'Could not delete the message.');
+      }
+    });
+  }
+
+  function sheetFor(li, p) {
+    var ids = li.getAttribute('data-ids');
+    var id = ids.split(',')[0];
+    var buttons = [];
+    if (p.reply) {
+      buttons.push({ label: 'Reply', run: function () {
+        setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
+        input.focus();
+      } });
+    }
+    if (p.forward) {
+      buttons.push({ label: 'Forward', run: function () {
+        window.location.href = '/forward?from=' + encodeURIComponent(chatUrl.split('/').pop()) + '&ids=' + encodeURIComponent(ids);
+      } });
+    }
+    if (p.pin || p.unpin) {
+      buttons.push({ label: p.pin ? 'Pin' : 'Unpin', run: function () {
+        post('/pin', { msg: id, pin: p.pin ? '1' : '0' }, function (xhr) {
+          if (xhr.status === 204) {
+            window.location.reload(); // the pinned banner is part of the page
+          } else {
+            alert(xhr.responseText || 'Could not change the pinned message.');
+          }
+        });
+      } });
+    }
+    if (p.edit) {
+      buttons.push({ label: 'Edit', run: function () {
+        setMode({ kind: 'edit', id: id, title: 'Edit message', text: p.text });
+        input.value = p.text;
+        input.focus();
+      } });
+    }
+    if (p.deleteForMe || p.deleteForAll) {
+      buttons.push({ label: 'Delete', danger: true, run: function () {
+        // Second step, like Telegram: who to delete it for.
+        var choices = [];
+        if (p.deleteForAll) {
+          choices.push({ label: p.deleteForMe ? 'Delete for everyone' : 'Delete', danger: true, run: function () { deleteMessages(ids, true); } });
+        }
+        if (p.deleteForMe) {
+          choices.push({ label: p.deleteForAll ? 'Delete for me' : 'Delete', danger: true, run: function () { deleteMessages(ids, false); } });
+        }
+        openSheet(choices);
+      } });
+    }
+    if (buttons.length) {
+      openSheet(buttons);
+    }
+  }
+
+  function closestMessage(node) {
+    while (node && node !== live) {
+      if (node.nodeName === 'LI') {
+        return node.classList.contains('msg') ? node : null;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
   if (stick) {
+    document.addEventListener('click', function (e) {
+      var node = e.target;
+      // Reply quotes and the pinned banner jump to their message.
+      for (var n = node; n && n !== document; n = n.parentNode) {
+        if (n.getAttribute && n.getAttribute('data-reply')) {
+          openReply(n, e);
+          return;
+        }
+        if (n.classList && (n.classList.contains('photo') || n.nodeName === 'A' || n.id === 'sheet')) {
+          return; // photos and links have their own handling
+        }
+      }
+      var li = closestMessage(node);
+      if (!li || li.classList.contains('pending') || !li.getAttribute('data-ids')) {
+        return;
+      }
+      // Text being selected (long press): don't open the sheet.
+      if (window.getSelection && String(window.getSelection())) {
+        return;
+      }
+      var first = li.getAttribute('data-ids').split(',')[0];
+      request('GET', chatUrl + '/msg/' + first + '?t=' + now(), null, function (xhr) {
+        if (xhr.status !== 200) {
+          return;
+        }
+        try {
+          sheetFor(li, JSON.parse(xhr.responseText));
+        } catch (err) { /* ignore a broken answer */ }
+      });
+    }, false);
+  }
+
+  if (stick && around) {
+    // Opened at a message: scroll to it (it's highlighted by the server).
+    var target = findMessage(around);
+    if (target) {
+      showMessage(target);
+    }
+    window.onload = function () {
+      if (target) {
+        showMessage(target);
+      }
+    };
+  } else if (stick) {
     // The #bottom anchor already does this without JS; this covers old
     // Safari versions that drop the anchor after a redirect.
     toBottom();
@@ -849,5 +1114,8 @@
       }
     };
   }
-  schedule();
+  // No version (a page opened at an older message): no live updates.
+  if (version !== null) {
+    schedule();
+  }
 })();

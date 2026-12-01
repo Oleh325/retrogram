@@ -13,7 +13,7 @@
 // on the first bubble, and the tail and (in group chats) the avatar on the last.
 
 const { html, raw, esc, csrfField, layout } = require('./html');
-const { contentText, serviceText } = require('./content');
+const { contentText, serviceText, previewText, mediaPreview } = require('./content');
 const { timeOfDay, dayLabel, dayKey } = require('./time');
 const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
@@ -208,6 +208,32 @@ function toUnits(messages) {
   return units;
 }
 
+// One-line description of a message, for reply quotes and the pinned banner.
+function quoteText(m) {
+  const media = mediaPreview(m);
+  return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim();
+}
+
+// The quote at the top of a reply: the replied message's sender and a line
+// of it. Tapping it jumps to that message (app.js scrolls to it if it's on
+// the page; the link opens the chat around it otherwise).
+function replyQuote(m, chat, peers, replies) {
+  const r = m.reply_to;
+  if (!r || r._ !== 'messageReplyToMessage') return '';
+  if (r.chat_id && r.chat_id !== chat.id) {
+    // A reply to a message in another chat: no jumping there.
+    const from = r.origin ? peers.forwardedFrom({ forward_info: { origin: r.origin } }) : '';
+    return html`<span class="reply"><span class="reply-name">${from || 'Reply'}</span><span class="reply-text">${r.content ? contentText(r.content) || '' : ''}</span></span>`;
+  }
+  const target = replies ? replies.get(r.message_id) : undefined;
+  if (!target) {
+    return target === null
+      ? html`<span class="reply"><span class="reply-text">Deleted message</span></span>`
+      : '';
+  }
+  return html`<a class="reply" href="/chat/${chat.id}?at=${target.id}" data-reply="${target.id}"><span class="reply-name n${colorIndex(peers.senderAccent(target), senderKey(target))}">${peers.senderName(target)}</span><span class="reply-text">${quoteText(target)}</span></a>`;
+}
+
 // One bubble for a unit. The header (sender, "Forwarded from") comes from
 // the first message, the time and ticks from the last, and an album's
 // caption from whichever item has one.
@@ -224,6 +250,10 @@ function bubble(unit, chat, peers, pos) {
   if (unit.msgs.some(function (x) { return x.sending_state && x.sending_state._ === 'messageSendingStatePending'; })) {
     classes.push('pending');
   }
+  if (pos.highlight && unit.msgs.some(function (x) { return x.id === pos.highlight; })) classes.push('highlight');
+  // id and data-ids let app.js find a message (jumping to replies) and act
+  // on the whole unit (an album's actions cover all its items).
+  const ids = unit.msgs.map(function (x) { return x.id; }).join(',');
 
   const fwd = head.forward_info ? peers.forwardedFrom(head) : '';
   let media = null;
@@ -241,11 +271,12 @@ function bubble(unit, chat, peers, pos) {
   const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '');
   const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
-  return html`<li class="${classes.join(' ')}">
+  return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}">
 ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
+${replyQuote(head, chat, peers, pos.replies)}
 ${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}</span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
 </div>
 </li>`;
@@ -255,6 +286,8 @@ ${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}<
 // peers: the session's Telegram client (senderName, senderAccent, forwardedFrom).
 // opts.next: the message right after the last one, if it's already on the
 // page (for older batches), so the last bubble knows whether it ends a group.
+// opts.replies: Map of replied-to messages (tg.replyTargets).
+// opts.highlight: id of a message to highlight (opened at that message).
 function messageItems(chat, messages, peers, opts) {
   opts = opts || {};
   if (!messages.length) return html`<li class="empty"><span>No messages here yet.</span></li>`;
@@ -281,15 +314,21 @@ function messageItems(chat, messages, peers, opts) {
       first: !attached(prevUnit && prevUnit.msgs[prevUnit.msgs.length - 1], first),
       last: !attached(last, nextUnit ? nextUnit.msgs[0] : opts.next),
       withSenders: withSenders,
-      saved: saved
+      saved: saved,
+      replies: opts.replies,
+      highlight: opts.highlight
     }));
   });
   return html`${parts}`;
 }
 
-// opts: { platform, csrf, chat, messages, peers, version, olderId, isLatest, error, draft }
+// opts: { platform, csrf, chat, messages, peers, version, olderId, isLatest,
+//         aroundId, replies, pinned, error, draft }
 //   olderId: id of the oldest message shown, if there may be older ones
 //   isLatest: showing the newest messages (live updates, sticks to the bottom)
+//   aroundId: opened at this message (replies, pinned banner): highlighted,
+//             scrolled to, no live updates (the ↓ button goes to the latest)
+//   pinned: the chat's pinned message, for the banner under the header
 function chatPage(opts) {
   const chat = opts.chat;
   const peers = opts.peers;
@@ -298,24 +337,33 @@ function chatPage(opts) {
   const oldest = opts.messages.length ? opts.messages[0].id : '';
   const live = opts.isLatest
     ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}"`
-    : '';
+    : opts.aroundId
+      ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"`
+      : '';
+  const scripted = opts.isLatest || !!opts.aroundId;
+  const pinned = opts.pinned;
   return layout({
     title: title,
     platform: opts.platform,
-    bodyClass: 'chat-page',
+    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : ''),
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
-    scripts: opts.isLatest ? ['/static/app.js'] : [],
+    scripts: scripted ? ['/static/app.js'] : [],
     body: html`
+${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message</span><span class="pinned-text">${quoteText(pinned)}</span></a>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}
-<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers)}</ul>
+<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, highlight: opts.aroundId })}</ul>
 ${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
+${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 <form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
+  <div class="compose-mode" id="compose-mode" style="display:none"><a href="#" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title"></span><span class="compose-text" id="compose-mode-text"></span></div>
+  <input type="hidden" name="reply_to" id="compose-reply" value="">
+  <input type="hidden" name="edit" id="compose-edit" value="">
   <div class="row">
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>
