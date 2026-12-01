@@ -18,9 +18,12 @@ their own session.
   fragment** to swap in with `innerHTML` (not JSON). `public/app.js` keeps
   the element with `id="live"` updated (`data-poll`, `data-version`;
   `data-stick="1"` keeps a chat scrolled to the bottom). Rows with
-  `data-key` (chat list rows: the chat id) are patched one by one
-  (`patchList`): unchanged rows are kept, so only what changed is redrawn.
-  Without keys the list is replaced. Poll results and older batches are
+  `data-key` and `data-sig` (a fingerprint) are patched one by one
+  (`patchList`): unchanged rows keep their elements, so only what changed is
+  redrawn. Chat list rows (key: chat id) and chat items (`keyed()` in
+  `views/chat.js`: m<id>, d<day>, s<id>) both have them. Before 0.5.3 every
+  chat refresh rebuilt every message and reloaded its photos. Lists without
+  keys are replaced. Poll results and older batches are
   applied only when no finger is on the screen (`whenNotTouching`).
   Changing the page mid-swipe interrupts scrolling on iOS 6.
   - Versions come from `nextVersion()` in `src/telegram.js`: a per-process
@@ -282,6 +285,15 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
   fixed bars must be unfixed under `.typing`
 - the page itself scrolls (no inner scrolling panels): on iOS 6 the address
   bar only shows at the top of the page
+
+**Performance (iPhone 4S):**
+- Pages and fragments are gzipped by `send()` in `server.js`.
+- Avoid paint-heavy styles on things that repeat (bubbles, avatars, list
+  rows): no blurred `box-shadow` or gradients there (bubbles use a 1 px
+  bottom border). One-off bars and buttons may have them.
+- Don't serialize big DOM parts in timers (`live.innerHTML` in a poll);
+  look elements up instead.
+- Drop transforms after animations: each one keeps a GPU layer.
 
 **Pages:**
 - keep pages light: no avatars or other images yet, and no web fonts

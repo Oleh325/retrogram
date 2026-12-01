@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.5.2**
+**Current version: 0.5.3**
 
 ## Features
 
@@ -207,6 +207,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.5.3 | Performance: chats update only the messages that changed, pages are gzipped (about 7× smaller), lighter drawing for smoother scrolling |
 | 0.5.2 | The message box always stays above the keyboard (swipe to reply, Reply/Edit from the menu, replying to older messages) |
 | 0.5.1 | Faster, smoother loading of more chats (20 at a time, appended, with a loading row; the next batch is preloaded) |
 | 0.5.0 | Search (chats and messages), chat list loads more as you scroll, menu sidebar with profile, version and log out |

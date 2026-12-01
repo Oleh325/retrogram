@@ -5,6 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const tls = require('node:tls');
+const zlib = require('node:zlib');
 const express = require('express');
 
 const config = require('./config');
@@ -93,8 +94,18 @@ app.use(function (req, res, next) {
   next();
 });
 
+// Sends HTML, gzipped when the browser accepts it (Safari 6 does): chat
+// pages and refreshes are mostly repetitive markup and shrink a lot, which
+// matters on slow connections.
 function send(res, body, status) {
-  res.status(status || 200).type('html').send(body);
+  res.status(status || 200).type('html');
+  const text = String(body);
+  if (text.length > 1024 && /\bgzip\b/.test(res.req.get('accept-encoding') || '')) {
+    res.set('Content-Encoding', 'gzip');
+    res.vary('Accept-Encoding');
+    return res.send(zlib.gzipSync(text));
+  }
+  res.send(text);
 }
 
 // Optional instance password.

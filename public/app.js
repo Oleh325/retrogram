@@ -46,7 +46,6 @@
   // scroll events. They must never count as the user scrolling up.
   var lastTop = 0;
   var ignoreScrollUntil = 0;
-  var PENDING = /class="[^"]*\bpending\b/;
 
   function byId(id) {
     return document.getElementById(id);
@@ -249,7 +248,7 @@
     if (timer) {
       clearTimeout(timer);
     }
-    timer = setTimeout(poll, PENDING.test(live.innerHTML) ? 1000 : INTERVAL);
+    timer = setTimeout(poll, live.querySelector('.msg.pending') ? 1000 : INTERVAL);
   }
 
   function poll() {
@@ -1315,6 +1314,11 @@
       if (reply) {
         startReply(li);
       }
+      // Drop the transform after the spring-back: it keeps a GPU layer.
+      setTimeout(function () {
+        li.style.webkitTransition = '';
+        li.style.webkitTransform = '';
+      }, 250);
     };
     live.addEventListener('touchend', endSwipe, false);
     live.addEventListener('touchcancel', endSwipe, false);

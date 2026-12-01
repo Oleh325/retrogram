@@ -18,6 +18,8 @@ const { timeOfDay, dayLabel, dayKey } = require('./time');
 const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 
+const crypto = require('node:crypto');
+
 const ATTACH_SECONDS = 900; // Telegram Desktop's kAttachMessageToPreviousSecondsDelta
 
 function multiline(text) {
@@ -302,7 +304,7 @@ ${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}<
 // opts.highlight: id of a message to highlight (opened at that message).
 function messageItems(chat, messages, peers, opts) {
   opts = opts || {};
-  if (!messages.length) return html`<li class="empty"><span>No messages here yet.</span></li>`;
+  if (!messages.length) return keyed('empty', html`<li class="empty"><span>No messages here yet.</span></li>`);
   const withSenders = showsSenders(chat);
   const saved = peers.isSavedMessages(chat);
   const units = toUnits(messages);
@@ -313,25 +315,34 @@ function messageItems(chat, messages, peers, opts) {
     const last = unit.msgs[unit.msgs.length - 1];
     const day = dayKey(first.date);
     if (day !== lastDay) {
-      parts.push(html`<li class="day" data-day="${day}"><span>${dayLabel(first.date)}</span></li>`);
+      parts.push(keyed('d' + day, html`<li class="day" data-day="${day}"><span>${dayLabel(first.date)}</span></li>`));
       lastDay = day;
     }
     if (isService(first)) {
-      parts.push(html`<li class="service"><span>${serviceText(first.content, peers.senderName(first))}</span></li>`);
+      parts.push(keyed('s' + first.id, html`<li class="service"><span>${serviceText(first.content, peers.senderName(first))}</span></li>`));
       return;
     }
     const prevUnit = units[i - 1];
     const nextUnit = units[i + 1];
-    parts.push(bubble(unit, chat, peers, {
+    parts.push(keyed('m' + first.id, bubble(unit, chat, peers, {
       first: !attached(prevUnit && prevUnit.msgs[prevUnit.msgs.length - 1], first),
       last: !attached(last, nextUnit ? nextUnit.msgs[0] : opts.next),
       withSenders: withSenders,
       saved: saved,
       replies: opts.replies,
       highlight: opts.highlight
-    }));
+    })));
   });
   return html`${parts}`;
+}
+
+// Adds data-key and data-sig (a fingerprint of the item) to a list item, so
+// app.js can update a chat by replacing only the items that changed (like
+// the chat list). Without them every refresh rebuilt every message.
+function keyed(key, item) {
+  const markup = item.__raw;
+  const sig = crypto.createHash('md5').update(markup).digest('hex').slice(0, 10);
+  return raw(markup.replace(/^<li /, '<li data-key="' + esc(key) + '" data-sig="' + sig + '" '));
 }
 
 // opts: { platform, csrf, chat, messages, peers, version, olderId, isLatest,

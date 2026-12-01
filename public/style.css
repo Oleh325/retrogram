@@ -241,9 +241,7 @@ input[type="password"] {
   font-weight: bold;
   line-height: 52px;
   text-align: center;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
   border-radius: 50%;
-  overflow: hidden;
 }
 
 .avatar.small {
@@ -269,13 +267,15 @@ input[type="password"] {
   margin-top: -2px;
 }
 
-.c0 { background: -webkit-linear-gradient(top, #ff885e, #ff516a); }
-.c1 { background: -webkit-linear-gradient(top, #ffcd6a, #ffa85c); }
-.c2 { background: -webkit-linear-gradient(top, #82b1ff, #665fff); }
-.c3 { background: -webkit-linear-gradient(top, #a0de7e, #54cb68); }
-.c4 { background: -webkit-linear-gradient(top, #53edd6, #28c9b7); }
-.c5 { background: -webkit-linear-gradient(top, #72d5fd, #2a9ef1); }
-.c6 { background: -webkit-linear-gradient(top, #e0a2f3, #d669ed); }
+/* Flat colors (the middle of Telegram's gradients): cheaper to paint when
+   a long chat list scrolls on the 4S */
+.c0 { background: #ff6b64; }
+.c1 { background: #ffba63; }
+.c2 { background: #7488ff; }
+.c3 { background: #7ad373; }
+.c4 { background: #3ddbc6; }
+.c5 { background: #4cbbf7; }
+.c6 { background: #db86f0; }
 
 /* Sender name colors in groups (darker versions of the avatar colors) */
 .n0 { color: #d9534a; }
@@ -497,12 +497,12 @@ input[type="password"] {
   font-weight: bold;
   line-height: 20px;
   text-align: center;
-  background: -webkit-linear-gradient(top, #5aaaf0, #3a8ad8);
+  background: #4a9ae4;
   border-radius: 10px;
 }
 
 .badge.muted {
-  background: -webkit-linear-gradient(top, #c2c8ce, #a9b0b7);
+  background: #b5bcc3;
 }
 
 .pinned {
@@ -590,8 +590,8 @@ body.chat-page {
   line-height: 1.3;
   word-wrap: break-word;
   background: #fff;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.14);
   border-radius: 16px;
-  -webkit-box-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
 }
 
 .out .bubble {
