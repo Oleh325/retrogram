@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.4.1**
+**Current version: 0.5.0**
 
 ## Features
 
@@ -18,6 +18,11 @@ light server-rendered HTML that works in Safari 6.
   real photo, and tap again for full screen (pinch or double-tap to zoom,
   swipe for the previous/next photo, with an "N of total" counter). Albums (several photos or videos
   sent together) show as one bubble with a grid.
+- Search: chats by name and messages in all chats, as you type; a message
+  result opens its chat at that message
+- The chat list loads more chats as you scroll down
+- Menu (☰) with your profile photo, name, @username and phone, the version,
+  and Log out
 - Chat list photo/video messages show a small thumbnail with the caption
 - Chat list with last message ("You:" / sender name), time,
   read ticks, pinned chats, and an unread badge (blue, or gray for muted
@@ -198,10 +203,11 @@ All settings go in `.env` (see `.env.example`):
 ## Versioning
 
 `X.Y.Z`: **X** is a major release, **Y** a new feature release, and **Z**
-bugfixes and improvements. The version is shown in the page footer.
+bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.5.0 | Search (chats and messages), chat list loads more as you scroll, menu sidebar with profile, version and log out |
 | 0.4.1 | Swipe left to reply; forward with a comment, only to chats you can post in; tap beside a message for its options; message time no longer touches the bubble edge |
 | 0.4.0 | Replies (quotes, jump to the original), message actions (reply, forward, pin, edit, delete), pinned message banner |
 | 0.3.3 | Photo viewer counter and swiping between the chat's photos; thumbnails for photo/video messages in the chat list |

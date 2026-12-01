@@ -194,8 +194,23 @@ their own session.
   otherwise. An unknown id opens the chat normally.
 - **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
   under the header. Pinning/unpinning reloads the page.
-- **Footer:** the version footer is only on the chat list (`footer: true` in
-  `layout()`); it will move to a settings menu later.
+- **Chat list paging:** the page shows `CHATS_FIRST` (50) chats
+  (`data-count`). Near the bottom, `app.js` asks `/chats/list` for 50 more
+  (a bigger `n` and no version), and the new rows arrive through
+  `patchList`. The server calls `tg.ensureChats(n)` (TDLib `loadChats` until
+  there are enough, or 404 = all loaded) and sends `X-Has-More`.
+- **Search** (`/search?q=`, `views/search.js`): chats by name
+  (`searchChats`, then `searchChatsOnServer`) and messages in all chats
+  (`searchMessages` on the main list, 30 per page, `?offset=` for "More
+  results"). Message rows open `/chat/:id?at=<msg>`, with the match in bold
+  in an escaped snippet. As you type (350 ms pause) the XHR fragment replaces
+  the chat list; without JavaScript, `/search` is a page.
+- **Menu** (`views/menu.js`): the ☰ button in the chat list header opens a
+  sidebar with your profile (`tg.me()`: photo, name, @username, phone), the
+  version and Log out (and Lock with an instance password). Without
+  JavaScript, ☰ links to the `/menu` page. Settings and profile editing go
+  here in 0.6.0. There's no version footer any more (`footer` in `layout()`
+  is unused).
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
   TDLib data lives in `data/sessions/<key>/`, where key = HMAC(server secret,
   sid), so folder names can't be turned back into cookies. The secret is

@@ -207,6 +207,10 @@
   // Swaps in a new list from the server (poll or send response).
   function applyList(xhr) {
     var v = xhr.getResponseHeader('X-List-Version');
+    if (listCount) {
+      listMore = xhr.getResponseHeader('X-Has-More') === '1';
+      loadingMoreChats = false;
+    }
     var keepBottom = forceBottom || (stick && atBottom());
     forceBottom = false;
     if (v) {
@@ -246,7 +250,8 @@
     }
     busy = true;
     var asked = oldest;
-    var q = '?v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') + '&t=' + now();
+    var q = '?v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') +
+      (listCount ? '&n=' + listCount : '') + '&t=' + now();
     request('GET', url + q, null, function (xhr) {
       busy = false;
       if (xhr.status === 200) {
@@ -270,6 +275,126 @@
       }
       schedule();
     });
+  }
+
+  // ---- chat list: more chats, search, sidebar ----
+  // The chat list shows data-count chats. Scrolling near the bottom asks for
+  // CHATS_MORE more: the poll gets a bigger n (and no version, so it answers
+  // with the list), and the new rows are added by patchList.
+  var CHATS_MORE = 50;
+  var listCount = !stick && live.getAttribute('data-count') ? Number(live.getAttribute('data-count')) : 0;
+  var listMore = live.getAttribute('data-more') === '1';
+  var loadingMoreChats = false;
+
+  function loadMoreChats() {
+    if (!listCount || !listMore || loadingMoreChats) {
+      return;
+    }
+    loadingMoreChats = true;
+    listCount += CHATS_MORE;
+    version = '';
+    poll();
+  }
+
+  var results = byId('search-results');
+  var searchInput = byId('search-input');
+  var searchTimer = null;
+  var searchAsked = '';
+
+  function showResults(on) {
+    results.style.display = on ? 'block' : 'none';
+    live.style.display = on ? 'none' : 'block';
+  }
+
+  function search(query) {
+    searchAsked = query;
+    if (!query) {
+      results.innerHTML = '';
+      showResults(false);
+      return;
+    }
+    request('GET', '/search?q=' + encodeURIComponent(query) + '&t=' + now(), null, function (xhr) {
+      if (xhr.status !== 200 || searchAsked !== query) {
+        return; // failed, or the user typed on meanwhile
+      }
+      results.innerHTML = xhr.responseText;
+      showResults(true);
+    });
+  }
+
+  if (results && searchInput) {
+    var searchForm = byId('search-form');
+    // Cancel shows while searching (like iOS).
+    searchInput.addEventListener('focus', function () {
+      searchForm.classList.add('active');
+    }, false);
+    // Search as you type, after a short pause.
+    searchInput.addEventListener('input', function () {
+      clearTimeout(searchTimer);
+      var query = searchInput.value.replace(/^\s+|\s+$/g, '');
+      searchTimer = setTimeout(function () {
+        search(query);
+      }, 350);
+    }, false);
+    // The keyboard's Search key: search now and put the keyboard away.
+    byId('search-form').onsubmit = function () {
+      clearTimeout(searchTimer);
+      search(searchInput.value.replace(/^\s+|\s+$/g, ''));
+      searchInput.blur();
+      return false;
+    };
+    byId('search-cancel').onclick = function () {
+      clearTimeout(searchTimer);
+      searchInput.value = '';
+      searchInput.blur();
+      searchForm.classList.remove('active');
+      search('');
+      return false;
+    };
+    // "More results": the next page of messages, in place of the link.
+    results.addEventListener('click', function (e) {
+      var link = e.target;
+      if (!link.getAttribute || !link.getAttribute('data-offset')) {
+        return;
+      }
+      e.preventDefault();
+      var item = link.parentNode;
+      link.textContent = 'Loading...';
+      request('GET', '/search?q=' + encodeURIComponent(searchAsked) + '&offset=' +
+        encodeURIComponent(link.getAttribute('data-offset')) + '&t=' + now(), null, function (xhr) {
+        if (xhr.status !== 200) {
+          link.textContent = 'More results';
+          return;
+        }
+        var holder = document.createElement('ul');
+        holder.innerHTML = xhr.responseText;
+        while (holder.firstChild) {
+          item.parentNode.insertBefore(holder.firstChild, item);
+        }
+        item.parentNode.removeChild(item);
+      });
+    }, false);
+  }
+
+  // The sidebar (menu): ☰ slides it in, tapping beside it closes it.
+  var menuButton = byId('menu-button');
+  if (menuButton && byId('sidebar')) {
+    menuButton.onclick = function () {
+      document.body.classList.add('sidebar-open');
+      return false;
+    };
+    byId('sidebar-backdrop').onclick = function () {
+      document.body.classList.remove('sidebar-open');
+    };
+  }
+
+  if (listCount) {
+    window.onscroll = function () {
+      // Near the bottom (within two screens): load more chats.
+      if (pageHeight() - scrollTop() - window.innerHeight < window.innerHeight * 2) {
+        loadMoreChats();
+      }
+    };
   }
 
   // ---- older messages ----

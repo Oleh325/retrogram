@@ -71,6 +71,7 @@ function create(cfg, dir) {
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
+  let allChatsLoaded = false; // TDLib said there are no more chats to load
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
   const sendTimes = [];
   // Temporary ids of sent messages that Telegram has already confirmed (or
@@ -200,6 +201,8 @@ function create(cfg, dir) {
         const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
         users.set(u.user.id, {
           name: name || 'Deleted account',
+          username: u.user.usernames && u.user.usernames.active_usernames.length ? u.user.usernames.active_usernames[0] : '',
+          phone: u.user.phone_number || '',
           deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
           photo: u.user.profile_photo ? u.user.profile_photo.small : null
@@ -303,16 +306,25 @@ function create(cfg, dir) {
     return list._ === 'chatListFolder' ? 'folder:' + list.chat_folder_id : list._;
   }
 
-  async function loadChats() {
+  // Asks TDLib for more chats of the main list (they arrive as updates).
+  // TDLib answers 404 once every chat is loaded.
+  async function loadChats(limit) {
     try {
-      // loadChats returns 404 once everything is loaded; one batch is enough
-      // for the bare list. Pagination comes with the real chat list screen.
-      await client.invoke({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: 100 });
+      await client.invoke({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: limit || 100 });
     } catch (err) {
-      if (!(err && err.code === 404)) console.error('[tdl] loadChats failed:', err.message || err);
+      if (err && err.code === 404) allChatsLoaded = true;
+      else console.error('[tdl] loadChats failed:', err.message || err);
     }
     chatsLoaded = true;
     bump();
+  }
+
+  function mainChatCount() {
+    let n = 0;
+    chats.forEach(function (c) {
+      if ((c.positions || []).some(function (p) { return p.list._ === 'chatListMain'; })) n++;
+    });
+    return n;
   }
 
   // Waits until the auth state is something other than `fromType`, or the timeout.
@@ -433,6 +445,54 @@ function create(cfg, dir) {
 
     areChatsLoaded() {
       return chatsLoaded;
+    },
+
+    // Makes sure at least `count` chats of the main list are loaded (if there
+    // are that many). Returns true if there may be more after them.
+    async ensureChats(count) {
+      for (let i = 0; i < 5 && !allChatsLoaded && mainChatCount() < count; i++) {
+        await loadChats(Math.max(20, count - mainChatCount() + 10));
+      }
+      return !allChatsLoaded || mainChatCount() > count;
+    },
+
+    // The logged-in user, for the sidebar: { id, name, username, phone,
+    // photo, accent }, or null if not known yet.
+    me() {
+      const u = users.get(myId);
+      if (!u) return null;
+      return { id: myId, name: u.name, username: u.username, phone: u.phone, photo: u.photo, accent: u.accent };
+    },
+
+    // Chats matching a name: our own chats (searchChats, local), then
+    // searchChatsOnServer for ones TDLib doesn't have locally. Chat objects.
+    async searchChats(query, limit) {
+      const ids = [];
+      for (const method of ['searchChats', 'searchChatsOnServer']) {
+        try {
+          const r = await client.invoke({ _: method, query: query, limit: limit });
+          r.chat_ids.forEach(function (id) {
+            if (ids.indexOf(id) === -1) ids.push(id);
+          });
+        } catch (err) { /* nothing found, or offline */ }
+        if (ids.length >= limit) break;
+      }
+      return ids.map(function (id) { return chats.get(id); }).filter(Boolean).slice(0, limit);
+    },
+
+    // Messages matching `query` in all chats of the main list, newest first.
+    // offset: '' for the first page, then the returned nextOffset.
+    async searchMessages(query, offset, limit) {
+      const r = await client.invoke({
+        _: 'searchMessages',
+        chat_list: { _: 'chatListMain' },
+        query: query,
+        offset: offset || '',
+        limit: limit,
+        min_date: 0,
+        max_date: 0
+      });
+      return { messages: r.messages, nextOffset: r.next_offset || '', total: r.total_count };
     },
 
     getChat(chatId) {

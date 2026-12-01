@@ -5,11 +5,12 @@
 // "You: hi" for our own), and the unread badge (blue, or gray when the chat
 // is muted) or a pin for pinned chats.
 
-const { html, csrfField, layout } = require('./html');
+const { html, layout } = require('./html');
 const { previewText, contentText, mediaPreview } = require('./content');
 const { shortLabel } = require('./time');
 const { avatar, savedMessagesAvatar, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
+const { sidebar, menuButton } = require('./menu');
 
 const PREVIEW_MAX = 80;
 
@@ -80,6 +81,14 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 </a></li>`;
 }
 
+// The search bar at the top of the chat list (and of /search).
+function searchBar(query) {
+  return html`<form class="searchbar" action="/search" method="get" id="search-form">
+<a href="/chats" class="search-cancel" id="search-cancel">Cancel</a>
+<div class="search-field"><span class="search-icon"></span><input type="search" name="q" id="search-input" value="${query || ''}" placeholder="Search" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
+</form>`;
+}
+
 // Just the list markup: used in the page and by the poller.
 function chatListItems(chats, loaded, peers) {
   if (chats.length === 0) {
@@ -88,26 +97,23 @@ function chatListItems(chats, loaded, peers) {
   return html`${chats.map(function (c) { return chatRow(c, peers); })}`;
 }
 
-function chatsPage(platform, csrf, chats, loaded, version, gate, peers) {
+// The chat list page: the ☰ menu (sidebar with profile, version, log out),
+// the search bar, search results (shown instead of the list while
+// searching), and the live list. data-count is how many chats the page
+// shows; app.js asks for more when scrolling near the bottom (data-more).
+function chatsPage(opts) {
   return layout({
     title: 'Chats',
-    platform: platform,
-    footer: true,
+    platform: opts.platform,
     bodyClass: 'list-page',
+    left: menuButton(),
     scripts: ['/static/app.js'],
     body: html`
-<ul id="live" class="list chats" data-poll="/chats/list" data-version="${version}">${chatListItems(chats, loaded, peers)}</ul>
-<div class="actions">
-<form method="post" action="/tg/logout" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">
-  ${csrfField(csrf)}
-  <input type="submit" class="button danger" value="Log out">
-</form>
-${gate ? html`<form method="post" action="/lock">
-  ${csrfField(csrf)}
-  <input type="submit" class="button secondary" value="Lock Retrogram">
-</form>` : ''}
-</div>`
+${searchBar('')}
+<ul id="search-results" class="list chats" style="display:none"></ul>
+<ul id="live" class="list chats" data-poll="/chats/list" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}">${chatListItems(opts.chats, opts.loaded, opts.peers)}</ul>`,
+    after: sidebar(opts.me, opts.csrf, opts.gate)
   });
 }
 
-module.exports = { chatsPage, chatListItems };
+module.exports = { chatsPage, chatListItems, chatRow, searchBar };

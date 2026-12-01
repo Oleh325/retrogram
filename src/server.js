@@ -20,6 +20,8 @@ const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
 const { forwardPage } = require('./views/forward');
+const { searchResults, messageRows, searchPage } = require('./views/search');
+const { menuPage } = require('./views/menu');
 const { previewText, mediaPreview } = require('./views/content');
 
 const cfg = config.load();
@@ -218,23 +220,81 @@ function describeError(err) {
 
 // ---- Chats ----------------------------------------------------------------
 
+// The chat list shows CHATS_FIRST chats and grows by CHATS_MORE as the
+// user scrolls down (app.js asks /chats/list with a bigger n).
+const CHATS_FIRST = 50;
+const CHATS_MORE = 50;
+const CHATS_MAX = 1000;
+
 app.get('/chats', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
-  send(res, chatsPage(res.locals.platform, req.rgSession.csrf,
-    tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg.getVersion(), !!gate, tg));
+  const hasMore = await tg.ensureChats(CHATS_FIRST);
+  send(res, chatsPage({
+    platform: res.locals.platform,
+    csrf: req.rgSession.csrf,
+    chats: tg.getMainChats(CHATS_FIRST),
+    loaded: tg.areChatsLoaded(),
+    version: tg.getVersion(),
+    hasMore: hasMore,
+    gate: !!gate,
+    peers: tg,
+    me: tg.me()
+  }));
 });
 
-// Poll endpoint: 204 if nothing changed since ?v=, else the list markup.
+// Poll endpoint: 204 if nothing changed since ?v=, else the first n chats
+// (the page asks for more by sending a bigger n and no version).
+// X-Has-More says whether there are chats after them.
 // 409 if this session isn't logged in, so the page can reload.
 app.get('/chats/list', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.status(409).end();
+  const n = Math.min(CHATS_MAX, Math.max(CHATS_FIRST, parseInt(req.query.n, 10) || CHATS_FIRST));
+  const hasMore = await tg.ensureChats(n);
   const version = tg.getVersion();
   if (String(req.query.v) === String(version)) return res.status(204).end();
   res.set('X-List-Version', String(version));
-  send(res, chatListItems(tg.getMainChats(CHAT_LIMIT), tg.areChatsLoaded(), tg).__raw);
+  res.set('X-Has-More', hasMore ? '1' : '0');
+  send(res, chatListItems(tg.getMainChats(n), tg.areChatsLoaded(), tg).__raw);
+});
+
+// Search: chats by name and messages in all chats. As you type, app.js gets
+// just the results (XHR); without JavaScript this is a page. ?offset= is the
+// next page of message results ("More results").
+const SEARCH_CHATS = 10;
+const SEARCH_MESSAGES = 30;
+
+app.get('/search', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return isXhr(req) ? res.status(409).end() : res.redirect(303, '/tg');
+  const query = String(req.query.q || '').replace(/^\s+|\s+$/g, '').slice(0, 100);
+  const offset = String(req.query.offset || '');
+  if (!query) return isXhr(req) ? send(res, '') : res.redirect(303, '/chats');
+  let found = { messages: [], nextOffset: '' };
+  try {
+    found = await tg.searchMessages(query, offset, SEARCH_MESSAGES);
+  } catch (err) {
+    console.error('[search] searchMessages failed:', err.message || err);
+  }
+  const getChat = function (id) { return tg.getChat(id); };
+  if (offset) {
+    // "More results": just the next message rows.
+    return send(res, messageRows(found, query, tg, getChat).__raw);
+  }
+  const chats = await tg.searchChats(query, SEARCH_CHATS);
+  const results = searchResults(query, chats, found, tg, getChat);
+  if (isXhr(req)) return send(res, results.__raw);
+  send(res, searchPage(res.locals.platform, query, results));
+});
+
+// The menu as a page, for browsers without JavaScript (with it, the chat
+// list's sidebar shows the same).
+app.get('/menu', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  send(res, menuPage(res.locals.platform, tg.me(), req.rgSession.csrf, !!gate));
 });
 
 // ---- One chat --------------------------------------------------------------
