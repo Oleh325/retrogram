@@ -259,8 +259,17 @@ their own session.
     plain words (`FRIENDLY_ERRORS`).
   - **Photo upload** (`POST /settings/photo`, multipart, **busboy**): one
     JPEG/PNG of at most 10 MB, streamed into the session's `uploads/` folder
-    (old ones deleted after an hour), then `setProfilePhoto` with the local
-    path. The global CSRF check skips this route; it checks the token itself,
+    (old ones deleted after an hour). Then **sharp** turns it upright (EXIF;
+    not on the phone: iOS 6's canvas squashes big JPEGs and ignores EXIF)
+    and makes a preview (≤900 px). The crop page ("Move and Scale",
+    `public/profile.js`) sends the square in preview pixels; the server
+    scales it to the full photo, crops, resizes to 640×640 and calls
+    `setProfilePhoto`. Upload names are server-made (`photo-<time>`, checked
+    by `UPLOAD_NAME`).
+  - **Profile photo gallery:** tapping your photo on Edit profile opens all
+    of them (`tg.myProfilePhotos`, newest first) in the shared viewer;
+    holding one offers Download (opens it, for Safari's Save Image) and
+    Delete (`POST /settings/photo/delete`). The global CSRF check skips this route; it checks the token itself,
     and the token must come before the file in the form.
   - **Keep-alive:** the servers keep idle connections for 120 s
     (`keepAliveTimeout`). With Node's default of 5 s, Safari reuses
@@ -326,6 +335,11 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
 - no build step and no frameworks: what is in `public/` is what ships
 - `public/app.js` mixes ES3-style code and ES5 (`forEach`, `classList`,
   `addEventListener`); both are fine
+
+**Shared scripts:** `public/viewer.js` is the full-screen photo viewer
+(`Retro.viewer`: zoom, swipe, "N of total", hold menu) and the action sheet
+(`Retro.sheet`), used by the chat page (`app.js`) and the profile photo
+pages (`profile.js`). Load it before them.
 
 **CSS for Safari 6:**
 - flexbox only in the old syntax (`display: -webkit-box`, `-webkit-box-flex`);

@@ -545,6 +545,25 @@ function create(cfg, dir) {
       }
     },
 
+    // All our profile photos, the current one first: [{ id, full }] where
+    // full is the largest size (a TDLib file). Ids are strings (int64).
+    async myProfilePhotos() {
+      try {
+        const r = await client.invoke({ _: 'getUserProfilePhotos', user_id: myId, offset: 0, limit: 100 });
+        return r.photos.map(function (p) {
+          const sizes = (p.sizes || []).filter(function (s) { return s.photo; })
+            .sort(function (a, b) { return a.width - b.width; });
+          return sizes.length ? { id: p.id, full: sizes[sizes.length - 1].photo } : null;
+        }).filter(Boolean);
+      } catch (err) {
+        return [];
+      }
+    },
+
+    async deleteProfilePhoto(id) {
+      await client.invoke({ _: 'deleteProfilePhoto', profile_photo_id: id });
+    },
+
     // New profile photo from an uploaded image file (TDLib uploads it).
     async setProfilePhoto(path) {
       await client.invoke({

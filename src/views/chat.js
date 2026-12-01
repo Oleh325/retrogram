@@ -387,7 +387,7 @@ function chatPage(opts) {
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
-    scripts: scripted ? ['/static/app.js'] : [],
+    scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
     body: html`
 ${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message</span><span class="pinned-text">${quoteText(pinned)}</span></a>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}

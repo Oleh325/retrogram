@@ -8,7 +8,7 @@
 // JavaScript; the server answers with the page again (redirect).
 
 const { html, csrfField, layout } = require('./html');
-const { avatar } = require('./avatar');
+const { avatar, fileUrl } = require('./avatar');
 const { VERSION } = require('../version');
 
 function toggle(csrf, name, label, on, note) {
@@ -65,26 +65,33 @@ function settingsPage(platform, csrf, me, prefs, gate) {
   });
 }
 
-// opts: { me, bio, error, saved, values (what was typed, after an error) }
+// opts: { me, bio, photos, error, saved, values (what was typed, after an error) }
+//   photos: tg.myProfilePhotos(); tapping the avatar opens them in the viewer
+//   (public/profile.js), "1 of N", swipe, hold for Save / Delete.
 function profilePage(platform, csrf, opts) {
   const me = opts.me || {};
+  const photos = (opts.photos || []).map(function (p, i) {
+    return { id: String(p.id), full: fileUrl(p.full), pos: i + 1 };
+  });
   const v = opts.values || { first: me.first, last: me.last, bio: opts.bio, username: me.editableUsername };
   return layout({
     title: 'Edit profile',
     platform: platform,
     bodyClass: 'settings-page',
     back: { href: '/settings', label: 'Settings' },
+    scripts: ['/static/viewer.js', '/static/profile.js'],
     body: html`
 ${opts.error ? html`<p class="group-message error">${opts.error}</p>` : ''}
 ${opts.saved ? html`<p class="group-message saved">${opts.saved}</p>` : ''}
 
 <form method="post" action="/settings/photo" enctype="multipart/form-data" class="group photo-group" id="photo-form">
   ${csrfField(csrf)}
-  ${avatar(me.name, me.accent, me.id, 'large', me.photo)}
+  <a href="${photos.length ? photos[0].full : '#'}" id="my-photos" class="my-photos" data-photos="${JSON.stringify(photos)}">${avatar(me.name, me.accent, me.id, 'large', me.photo)}</a>
+  ${photos.length > 1 ? html`<span class="photo-count">${photos.length} photos · tap to see them</span>` : ''}
   <label class="photo-pick">Choose a new photo
     <input type="file" name="photo" accept="image/*" id="photo-input" onchange="if (this.value) this.form.submit();">
   </label>
-  <button type="submit" class="button secondary photo-submit">Upload photo</button>
+  <noscript><button type="submit" class="button secondary photo-submit">Upload photo</button></noscript>
 </form>
 
 <form method="post" action="/settings/profile">
@@ -109,4 +116,31 @@ ${opts.saved ? html`<p class="group-message saved">${opts.saved}</p>` : ''}
   });
 }
 
-module.exports = { settingsPage, profilePage };
+// The crop page ("Move and Scale"): the upright photo's preview (w x h
+// pixels) under a square frame. Without JavaScript the middle square is used.
+function cropPage(platform, csrf, base, w, h) {
+  const size = Math.min(w, h);
+  return layout({
+    title: 'Move and scale',
+    platform: platform,
+    bodyClass: 'crop-page',
+    back: { href: '/settings/profile', label: 'Cancel' },
+    scripts: ['/static/profile.js'],
+    body: html`
+<div class="crop" id="crop" data-w="${w}" data-h="${h}">
+  <img src="/settings/photo/preview/${base}" id="crop-img" alt="">
+  <div class="crop-frame" id="crop-frame"></div>
+</div>
+<p class="crop-hint" id="crop-hint">Move and pinch the photo to fit the square.</p>
+<form method="post" action="/settings/photo/crop" id="crop-form" class="crop-actions">
+  ${csrfField(csrf)}
+  <input type="hidden" name="f" value="${base}">
+  <input type="hidden" name="x" id="crop-x" value="${Math.round((w - size) / 2)}">
+  <input type="hidden" name="y" id="crop-y" value="${Math.round((h - size) / 2)}">
+  <input type="hidden" name="size" id="crop-size" value="${size}">
+  <button type="submit" class="button">Choose</button>
+</form>`
+  });
+}
+
+module.exports = { settingsPage, profilePage, cropPage };

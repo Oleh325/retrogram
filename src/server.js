@@ -23,7 +23,8 @@ const { messagePage } = require('./views/message');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
-const { settingsPage, profilePage } = require('./views/settings');
+const { settingsPage, profilePage, cropPage } = require('./views/settings');
+const sharp = require('sharp');
 const { newGroupPage, newChannelPage } = require('./views/create');
 const prefs = require('./prefs');
 const Busboy = require('busboy');
@@ -406,7 +407,7 @@ app.post('/settings/pref', function (req, res) {
 });
 
 async function renderProfile(req, res, tg, opts, status) {
-  opts = Object.assign({ me: tg.me() }, opts);
+  opts = Object.assign({ me: tg.me(), photos: await tg.myProfilePhotos() }, opts);
   if (opts.bio === undefined && !opts.values) opts.bio = await tg.myBio();
   send(res, profilePage(res.locals.platform, req.rgSession.csrf, opts), status);
 }
@@ -446,6 +447,16 @@ app.post('/settings/profile', async function (req, res) {
 // the session's folder (uploads/), then given to TDLib. The CSRF token is
 // the form's first field, so it's checked before any file is accepted.
 const PHOTO_UPLOAD_MAX = 10 * 1024 * 1024;
+const CROP_PREVIEW = 900;  // longest side of the preview the crop page shows
+const PROFILE_PHOTO = 640; // size of the square profile photo we send
+const UPLOAD_NAME = /^photo-\d+$/;
+
+// An upload of this session, by its base name (photo-<time>), or null.
+function uploadFile(req, base, suffix) {
+  if (!UPLOAD_NAME.test(String(base || ''))) return null;
+  const f = path.join(req.rgSession.dir, 'uploads', base + suffix);
+  return fs.existsSync(f) ? f : null;
+}
 const UPLOAD_KEEP_MS = 60 * 60 * 1000;
 
 app.post('/settings/photo', async function (req, res) {
@@ -495,17 +506,86 @@ app.post('/settings/photo', async function (req, res) {
       if (target) fs.unlink(target, function () {});
       return renderProfile(req, res, tg, { error: problem || 'Choose a photo first.' }, 400);
     }
+    // Next: the crop page. Turn the photo upright (EXIF), and make a
+    // smaller preview for the phone to frame on.
+    const base = path.basename(target).replace(/\.(jpg|png)$/, '');
     try {
-      await tg.setProfilePhoto(target);
+      await sharp(target).rotate().flatten({ background: '#ffffff' }).jpeg({ quality: 92 })
+        .toFile(path.join(dir, base + '-upright.jpg'));
+      await sharp(path.join(dir, base + '-upright.jpg'))
+        .resize(CROP_PREVIEW, CROP_PREVIEW, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 }).toFile(path.join(dir, base + '-preview.jpg'));
     } catch (err) {
-      return renderProfile(req, res, tg, { error: describeError(err) }, 400);
+      return renderProfile(req, res, tg, { error: 'That file isn\'t a photo Retrogram can read. Try another one.' }, 400);
+    } finally {
+      fs.unlink(target, function () {});
     }
-    res.redirect(303, '/settings/profile?saved=photo');
+    res.redirect(303, '/settings/photo/crop?f=' + base);
   });
   bb.on('error', function () {
     if (!res.headersSent) renderProfile(req, res, tg, { error: 'The upload failed. Try again.' }, 400);
   });
   req.pipe(bb);
+});
+
+// Crop page: the upright photo's preview under a square frame (iOS 6 style
+// "Move and Scale"). public/profile.js lets the user move and zoom it; the
+// form sends the square in preview pixels (default: the middle).
+app.get('/settings/photo/crop', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const base = String(req.query.f || '');
+  const preview = uploadFile(req, base, '-preview.jpg');
+  if (!preview) return res.redirect(303, '/settings/profile');
+  const meta = await sharp(preview).metadata();
+  send(res, cropPage(res.locals.platform, req.rgSession.csrf, base, meta.width, meta.height));
+});
+
+app.get('/settings/photo/preview/:name', function (req, res) {
+  const preview = uploadFile(req, req.params.name, '-preview.jpg');
+  if (!preview) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.type('image/jpeg').sendFile(preview);
+});
+
+app.post('/settings/photo/crop', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const base = String(req.body.f || '');
+  const upright = uploadFile(req, base, '-upright.jpg');
+  const preview = uploadFile(req, base, '-preview.jpg');
+  if (!upright || !preview) return renderProfile(req, res, tg, { error: 'That photo is gone. Choose it again.' }, 400);
+  try {
+    const big = await sharp(upright).metadata();
+    const small = await sharp(preview).metadata();
+    // The square, from preview pixels to the full photo's, kept inside it.
+    const k = big.width / small.width;
+    const num = function (v) { const n = Number(v); return isFinite(n) ? n : 0; };
+    const size = Math.max(1, Math.min(Math.round(num(req.body.size) * k), big.width, big.height));
+    const left = Math.max(0, Math.min(Math.round(num(req.body.x) * k), big.width - size));
+    const top = Math.max(0, Math.min(Math.round(num(req.body.y) * k), big.height - size));
+    const square = path.join(path.dirname(upright), base + '-square.jpg');
+    await sharp(upright).extract({ left: left, top: top, width: size, height: size })
+      .resize(PROFILE_PHOTO, PROFILE_PHOTO).jpeg({ quality: 90 }).toFile(square);
+    await tg.setProfilePhoto(square);
+  } catch (err) {
+    return renderProfile(req, res, tg, { error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/settings/profile?saved=photo');
+});
+
+// Deletes one of our profile photos (hold a photo in the gallery). XHR: 204.
+app.post('/settings/photo/delete', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = String(req.body.id || '');
+  if (!/^\d{1,20}$/.test(id)) return res.status(400).end();
+  try {
+    await tg.deleteProfilePhoto(id);
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
 });
 
 // The menu as a page, for browsers without JavaScript (with it, the chat
