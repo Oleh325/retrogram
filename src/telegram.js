@@ -202,6 +202,9 @@ function create(cfg, dir) {
         users.set(u.user.id, {
           name: name || 'Deleted account',
           username: u.user.usernames && u.user.usernames.active_usernames.length ? u.user.usernames.active_usernames[0] : '',
+          first: u.user.first_name || '',
+          last: u.user.last_name || '',
+          editableUsername: u.user.usernames ? u.user.usernames.editable_username : '',
           phone: u.user.phone_number || '',
           deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
@@ -472,7 +475,44 @@ function create(cfg, dir) {
     me() {
       const u = users.get(myId);
       if (!u) return null;
-      return { id: myId, name: u.name, username: u.username, phone: u.phone, photo: u.photo, accent: u.accent };
+      return {
+        id: myId, name: u.name, first: u.first, last: u.last, username: u.username,
+        editableUsername: u.editableUsername || '', phone: u.phone, photo: u.photo, accent: u.accent
+      };
+    },
+
+    // Our bio (the profile's "about" text), or ''.
+    async myBio() {
+      try {
+        const info = await client.invoke({ _: 'getUserFullInfo', user_id: myId });
+        return info.bio ? info.bio.text : '';
+      } catch (err) {
+        return '';
+      }
+    },
+
+    // Saves the profile fields that changed: { first, last, bio, username }.
+    // Throws Telegram's error (e.g. USERNAME_OCCUPIED) for the first failure.
+    async saveProfile(fields) {
+      const me = this.me() || {};
+      if (fields.first !== me.first || fields.last !== me.last) {
+        await client.invoke({ _: 'setName', first_name: fields.first, last_name: fields.last });
+      }
+      if (fields.bio !== await this.myBio()) {
+        await client.invoke({ _: 'setBio', bio: fields.bio });
+      }
+      if (fields.username !== (me.editableUsername || '')) {
+        await client.invoke({ _: 'setUsername', username: fields.username });
+      }
+    },
+
+    // New profile photo from an uploaded image file (TDLib uploads it).
+    async setProfilePhoto(path) {
+      await client.invoke({
+        _: 'setProfilePhoto',
+        photo: { _: 'inputChatPhotoStatic', photo: { _: 'inputFileLocal', path: path } },
+        is_public: false
+      });
     },
 
     // Chats matching a name: our own chats (searchChats, local), then

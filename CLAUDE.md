@@ -244,6 +244,24 @@ their own session.
   results"). Message rows open `/chat/:id?at=<msg>`, with the match in bold
   in an escaped snippet. As you type (350 ms pause) the XHR fragment replaces
   the chat list; without JavaScript, `/search` is a page.
+- **Settings** (`views/settings.js`, iOS 6 grouped tables): `/settings`
+  (profile row, switches, log out, version) and `/settings/profile` (name,
+  bio, @username, photo).
+  - **Preferences** (`src/prefs.js`): dark theme and auto-download photos,
+    kept per device in cookies (`rg_theme`, `rg_photos`). The middleware adds
+    `dark` / `autoload` to the `<html>` classes (`res.locals.platform` is
+    only used as that class list), so pages render in the right theme. The
+    dark theme is CSS under `.dark`, including dark bubble-tail SVGs.
+  - **Auto-download** (`autoLoadPhotos` in `app.js`): loads photos within
+    about a screen of view, on open, scroll, refresh and older batches.
+  - **Profile:** `tg.saveProfile` only calls `setName` / `setBio` /
+    `setUsername` for fields that changed; Telegram's errors are shown in
+    plain words (`FRIENDLY_ERRORS`).
+  - **Photo upload** (`POST /settings/photo`, multipart, **busboy**): one
+    JPEG/PNG of at most 10 MB, streamed into the session's `uploads/` folder
+    (old ones deleted after an hour), then `setProfilePhoto` with the local
+    path. The global CSRF check skips this route; it checks the token itself,
+    and the token must come before the file in the form.
 - **Menu** (`views/menu.js`): the ☰ button in the chat list header opens a
   sidebar with your profile (`tg.me()`: photo, name, @username, phone), the
   version and Log out (and Lock with an instance password). Without

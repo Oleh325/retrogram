@@ -23,6 +23,9 @@ const { messagePage } = require('./views/message');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
+const { settingsPage, profilePage } = require('./views/settings');
+const prefs = require('./prefs');
+const Busboy = require('busboy');
 const { previewText, mediaPreview } = require('./views/content');
 
 const cfg = config.load();
@@ -89,6 +92,7 @@ app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '3
 app.get('/ca.crt', sendCaCert);
 app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(platform.middleware);
+app.use(prefs.middleware);
 app.use(function (req, res, next) {
   res.set('Cache-Control', 'no-store');
   next();
@@ -129,6 +133,9 @@ if (gate) {
 app.use(sessions.attach);
 app.use(function (req, res, next) {
   if (req.method !== 'POST') return next();
+  // Uploads (multipart) aren't parsed here; their route checks the token
+  // itself, from the form's first field, before accepting the file.
+  if (req.path === '/settings/photo' && req.is('multipart/form-data')) return next();
   const t = req.body && req.body._csrf;
   if (typeof t === 'string' && t === req.rgSession.csrf) return next();
   send(res, messagePage(res.locals.platform, 'Expired form',
@@ -218,7 +225,14 @@ const FRIENDLY_ERRORS = {
   PHONE_CODE_INVALID: 'Wrong code. Try again.',
   PHONE_CODE_EXPIRED: 'The code has expired. Tap "Start over".',
   PASSWORD_HASH_INVALID: 'Wrong password.',
-  FLOOD_WAIT: 'Too many attempts. Wait a while and try again.'
+  FLOOD_WAIT: 'Too many attempts. Wait a while and try again.',
+  USERNAME_OCCUPIED: 'That username is taken. Try another one.',
+  USERNAME_INVALID: 'That username isn\'t valid: 5–32 characters, a–z, 0–9 and underscores, starting with a letter.',
+  USERNAME_NOT_MODIFIED: 'That\'s already your username.',
+  FIRSTNAME_INVALID: 'Enter a first name.',
+  ABOUT_TOO_LONG: 'The bio is too long (at most 70 characters).',
+  PHOTO_CROP_SIZE_SMALL: 'That photo is too small. Choose a bigger one.',
+  IMAGE_PROCESS_FAILED: 'Telegram couldn\'t use that image. Try another photo.'
 };
 
 function describeError(err) {
@@ -312,6 +326,122 @@ app.get('/search', async function (req, res) {
   const results = searchResults(query, chats, found, tg, getChat);
   if (isXhr(req)) return send(res, results.__raw);
   send(res, searchPage(res.locals.platform, query, results));
+});
+
+// ---- Settings ----------------------------------------------------------------
+
+app.get('/settings', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  send(res, settingsPage(res.locals.platform, req.rgSession.csrf, tg.me(), res.locals.prefs, !!gate));
+});
+
+// Turns a preference (dark theme, auto-download photos) on or off.
+app.post('/settings/pref', function (req, res) {
+  prefs.set(res, String(req.body.name || ''), req.body.on === '1');
+  res.redirect(303, '/settings');
+});
+
+async function renderProfile(req, res, tg, opts, status) {
+  opts = Object.assign({ me: tg.me() }, opts);
+  if (opts.bio === undefined && !opts.values) opts.bio = await tg.myBio();
+  send(res, profilePage(res.locals.platform, req.rgSession.csrf, opts), status);
+}
+
+app.get('/settings/profile', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const saved = req.query.saved === 'photo' ? 'New photo set. It can take a moment to show everywhere.'
+    : req.query.saved ? 'Saved.' : '';
+  await renderProfile(req, res, tg, { saved: saved });
+});
+
+app.post('/settings/profile', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const clean = function (v, max) { return String(v || '').replace(/^\s+|\s+$/g, '').slice(0, max); };
+  const values = {
+    first: clean(req.body.first, 64),
+    last: clean(req.body.last, 64),
+    bio: clean(req.body.bio, 70),
+    username: clean(req.body.username, 32).replace(/^@/, '')
+  };
+  if (!values.first) return renderProfile(req, res, tg, { values: values, error: 'Enter a first name.' }, 400);
+  if (values.username && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(values.username)) {
+    return renderProfile(req, res, tg, { values: values, error: FRIENDLY_ERRORS.USERNAME_INVALID }, 400);
+  }
+  try {
+    await tg.saveProfile(values);
+  } catch (err) {
+    return renderProfile(req, res, tg, { values: values, error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/settings/profile?saved=1');
+});
+
+// New profile photo: one JPEG/PNG of at most PHOTO_UPLOAD_MAX, streamed to
+// the session's folder (uploads/), then given to TDLib. The CSRF token is
+// the form's first field, so it's checked before any file is accepted.
+const PHOTO_UPLOAD_MAX = 10 * 1024 * 1024;
+const UPLOAD_KEEP_MS = 60 * 60 * 1000;
+
+app.post('/settings/photo', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const dir = path.join(req.rgSession.dir, 'uploads');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Old uploads: TDLib is long done with them.
+  fs.readdirSync(dir).forEach(function (name) {
+    const f = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(f).mtimeMs > UPLOAD_KEEP_MS) fs.unlinkSync(f);
+    } catch (e) { /* gone already */ }
+  });
+
+  let csrfOk = false;
+  let problem = '';
+  let saving = null;
+  let target = '';
+  const bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 5, fileSize: PHOTO_UPLOAD_MAX } });
+  bb.on('field', function (name, value) {
+    if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
+  });
+  bb.on('file', function (name, file, info) {
+    const type = info.mimeType;
+    if (!csrfOk || name !== 'photo' || !/^image\/(jpeg|png)$/.test(type)) {
+      if (csrfOk && info.filename) problem = 'Choose a JPEG or PNG photo.';
+      file.resume();
+      return;
+    }
+    target = path.join(dir, 'photo-' + Date.now() + (type === 'image/png' ? '.png' : '.jpg'));
+    const out = fs.createWriteStream(target, { mode: 0o600 });
+    file.on('limit', function () { problem = 'That photo is too big (at most 10 MB).'; });
+    saving = new Promise(function (resolve, reject) {
+      out.on('finish', resolve);
+      out.on('error', reject);
+    });
+    file.pipe(out);
+  });
+  bb.on('close', async function () {
+    if (!csrfOk) {
+      return send(res, messagePage(res.locals.platform, 'Expired form',
+        'This form has expired. Go back, reload the page and try again.'), 403);
+    }
+    if (saving) await saving.catch(function () { problem = problem || 'The upload failed. Try again.'; });
+    if (problem || !saving) {
+      if (target) fs.unlink(target, function () {});
+      return renderProfile(req, res, tg, { error: problem || 'Choose a photo first.' }, 400);
+    }
+    try {
+      await tg.setProfilePhoto(target);
+    } catch (err) {
+      return renderProfile(req, res, tg, { error: describeError(err) }, 400);
+    }
+    res.redirect(303, '/settings/profile?saved=photo');
+  });
+  bb.on('error', function () {
+    if (!res.headersSent) renderProfile(req, res, tg, { error: 'The upload failed. Try again.' }, 400);
+  });
+  req.pipe(bb);
 });
 
 // The menu as a page, for browsers without JavaScript (with it, the chat

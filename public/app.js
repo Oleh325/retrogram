@@ -239,6 +239,7 @@
     }
     if (stick) {
       restorePhotos();
+      autoLoadPhotos();
     }
     updateJump();
   }
@@ -482,6 +483,7 @@
     // Keep the same messages on screen.
     scrollToQuietly(top + pageHeight() - height);
     restorePhotos();
+    autoLoadPhotos();
   }
 
   // Older messages load when the user has scrolled up so far that only
@@ -553,6 +555,7 @@
       var movedUp = top < lastTop;
       lastTop = top;
       updateJump();
+      autoLoadPhotos();
       if (now() < ignoreScrollUntil) {
         return;
       }
@@ -600,6 +603,31 @@
     };
     img.src = src;
     loadedPhotos[src] = true;
+  }
+
+  // Settings > Auto-download photos (<html class="autoload">): photos load
+  // by themselves when they come within about a screen of view, instead of
+  // waiting for a tap. Far-away photos wait, to save data and memory.
+  var autoPhotos = /\bautoload\b/.test(document.documentElement.className);
+
+  function autoLoadPhotos() {
+    if (!autoPhotos) {
+      return;
+    }
+    var top = scrollTop() - window.innerHeight;
+    var bottom = scrollTop() + window.innerHeight * 2;
+    Array.prototype.forEach.call(live.querySelectorAll('.photo'), function (el) {
+      if (el.getAttribute('data-shown')) {
+        return;
+      }
+      var y = 0;
+      for (var n = el; n; n = n.offsetParent) {
+        y += n.offsetTop;
+      }
+      if (y + el.offsetHeight > top && y < bottom) {
+        showPhoto(el);
+      }
+    });
   }
 
   function restorePhotos() {
@@ -1404,6 +1432,7 @@
       if (target) {
         showMessage(target);
       }
+      autoLoadPhotos();
     };
   } else if (stick) {
     // The #bottom anchor already does this without JS; this covers old
@@ -1412,6 +1441,7 @@
     window.onload = function () {
       toBottom();
       updateJump();
+      autoLoadPhotos();
       // A short chat may already be near the top.
       if (nearTop()) {
         loadOlder();

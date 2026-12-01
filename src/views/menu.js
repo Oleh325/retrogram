@@ -1,7 +1,7 @@
 'use strict';
 
-// The menu: your profile (photo, name, @username, phone), what comes in
-// 0.6.0 (settings, profile editing), the version, and Log out / Lock.
+// The menu: your profile (photo, name, @username, phone), Settings, the
+// version, and Log out / Lock.
 // Shown as a sidebar on the chat list (app.js slides it in), and as the
 // /menu page without JavaScript.
 
@@ -20,6 +20,7 @@ ${me && me.username ? html`<span class="menu-sub">@${me.username}</span>` : ''}
 ${me && me.phone ? html`<span class="menu-sub">+${me.phone}</span>` : ''}
 </div>
 <div class="menu-items">
+<a href="/settings" class="menu-item">Settings</a>
 <form method="post" action="/tg/logout" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">
   ${csrfField(csrf)}
   <button type="submit" class="menu-item danger">Log out</button>
