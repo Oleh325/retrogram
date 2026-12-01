@@ -1221,6 +1221,26 @@
     }, 350);
   }
 
+  // ---- Mute / Unmute (channels you only read) ----
+  var muteToggle = byId('mute-toggle');
+  if (muteToggle) {
+    form.onsubmit = function () {
+      var value = byId('mute-value');
+      var mute = value.value === '1';
+      muteToggle.disabled = true;
+      post('/mute', { mute: mute ? '1' : '0' }, function (xhr) {
+        muteToggle.disabled = false;
+        if (xhr.status === 204) {
+          value.value = mute ? '0' : '1';
+          muteToggle.textContent = mute ? 'Unmute' : 'Mute';
+        } else {
+          alert(xhr.responseText || 'Could not change notifications.');
+        }
+      });
+      return false;
+    };
+  }
+
   // ---- swipe left to reply ----
   // Like Telegram: the message follows the finger to the left, a reply arrow
   // appears, and letting go past SWIPE_REPLY starts a reply. Only clearly

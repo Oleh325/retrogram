@@ -376,6 +376,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     pinned: pinned,
     forward: opts.forward,
     readOnly: tg.postBlock(chat),
+    muted: tg.isMuted(chat),
     error: opts.error,
     draft: opts.draft
   }), status);
@@ -549,6 +550,24 @@ app.post('/chat/:id/join', async function (req, res) {
   } catch (err) {
     return send(res, messagePage(res.locals.platform, 'Couldn\'t join', describeError(err), '/chat/' + chat.id + '#bottom', 'Back'), 400);
   }
+  res.redirect(303, '/chat/' + chat.id + '#bottom');
+});
+
+// Mutes (mute=1) or unmutes (mute=0) a chat: the Mute button of a channel
+// you only read. XHR: 204; without JavaScript: back to the chat.
+app.post('/chat/:id/mute', async function (req, res) {
+  const xhr = isXhr(req);
+  const tg = await readyClient(req);
+  if (!tg) return xhr ? res.status(409).end() : res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return xhr ? res.status(404).end() : chatNotFound(res);
+  try {
+    await tg.setMuted(chat.id, req.body.mute === '1');
+  } catch (err) {
+    return xhr ? res.status(400).type('text/plain').send(describeError(err)) : res.redirect(303, '/chat/' + chat.id + '#bottom');
+  }
+  if (xhr) return res.status(204).end();
   res.redirect(303, '/chat/' + chat.id + '#bottom');
 });
 

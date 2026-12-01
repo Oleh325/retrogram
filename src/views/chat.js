@@ -359,8 +359,10 @@ function keyed(key, item) {
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
 //   pinned: the chat's pinned message, for the banner under the header
-//   readOnly: { text, join } when we can't post here (tg.postBlock): the
-//             send bar shows the reason (and a Join button) instead
+//   readOnly: { text, join, mute } when we can't post here (tg.postBlock):
+//             the send bar shows the reason (and a Join button) instead; in
+//             channels you only read (mute), a Mute/Unmute button like Telegram
+//   muted: the chat's notifications are muted (for that button)
 //   forward: { from, ids, title, preview } to forward from here (with an
 //            optional comment typed in the box), or null
 function chatPage(opts) {
@@ -394,7 +396,11 @@ ${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">La
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
-${opts.readOnly ? html`<form method="post" action="/chat/${chat.id}/join" class="compose readonly" id="compose">
+${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
+  ${csrfField(opts.csrf)}
+  <input type="hidden" name="mute" id="mute-value" value="${opts.muted ? '0' : '1'}">
+  <button type="submit" class="mute-toggle" id="mute-toggle">${opts.muted ? 'Unmute' : 'Mute'}</button>
+</form>` : opts.readOnly ? html`<form method="post" action="/chat/${chat.id}/join" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
   <span class="readonly-text">${opts.readOnly.text}</span>
   ${opts.readOnly.join ? html`<button type="submit" class="button join">Join</button>` : ''}

@@ -22,6 +22,7 @@ file current: tick off what ships and adjust what's next.
 | Version | What | Notes |
 |---|---|---|
 | ✅ 0.1.0–0.5.3 | Login, chat list, chats, sending, photos, albums, viewer, replies, message actions, forwarding, search, menu, performance | See the version history in the README |
+| ✅ 0.5.5 | **Mute / Unmute** button at the bottom of channels you only read | Added on request after 0.5.4 |
 | ✅ 0.5.4 | **Read-only chats**: no message box where you can't post (channels you don't run, restricted groups, chats you left), with the reason and a Join button where it applies. **Clickable links and mentions** in messages: formatting (bold, italic, code...), links, and `@username` mentions that open that user or chat | Uses the post-permission check from forwarding; links and mentions are Telegram "text entities" |
 | **0.6.0** (next) | **Settings**: edit profile (name, bio, @username, profile photo), light/dark theme, the photo auto-download setting (promised in 0.3.0), log out | iOS 6 can pick and upload a photo; the menu sidebar is its home |
 | 0.6.1 | **Create a group / channel** | |

@@ -104,7 +104,11 @@ their own session.
   that don't let members write, restricted/left/banned. Unknown membership
   means null, so the box shows rather than wrongly hiding. The chat page
   then shows the reason (and a Join button: `POST /chat/:id/join`) instead
-  of the message box, and `/send` refuses. `tg.canPostTo` is the strict
+  of the message box, and `/send` refuses. In channels you only read
+  (`mute: true`) the bar is a Mute/Unmute button instead (`POST
+  /chat/:id/mute`, XHR without a reload). `tg.setMuted` copies the chat's
+  other notification settings, because `setChatNotificationSettings`
+  replaces all of them. `tg.canPostTo` is the strict
   version, for the forward picker.
 - **Formatted text** (`views/entities.js`, `formatText`): Telegram entities
   become bold/italic/underline/strike/code/pre/spoiler/quote and links.

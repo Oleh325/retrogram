@@ -626,9 +626,10 @@ function create(cfg, dir) {
         case 'chatMemberStatusAdministrator':
           return !isChannel || (status.rights && status.rights.can_post_messages)
             ? null
-            : { text: 'Only admins with posting rights can post here.', join: false };
+            : { text: 'Only admins with posting rights can post here.', join: false, mute: true };
         case 'chatMemberStatusMember':
-          if (isChannel) return { text: 'Only the channel\'s admins can post here.', join: false };
+          // In a channel you only read, the bar offers Mute/Unmute (like Telegram).
+          if (isChannel) return { text: 'Only the channel\'s admins can post here.', join: false, mute: true };
           return membersMayWrite ? null : { text: 'Only admins can write in this group.', join: false };
         case 'chatMemberStatusRestricted':
           if (!status.is_member) return { text: isChannel ? 'You\'re not subscribed to this channel.' : 'You\'re not a member of this group.', join: true };
@@ -650,6 +651,22 @@ function create(cfg, dir) {
       const t = chat.type || {};
       if ((t._ === 'chatTypeBasicGroup' || t._ === 'chatTypeSupergroup') && !memberStatus(chat)) return false;
       return !this.postBlock(chat);
+    },
+
+    // Mutes (forever) or unmutes a chat's notifications. setChatNotificationSettings
+    // replaces all of them, so the chat's other settings are copied over.
+    async setMuted(chatId, muted) {
+      const c = chats.get(chatId);
+      const settings = Object.assign({}, c && c.notification_settings, {
+        _: 'chatNotificationSettings',
+        use_default_mute_for: false,
+        mute_for: muted ? 2147483647 : 0
+      });
+      await client.invoke({ _: 'setChatNotificationSettings', chat_id: chatId, notification_settings: settings });
+      if (c) {
+        c.notification_settings = settings;
+        bump();
+      }
     },
 
     async joinChat(chatId) {
