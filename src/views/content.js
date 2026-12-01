@@ -58,6 +58,28 @@ function serviceText(content, who) {
   }
 }
 
+// For photo and video messages: what the chat list shows instead of a
+// "[Photo]" label, like other Telegram clients: a small thumbnail (the inline
+// minithumbnail, plus the smallest real image as a TDLib file) and the
+// caption, or "Photo" / "Video" / "Album" without one. Null for other messages.
+function mediaPreview(msg) {
+  const c = msg && msg.content;
+  if (!c) return null;
+  const album = msg.media_album_id && msg.media_album_id !== '0';
+  const caption = c.caption && c.caption.text ? c.caption.text : '';
+  if (c._ === 'messagePhoto' && c.photo) {
+    const sizes = (c.photo.sizes || []).filter(function (s) { return s.photo; })
+      .sort(function (a, b) { return a.width - b.width; });
+    return { mini: c.photo.minithumbnail, file: sizes.length ? sizes[0].photo : null, text: caption || (album ? 'Album' : 'Photo') };
+  }
+  if (c._ === 'messageVideo' && c.video) {
+    const t = c.video.thumbnail;
+    const jpeg = t && t.format && t.format._ === 'thumbnailFormatJpeg';
+    return { mini: c.video.minithumbnail, file: jpeg ? t.file : null, text: caption || (album ? 'Album' : 'Video') };
+  }
+  return null;
+}
+
 // One-line preview for the chat list.
 function previewText(msg) {
   if (!msg || !msg.content) return '';
@@ -65,4 +87,4 @@ function previewText(msg) {
   return t !== null ? t : serviceText(msg.content, '').trim();
 }
 
-module.exports = { contentText, serviceText, previewText };
+module.exports = { contentText, serviceText, previewText, mediaPreview };

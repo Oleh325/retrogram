@@ -561,6 +561,38 @@ function create(cfg, dir) {
       return out.slice(0, cap).reverse();
     },
 
+    // Photos of a chat around a message (Telegram's photo filter): up to
+    // `around` older and newer ones. Returns { total, messages } (newest first).
+    async searchChatPhotos(chatId, messageId, around) {
+      const r = await client.invoke({
+        _: 'searchChatMessages',
+        chat_id: chatId,
+        query: '',
+        from_message_id: messageId,
+        offset: -around,
+        limit: around * 2 + 1,
+        filter: { _: 'searchMessagesFilterPhoto' }
+      });
+      return { total: r.total_count, messages: r.messages };
+    },
+
+    // 1-based position of a photo among the chat's photos, counted from the
+    // newest (that's how TDLib counts: the number of newer ones plus one), or
+    // null if Telegram doesn't know it.
+    async photoPosition(chatId, messageId) {
+      try {
+        const r = await client.invoke({
+          _: 'getChatMessagePosition',
+          chat_id: chatId,
+          message_id: messageId,
+          filter: { _: 'searchMessagesFilterPhoto' }
+        });
+        return r.count > 0 ? r.count : null;
+      } catch (err) {
+        return null;
+      }
+    },
+
     // One message, or null if it's not available.
     async getMessage(chatId, messageId) {
       try {

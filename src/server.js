@@ -15,7 +15,7 @@ const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems } = require('./views/chats');
-const { chatPage, messageItems, attached } = require('./views/chat');
+const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -337,6 +337,38 @@ app.get('/chat/:id/messages', async function (req, res) {
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
   const since = req.query.since !== undefined ? parseId(String(req.query.since)) : null;
   await sendLiveList(res, tg, chat, since);
+});
+
+// The chat's photos around one, for swiping in the viewer (JSON):
+//   { total, items: [{ id, full, pos }] }, oldest first, up to MEDIA_AROUND
+// on each side. pos is "N" of "N of total", counted from the oldest, or null
+// if Telegram doesn't know the position.
+const MEDIA_AROUND = 10;
+
+app.get('/chat/:id/media', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  const at = parseId(String(req.query.at || ''));
+  if (!chat || !at) return res.status(404).end();
+  let found;
+  try {
+    found = await tg.searchChatPhotos(chat.id, at, MEDIA_AROUND);
+  } catch (err) {
+    return res.status(502).end();
+  }
+  const fromNewest = await tg.photoPosition(chat.id, at);
+  const items = found.messages.slice().reverse().map(function (m) {
+    const info = mediaInfo(m.content);
+    return info && !info.video ? { id: m.id, full: info.full } : null;
+  }).filter(Boolean);
+  const atIndex = items.findIndex(function (i) { return i.id === at; });
+  const atPos = fromNewest && atIndex >= 0 ? found.total - fromNewest + 1 : null;
+  items.forEach(function (item, i) {
+    item.pos = atPos ? atPos + (i - atIndex) : null;
+  });
+  res.json({ total: found.total, items: items });
 });
 
 // Sending. From the page script (XHR): 200 with the updated live list, or

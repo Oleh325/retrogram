@@ -448,25 +448,116 @@
     });
   }
 
-  function openViewer(src) {
+  // Full-screen viewer. With a message id (msgId), it also loads the chat's
+  // photos around this one (/chat/:id/media), shows "N of total" at the top
+  // and lets the user swipe to the previous (older) or next (newer) photo.
+  var mediaUrl = url ? url.replace(/\/messages$/, '/media') : '';
+
+  function openViewer(src, msgId) {
     var viewer = document.createElement('div');
     viewer.id = 'viewer';
-    viewer.innerHTML = '<span class="viewer-loading">Loading...</span><img alt="">';
+    viewer.innerHTML = '<div class="viewer-bar"><span class="viewer-count"></span></div>' +
+      '<span class="viewer-loading">Loading...</span><img alt="">';
     var img = viewer.lastChild;
-    img.onload = function () {
-      viewer.classList.add('ready');
-    };
-    img.src = src;
+    var count = viewer.querySelector('.viewer-count');
+    var items = [];   // { id, full, pos }, oldest first
+    var index = -1;
+    var total = 0;
+    var currentId = msgId ? Number(msgId) : 0;
+
+    function show(photoSrc) {
+      viewer.classList.remove('ready');
+      img.onload = function () {
+        viewer.classList.add('ready');
+      };
+      img.src = photoSrc;
+    }
+
+    function updateCount() {
+      var item = items[index];
+      count.textContent = item && item.pos ? item.pos + ' of ' + total : '';
+      // (classList.toggle's second argument isn't supported on iOS 6)
+      if (count.textContent) {
+        viewer.classList.add('has-count');
+      } else {
+        viewer.classList.remove('has-count');
+      }
+    }
+
+    // Loads the next and previous photos ahead, so swiping shows them quickly.
+    function preload() {
+      [index - 1, index + 1].forEach(function (i) {
+        if (items[i]) {
+          new Image().src = items[i].full;
+        }
+      });
+    }
+
+    // Fetches the photos around `id` and merges them into the list.
+    function fetchAround(id) {
+      if (!mediaUrl) {
+        return;
+      }
+      request('GET', mediaUrl + '?at=' + encodeURIComponent(id) + '&t=' + now(), null, function (xhr) {
+        if (xhr.status !== 200 || !viewer.parentNode) {
+          return;
+        }
+        var data;
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch (e) {
+          return;
+        }
+        var byId = {};
+        items.concat(data.items).forEach(function (item) {
+          if (!byId[item.id] || item.pos) {
+            byId[item.id] = item;
+          }
+        });
+        items = Object.keys(byId).map(function (k) { return byId[k]; })
+          .sort(function (a, b) { return a.id - b.id; });
+        total = data.total;
+        index = items.map(function (i) { return i.id; }).indexOf(currentId);
+        updateCount();
+        preload();
+      });
+    }
+
     function close() {
       if (viewer.parentNode) {
         viewer.parentNode.removeChild(viewer);
       }
     }
+
+    var nav = {
+      // dir: +1 = next (newer, swipe left), -1 = previous (older, swipe right)
+      canGo: function (dir) {
+        return index >= 0 && !!items[index + dir];
+      },
+      go: function (dir) {
+        index += dir;
+        currentId = items[index].id;
+        zoom.slideOut(dir, function () {
+          show(items[index].full);
+          updateCount();
+          preload();
+          // Near the end of what's loaded: fetch more around this photo.
+          if (index < 3 || index > items.length - 4) {
+            fetchAround(currentId);
+          }
+        });
+      }
+    };
+
     // Without touch (desktop testing) a click closes; on the phone, taps
     // are handled by zoomable (which stops the click).
     viewer.onclick = close;
-    zoomable(viewer, img, close);
+    var zoom = zoomable(viewer, img, close, nav);
+    show(src);
     document.body.appendChild(viewer);
+    if (currentId) {
+      fetchAround(currentId);
+    }
   }
 
   // Pinch to zoom for the full-screen viewer. The page itself can't zoom
@@ -476,10 +567,13 @@
   //   - one finger: move the zoomed image, within its edges
   //   - double tap: zoom to 2.5x at that point, or back to 1x
   //   - single tap: close (after a short wait, in case it's a double tap)
+  //   - not zoomed in: a sideways swipe goes to the next/previous photo
+  //     (nav.canGo / nav.go); a short one springs back
+  var SWIPE_MIN = 60;
   var ZOOM_MAX = 4;
   var ZOOM_DOUBLE_TAP = 2.5;
 
-  function zoomable(viewer, img, close) {
+  function zoomable(viewer, img, close, nav) {
     var scale = 1;
     var x = 0; // translation, in screen pixels, from the centered position
     var y = 0;
@@ -488,6 +582,7 @@
     var lastTap = 0;
     var tapTimer = null;
     var lastPoint = null;
+    var swiping = false;
 
     function clamp(v, lo, hi) {
       return Math.min(hi, Math.max(lo, v));
@@ -569,6 +664,7 @@
       } else if (e.touches.length === 1) {
         start = panState(e.touches[0]);
         moved = false;
+        swiping = false;
       }
     }, false);
 
@@ -598,9 +694,25 @@
           x = start.x + p.x - start.px;
           y = start.y + p.y - start.py;
           apply(false);
+        } else if (nav && moved) {
+          // Not zoomed: the photo follows the finger sideways (swipe).
+          swiping = true;
+          x = p.x - start.px;
+          y = 0;
+          apply(false);
         }
       }
     }, false);
+
+    function endSwipe() {
+      var dir = x < 0 ? 1 : -1;
+      if (Math.abs(x) > SWIPE_MIN && nav.canGo(dir)) {
+        nav.go(dir);
+      } else {
+        x = 0;
+        apply(true);
+      }
+    }
 
     function touchEnd(e) {
       e.preventDefault();
@@ -612,14 +724,34 @@
       if (e.touches.length === 0) {
         if (!moved && e.changedTouches.length) {
           tap(point(e.changedTouches[0]));
+        } else if (swiping) {
+          endSwipe();
         } else {
           settle();
         }
+        swiping = false;
         start = null;
       }
     }
     viewer.addEventListener('touchend', touchEnd, false);
     viewer.addEventListener('touchcancel', touchEnd, false);
+
+    return {
+      // Slides the photo off screen (dir +1: to the left), then calls done()
+      // and puts the (new) photo back in the middle, unzoomed.
+      slideOut: function (dir, done) {
+        x = -dir * window.innerWidth;
+        y = 0;
+        apply(true);
+        setTimeout(function () {
+          scale = 1;
+          x = 0;
+          y = 0;
+          apply(false);
+          done();
+        }, 200);
+      }
+    };
   }
 
   if (stick) {
@@ -633,7 +765,7 @@
       if (!el.getAttribute('data-shown')) {
         showPhoto(el);
       } else if (el.classList.contains('loaded') && el.getAttribute('data-full')) {
-        openViewer(el.getAttribute('data-full'));
+        openViewer(el.getAttribute('data-full'), el.getAttribute('data-msg'));
       }
     }, false);
   }

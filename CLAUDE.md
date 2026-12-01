@@ -121,6 +121,12 @@ their own session.
   (1–4×), one-finger pan within the edges, double tap to 2.5×/back, single
   tap closes (after 300 ms, in case of a double tap). It uses a
   `translate3d` + `scale` transform on the image so iOS 6 draws it on the GPU.
+  The viewer also shows "N of total" and swipes between the chat's photos
+  (not zoomed in): photos carry `data-msg`, and `/chat/:id/media?at=<msg>`
+  returns up to 10 photos on each side (Telegram's photo filter, oldest
+  first) with positions. TDLib's `getChatMessagePosition` counts from the
+  **newest**, so N = total − position + 1. More are fetched near the ends,
+  and neighbours are preloaded.
   Loaded photos are set as a cropped background image, not an `<img>`
   (iOS 6 has no `object-fit`, so an `<img>` would stretch in grid tiles).
 - **Albums** (messages sharing a `media_album_id`, photos/videos) render as one
@@ -132,6 +138,9 @@ their own session.
   pages and older batches never split one. Each tile loads on its own.
   Video tiles show the video's JPEG preview with a play mark; videos can't
   play yet.
+- **Chat list previews** for photos and videos (`mediaPreview` in
+  `views/content.js`): a small thumbnail (minithumbnail inline, smallest real
+  size on top) and the caption, or "Photo", "Video" or "Album".
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
@@ -171,7 +180,8 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
 
 **JavaScript is ES5** (Safari 6):
 - allowed: `forEach/map/filter/indexOf`, `Object.keys`, `bind`, `trim`,
-  `JSON`, `classList`, `dataset`, `addEventListener`
+  `JSON`, `classList` (but not `toggle`'s second argument), `dataset`,
+  `addEventListener`
 - not available, so don't use: `let`/`const`, arrow functions, classes,
   template literals, destructuring, default parameters, spread, Promises,
   `fetch` (use `XMLHttpRequest`)

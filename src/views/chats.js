@@ -6,9 +6,9 @@
 // is muted) or a pin for pinned chats.
 
 const { html, csrfField, layout } = require('./html');
-const { previewText, contentText } = require('./content');
+const { previewText, contentText, mediaPreview } = require('./content');
 const { shortLabel } = require('./time');
-const { avatar, savedMessagesAvatar, chatPhoto } = require('./avatar');
+const { avatar, savedMessagesAvatar, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 
 const PREVIEW_MAX = 80;
@@ -50,6 +50,17 @@ function previewAuthor(chat, msg, peers, saved) {
   return isGroup(chat) ? peers.senderName(msg).split(' ')[0] : '';
 }
 
+// The preview text, with a small thumbnail for photos and videos.
+function previewBody(msg) {
+  const media = mediaPreview(msg);
+  if (!media) return shorten(previewText(msg));
+  const url = fileUrl(media.file);
+  const style = media.mini ? 'background-image:url(data:image/jpeg;base64,' + media.mini.data + ')' : '';
+  return html`<span class="thumb"${style ? html` style="${style}"` : ''}>${url
+    ? html`<img src="${url}" alt="" onerror="this.parentNode.removeChild(this)">`
+    : ''}</span>${shorten(media.text)}`;
+}
+
 // peers: the session's Telegram client (isMuted, isSavedMessages, senderName)
 function chatRow(chat, peers) {
   const msg = chat.last_message;
@@ -64,7 +75,7 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 <span class="row-bottom">${chat.unread_count > 0
     ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>`
-    : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${shorten(previewText(msg))}</span></span>
+    : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
 </span>
 </a></li>`;
 }

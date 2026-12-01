@@ -459,6 +459,29 @@ input[type="password"] {
   line-height: 18px;
 }
 
+/* Photo/video thumbnail before the preview text */
+.row-bottom .thumb {
+  display: inline-block;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  vertical-align: -4px;
+  background-color: #dde3e8;
+  background-size: cover;
+  background-position: center;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.row-bottom .thumb img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
 .row-bottom .who {
   color: #3a3a3c;
 }
@@ -817,6 +840,27 @@ body.chat-page {
 
 #viewer.ready img {
   opacity: 1;
+}
+
+/* "3 of 25" at the top of the viewer */
+#viewer .viewer-bar {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 44px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 44px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+#viewer.has-count .viewer-bar {
+  display: block;
 }
 
 #viewer .viewer-loading {

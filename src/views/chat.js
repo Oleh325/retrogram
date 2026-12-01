@@ -123,7 +123,10 @@ function downloadButton() {
   return html`<span class="dl">${icons.download}</span>`;
 }
 
-function photoBlock(content) {
+// data-msg (the message id) lets the viewer find the photo among the chat's
+// photos, for the counter and swiping.
+function photoBlock(m) {
+  const content = m.content;
   const info = mediaInfo(content);
   if (!info || content._ !== 'messagePhoto') return null;
   let w = PHOTO_MAX_W;
@@ -135,7 +138,7 @@ function photoBlock(content) {
   const style = 'width:' + w + 'px;height:' + h + 'px' + miniStyle(info.mini);
   return {
     width: w,
-    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" style="${style}">${downloadButton()}</a>`
+    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" data-msg="${m.id}" style="${style}">${downloadButton()}</a>`
   };
 }
 
@@ -148,7 +151,11 @@ const ROW_MIN_H = 70;
 const ROW_MAX_H = 230;
 
 function albumBlock(msgs) {
-  const items = msgs.map(function (m) { return mediaInfo(m.content); });
+  const items = msgs.map(function (m) {
+    const info = mediaInfo(m.content);
+    if (info) info.msg = info.video ? '' : String(m.id);
+    return info;
+  });
   if (items.some(function (i) { return !i; })) return null;
   const pattern = ALBUM_ROWS[items.length] || ALBUM_ROWS[10];
   const rows = [];
@@ -169,7 +176,7 @@ function albumBlock(msgs) {
       const w = k === row.length - 1 ? left : Math.round(free * Math.min(Math.max(item.ratio, 0.5), 2) / ratios);
       left -= w;
       const style = 'width:' + w + 'px;height:' + h + 'px' + (k ? ';margin-left:' + ALBUM_GAP + 'px' : '') + miniStyle(item.mini);
-      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" style="${style}">${item.src ? downloadButton() : ''}</a>`;
+      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}" style="${style}">${item.src ? downloadButton() : ''}</a>`;
     });
     total += h;
     return html`<div class="album-row">${tiles}</div>`;
@@ -226,7 +233,7 @@ function bubble(unit, chat, peers, pos) {
     const withCaption = unit.msgs.find(function (x) { return x.content.caption && x.content.caption.text; });
     text = withCaption ? withCaption.content.caption.text : '';
   } else if (m.content._ === 'messagePhoto') {
-    media = photoBlock(m.content);
+    media = photoBlock(m);
     text = m.content.caption ? m.content.caption.text : '';
   }
   if (!media) text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
@@ -318,4 +325,4 @@ ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump
   });
 }
 
-module.exports = { chatPage, messageItems, attached };
+module.exports = { chatPage, messageItems, attached, mediaInfo };
