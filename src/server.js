@@ -78,7 +78,9 @@ function loadTls() {
 
 const app = express();
 app.disable('x-powered-by');
-app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '1h' }));
+// Page links carry each file's modification time (?v=), so a changed file
+// has a new URL and each version can be cached for long.
+app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
 app.get('/ca.crt', sendCaCert);
 app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(platform.middleware);
@@ -408,7 +410,7 @@ function httpApp() {
   const a = express();
   a.disable('x-powered-by');
   a.get('/ca.crt', sendCaCert);
-  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '1h' }));
+  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
   a.use(platform.middleware);
   a.get('/', function (req, res) {
     send(res, layout({ title: 'Retrogram setup', platform: res.locals.platform, body: setupBody(httpsHost(req)) }));

@@ -31,8 +31,9 @@ function avatar(name, accentId, fallbackId, size) {
   return html`<span class="avatar c${colorIndex(accentId, fallbackId)}${size ? ' ' + size : ''}">${initials(name)}</span>`;
 }
 
-function savedMessagesAvatar() {
-  return html`<span class="avatar c5 saved">${icons.bookmark}</span>`;
+// size: as for avatar()
+function savedMessagesAvatar(size) {
+  return html`<span class="avatar c5 saved${size ? ' ' + size : ''}">${icons.bookmark}</span>`;
 }
 
 module.exports = { avatar, savedMessagesAvatar, colorIndex, initials };

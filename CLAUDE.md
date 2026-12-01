@@ -89,6 +89,9 @@ their own session.
   goes on the first bubble, and the tail and (in groups) the avatar on the last.
 - **Icons** are small inline SVGs (`views/icons.js`, our own shapes, colored
   with `currentColor`); ticks and the sending clock are drawn with CSS.
+  Bubble tails are SVG data URIs in the bubble color (`.last .bubble:after`).
+  Don't shape them with a piece in the page background color: it covers
+  whatever is next to the bubble (it covered group avatars in 0.2.1).
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
@@ -157,6 +160,10 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
   value; use `raw()` only for markup you built yourself
 - send `Cache-Control: no-store` on dynamic pages; old Safari caches
   aggressively
+- link files from `public/` only through `asset()` in `src/views/html.js`. It
+  adds the file's modification time (`?v=`), so a changed file gets a new URL;
+  `/static` is cached for 30 days. A plain `/static/...` link would leave
+  phones on an old copy (that hid the 0.2.2 CSS fix)
 
 ## HTTPS
 

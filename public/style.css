@@ -510,7 +510,7 @@ body.chat-page {
 }
 
 .messages .msg.with-avatar {
-  padding-left: 38px;
+  padding-left: 40px;
 }
 
 .messages .msg .avatar.small {
@@ -543,45 +543,29 @@ body.chat-page {
 .out:not(.first) .bubble { border-top-right-radius: 6px; }
 .out:not(.last) .bubble { border-bottom-right-radius: 6px; }
 
-/* Tail on the last bubble of a group: a curved piece in the bubble color,
-   trimmed by a piece in the page background color. */
-.last .bubble:before,
+/* Tail on the last bubble of a group: a small SVG shape in the bubble color,
+   attached to the bubble's bottom corner (which is square there). No piece
+   in the background color, so it can't cover avatars or anything else. */
+.in.last .bubble { border-bottom-left-radius: 0; }
+.out.last .bubble { border-bottom-right-radius: 0; }
+
 .last .bubble:after {
   content: '';
   position: absolute;
   bottom: 0;
-}
-
-.in.last .bubble:before {
-  left: -7px;
-  width: 15px;
-  height: 18px;
-  background: #fff;
-  border-bottom-right-radius: 14px;
+  width: 7px;
+  height: 12px;
+  background-repeat: no-repeat;
 }
 
 .in.last .bubble:after {
-  left: -10px;
-  width: 10px;
-  height: 18px;
-  background: #cfdce8;
-  border-bottom-right-radius: 10px;
-}
-
-.out.last .bubble:before {
-  right: -7px;
-  width: 15px;
-  height: 18px;
-  background: #e3fbcd;
-  border-bottom-left-radius: 14px;
+  left: -7px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpath fill='%23fff' d='M7 0V12H0C3 11.4 6 9 7 3Z'/%3E%3C/svg%3E");
 }
 
 .out.last .bubble:after {
-  right: -10px;
-  width: 10px;
-  height: 18px;
-  background: #cfdce8;
-  border-bottom-left-radius: 10px;
+  right: -7px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpath fill='%23e3fbcd' d='M0 0V12H7C4 11.4 1 9 0 3Z'/%3E%3C/svg%3E");
 }
 
 .bubble .from {

@@ -3,7 +3,22 @@
 // Escaping and the page layout. Views are plain functions that return
 // strings, and every value from a user or Telegram goes through esc().
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { VERSION } = require('../version');
+
+const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
+
+// URL of a file in public/ with its last-modified time in the query string:
+// any change gives a new URL, so phones fetch it right away and can cache
+// each version for a long time.
+function asset(url) {
+  let stamp = VERSION;
+  try {
+    stamp = Math.floor(fs.statSync(path.join(PUBLIC_DIR, url.replace(/^\/static\//, ''))).mtimeMs).toString(36);
+  } catch (e) { /* keep the app version */ }
+  return url + '?v=' + stamp;
+}
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -43,14 +58,14 @@ function csrfField(token) {
 //         bodyClass?: string, footer?: bool }
 function layout(opts) {
   const scripts = (opts.scripts || []).map(function (src) {
-    return html`<script type="text/javascript" src="${src}"></script>`;
+    return html`<script type="text/javascript" src="${asset(src)}"></script>`;
   });
   return '<!DOCTYPE html>\n' + html`<html class="${opts.platform}">
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>${opts.title} - Retrogram</title>
-<link rel="stylesheet" type="text/css" href="/static/style.css">
+<link rel="stylesheet" type="text/css" href="${asset('/static/style.css')}">
 </head>
 <body class="${opts.bodyClass || ''}" ontouchstart="">
 <div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}<h1>${opts.title}</h1>${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}${opts.right ? html`<span class="header-right">${opts.right}</span>` : ''}</div>

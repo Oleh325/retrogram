@@ -137,7 +137,7 @@ function chatPage(opts) {
     bodyClass: 'chat-page',
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
-    right: saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, 'small'),
+    right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small'),
     scripts: opts.isLatest ? ['/static/app.js'] : [],
     body: html`
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}
