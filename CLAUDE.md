@@ -92,6 +92,28 @@ their own session.
   Bubble tails are SVG data URIs in the bubble color (`.last .bubble:after`).
   Don't shape them with a piece in the page background color: it covers
   whatever is next to the bubble (it covered group avatars in 0.2.1).
+- **Files** (`/file/:id?u=<unique id>` in `server.js`): photos and avatars
+  are downloaded through the session's own TDLib client (`tg.downloadFile`,
+  synchronous, 30 s timeout) and served from its folder.
+  - File ids only exist inside one TDLib client, and the path is checked to
+    be inside the session folder, so no session can reach another's files.
+    Only images (jpg/png/gif) are served.
+  - The phone may cache a file for a year only when `u` matches the file's
+    `remote.unique_id`; otherwise it's `no-store`.
+  - TDLib keeps downloads on disk, trimmed by `optimizeStorage` on login and
+    every 6 h (`FILES_MAX_MB`, 7-day TTL).
+  - Build links with `fileUrl()` from `views/avatar.js`.
+- **Avatars:** the profile photo (`chat.photo.small`, a user's
+  `profile_photo.small` via `tg.senderPhoto`) is an `<img>` over the
+  initials, removed on error, so the letters stay as the fallback.
+- **Photos in chats** (`photoBlock` in `views/chat.js`): shown at their aspect
+  ratio within 230×300 with the size reserved up front, plus Telegram's
+  minithumbnail as an inline preview. **Tap to load** (the user's choice for
+  now; it will become a setting): `app.js` loads `data-src` (≥460 px wide, for
+  Retina), and a second tap opens `data-full` (the largest size) in a
+  full-screen viewer. Loaded photos are remembered (`loadedPhotos`) and
+  restored after list refreshes and older batches. Without JS, the photo
+  links to the largest file. Stickers stay a label: WebP doesn't display on iOS 6.
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.

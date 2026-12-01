@@ -95,6 +95,7 @@ function load() {
     idleMinutes: int('IDLE_MINUTES', 10, 1),
     sessionTtlDays: int('SESSION_TTL_DAYS', 30, 1),
     loginsPerIpHour: int('LOGINS_PER_IP_HOUR', 10, 1),
+    filesMaxMb: int('FILES_MAX_MB', 100, 10),
     rootDir,
     dataDir,
     sessionsDir: path.join(dataDir, 'sessions'),

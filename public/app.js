@@ -222,6 +222,9 @@
     } else if (stick && !typing) {
       scrollToQuietly(pageHeight() - fromBottom);
     }
+    if (stick) {
+      restorePhotos();
+    }
     updateJump();
   }
 
@@ -316,6 +319,7 @@
     olderLink.href = url.replace('/messages', '') + '?before=' + oldest;
     // Keep the same messages on screen.
     scrollToQuietly(top + pageHeight() - height);
+    restorePhotos();
   }
 
   // Older messages load when the user has scrolled up so far that only
@@ -394,6 +398,85 @@
         loadOlder();
       }
     };
+  }
+
+  // ---- photos ----
+  // Photos load only when tapped ("Tap to load"); tapping a loaded photo
+  // opens the full-size version on a black screen. Loaded photos are
+  // remembered, so they come back (from the phone's cache) after the list
+  // is refreshed or older messages are added.
+  var loadedPhotos = {};
+
+  function findPhoto(node) {
+    while (node && node !== document) {
+      if (node.className && (' ' + node.className + ' ').indexOf(' photo ') !== -1) {
+        return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function showPhoto(el) {
+    var src = el.getAttribute('data-src');
+    if (el.getAttribute('data-shown') || !src) {
+      return;
+    }
+    el.setAttribute('data-shown', '1');
+    el.classList.add('loading');
+    var img = document.createElement('img');
+    img.alt = '';
+    img.onload = function () {
+      el.classList.remove('loading');
+      el.classList.add('loaded');
+    };
+    img.onerror = function () {
+      el.classList.remove('loading');
+      el.removeAttribute('data-shown');
+      if (img.parentNode) {
+        img.parentNode.removeChild(img);
+      }
+    };
+    img.src = src;
+    el.appendChild(img);
+    loadedPhotos[src] = true;
+  }
+
+  function restorePhotos() {
+    Array.prototype.forEach.call(live.querySelectorAll('.photo'), function (el) {
+      if (loadedPhotos[el.getAttribute('data-src')]) {
+        showPhoto(el);
+      }
+    });
+  }
+
+  function openViewer(src) {
+    var viewer = document.createElement('div');
+    viewer.id = 'viewer';
+    viewer.innerHTML = '<span class="viewer-loading">Loading...</span><img alt="">';
+    viewer.lastChild.onload = function () {
+      viewer.classList.add('ready');
+    };
+    viewer.lastChild.src = src;
+    viewer.onclick = function () {
+      viewer.parentNode.removeChild(viewer);
+    };
+    document.body.appendChild(viewer);
+  }
+
+  if (stick) {
+    document.addEventListener('click', function (e) {
+      var el = findPhoto(e.target);
+      if (!el) {
+        return;
+      }
+      e.preventDefault();
+      if (!el.getAttribute('data-shown')) {
+        showPhoto(el);
+      } else if (el.classList.contains('loaded')) {
+        openViewer(el.getAttribute('data-full'));
+      }
+    }, false);
   }
 
   // ---- sending ----

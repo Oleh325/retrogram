@@ -15,7 +15,7 @@
 const { html, raw, esc, csrfField, layout } = require('./html');
 const { contentText, serviceText } = require('./content');
 const { timeOfDay, dayLabel, dayKey } = require('./time');
-const { avatar, savedMessagesAvatar, colorIndex } = require('./avatar');
+const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 
 const ATTACH_SECONDS = 900; // Telegram Desktop's kAttachMessageToPreviousSecondsDelta
@@ -67,6 +67,39 @@ function status(chat, m, saved) {
   return html`<span class="ticks${read ? ' read' : ''}"></span>`;
 }
 
+// Photos: shown at their aspect ratio within PHOTO_MAX_W x PHOTO_MAX_H, with
+// the size reserved up front (so the page doesn't jump when they load). Until
+// tapped, they show Telegram's tiny inline preview (minithumbnail) and "Tap to
+// load"; app.js then loads the version for the bubble (data-src, about 2x the
+// shown width for Retina) and opens the largest one (data-full) full screen.
+// Without JavaScript the link opens the largest version.
+const PHOTO_MAX_W = 230;
+const PHOTO_MAX_H = 300;
+const PHOTO_MIN_W = 120;
+const PHOTO_SHOW_PX = 460; // pixels wanted for the shown size on a Retina screen
+
+function photoBlock(content) {
+  const sizes = ((content.photo && content.photo.sizes) || [])
+    .filter(function (s) { return s.photo && s.width > 0 && s.height > 0; })
+    .sort(function (a, b) { return a.width - b.width; });
+  if (!sizes.length) return null;
+  const big = sizes[sizes.length - 1];
+  const shown = sizes.find(function (s) { return s.width >= PHOTO_SHOW_PX; }) || big;
+  let w = PHOTO_MAX_W;
+  let h = Math.round(w * big.height / big.width);
+  if (h > PHOTO_MAX_H) {
+    h = PHOTO_MAX_H;
+    w = Math.max(PHOTO_MIN_W, Math.round(h * big.width / big.height));
+  }
+  const mini = content.photo.minithumbnail;
+  const style = 'width:' + w + 'px;height:' + h + 'px' +
+    (mini ? ';background-image:url(data:image/jpeg;base64,' + mini.data + ')' : '');
+  return {
+    width: w,
+    markup: html`<a class="photo" href="${fileUrl(big.photo)}" data-src="${fileUrl(shown.photo)}" data-full="${fileUrl(big.photo)}" style="${style}"><span class="tap">Tap to load</span></a>`
+  };
+}
+
 function bubble(m, chat, peers, pos) {
   const out = m.is_outgoing;
   const groupAvatars = pos.withSenders && !out;
@@ -78,12 +111,17 @@ function bubble(m, chat, peers, pos) {
   if (m.sending_state && m.sending_state._ === 'messageSendingStatePending') classes.push('pending');
 
   const fwd = m.forward_info ? peers.forwardedFrom(m) : '';
+  const photo = m.content._ === 'messagePhoto' ? photoBlock(m.content) : null;
+  const text = photo ? (m.content.caption ? m.content.caption.text : '') : contentText(m.content);
+  // A photo bubble is as wide as the photo, so captions wrap under it.
+  const bubbleClass = 'bubble' + (photo ? ' media' + (text ? '' : ' media-only') : '');
+  const bubbleStyle = photo ? 'max-width:' + (photo.width + 6) + 'px' : '';
   return html`<li class="${classes.join(' ')}">
-${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small') : ''}
-<div class="bubble">
+${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
+<div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(m), senderKey(m))}">${peers.senderName(m)}</span>` : ''}
 ${m.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
-<span class="text">${multiline(contentText(m.content))}</span><span class="meta">${m.edit_date ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+${photo ? photo.markup : ''}${text ? html`<span class="text">${multiline(text)}</span>` : ''}<span class="meta">${m.edit_date ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
 </div>
 </li>`;
 }
@@ -137,7 +175,7 @@ function chatPage(opts) {
     bodyClass: 'chat-page',
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
-    right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small'),
+    right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: opts.isLatest ? ['/static/app.js'] : [],
     body: html`
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}

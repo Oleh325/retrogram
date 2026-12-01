@@ -8,7 +8,7 @@
 const { html, csrfField, layout } = require('./html');
 const { previewText, contentText } = require('./content');
 const { shortLabel } = require('./time');
-const { avatar, savedMessagesAvatar } = require('./avatar');
+const { avatar, savedMessagesAvatar, chatPhoto } = require('./avatar');
 const icons = require('./icons');
 
 const PREVIEW_MAX = 80;
@@ -59,7 +59,7 @@ function chatRow(chat, peers) {
   const who = previewAuthor(chat, msg, peers, saved);
   const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
   return html`<li class="chat" data-key="${chat.id}"><a href="/chat/${chat.id}#bottom">
-${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id)}
+${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 <span class="row-bottom">${chat.unread_count > 0

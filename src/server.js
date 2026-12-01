@@ -363,6 +363,32 @@ app.post('/chat/:id/send', async function (req, res) {
   await sendLiveList(res, tg, chat, since);
 });
 
+// ---- Files (photos, avatars) -----------------------------------------------
+
+const IMAGE_TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif' };
+
+// A file of the visitor's own session, downloaded through TDLib if needed.
+// Links look like /file/<file id>?u=<Telegram's unique file id>. File ids only
+// mean something inside one TDLib client, so other sessions' files can't be
+// reached; the path is checked to be inside the session's folder as well.
+// The unique id doesn't change for the same file, so a matching link may be
+// cached by the phone for a year.
+app.get('/file/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  if (!id || id <= 0) return res.status(404).end();
+  const file = await tg.downloadFile(id);
+  if (!file) return res.status(404).end();
+  const filePath = path.resolve(file.local.path);
+  if (!filePath.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
+  const type = IMAGE_TYPES[path.extname(filePath).toLowerCase()];
+  if (!type) return res.status(415).end();
+  const stable = typeof req.query.u === 'string' && req.query.u === file.remote.unique_id;
+  res.set('Cache-Control', stable ? 'private, max-age=31536000' : 'no-store');
+  res.type(type).sendFile(filePath);
+});
+
 app.use(function (req, res) {
   send(res, messagePage(res.locals.platform, 'Not found', 'Page not found.', '/', 'Home'), 404);
 });

@@ -8,12 +8,15 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.2.2**
+**Current version: 0.3.0**
 
 ## Features
 
 - Sign in to Telegram: phone number → login code → two-step verification password
-- Chat list with letter avatars, last message ("You:" / sender name), time,
+- Profile photos for chats and group members (letter avatars as fallback)
+- Photos in chats: a blurred preview right away, "Tap to load" for the
+  real photo, and tap again for full screen
+- Chat list with last message ("You:" / sender name), time,
   read ticks, pinned chats, and an unread badge (blue, or gray for muted
   chats), refreshed every few seconds
 - Chats: message bubbles grouped like Telegram (same sender, under 15 minutes
@@ -171,6 +174,7 @@ All settings go in `.env` (see `.env.example`):
 | `IDLE_MINUTES` | `10` | Close a client after this long without requests |
 | `SESSION_TTL_DAYS` | `30` | Log out and delete sessions unused for this long |
 | `LOGINS_PER_IP_HOUR` | `10` | New sign-ins per IP per hour |
+| `FILES_MAX_MB` | `100` | Downloaded photos kept per session; files unused for 7 days are deleted |
 
 ## Privacy and security
 
@@ -189,6 +193,7 @@ bugfixes and improvements. The version is shown in the page footer.
 
 | Version | Changes |
 |---|---|
+| 0.3.0 | Profile photos; photos in chats (tap to load, full-screen viewer), cached on the server and the phone |
 | 0.2.2 | Fix the oversized Saved Messages icon in the chat header and the bubble tail covering group avatars; phones now always get the newest styles and script after an update |
 | 0.2.1 | Smoother chat list scrolling (only changed rows update, never mid-swipe); chats open with the latest 75 messages, and older ones load 50 at a time when 25 are left above the screen |
 | 0.2.0 | iOS 6 look: glossy bars, letter avatars, mute-aware badges, pins, grouped bubbles with tails, read ticks, paper-plane send button, smooth jump to latest |

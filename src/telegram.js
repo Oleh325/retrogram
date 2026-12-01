@@ -24,6 +24,9 @@ const HISTORY_MAX_CALLS = 5;
 const MAX_MESSAGE_LENGTH = 4096;
 const SENDS_PER_MINUTE = 20;
 const SEND_CONFIRM_MS = 3000; // how long sendText waits for Telegram to confirm
+const DOWNLOAD_TIMEOUT_MS = 30000;
+const STORAGE_CHECK_MS = 6 * 3600 * 1000; // how often downloaded files are trimmed
+const FILE_TTL_SECONDS = 7 * 24 * 3600;   // files unused this long are deleted
 
 // Versions the poller compares. A per-process random prefix plus one counter
 // shared by every client, so a version never repeats: not after a restart,
@@ -92,7 +95,29 @@ function create(cfg, dir) {
 
   client.on('update', onUpdate);
 
+  // Keep this session's downloaded files (photos, avatars) under the size cap.
+  const storageTimer = setInterval(trimStorage, STORAGE_CHECK_MS);
+
+  function trimStorage() {
+    if (authState._ !== 'authorizationStateReady') return;
+    client.invoke({
+      _: 'optimizeStorage',
+      size: cfg.filesMaxMb * 1024 * 1024,
+      ttl: FILE_TTL_SECONDS,
+      count: -1,
+      immunity_delay: -1,
+      file_types: [],
+      chat_ids: [],
+      exclude_chat_ids: [],
+      return_deleted_file_statistics: false,
+      chat_limit: 0
+    }).catch(function (err) {
+      console.error('[tdl] optimizeStorage failed:', err.message || err);
+    });
+  }
+
   client.on('close', function () {
+    clearInterval(storageTimer);
     closed = true;
     events.emit('closed', { loggedOut: sawLoggingOut });
   });
@@ -111,7 +136,10 @@ function create(cfg, dir) {
         authState = u.authorization_state;
         if (authState._ === 'authorizationStateLoggingOut') sawLoggingOut = true;
         events.emit('auth', authState);
-        if (authState._ === 'authorizationStateReady') loadChats();
+        if (authState._ === 'authorizationStateReady') {
+          loadChats();
+          trimStorage();
+        }
         break;
 
       case 'updateNewChat':
@@ -142,7 +170,11 @@ function create(cfg, dir) {
 
       case 'updateUser': {
         const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
-        users.set(u.user.id, { name: name || 'Deleted account', accent: u.user.accent_color_id });
+        users.set(u.user.id, {
+          name: name || 'Deleted account',
+          accent: u.user.accent_color_id,
+          photo: u.user.profile_photo ? u.user.profile_photo.small : null
+        });
         break;
       }
 
@@ -157,6 +189,10 @@ function create(cfg, dir) {
 
       case 'updateChatNotificationSettings':
         patch(u.chat_id, function (c) { c.notification_settings = u.notification_settings; });
+        break;
+
+      case 'updateChatPhoto':
+        patch(u.chat_id, function (c) { c.photo = u.photo; });
         break;
 
       case 'updateChatAccentColors':
@@ -346,6 +382,38 @@ function create(cfg, dir) {
     },
 
     // Accent color id of a message's sender (for names and avatars in groups).
+    // The sender's small profile photo (a TDLib file), or null.
+    senderPhoto(msg) {
+      const s = msg.sender_id;
+      if (!s) return null;
+      if (s._ === 'messageSenderUser') {
+        const u = users.get(s.user_id);
+        return u ? u.photo : null;
+      }
+      const c = chats.get(s.chat_id);
+      return c && c.photo ? c.photo.small : null;
+    },
+
+    // Downloads a file of this session (waiting until it's complete) and
+    // returns the TDLib file, or null if it can't be downloaded.
+    async downloadFile(fileId) {
+      let timer;
+      const timeout = new Promise(function (resolve) {
+        timer = setTimeout(function () { resolve(null); }, DOWNLOAD_TIMEOUT_MS);
+      });
+      const download = client.invoke({
+        _: 'downloadFile',
+        file_id: fileId,
+        priority: 16,
+        offset: 0,
+        limit: 0,
+        synchronous: true
+      }).catch(function () { return null; });
+      const file = await Promise.race([download, timeout]);
+      clearTimeout(timer);
+      return file && file.local && file.local.is_downloading_completed ? file : null;
+    },
+
     senderAccent(msg) {
       const s = msg.sender_id;
       if (!s) return 0;
