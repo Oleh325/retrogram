@@ -195,10 +195,17 @@ their own session.
 - **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
   under the header. Pinning/unpinning reloads the page.
 - **Chat list paging:** the page shows `CHATS_FIRST` (50) chats
-  (`data-count`). Near the bottom, `app.js` asks `/chats/list` for 50 more
-  (a bigger `n` and no version), and the new rows arrive through
-  `patchList`. The server calls `tg.ensureChats(n)` (TDLib `loadChats` until
-  there are enough, or 404 = all loaded) and sends `X-Has-More`.
+  (`data-count`). Near the bottom, `app.js` fetches `/chats/list?from=<shown>`.
+  That returns only the next `CHATS_MORE` (20) rows, which are appended, with
+  a "Loading chats..." row meanwhile. Don't re-send the whole list for this:
+  it was slow on the 4S.
+  - The server calls `tg.ensureChats()` (TDLib `loadChats` until there are
+    enough, or 404 = all loaded), sends `X-Has-More`, and preloads the next
+    `CHATS_PRELOAD` (40) chats in the background.
+  - Live updates still send the whole shown list (`n=listCount`). Rows carry
+    `data-sig` (an md5 fingerprint of the row), so `patchList` compares
+    fingerprints instead of serializing rows. A refresh asked for before
+    rows were appended is discarded and asked again.
 - **Search** (`/search?q=`, `views/search.js`): chats by name
   (`searchChats`, then `searchChatsOnServer`) and messages in all chats
   (`searchMessages` on the main list, 30 per page, `?offset=` for "More

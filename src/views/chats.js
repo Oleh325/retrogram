@@ -12,6 +12,8 @@ const { avatar, savedMessagesAvatar, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 const { sidebar, menuButton } = require('./menu');
 
+const crypto = require('node:crypto');
+
 const PREVIEW_MAX = 80;
 
 function shorten(s) {
@@ -70,7 +72,7 @@ function chatRow(chat, peers) {
   const muted = peers.isMuted(chat);
   const who = previewAuthor(chat, msg, peers, saved);
   const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
-  return html`<li class="chat" data-key="${chat.id}"><a href="/chat/${chat.id}#bottom">
+  const inner = html`<a href="/chat/${chat.id}#bottom">
 ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
@@ -78,7 +80,11 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
     ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>`
     : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
 </span>
-</a></li>`;
+</a>`;
+  // data-sig: a short fingerprint of the row, so app.js can tell whether a
+  // row changed without comparing the rows' HTML (slow on old phones).
+  const sig = crypto.createHash('md5').update(inner.__raw).digest('hex').slice(0, 10);
+  return html`<li class="chat" data-key="${chat.id}" data-sig="${sig}">${inner}</li>`;
 }
 
 // The search bar at the top of the chat list (and of /search).
@@ -94,6 +100,11 @@ function chatListItems(chats, loaded, peers) {
   if (chats.length === 0) {
     return html`<li class="empty">${loaded ? 'No chats.' : 'Loading chats...'}</li>`;
   }
+  return chatRows(chats, peers);
+}
+
+// Just rows (no empty state): for appending more chats when scrolling.
+function chatRows(chats, peers) {
   return html`${chats.map(function (c) { return chatRow(c, peers); })}`;
 }
 
@@ -116,4 +127,4 @@ ${searchBar('')}
   });
 }
 
-module.exports = { chatsPage, chatListItems, chatRow, searchBar };
+module.exports = { chatsPage, chatListItems, chatRows, chatRow, searchBar };

@@ -1541,3 +1541,24 @@ body.chat-page {
   border-radius: 10px;
   overflow: hidden;
 }
+
+/* "Loading chats..." row at the bottom of the chat list while a batch loads */
+.list .loading-more {
+  padding: 14px 10px;
+  color: #8e8e93;
+  font-size: 14px;
+  text-align: center;
+  border-top: 1px solid #e0e0e4;
+}
+
+.loading-more .spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px 0 0;
+  vertical-align: -3px;
+  border: 2px solid #c9ced3;
+  border-top-color: #3a84cf;
+  border-radius: 50%;
+  -webkit-animation: spin 0.8s linear infinite;
+}

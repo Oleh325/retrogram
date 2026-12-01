@@ -14,7 +14,7 @@ const sessionsLib = require('./sessions');
 const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
-const { chatsPage, chatListItems } = require('./views/chats');
+const { chatsPage, chatListItems, chatRows } = require('./views/chats');
 const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
@@ -223,7 +223,8 @@ function describeError(err) {
 // The chat list shows CHATS_FIRST chats and grows by CHATS_MORE as the
 // user scrolls down (app.js asks /chats/list with a bigger n).
 const CHATS_FIRST = 50;
-const CHATS_MORE = 50;
+const CHATS_MORE = 20;     // per batch when scrolling (small: quick to send and add)
+const CHATS_PRELOAD = 40;  // loaded from Telegram ahead of the next batch
 const CHATS_MAX = 1000;
 
 app.get('/chats', async function (req, res) {
@@ -242,6 +243,8 @@ app.get('/chats', async function (req, res) {
     peers: tg,
     me: tg.me()
   }));
+  // Get the first scroll batch from Telegram meanwhile.
+  tg.ensureChats(CHATS_FIRST + CHATS_PRELOAD).catch(function () {});
 });
 
 // Poll endpoint: 204 if nothing changed since ?v=, else the first n chats
@@ -251,6 +254,17 @@ app.get('/chats', async function (req, res) {
 app.get('/chats/list', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.status(409).end();
+  if (req.query.from !== undefined) {
+    // Scrolling: only the next batch of rows, to append (?from=<shown>).
+    const from = Math.min(CHATS_MAX, Math.max(0, parseInt(req.query.from, 10) || 0));
+    const hasMore = await tg.ensureChats(from + CHATS_MORE);
+    const rows = tg.getMainChats(from + CHATS_MORE).slice(from);
+    res.set('X-Has-More', hasMore ? '1' : '0');
+    send(res, chatRows(rows, tg).__raw);
+    // Get the batch after this one from Telegram meanwhile.
+    tg.ensureChats(from + CHATS_MORE + CHATS_PRELOAD).catch(function () {});
+    return;
+  }
   const n = Math.min(CHATS_MAX, Math.max(CHATS_FIRST, parseInt(req.query.n, 10) || CHATS_FIRST));
   const hasMore = await tg.ensureChats(n);
   const version = tg.getVersion();

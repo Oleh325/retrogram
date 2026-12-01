@@ -139,6 +139,17 @@
   // are matched by key: unchanged rows stay as they are, changed rows are
   // swapped, and rows move when the order changes. Only what changed is
   // redrawn, which keeps scrolling smooth. Lists without keys are replaced.
+  // Rows with data-sig (a fingerprint from the server) compare by it;
+  // comparing innerHTML means serializing both rows, which is slow.
+  function sameRow(a, b) {
+    var sa = a.getAttribute('data-sig');
+    var sb = b.getAttribute('data-sig');
+    if (sa && sb) {
+      return sa === sb;
+    }
+    return a.className === b.className && a.innerHTML === b.innerHTML;
+  }
+
   function patchList(markup) {
     var holder = document.createElement('ul');
     holder.innerHTML = markup;
@@ -156,7 +167,7 @@
     });
     rows.forEach(function (row, i) {
       var old = current[row.getAttribute('data-key')];
-      var wanted = old && old.className === row.className && old.innerHTML === row.innerHTML ? old : row;
+      var wanted = old && sameRow(old, row) ? old : row;
       var at = live.children[i];
       if (at !== wanted) {
         live.insertBefore(wanted, at || null);
@@ -207,9 +218,8 @@
   // Swaps in a new list from the server (poll or send response).
   function applyList(xhr) {
     var v = xhr.getResponseHeader('X-List-Version');
-    if (listCount) {
+    if (listCount && xhr.getResponseHeader('X-Has-More') !== null) {
       listMore = xhr.getResponseHeader('X-Has-More') === '1';
-      loadingMoreChats = false;
     }
     var keepBottom = forceBottom || (stick && atBottom());
     forceBottom = false;
@@ -250,14 +260,16 @@
     }
     busy = true;
     var asked = oldest;
+    var askedCount = listCount;
     var q = '?v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') +
       (listCount ? '&n=' + listCount : '') + '&t=' + now();
     request('GET', url + q, null, function (xhr) {
       busy = false;
       if (xhr.status === 200) {
         whenNotTouching(function () {
-          // If older messages were added meanwhile, this list is missing them.
-          if (asked === oldest) {
+          // If older messages (or more chats) were added meanwhile, this
+          // list is missing them: ask again.
+          if (asked === oldest && askedCount === listCount) {
             applyList(xhr);
           } else {
             poll();
@@ -278,10 +290,10 @@
   }
 
   // ---- chat list: more chats, search, sidebar ----
-  // The chat list shows data-count chats. Scrolling near the bottom asks for
-  // CHATS_MORE more: the poll gets a bigger n (and no version, so it answers
-  // with the list), and the new rows are added by patchList.
-  var CHATS_MORE = 50;
+  // The chat list shows data-count chats. Scrolling near the bottom fetches
+  // the next batch (/chats/list?from=<shown>) and appends just those rows,
+  // with a "Loading chats..." row meanwhile. Live updates then cover the
+  // whole list (n=listCount).
   var listCount = !stick && live.getAttribute('data-count') ? Number(live.getAttribute('data-count')) : 0;
   var listMore = live.getAttribute('data-more') === '1';
   var loadingMoreChats = false;
@@ -291,9 +303,33 @@
       return;
     }
     loadingMoreChats = true;
-    listCount += CHATS_MORE;
-    version = '';
-    poll();
+    var spinner = document.createElement('li');
+    spinner.className = 'loading-more';
+    spinner.innerHTML = '<span class="spinner"></span>Loading chats...';
+    live.appendChild(spinner);
+    request('GET', url + '?from=' + listCount + '&t=' + now(), null, function (xhr) {
+      whenNotTouching(function () {
+        if (spinner.parentNode) {
+          spinner.parentNode.removeChild(spinner);
+        }
+        loadingMoreChats = false;
+        if (xhr.status !== 200) {
+          return;
+        }
+        listMore = xhr.getResponseHeader('X-Has-More') === '1';
+        var holder = document.createElement('ul');
+        holder.innerHTML = xhr.responseText;
+        var rows = elementChildren(holder);
+        rows.forEach(function (row) {
+          // A live update may have added it already.
+          var key = row.getAttribute('data-key');
+          if (!key || !live.querySelector('li[data-key="' + key + '"]')) {
+            live.appendChild(row);
+          }
+        });
+        listCount = elementChildren(live).length;
+      });
+    });
   }
 
   var results = byId('search-results');
