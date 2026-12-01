@@ -401,7 +401,7 @@
   }
 
   // ---- photos ----
-  // Photos load only when tapped ("Tap to load"); tapping a loaded photo
+  // Photos load only when their download button is tapped; tapping a loaded photo
   // opens the full-size version on a black screen. Loaded photos are
   // remembered, so they come back (from the phone's cache) after the list
   // is refreshed or older messages are added.
@@ -417,6 +417,8 @@
     return null;
   }
 
+  // Loads a photo and shows it as the tile's background, cropped to fit
+  // (iOS 6 has no object-fit, and an <img> would be stretched).
   function showPhoto(el) {
     var src = el.getAttribute('data-src');
     if (el.getAttribute('data-shown') || !src) {
@@ -424,21 +426,17 @@
     }
     el.setAttribute('data-shown', '1');
     el.classList.add('loading');
-    var img = document.createElement('img');
-    img.alt = '';
+    var img = new Image();
     img.onload = function () {
+      el.style.backgroundImage = 'url(' + src + ')';
       el.classList.remove('loading');
       el.classList.add('loaded');
     };
     img.onerror = function () {
       el.classList.remove('loading');
       el.removeAttribute('data-shown');
-      if (img.parentNode) {
-        img.parentNode.removeChild(img);
-      }
     };
     img.src = src;
-    el.appendChild(img);
     loadedPhotos[src] = true;
   }
 
@@ -471,9 +469,10 @@
         return;
       }
       e.preventDefault();
+      // Each photo (also each tile of an album) loads on its own.
       if (!el.getAttribute('data-shown')) {
         showPhoto(el);
-      } else if (el.classList.contains('loaded')) {
+      } else if (el.classList.contains('loaded') && el.getAttribute('data-full')) {
         openViewer(el.getAttribute('data-full'));
       }
     }, false);

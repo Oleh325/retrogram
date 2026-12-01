@@ -69,38 +69,144 @@ function status(chat, m, saved) {
 
 // Photos: shown at their aspect ratio within PHOTO_MAX_W x PHOTO_MAX_H, with
 // the size reserved up front (so the page doesn't jump when they load). Until
-// tapped, they show Telegram's tiny inline preview (minithumbnail) and "Tap to
-// load"; app.js then loads the version for the bubble (data-src, about 2x the
-// shown width for Retina) and opens the largest one (data-full) full screen.
+// tapped, they show Telegram's tiny inline preview (minithumbnail) and a
+// download button (a circle with an arrow, like Telegram); app.js then loads
+// the version for the bubble (data-src, about 2x the shown width for Retina)
+// and opens the largest one (data-full) full screen. Each photo, also in an
+// album, loads on its own.
+// Loaded photos are set as a cropped background (iOS 6 has no object-fit).
 // Without JavaScript the link opens the largest version.
 const PHOTO_MAX_W = 230;
 const PHOTO_MAX_H = 300;
 const PHOTO_MIN_W = 120;
 const PHOTO_SHOW_PX = 460; // pixels wanted for the shown size on a Retina screen
 
+function miniStyle(mini) {
+  return mini ? ';background-image:url(data:image/jpeg;base64,' + mini.data + ')' : '';
+}
+
+// What a photo or video shows: { ratio, mini, src, full, video } or null.
+function mediaInfo(content) {
+  if (content._ === 'messagePhoto') {
+    const sizes = ((content.photo && content.photo.sizes) || [])
+      .filter(function (s) { return s.photo && s.width > 0 && s.height > 0; })
+      .sort(function (a, b) { return a.width - b.width; });
+    if (!sizes.length) return null;
+    const big = sizes[sizes.length - 1];
+    const shown = sizes.find(function (s) { return s.width >= PHOTO_SHOW_PX; }) || big;
+    return {
+      ratio: big.width / big.height,
+      mini: content.photo.minithumbnail,
+      src: fileUrl(shown.photo),
+      full: fileUrl(big.photo),
+      video: false
+    };
+  }
+  if (content._ === 'messageVideo' && content.video) {
+    // Videos can't play yet: the tile shows the video's preview image.
+    const v = content.video;
+    const thumb = v.thumbnail && v.thumbnail.format && v.thumbnail.format._ === 'thumbnailFormatJpeg' ? v.thumbnail : null;
+    const w = v.width || (thumb && thumb.width) || 16;
+    const h = v.height || (thumb && thumb.height) || 9;
+    return {
+      ratio: w / h,
+      mini: v.minithumbnail,
+      src: thumb ? fileUrl(thumb.file) : '',
+      full: thumb ? fileUrl(thumb.file) : '',
+      video: true
+    };
+  }
+  return null;
+}
+
+function downloadButton() {
+  return html`<span class="dl">${icons.download}</span>`;
+}
+
 function photoBlock(content) {
-  const sizes = ((content.photo && content.photo.sizes) || [])
-    .filter(function (s) { return s.photo && s.width > 0 && s.height > 0; })
-    .sort(function (a, b) { return a.width - b.width; });
-  if (!sizes.length) return null;
-  const big = sizes[sizes.length - 1];
-  const shown = sizes.find(function (s) { return s.width >= PHOTO_SHOW_PX; }) || big;
+  const info = mediaInfo(content);
+  if (!info || content._ !== 'messagePhoto') return null;
   let w = PHOTO_MAX_W;
-  let h = Math.round(w * big.height / big.width);
+  let h = Math.round(w / info.ratio);
   if (h > PHOTO_MAX_H) {
     h = PHOTO_MAX_H;
-    w = Math.max(PHOTO_MIN_W, Math.round(h * big.width / big.height));
+    w = Math.max(PHOTO_MIN_W, Math.round(h * info.ratio));
   }
-  const mini = content.photo.minithumbnail;
-  const style = 'width:' + w + 'px;height:' + h + 'px' +
-    (mini ? ';background-image:url(data:image/jpeg;base64,' + mini.data + ')' : '');
+  const style = 'width:' + w + 'px;height:' + h + 'px' + miniStyle(info.mini);
   return {
     width: w,
-    markup: html`<a class="photo" href="${fileUrl(big.photo)}" data-src="${fileUrl(shown.photo)}" data-full="${fileUrl(big.photo)}" style="${style}"><span class="tap">Tap to load</span></a>`
+    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" style="${style}">${downloadButton()}</a>`
   };
 }
 
-function bubble(m, chat, peers, pos) {
+// Albums (several photos/videos sent as one message, sharing a
+// media_album_id) are a grid in one bubble: rows of 1-3 tiles, each row as
+// tall as it needs to be to fill the width with its tiles' aspect ratios.
+const ALBUM_ROWS = { 2: [2], 3: [1, 2], 4: [2, 2], 5: [2, 3], 6: [3, 3], 7: [2, 2, 3], 8: [2, 3, 3], 9: [3, 3, 3], 10: [2, 2, 3, 3] };
+const ALBUM_GAP = 2;
+const ROW_MIN_H = 70;
+const ROW_MAX_H = 230;
+
+function albumBlock(msgs) {
+  const items = msgs.map(function (m) { return mediaInfo(m.content); });
+  if (items.some(function (i) { return !i; })) return null;
+  const pattern = ALBUM_ROWS[items.length] || ALBUM_ROWS[10];
+  const rows = [];
+  let at = 0;
+  pattern.forEach(function (count) {
+    if (at < items.length) rows.push(items.slice(at, at += count));
+  });
+  while (at < items.length) rows.push(items.slice(at, at += 3)); // more than 10: rows of 3
+
+  let total = 0;
+  const rowMarkup = rows.map(function (row) {
+    const free = PHOTO_MAX_W - ALBUM_GAP * (row.length - 1);
+    const ratios = row.reduce(function (sum, i) { return sum + Math.min(Math.max(i.ratio, 0.5), 2); }, 0);
+    const h = Math.round(Math.min(ROW_MAX_H, Math.max(ROW_MIN_H, free / ratios)));
+    let left = free;
+    const tiles = row.map(function (item, k) {
+      // Widths follow the aspect ratios; the last tile takes what's left.
+      const w = k === row.length - 1 ? left : Math.round(free * Math.min(Math.max(item.ratio, 0.5), 2) / ratios);
+      left -= w;
+      const style = 'width:' + w + 'px;height:' + h + 'px' + (k ? ';margin-left:' + ALBUM_GAP + 'px' : '') + miniStyle(item.mini);
+      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" style="${style}">${item.src ? downloadButton() : ''}</a>`;
+    });
+    total += h;
+    return html`<div class="album-row">${tiles}</div>`;
+  });
+  total += ALBUM_GAP * (rows.length - 1);
+  return {
+    width: PHOTO_MAX_W,
+    markup: html`<div class="album" style="width:${PHOTO_MAX_W}px;height:${total}px">${rowMarkup}</div>`
+  };
+}
+
+function isAlbumItem(m) {
+  return !!m.media_album_id && m.media_album_id !== '0' &&
+    (m.content._ === 'messagePhoto' || m.content._ === 'messageVideo');
+}
+
+// Splits messages into units: a single message, or all items of an album
+// (consecutive messages with the same media_album_id), shown as one bubble.
+function toUnits(messages) {
+  const units = [];
+  messages.forEach(function (m) {
+    const prev = units[units.length - 1];
+    if (prev && isAlbumItem(m) && prev.album === m.media_album_id) {
+      prev.msgs.push(m);
+    } else {
+      units.push({ album: isAlbumItem(m) ? m.media_album_id : null, msgs: [m] });
+    }
+  });
+  return units;
+}
+
+// One bubble for a unit. The header (sender, "Forwarded from") comes from
+// the first message, the time and ticks from the last, and an album's
+// caption from whichever item has one.
+function bubble(unit, chat, peers, pos) {
+  const head = unit.msgs[0];
+  const m = unit.msgs[unit.msgs.length - 1];
   const out = m.is_outgoing;
   const groupAvatars = pos.withSenders && !out;
   const classes = ['msg', out ? 'out' : 'in'];
@@ -108,20 +214,32 @@ function bubble(m, chat, peers, pos) {
   if (pos.last) classes.push('last');
   if (groupAvatars) classes.push('with-avatar');
   // Only while still sending (the page polls faster then); failed stays failed.
-  if (m.sending_state && m.sending_state._ === 'messageSendingStatePending') classes.push('pending');
+  if (unit.msgs.some(function (x) { return x.sending_state && x.sending_state._ === 'messageSendingStatePending'; })) {
+    classes.push('pending');
+  }
 
-  const fwd = m.forward_info ? peers.forwardedFrom(m) : '';
-  const photo = m.content._ === 'messagePhoto' ? photoBlock(m.content) : null;
-  const text = photo ? (m.content.caption ? m.content.caption.text : '') : contentText(m.content);
+  const fwd = head.forward_info ? peers.forwardedFrom(head) : '';
+  let media = null;
+  let text;
+  if (unit.msgs.length > 1) {
+    media = albumBlock(unit.msgs);
+    const withCaption = unit.msgs.find(function (x) { return x.content.caption && x.content.caption.text; });
+    text = withCaption ? withCaption.content.caption.text : '';
+  } else if (m.content._ === 'messagePhoto') {
+    media = photoBlock(m.content);
+    text = m.content.caption ? m.content.caption.text : '';
+  }
+  if (!media) text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
   // A photo bubble is as wide as the photo, so captions wrap under it.
-  const bubbleClass = 'bubble' + (photo ? ' media' + (text ? '' : ' media-only') : '');
-  const bubbleStyle = photo ? 'max-width:' + (photo.width + 6) + 'px' : '';
+  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '');
+  const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
+  const edited = unit.msgs.some(function (x) { return x.edit_date; });
   return html`<li class="${classes.join(' ')}">
 ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
-${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(m), senderKey(m))}">${peers.senderName(m)}</span>` : ''}
-${m.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
-${photo ? photo.markup : ''}${text ? html`<span class="text">${multiline(text)}</span>` : ''}<span class="meta">${m.edit_date ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
+${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
+${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}</span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
 </div>
 </li>`;
 }
@@ -135,21 +253,26 @@ function messageItems(chat, messages, peers, opts) {
   if (!messages.length) return html`<li class="empty"><span>No messages here yet.</span></li>`;
   const withSenders = showsSenders(chat);
   const saved = peers.isSavedMessages(chat);
+  const units = toUnits(messages);
   const parts = [];
   let lastDay = null;
-  messages.forEach(function (m, i) {
-    const day = dayKey(m.date);
+  units.forEach(function (unit, i) {
+    const first = unit.msgs[0];
+    const last = unit.msgs[unit.msgs.length - 1];
+    const day = dayKey(first.date);
     if (day !== lastDay) {
-      parts.push(html`<li class="day" data-day="${day}"><span>${dayLabel(m.date)}</span></li>`);
+      parts.push(html`<li class="day" data-day="${day}"><span>${dayLabel(first.date)}</span></li>`);
       lastDay = day;
     }
-    if (isService(m)) {
-      parts.push(html`<li class="service"><span>${serviceText(m.content, peers.senderName(m))}</span></li>`);
+    if (isService(first)) {
+      parts.push(html`<li class="service"><span>${serviceText(first.content, peers.senderName(first))}</span></li>`);
       return;
     }
-    parts.push(bubble(m, chat, peers, {
-      first: !attached(messages[i - 1], m),
-      last: !attached(m, i + 1 < messages.length ? messages[i + 1] : opts.next),
+    const prevUnit = units[i - 1];
+    const nextUnit = units[i + 1];
+    parts.push(bubble(unit, chat, peers, {
+      first: !attached(prevUnit && prevUnit.msgs[prevUnit.msgs.length - 1], first),
+      last: !attached(last, nextUnit ? nextUnit.msgs[0] : opts.next),
       withSenders: withSenders,
       saved: saved
     }));

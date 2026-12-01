@@ -285,6 +285,28 @@ function create(cfg, dir) {
     });
   }
 
+  // `page` is newest first. If its oldest message is part of an album, adds
+  // the album's older items, so a page (or older batch) never starts in the
+  // middle of an album and the album shows as one bubble. Albums have at
+  // most 10 items.
+  async function completeAlbum(chatId, page) {
+    const oldest = page[page.length - 1];
+    if (!oldest || !oldest.media_album_id || oldest.media_album_id === '0') return;
+    const r = await client.invoke({
+      _: 'getChatHistory',
+      chat_id: chatId,
+      from_message_id: oldest.id,
+      offset: 0,
+      limit: 11,
+      only_local: false
+    }).catch(function () { return { messages: [] }; });
+    for (const m of r.messages) {
+      if (m.id >= oldest.id) continue;
+      if (m.media_album_id !== oldest.media_album_id) break;
+      page.push(m);
+    }
+  }
+
   // Resolves when the message with this temporary id was sent or failed,
   // or after SEND_CONFIRM_MS.
   function waitForSent(tempId) {
@@ -499,7 +521,9 @@ function create(cfg, dir) {
         if (!r.messages.length || !added) break;
         from = r.messages[r.messages.length - 1].id;
       }
-      return out.slice(0, limit).reverse();
+      const page = out.slice(0, limit);
+      await completeAlbum(chatId, page);
+      return page.reverse();
     },
 
     // All messages from sinceId (inclusive) to the newest, oldest first, at

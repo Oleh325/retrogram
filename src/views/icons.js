@@ -18,7 +18,10 @@ const pin = svg('0 0 16 16', '<path fill="currentColor" d="M10.6 1.4 14.6 5.4 13
 // Crossed-out speaker, for muted chats.
 const mute = svg('0 0 16 16', '<path fill="currentColor" d="M2 5.5h2.6L8 2.5v11L4.6 10.5H2z"/><path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M10.5 6l4 4M14.5 6l-4 4"/>', 'icon-mute');
 
+// Download arrow, for photos that aren't loaded yet (in a dark circle).
+const download = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v12M6.5 11l5.5 5.5 5.5-5.5M6 20h12"/>', 'icon-download');
+
 // Bookmark, the avatar of Saved Messages.
 const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M6 3h12v18l-6-4.5L6 21z"/>', 'icon-bookmark');
 
-module.exports = { send, pin, mute, bookmark };
+module.exports = { send, pin, mute, bookmark, download };

@@ -109,11 +109,24 @@ their own session.
 - **Photos in chats** (`photoBlock` in `views/chat.js`): shown at their aspect
   ratio within 230×300 with the size reserved up front, plus Telegram's
   minithumbnail as an inline preview. **Tap to load** (the user's choice for
-  now; it will become a setting): `app.js` loads `data-src` (≥460 px wide, for
+  now; it will become a setting), with a Telegram-style download button (a
+  dark circle with an arrow, a spinner while loading) on every photo and
+  every album tile, each loading on its own: `app.js` loads `data-src` (≥460 px wide, for
   Retina), and a second tap opens `data-full` (the largest size) in a
   full-screen viewer. Loaded photos are remembered (`loadedPhotos`) and
   restored after list refreshes and older batches. Without JS, the photo
   links to the largest file. Stickers stay a label: WebP doesn't display on iOS 6.
+  Loaded photos are set as a cropped background image, not an `<img>`
+  (iOS 6 has no `object-fit`, so an `<img>` would stretch in grid tiles).
+- **Albums** (messages sharing a `media_album_id`, photos/videos) render as one
+  unit (`toUnits` in `views/chat.js`): one bubble with a grid (`albumBlock`,
+  rows of 1–3 tiles sized from the aspect ratios, all 230 px wide), header
+  from the first item, time/ticks from the last, the caption from whichever
+  item has one. Grouping treats the album as one message. `getHistory`
+  completes an album at the oldest end of a page (`completeAlbum`), so
+  pages and older batches never split one. Each tile loads on its own.
+  Video tiles show the video's JPEG preview with a play mark; videos can't
+  play yet.
 - **Footer:** the version footer is only on the chat list (`footer: true` in
   `layout()`); it will move to a settings menu later.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
