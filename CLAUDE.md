@@ -59,17 +59,24 @@ their own session.
   - **Message box:** a single-line `<input type="text">` in the form, so the
     keyboard's return key shows "Go" and submits. iOS 3–6 can't label it
     "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
-  - **Scrolling:** never scroll the page from JS while the message box has
-    focus, so it doesn't jump under the keyboard; `app.js` defers it to blur
-    or the next send. (Autocorrect joining words, "woed" + Space ->
-    "woedword", was the "WebPort" jailbreak tweak by lululab, not Retrogram:
-    it happened on Google too, and disabling the tweak for Safari fixed it.) Older messages start loading when only 25 loaded messages are left
-    above the screen, so they're usually there before the user arrives. On
-    iOS 6 the address bar only shows at scroll position 0 and can't be made
-    to appear anywhere else (that came with iOS 7).
+  - **Scrolling:** older messages start loading when only 25 loaded
+    messages are left above the screen, so they're usually there before the
+    user arrives. On iOS 6 the address bar only shows at scroll position 0
+    and can't be made to appear anywhere else (that came with iOS 7).
+    (Autocorrect joining words, "woed" + Space -> "woedword", was the
+    "WebPort" jailbreak tweak by lululab, not Retrogram: it happened on
+    Google too, and disabling the tweak for Safari fixed it. Scrolling while
+    typing is fine.)
   - **Keyboard open on iOS 6:** `app.js` adds `typing` to `<html>` while the
-    message box has focus; `.ios6.typing` unfixes the header (fixed elements
-    jump around with the keyboard up) and hides the jump button.
+    message box has focus. iOS 6 places fixed elements unpredictably with the
+    keyboard up (after a swipe the send bar went to the page bottom, after a
+    tap on a sheet button somewhere else), so under `.typing` nothing is
+    fixed:
+    - the header scrolls with the page, and the jump button hides;
+    - the send bar becomes a normal block at the end of the page, replacing
+      its spacer. Being at the bottom of the page therefore always means the
+      bar sits just above the keyboard, and new messages keep the page at
+      the bottom while typing.
   - **Without JavaScript:** `?before=<id>` pages (not live) and a normal form
     POST with a 303 redirect to `#bottom`.
   - **Layout:** the send bar is `position: fixed` at the bottom, with a round ↓
@@ -174,10 +181,12 @@ their own session.
     and the "Reply to" details arrive afterwards.
   - Focusing the message box from a script (swipe, the sheet's Reply/Edit)
     must go through `focusInput()`: iOS 6 opens the keyboard but doesn't
-    scroll the fixed send bar into view as it does for a tap, so
-    `focusInput` scrolls by the height the keyboard took (or uses
-    `scrollIntoView` if the visible height doesn't change), plus the height
-    of the reply/edit strip above the box when it's showing.
+    scroll the send bar into view as it does for a tap. While typing, the
+    bar is at the end of the page (`.typing`), so `focusInput` scrolls to the
+    very bottom once the keyboard is up. Don't scroll by the keyboard's height
+    from the current position: that only works when the chat is already at
+    the bottom (0.4.1–0.5.1 did that, and the box stayed hidden when
+    replying to older messages).
   - The whole row (`li.msg`, `cursor: pointer`) opens the sheet, not just the
     bubble, so a reply can be opened without hitting its quote.
   - **No Copy action** (iOS 6 can't write the clipboard): text must stay
@@ -268,9 +277,9 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
 - flexbox only in the old syntax (`display: -webkit-box`, `-webkit-box-flex`);
   no `display: flex`
 - gradients, transforms, transitions and animations with the `-webkit-` prefix
-- `position: fixed` works, but jumps around while the keyboard is open:
-  `app.js` adds `typing` to `<html>` while the message box has focus, so
-  fixed bars can be unfixed under `.ios6.typing`
+- `position: fixed` works, but is unpredictable while the keyboard is open:
+  `app.js` adds `typing` to `<html>` while the message box has focus, and
+  fixed bars must be unfixed under `.typing`
 - the page itself scrolls (no inner scrolling panels): on iOS 6 the address
   bar only shows at the top of the page
 

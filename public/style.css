@@ -1158,11 +1158,22 @@ body.chat-page {
 }
 
 /* ---- Keyboard open (message box focused) ----
-   Fixed elements jump around with the keyboard up, so the header scrolls
-   with the page and the jump button hides. */
+   iOS 6 places fixed elements unpredictably with the keyboard up (it
+   depends on how the box got focus), so nothing stays fixed: the header
+   scrolls with the page, the jump button hides, and the send bar becomes a
+   normal block at the end of the page, in place of its spacer. Scrolling
+   to the bottom then always puts the bar just above the keyboard. */
 
 .typing #header {
   position: absolute;
+}
+
+.typing .compose {
+  position: relative;
+}
+
+.typing .compose-spacer {
+  display: none;
 }
 
 .typing .jump.show {

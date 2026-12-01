@@ -16,8 +16,10 @@
      iOS only reports scrolling when a swipe ends, so this runs then.
    - sends messages without reloading the page (the keyboard's Go key sends)
    - shows the jump-to-latest button (#jump) when not at the bottom
-   - never scrolls the page while the message box has focus, so the page
-     doesn't jump around under the keyboard while typing
+   - while the message box has focus, <html> gets "typing": the send bar
+     is then a normal block at the end of the page instead of fixed (iOS 6
+     places fixed elements unpredictably with the keyboard open), so being
+     at the bottom of the page means the bar is just above the keyboard
    - marks <html> with "typing" while the message box has focus, so CSS can
      unfix the iOS 6 header (fixed elements jump around with the keyboard open) */
 (function () {
@@ -40,7 +42,6 @@
   var again = false;
   var forceBottom = false;
   var typing = false;      // the message box has focus
-  var bottomLater = false; // scroll to the bottom once typing stops
   // Our own scrolling (keeping messages in place after changes) also fires
   // scroll events. They must never count as the user scrolling up.
   var lastTop = 0;
@@ -231,12 +232,10 @@
     var fromBottom = pageHeight() - scrollTop();
     patchList(xhr.responseText);
     if (keepBottom) {
-      if (typing) {
-        bottomLater = true;
-      } else {
-        toBottom();
-      }
-    } else if (stick && !typing) {
+      // Also while typing: the send bar is then part of the page (see
+      // .typing in style.css), so following new messages keeps it in view.
+      toBottom();
+    } else if (stick) {
       scrollToQuietly(pageHeight() - fromBottom);
     }
     if (stick) {
@@ -957,11 +956,6 @@
     input.onblur = function () {
       typing = false;
       root.className = root.className.replace(/\s*\btyping\b/g, '');
-      if (bottomLater) {
-        bottomLater = false;
-        toBottom();
-        updateJump();
-      }
     };
     form.onsubmit = function () {
       var text = input.value;
@@ -992,12 +986,6 @@
           showError('');
           forceBottom = true;
           applyList(xhr);
-          // Sent: catch up on the scrolling skipped while typing.
-          if (bottomLater) {
-            bottomLater = false;
-            toBottom();
-            updateJump();
-          }
           schedule();
         } else if (xhr.status === 400) {
           showError(xhr.responseText || 'Could not send the message.');
@@ -1220,30 +1208,16 @@
 
   // Focuses the message box from a script (swipe to reply, the sheet's Reply
   // and Edit). iOS 6 then opens the keyboard but, unlike for a tap on the
-  // box, doesn't scroll the send bar into view, so it stays behind the
-  // keyboard. Once the keyboard is up, do what Safari does for a tap: scroll
-  // by the height the keyboard took (if the visible height shows it),
-  // otherwise scroll the box into view, plus the height of the reply/edit
-  // strip above the box, so it shows as well.
+  // box, doesn't scroll the send bar into view. While typing, the bar is a
+  // normal block at the end of the page (.typing), so once the keyboard is
+  // up, scroll to the very bottom: the whole bar, including the "Reply to" /
+  // "Edit" strip, then sits just above the keyboard, also when the user had
+  // scrolled up to reply to an older message.
   function focusInput() {
-    var heightBefore = window.innerHeight;
-    var topBefore = scrollTop();
     input.focus();
     setTimeout(function () {
-      if (document.activeElement !== input) {
-        return;
-      }
-      // The "Reply to" / "Edit" strip sits above the box and must show too.
-      var strip = composeMode && composeMode.style.display !== 'none' ? composeMode.offsetHeight + 6 : 0;
-      var covered = heightBefore - window.innerHeight;
-      if (covered > 50) {
-        scrollToQuietly(topBefore + covered + strip);
-      } else if (input.scrollIntoView) {
-        ignoreScrollUntil = now() + 500;
-        input.scrollIntoView(false);
-        if (strip) {
-          scrollToQuietly(scrollTop() + strip);
-        }
+      if (document.activeElement === input) {
+        scrollToQuietly(pageHeight());
       }
     }, 350);
   }
