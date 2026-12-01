@@ -96,8 +96,9 @@ ${opts.saved ? html`<p class="group-message saved">${opts.saved}</p>` : ''}
   </div>
   <p class="group-title">Bio</p>
   <div class="group fields">
-    <input type="text" name="bio" value="${v.bio || ''}" placeholder="A few words about you" maxlength="70" autocomplete="off">
+    <textarea name="bio" rows="3" placeholder="A few words about you" maxlength="${me.bioMax || 70}">${v.bio || ''}</textarea>
   </div>
+  <p class="group-note">Up to ${me.bioMax || 70} characters.</p>
   <p class="group-title">Username</p>
   <div class="group fields username">
     <span class="at">@</span><input type="text" name="username" value="${v.username || ''}" placeholder="username" maxlength="32" autocorrect="off" autocapitalize="off" autocomplete="off">

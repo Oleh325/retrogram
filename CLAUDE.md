@@ -262,6 +262,19 @@ their own session.
     (old ones deleted after an hour), then `setProfilePhoto` with the local
     path. The global CSRF check skips this route; it checks the token itself,
     and the token must come before the file in the form.
+  - **Keep-alive:** the servers keep idle connections for 120 s
+    (`keepAliveTimeout`). With Node's default of 5 s, Safari reuses
+    connections the server already closed; page loads retry silently, but
+    uploads fail ("request body stream exhausted" / "could not establish a
+    secure connection"). Keep it above Safari's idle time.
+  - **Bio length** comes from the account's `bio_length_max` option (70, more
+    with Premium), in `tg.me().bioMax`.
+- **New group / New channel** (`views/create.js`, from the menu): plain
+  forms. Groups use `createNewBasicGroupChat` with members picked from
+  `getContacts` (checkboxes shown as iOS checkmarks, filtered by
+  `public/filter.js`). People whose privacy settings block being added are
+  counted and reported. Channels use `createNewSupergroupChat` with
+  `is_channel`. Both redirect into the new chat.
 - **Menu** (`views/menu.js`): the ☰ button in the chat list header opens a
   sidebar with your profile (`tg.me()`: photo, name, @username, phone), the
   version and Log out (and Lock with an instance password). Without

@@ -1899,6 +1899,26 @@ body.settings-page {
   border-top: 0;
 }
 
+.group.fields textarea {
+  display: block;
+  width: 100%;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 11px 12px;
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+  border: 0;
+  resize: none;
+  -webkit-appearance: none;
+}
+
+.dark .group.fields textarea {
+  color: #e8eaed;
+  background: #1b2128;
+}
+
 .group.username {
   position: relative;
 }
@@ -2114,4 +2134,74 @@ body.settings-page {
   text-shadow: none;
   background: -webkit-linear-gradient(top, #2a333d, #1f262e);
   border-color: #3a444f;
+}
+
+/* ---- New group: contact list with checkmarks ---- */
+
+.group.contacts .contact {
+  display: block;
+  position: relative;
+  min-height: 32px;
+  padding: 8px 40px 8px 54px;
+  cursor: pointer;
+}
+
+.contact input {
+  position: absolute;
+  left: -9999px;
+}
+
+.contact .avatar {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+}
+
+.contact-name {
+  display: block;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 32px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The checkmark: shown when the box is checked */
+.contact .check {
+  display: none;
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 6px;
+  height: 12px;
+  margin-top: -9px;
+  border: solid #2a74c4;
+  border-width: 0 3px 3px 0;
+  -webkit-transform: rotate(45deg);
+}
+
+.contact input:checked ~ .check {
+  display: block;
+}
+
+.contact input:checked ~ .contact-name {
+  color: #2a74c4;
+}
+
+.group.fields input[type="search"] {
+  display: block;
+  width: 100%;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 11px 12px;
+  font-size: 16px;
+  border: 0;
+  -webkit-appearance: none;
+}
+
+.dark .group.fields input[type="search"] {
+  color: #e8eaed;
+  background: #1b2128;
 }

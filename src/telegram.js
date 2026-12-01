@@ -68,6 +68,7 @@ function create(cfg, dir) {
   const supergroups = new Map();  // id -> { status, isChannel } (our membership)
   const basicGroups = new Map();  // id -> status
   let myId = 0; // the logged-in user's id (for Saved Messages)
+  let bioMax = 70; // bio length limit for this account (option bio_length_max)
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
@@ -223,6 +224,8 @@ function create(cfg, dir) {
 
       case 'updateOption':
         if (u.name === 'my_id' && u.value && u.value.value !== undefined) myId = Number(u.value.value);
+        // How long our bio may be: 70, more with Telegram Premium.
+        if (u.name === 'bio_length_max' && u.value && u.value.value !== undefined) bioMax = Number(u.value.value) || bioMax;
         break;
 
       case 'updateScopeNotificationSettings':
@@ -477,8 +480,44 @@ function create(cfg, dir) {
       if (!u) return null;
       return {
         id: myId, name: u.name, first: u.first, last: u.last, username: u.username,
-        editableUsername: u.editableUsername || '', phone: u.phone, photo: u.photo, accent: u.accent
+        editableUsername: u.editableUsername || '', phone: u.phone, photo: u.photo, accent: u.accent,
+        bioMax: bioMax
       };
+    },
+
+    // Our contacts, for picking group members: [{ id, name, photo, accent }],
+    // sorted by name.
+    async contacts() {
+      let ids = [];
+      try {
+        ids = (await client.invoke({ _: 'getContacts' })).user_ids;
+      } catch (err) { /* none */ }
+      return ids.map(function (id) {
+        const u = users.get(id);
+        return u && !u.deleted ? { id: id, name: u.name, photo: u.photo, accent: u.accent } : null;
+      }).filter(Boolean).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    },
+
+    // Creates a group with these members (may be none). Returns { chatId,
+    // failed }: failed = how many couldn't be added (their privacy settings).
+    async createGroup(title, userIds) {
+      const r = await client.invoke({ _: 'createNewBasicGroupChat', user_ids: userIds, title: title, message_auto_delete_time: 0 });
+      const failed = r.failed_to_add_members ? r.failed_to_add_members.failed_to_add_members.length : 0;
+      return { chatId: r.chat_id, failed: failed };
+    },
+
+    // Creates a channel; returns its chat id.
+    async createChannel(title, description) {
+      const chat = await client.invoke({
+        _: 'createNewSupergroupChat',
+        title: title,
+        is_forum: false,
+        is_channel: true,
+        description: description,
+        message_auto_delete_time: 0,
+        for_import: false
+      });
+      return chat.id;
     },
 
     // Our bio (the profile's "about" text), or ''.

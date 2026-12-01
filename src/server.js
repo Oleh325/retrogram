@@ -24,6 +24,7 @@ const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
 const { settingsPage, profilePage } = require('./views/settings');
+const { newGroupPage, newChannelPage } = require('./views/create');
 const prefs = require('./prefs');
 const Busboy = require('busboy');
 const { previewText, mediaPreview } = require('./views/content');
@@ -230,9 +231,12 @@ const FRIENDLY_ERRORS = {
   USERNAME_INVALID: 'That username isn\'t valid: 5–32 characters, a–z, 0–9 and underscores, starting with a letter.',
   USERNAME_NOT_MODIFIED: 'That\'s already your username.',
   FIRSTNAME_INVALID: 'Enter a first name.',
-  ABOUT_TOO_LONG: 'The bio is too long (at most 70 characters).',
+  ABOUT_TOO_LONG: 'The bio is too long.',
   PHOTO_CROP_SIZE_SMALL: 'That photo is too small. Choose a bigger one.',
-  IMAGE_PROCESS_FAILED: 'Telegram couldn\'t use that image. Try another photo.'
+  IMAGE_PROCESS_FAILED: 'Telegram couldn\'t use that image. Try another photo.',
+  CHAT_TITLE_EMPTY: 'Enter a name.',
+  CHANNELS_TOO_MUCH: 'You\'re in too many channels and groups to create a new one. Leave some first.',
+  USER_RESTRICTED: 'Telegram doesn\'t let this account create groups or channels right now.'
 };
 
 function describeError(err) {
@@ -328,6 +332,65 @@ app.get('/search', async function (req, res) {
   send(res, searchPage(res.locals.platform, query, results));
 });
 
+// ---- New group / New channel ---------------------------------------------------
+
+app.get('/new/group', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  send(res, newGroupPage(res.locals.platform, req.rgSession.csrf, await tg.contacts()));
+});
+
+app.post('/new/group', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
+  const picked = [].concat(req.body.members || []).map(function (v) { return parseId(String(v)); })
+    .filter(function (v) { return v && v > 0; }).slice(0, 200);
+  if (!title) {
+    return send(res, newGroupPage(res.locals.platform, req.rgSession.csrf, await tg.contacts(),
+      { error: 'Enter a group name.', picked: picked }), 400);
+  }
+  let created;
+  try {
+    created = await tg.createGroup(title, picked);
+  } catch (err) {
+    return send(res, newGroupPage(res.locals.platform, req.rgSession.csrf, await tg.contacts(),
+      { error: describeError(err), title: title, picked: picked }), 400);
+  }
+  if (created.failed) {
+    // Some people's privacy settings don't let others add them to groups.
+    return send(res, messagePage(res.locals.platform, 'Group created',
+      created.failed + (created.failed === 1 ? ' person' : ' people') + ' couldn\'t be added because of their privacy settings. You can send them an invite link instead.',
+      '/chat/' + created.chatId + '#bottom', 'Open the group'));
+  }
+  res.redirect(303, '/chat/' + created.chatId + '#bottom');
+});
+
+app.get('/new/channel', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  send(res, newChannelPage(res.locals.platform, req.rgSession.csrf));
+});
+
+app.post('/new/channel', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
+  const description = String(req.body.description || '').replace(/^\s+|\s+$/g, '').slice(0, 255);
+  if (!title) {
+    return send(res, newChannelPage(res.locals.platform, req.rgSession.csrf,
+      { error: 'Enter a channel name.', description: description }), 400);
+  }
+  let chatId;
+  try {
+    chatId = await tg.createChannel(title, description);
+  } catch (err) {
+    return send(res, newChannelPage(res.locals.platform, req.rgSession.csrf,
+      { error: describeError(err), title: title, description: description }), 400);
+  }
+  res.redirect(303, '/chat/' + chatId + '#bottom');
+});
+
 // ---- Settings ----------------------------------------------------------------
 
 app.get('/settings', async function (req, res) {
@@ -363,7 +426,8 @@ app.post('/settings/profile', async function (req, res) {
   const values = {
     first: clean(req.body.first, 64),
     last: clean(req.body.last, 64),
-    bio: clean(req.body.bio, 70),
+    // A bio can't have line breaks (the box wraps, but Return can add them).
+    bio: clean(String(req.body.bio || '').replace(/\s*[\r\n]+\s*/g, ' '), (tg.me() || {}).bioMax || 70),
     username: clean(req.body.username, 32).replace(/^@/, '')
   };
   if (!values.first) return renderProfile(req, res, tg, { values: values, error: 'Enter a first name.' }, 400);
@@ -903,8 +967,8 @@ function httpApp() {
   const a = express();
   a.disable('x-powered-by');
   a.get('/ca.crt', sendCaCert);
-  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
   a.use(platform.middleware);
+  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
   a.get('/', function (req, res) {
     send(res, layout({ title: 'Retrogram setup', platform: res.locals.platform, body: setupBody(httpsHost(req)) }));
   });
@@ -933,6 +997,16 @@ try {
 }
 const httpsServer = https.createServer(initialTls, app);
 const httpServer = http.createServer(httpApp());
+
+// Keep idle connections open longer than Safari does. Node closes them
+// after 5 s by default; Safari then reuses a connection the server already
+// closed. For page loads it silently retries, but an upload's body can't be
+// sent twice: iOS reports "request body stream exhausted" or "could not
+// establish a secure connection" (that broke profile photo uploads in 0.6.0).
+[httpsServer, httpServer].forEach(function (server) {
+  server.keepAliveTimeout = 120 * 1000;
+  server.headersTimeout = 125 * 1000; // must be longer than keepAliveTimeout
+});
 
 // Pick up renewed certificates (e.g. certbot) without a restart.
 fs.watchFile(certPath, { interval: 60 * 1000 }, function () {

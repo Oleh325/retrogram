@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.6.0**
+**Current version: 0.6.1**
 
 ## Features
 
@@ -26,6 +26,7 @@ light server-rendered HTML that works in Safari 6.
 - Settings: edit your profile (name, bio, @username, profile photo from the
   camera roll), dark theme, and auto-download of photos (otherwise they load
   when tapped); theme and photo settings are per device
+- Create groups (pick members from your contacts) and channels, from the menu
 - Chat list photo/video messages show a small thumbnail with the caption
 - Chat list with last message ("You:" / sender name), time,
   read ticks, pinned chats, and an unread badge (blue, or gray for muted
@@ -219,6 +220,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.6.1 | Create groups and channels; longer bio for Premium (and a wrapping bio box); photo uploads no longer fail on reused connections |
 | 0.6.0 | Settings: edit profile (name, bio, username, photo), dark theme, auto-download photos |
 | 0.5.5 | Mute / Unmute button at the bottom of channels you only read |
 | 0.5.4 | Read-only chats show why (and Join) instead of the message box; formatted text, clickable links and @mentions |

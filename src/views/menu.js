@@ -20,6 +20,8 @@ ${me && me.username ? html`<span class="menu-sub">@${me.username}</span>` : ''}
 ${me && me.phone ? html`<span class="menu-sub">+${me.phone}</span>` : ''}
 </div>
 <div class="menu-items">
+<a href="/new/group" class="menu-item">New group</a>
+<a href="/new/channel" class="menu-item">New channel</a>
 <a href="/settings" class="menu-item">Settings</a>
 <form method="post" action="/tg/logout" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">
   ${csrfField(csrf)}
