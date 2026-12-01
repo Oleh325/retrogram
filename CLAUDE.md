@@ -99,6 +99,22 @@ their own session.
   previous one when both are normal messages from the same sender, on the
   same day, less than 900 s apart. Groups get a bigger gap; the sender name
   goes on the first bubble, and the tail and (in groups) the avatar on the last.
+- **Read-only chats:** `tg.postBlock(chat)` gives the reason you can't post
+  (`{ text, join }`) or null: deleted users, channels you don't run, groups
+  that don't let members write, restricted/left/banned. Unknown membership
+  means null, so the box shows rather than wrongly hiding. The chat page
+  then shows the reason (and a Join button: `POST /chat/:id/join`) instead
+  of the message box, and `/send` refuses. `tg.canPostTo` is the strict
+  version, for the forward picker.
+- **Formatted text** (`views/entities.js`, `formatText`): Telegram entities
+  become bold/italic/underline/strike/code/pre/spoiler/quote and links.
+  Offsets are UTF-16, like JS strings. Everything is escaped, and only
+  http(s), mailto and tel links are made.
+  - `@mentions` link to `/resolve/<username>`, mentions by id to `/user/<id>`.
+  - `t.me/<name>[/<post>]` links stay inside Retrogram (`/resolve`, with
+    `?post=` opening the chat at that post: TDLib message id = post × 2^20).
+  - Other links open with `target="_blank"`.
+  - A tap on a spoiler reveals it (`app.js`).
 - **Message time:** `.meta` is absolutely positioned in the bubble's
   bottom-right corner, and the text ends with an invisible `.meta-space` as
   wide as the time (`metaWidth()` estimates it: time, "edited", ticks). It

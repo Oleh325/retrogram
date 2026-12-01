@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.5.3**
+**Current version: 0.5.4**
 
 ## Features
 
@@ -41,6 +41,10 @@ light server-rendered HTML that works in Safari 6.
   select and copy text
 - Forward to chats you can post in, with an optional comment
 - Pinned message banner at the top of a chat
+- Formatted messages (bold, italic, code, spoilers...), clickable links, and
+  @mentions that open the user or chat (t.me links open inside Retrogram)
+- Chats where you can't post show why instead of the message box (with
+  Join for groups and channels you're not in)
 - Opening a chat marks it as read, also on your other devices
 - Multi-user: anyone can sign in with their own account, and each visitor gets their own session
 - Optional instance password to make an instance invite-only
@@ -211,6 +215,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.5.4 | Read-only chats show why (and Join) instead of the message box; formatted text, clickable links and @mentions |
 | 0.5.3 | Performance: chats update only the messages that changed, pages are gzipped (about 7× smaller), lighter drawing for smoother scrolling |
 | 0.5.2 | The message box always stays above the keyboard (swipe to reply, Reply/Edit from the menu, replying to older messages) |
 | 0.5.1 | Faster, smoother loading of more chats (20 at a time, appended, with a loading row; the next batch is preloaded) |

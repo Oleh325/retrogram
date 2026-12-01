@@ -17,6 +17,7 @@ const { contentText, serviceText, previewText, mediaPreview } = require('./conte
 const { timeOfDay, dayLabel, dayKey } = require('./time');
 const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
+const { formatText } = require('./entities');
 
 const crypto = require('node:crypto');
 
@@ -272,15 +273,21 @@ function bubble(unit, chat, peers, pos) {
   const fwd = head.forward_info ? peers.forwardedFrom(head) : '';
   let media = null;
   let text;
+  let formatted = null; // Telegram formatted text (entities), if any
   if (unit.msgs.length > 1) {
     media = albumBlock(unit.msgs);
     const withCaption = unit.msgs.find(function (x) { return x.content.caption && x.content.caption.text; });
-    text = withCaption ? withCaption.content.caption.text : '';
+    formatted = withCaption ? withCaption.content.caption : null;
+    text = formatted ? formatted.text : '';
   } else if (m.content._ === 'messagePhoto') {
     media = photoBlock(m);
-    text = m.content.caption ? m.content.caption.text : '';
+    formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
+    text = formatted ? formatted.text : '';
   }
-  if (!media) text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
+  if (!media) {
+    if (unit.msgs.length === 1 && m.content._ === 'messageText') formatted = m.content.text;
+    text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
+  }
   // A photo bubble is as wide as the photo, so captions wrap under it.
   const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '');
   const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
@@ -291,7 +298,7 @@ ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), 
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${replyQuote(head, chat, peers, pos.replies)}
-${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, pos.saved, chat)}px"></span></span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, pos.saved, chat)}px"></span></span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
 </div>
 </li>`;
 }
@@ -352,6 +359,8 @@ function keyed(key, item) {
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
 //   pinned: the chat's pinned message, for the banner under the header
+//   readOnly: { text, join } when we can't post here (tg.postBlock): the
+//             send bar shows the reason (and a Join button) instead
 //   forward: { from, ids, title, preview } to forward from here (with an
 //            optional comment typed in the box), or null
 function chatPage(opts) {
@@ -371,7 +380,8 @@ function chatPage(opts) {
   return layout({
     title: title,
     platform: opts.platform,
-    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : ''),
+    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : '') +
+      (opts.readOnly && opts.readOnly.join ? ' compose-tall' : ''),
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
@@ -384,7 +394,11 @@ ${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">La
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
-<form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
+${opts.readOnly ? html`<form method="post" action="/chat/${chat.id}/join" class="compose readonly" id="compose">
+  ${csrfField(opts.csrf)}
+  <span class="readonly-text">${opts.readOnly.text}</span>
+  ${opts.readOnly.join ? html`<button type="submit" class="button join">Join</button>` : ''}
+</form>` : html`<form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
   <div class="compose-mode" id="compose-mode"${fwd ? '' : html` style="display:none"`}><a href="${fwd ? '/chat/' + chat.id + '#bottom' : '#'}" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title">${fwd ? fwd.title : ''}</span><span class="compose-text" id="compose-mode-text">${fwd ? fwd.preview : ''}</span></div>
@@ -396,7 +410,7 @@ ${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump s
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>
   </div>
-</form>
+</form>`}
 <a name="bottom" id="bottom"></a>`
   });
 }

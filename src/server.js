@@ -375,6 +375,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     replies: replies,
     pinned: pinned,
     forward: opts.forward,
+    readOnly: tg.postBlock(chat),
     error: opts.error,
     draft: opts.draft
   }), status);
@@ -509,6 +510,10 @@ app.post('/chat/:id/send', async function (req, res) {
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
+  if ((text || fwdIds.length) && tg.postBlock(chat)) {
+    const msg = tg.postBlock(chat).text;
+    return xhr ? res.status(400).type('text/plain').send(msg) : renderChat(req, res, tg, chat, { error: msg }, 400);
+  }
   if (text || fwdIds.length) {
     try {
       if (editId) {
@@ -530,6 +535,47 @@ app.post('/chat/:id/send', async function (req, res) {
   if (!xhr) return res.redirect(303, '/chat/' + chat.id + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await sendLiveList(res, tg, chat, since);
+});
+
+// Joins a group or channel (the Join button of a read-only chat).
+app.post('/chat/:id/join', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  try {
+    await tg.joinChat(chat.id);
+  } catch (err) {
+    return send(res, messagePage(res.locals.platform, 'Couldn\'t join', describeError(err), '/chat/' + chat.id + '#bottom', 'Back'), 400);
+  }
+  res.redirect(303, '/chat/' + chat.id + '#bottom');
+});
+
+// Mentions and t.me links: /resolve/<username> opens that user, group or
+// channel (?post=<n> opens it at that post); /user/<id> opens the chat with
+// a user mentioned by id.
+app.get('/resolve/:username', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const username = String(req.params.username || '');
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) return chatNotFound(res);
+  const chat = await tg.resolveUsername(username);
+  if (!chat) {
+    return send(res, messagePage(res.locals.platform, 'Not found', '@' + username + ' doesn\'t exist.', '/chats', 'Chats'), 404);
+  }
+  const post = parseInt(req.query.post, 10);
+  // Telegram's post numbers are server ids; TDLib's message ids are those x 2^20.
+  res.redirect(303, '/chat/' + chat.id + (post > 0 ? '?at=' + post * 1048576 : '#bottom'));
+});
+
+app.get('/user/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id ? await tg.privateChat(id) : null;
+  if (!chat) return chatNotFound(res);
+  res.redirect(303, '/chat/' + chat.id + '#bottom');
 });
 
 // ---- Message actions ---------------------------------------------------------

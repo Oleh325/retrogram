@@ -1158,7 +1158,7 @@
     var ids = li.getAttribute('data-ids');
     var id = ids.split(',')[0];
     var buttons = [];
-    if (p.reply) {
+    if (p.reply && input) {
       buttons.push({ label: 'Reply', run: function () {
         setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
         focusInput();
@@ -1180,7 +1180,7 @@
         });
       } });
     }
-    if (p.edit) {
+    if (p.edit && input) {
       buttons.push({ label: 'Edit', run: function () {
         setMode({ kind: 'edit', id: id, title: 'Edit message', text: p.text });
         input.value = p.text;
@@ -1272,7 +1272,8 @@
     icon.className = 'swipe-reply' + (progress >= 1 ? ' ready' : '');
   }
 
-  if (stick && form) {
+  // (Not in read-only chats: there's no message box to reply with.)
+  if (stick && form && input) {
     live.addEventListener('touchstart', function (e) {
       var li = e.touches.length === 1 ? closestMessage(e.target) : null;
       swipe = li && li.getAttribute('data-ids') && !li.classList.contains('pending')
@@ -1339,6 +1340,12 @@
       var node = e.target;
       // Reply quotes and the pinned banner jump to their message.
       for (var n = node; n && n !== document; n = n.parentNode) {
+        // A spoiler: the first tap reveals it.
+        if (n.classList && n.classList.contains('spoiler') && !n.classList.contains('revealed')) {
+          n.classList.add('revealed');
+          e.preventDefault();
+          return;
+        }
         if (n.getAttribute && n.getAttribute('data-reply')) {
           openReply(n, e);
           return;

@@ -345,6 +345,17 @@ function create(cfg, dir) {
     });
   }
 
+  // Our membership status in a group or channel, or null if unknown.
+  function memberStatus(chat) {
+    const t = chat.type || {};
+    if (t._ === 'chatTypeBasicGroup') return basicGroups.get(t.basic_group_id) || null;
+    if (t._ === 'chatTypeSupergroup') {
+      const sg = supergroups.get(t.supergroup_id);
+      return sg ? sg.status : null;
+    }
+    return null;
+  }
+
   // `page` is newest first. If its oldest message is part of an album, adds
   // the album's older items, so a page (or older batch) never starts in the
   // middle of an album and the album shows as one bubble. Albums have at
@@ -591,38 +602,75 @@ function create(cfg, dir) {
       return (scopeMuteFor.get(scope) || 0) > 0;
     },
 
-    // Can we send (or forward) messages into this chat? Private chats: unless
-    // the user is deleted. Channels: owners and admins who may post. Groups:
-    // owners and admins, members if the group lets members write, restricted
-    // members if their own permissions allow it. Not when we left or were
-    // banned.
-    canPostTo(chat) {
+    // Why we can't send messages in a chat: { text, join } (join: a Join
+    // button makes sense), or null if we can. Private chats: unless the user
+    // is deleted. Channels: owners and admins who may post. Groups: owners
+    // and admins, members if the group lets members write, restricted
+    // members if their own permissions allow it. If our membership isn't
+    // known (yet), this says null: the page shows the message box rather
+    // than wrongly hiding it.
+    postBlock(chat) {
       const t = chat.type || {};
       if (t._ === 'chatTypePrivate') {
         const u = users.get(t.user_id);
-        return !(u && u.deleted);
+        return u && u.deleted ? { text: 'This account is deleted.', join: false } : null;
       }
-      if (t._ === 'chatTypeSecret') return false;
-      let status = null;
-      if (t._ === 'chatTypeBasicGroup') status = basicGroups.get(t.basic_group_id);
-      if (t._ === 'chatTypeSupergroup') {
-        const sg = supergroups.get(t.supergroup_id);
-        status = sg ? sg.status : null;
-      }
-      if (!status) return false;
+      if (t._ === 'chatTypeSecret') return { text: 'Secret chats aren\'t supported.', join: false };
+      const status = memberStatus(chat);
+      if (!status) return null;
       const isChannel = t._ === 'chatTypeSupergroup' && t.is_channel;
       const membersMayWrite = !!(chat.permissions && chat.permissions.can_send_basic_messages);
       switch (status._) {
         case 'chatMemberStatusCreator':
-          return true;
+          return null;
         case 'chatMemberStatusAdministrator':
-          return isChannel ? !!(status.rights && status.rights.can_post_messages) : true;
+          return !isChannel || (status.rights && status.rights.can_post_messages)
+            ? null
+            : { text: 'Only admins with posting rights can post here.', join: false };
         case 'chatMemberStatusMember':
-          return !isChannel && membersMayWrite;
+          if (isChannel) return { text: 'Only the channel\'s admins can post here.', join: false };
+          return membersMayWrite ? null : { text: 'Only admins can write in this group.', join: false };
         case 'chatMemberStatusRestricted':
-          return !isChannel && status.is_member && !!(status.permissions && status.permissions.can_send_basic_messages);
+          if (!status.is_member) return { text: isChannel ? 'You\'re not subscribed to this channel.' : 'You\'re not a member of this group.', join: true };
+          return status.permissions && status.permissions.can_send_basic_messages
+            ? null
+            : { text: 'You can\'t write in this group.', join: false };
+        case 'chatMemberStatusLeft':
+          return { text: isChannel ? 'You\'re not subscribed to this channel.' : 'You\'re not a member of this group.', join: true };
+        case 'chatMemberStatusBanned':
+          return { text: isChannel ? 'You were banned from this channel.' : 'You were removed from this group.', join: false };
         default:
-          return false; // left, banned
+          return { text: 'You can\'t send messages here.', join: false };
+      }
+    },
+
+    // Can we send (or forward) messages into this chat? Like postBlock, but
+    // strict: an unknown membership counts as no (for the forward picker).
+    canPostTo(chat) {
+      const t = chat.type || {};
+      if ((t._ === 'chatTypeBasicGroup' || t._ === 'chatTypeSupergroup') && !memberStatus(chat)) return false;
+      return !this.postBlock(chat);
+    },
+
+    async joinChat(chatId) {
+      await client.invoke({ _: 'joinChat', chat_id: chatId });
+    },
+
+    // Opens a public username (user, group, channel): the chat, or null.
+    async resolveUsername(username) {
+      try {
+        return await client.invoke({ _: 'searchPublicChat', username: username });
+      } catch (err) {
+        return null;
+      }
+    },
+
+    // The private chat with a user (created if needed), or null.
+    async privateChat(userId) {
+      try {
+        return await client.invoke({ _: 'createPrivateChat', user_id: userId, force: false });
+      } catch (err) {
+        return null;
       }
     },
 
