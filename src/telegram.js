@@ -65,6 +65,8 @@ function create(cfg, dir) {
   const chats = new Map(); // id -> chat object (as TDLib sends it, patched by updates)
   const users = new Map(); // id -> { name, accent }, for message senders
   const scopeMuteFor = new Map(); // notification scope type -> mute_for (seconds)
+  const supergroups = new Map();  // id -> { status, isChannel } (our membership)
+  const basicGroups = new Map();  // id -> status
   let myId = 0; // the logged-in user's id (for Saved Messages)
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
@@ -198,11 +200,20 @@ function create(cfg, dir) {
         const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
         users.set(u.user.id, {
           name: name || 'Deleted account',
+          deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
           photo: u.user.profile_photo ? u.user.profile_photo.small : null
         });
         break;
       }
+
+      case 'updateSupergroup':
+        supergroups.set(u.supergroup.id, { status: u.supergroup.status, isChannel: u.supergroup.is_channel });
+        break;
+
+      case 'updateBasicGroup':
+        basicGroups.set(u.basic_group.id, u.basic_group.status);
+        break;
 
       case 'updateOption':
         if (u.name === 'my_id' && u.value && u.value.value !== undefined) myId = Number(u.value.value);
@@ -518,6 +529,41 @@ function create(cfg, dir) {
           ? 'notificationSettingsScopeChannelChats'
           : 'notificationSettingsScopeGroupChats';
       return (scopeMuteFor.get(scope) || 0) > 0;
+    },
+
+    // Can we send (or forward) messages into this chat? Private chats: unless
+    // the user is deleted. Channels: owners and admins who may post. Groups:
+    // owners and admins, members if the group lets members write, restricted
+    // members if their own permissions allow it. Not when we left or were
+    // banned.
+    canPostTo(chat) {
+      const t = chat.type || {};
+      if (t._ === 'chatTypePrivate') {
+        const u = users.get(t.user_id);
+        return !(u && u.deleted);
+      }
+      if (t._ === 'chatTypeSecret') return false;
+      let status = null;
+      if (t._ === 'chatTypeBasicGroup') status = basicGroups.get(t.basic_group_id);
+      if (t._ === 'chatTypeSupergroup') {
+        const sg = supergroups.get(t.supergroup_id);
+        status = sg ? sg.status : null;
+      }
+      if (!status) return false;
+      const isChannel = t._ === 'chatTypeSupergroup' && t.is_channel;
+      const membersMayWrite = !!(chat.permissions && chat.permissions.can_send_basic_messages);
+      switch (status._) {
+        case 'chatMemberStatusCreator':
+          return true;
+        case 'chatMemberStatusAdministrator':
+          return isChannel ? !!(status.rights && status.rights.can_post_messages) : true;
+        case 'chatMemberStatusMember':
+          return !isChannel && membersMayWrite;
+        case 'chatMemberStatusRestricted':
+          return !isChannel && status.is_member && !!(status.permissions && status.permissions.can_send_basic_messages);
+        default:
+          return false; // left, banned
+      }
     },
 
     // The chat with yourself.

@@ -805,7 +805,8 @@
     };
     form.onsubmit = function () {
       var text = input.value;
-      if (sending || !/\S/.test(text)) {
+      var forwarding = !!byId('compose-fwd-from').value;
+      if (sending || (!/\S/.test(text) && !forwarding)) {
         return false;
       }
       sending = true;
@@ -814,6 +815,8 @@
         '&text=' + encodeURIComponent(text) +
         '&reply_to=' + encodeURIComponent(byId('compose-reply').value) +
         '&edit=' + encodeURIComponent(byId('compose-edit').value) +
+        '&fwd_from=' + encodeURIComponent(byId('compose-fwd-from').value) +
+        '&fwd_ids=' + encodeURIComponent(byId('compose-fwd-ids').value) +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '');
       request('POST', form.action, body, function (xhr) {
         sending = false;
@@ -904,6 +907,14 @@
   function setMode(mode) {
     if (!composeMode) {
       return;
+    }
+    if (!mode || mode.kind !== 'forward') {
+      // Leaving forward mode (cancel, or sent): drop it from the address too.
+      if (byId('compose-fwd-from').value && window.history && history.replaceState) {
+        history.replaceState(null, '', chatUrl);
+      }
+      byId('compose-fwd-from').value = '';
+      byId('compose-fwd-ids').value = '';
     }
     byId('compose-reply').value = mode && mode.kind === 'reply' ? mode.id : '';
     byId('compose-edit').value = mode && mode.kind === 'edit' ? mode.id : '';
@@ -1003,7 +1014,7 @@
     if (p.reply) {
       buttons.push({ label: 'Reply', run: function () {
         setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
-        input.focus();
+        focusInput();
       } });
     }
     if (p.forward) {
@@ -1026,7 +1037,7 @@
       buttons.push({ label: 'Edit', run: function () {
         setMode({ kind: 'edit', id: id, title: 'Edit message', text: p.text });
         input.value = p.text;
-        input.focus();
+        focusInput();
       } });
     }
     if (p.deleteForMe || p.deleteForAll) {
@@ -1045,6 +1056,134 @@
     if (buttons.length) {
       openSheet(buttons);
     }
+  }
+
+  // Focuses the message box from a script (swipe to reply, the sheet's Reply
+  // and Edit). iOS 6 then opens the keyboard but, unlike for a tap on the
+  // box, doesn't scroll the send bar into view, so it stays behind the
+  // keyboard. Once the keyboard is up, do what Safari does for a tap: scroll
+  // by the height the keyboard took (if the visible height shows it),
+  // otherwise scroll the box into view, plus the height of the reply/edit
+  // strip above the box, so it shows as well.
+  function focusInput() {
+    var heightBefore = window.innerHeight;
+    var topBefore = scrollTop();
+    input.focus();
+    setTimeout(function () {
+      if (document.activeElement !== input) {
+        return;
+      }
+      // The "Reply to" / "Edit" strip sits above the box and must show too.
+      var strip = composeMode && composeMode.style.display !== 'none' ? composeMode.offsetHeight + 6 : 0;
+      var covered = heightBefore - window.innerHeight;
+      if (covered > 50) {
+        scrollToQuietly(topBefore + covered + strip);
+      } else if (input.scrollIntoView) {
+        ignoreScrollUntil = now() + 500;
+        input.scrollIntoView(false);
+        if (strip) {
+          scrollToQuietly(scrollTop() + strip);
+        }
+      }
+    }, 350);
+  }
+
+  // ---- swipe left to reply ----
+  // Like Telegram: the message follows the finger to the left, a reply arrow
+  // appears, and letting go past SWIPE_REPLY starts a reply. Only clearly
+  // sideways moves count; anything else is left to normal scrolling.
+  var SWIPE_REPLY = 55;
+  var SWIPE_MAX = 80;
+  var swipe = null; // { li, x, y, dx, active }
+
+  function startReply(li) {
+    var id = li.getAttribute('data-ids').split(',')[0];
+    // Focus now, while it still counts as the user's tap (or the keyboard
+    // won't open); the name and text come with the message's details.
+    setMode({ kind: 'reply', id: id, title: 'Reply', text: '' });
+    focusInput();
+    request('GET', chatUrl + '/msg/' + id + '?t=' + now(), null, function (xhr) {
+      var p = null;
+      try {
+        p = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+      } catch (e) { /* ignore */ }
+      if (byId('compose-reply').value !== id) {
+        return; // the user moved on meanwhile
+      }
+      if (!p || !p.reply) {
+        setMode(null);
+        return;
+      }
+      setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
+    });
+  }
+
+  function swipeIcon(li) {
+    var icon = li.querySelector('.swipe-reply');
+    if (!icon) {
+      icon = document.createElement('span');
+      icon.className = 'swipe-reply';
+      li.appendChild(icon);
+    }
+    return icon;
+  }
+
+  function moveSwipe(dx, animate) {
+    var li = swipe.li;
+    li.style.webkitTransition = animate ? '-webkit-transform 0.2s ease-out' : 'none';
+    // (WebKit can't animate to 'none', so back to 0 is an explicit 0)
+    li.style.webkitTransform = 'translate3d(' + dx + 'px,0,0)';
+    var icon = swipeIcon(li);
+    var progress = Math.min(1, -dx / SWIPE_REPLY);
+    icon.style.opacity = String(progress);
+    icon.className = 'swipe-reply' + (progress >= 1 ? ' ready' : '');
+  }
+
+  if (stick && form) {
+    live.addEventListener('touchstart', function (e) {
+      var li = e.touches.length === 1 ? closestMessage(e.target) : null;
+      swipe = li && li.getAttribute('data-ids') && !li.classList.contains('pending')
+        ? { li: li, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, active: false, dead: false }
+        : null;
+    }, false);
+
+    live.addEventListener('touchmove', function (e) {
+      if (!swipe || swipe.dead) {
+        return;
+      }
+      var dx = e.touches[0].clientX - swipe.x;
+      var dy = e.touches[0].clientY - swipe.y;
+      if (!swipe.active) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+          swipe.dead = true; // scrolling
+          return;
+        }
+        if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          swipe.active = true;
+        } else {
+          return;
+        }
+      }
+      e.preventDefault(); // this touch is a swipe, not a scroll
+      swipe.dx = Math.max(-SWIPE_MAX, Math.min(0, dx));
+      moveSwipe(swipe.dx, false);
+    }, false);
+
+    var endSwipe = function () {
+      if (!swipe || !swipe.active) {
+        swipe = null;
+        return;
+      }
+      var li = swipe.li;
+      var reply = swipe.dx <= -SWIPE_REPLY;
+      moveSwipe(0, true);
+      swipe = null;
+      if (reply) {
+        startReply(li);
+      }
+    };
+    live.addEventListener('touchend', endSwipe, false);
+    live.addEventListener('touchcancel', endSwipe, false);
   }
 
   function closestMessage(node) {

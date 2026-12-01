@@ -528,10 +528,37 @@ body.chat-page {
   padding: 4px 8px 6px;
 }
 
+.messages {
+  overflow: hidden; /* swiped messages move sideways; no horizontal scrollbar */
+}
+
+/* The whole row of a message is tappable (action sheet), not just the
+   bubble: easier on replies, where tapping the quote jumps instead. iOS only
+   sends taps to elements that look clickable, hence cursor: pointer. */
 .messages .msg {
   position: relative;
   margin-top: 2px;
   text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+
+/* Reply arrow that comes in from the right when swiping a message left */
+.swipe-reply {
+  position: absolute;
+  right: -46px;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin-top: -15px;
+  background: rgba(78, 104, 132, 0.45) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M6.5 3.5 2 8l4.5 4.5M2.5 8H10a4 4 0 0 1 4 4v1'/%3E%3C/svg%3E") no-repeat center;
+  border-radius: 50%;
+  opacity: 0;
+  -webkit-transition: -webkit-transform 0.15s;
+}
+
+.swipe-reply.ready {
+  -webkit-transform: scale(1.15);
 }
 
 /* A new group starts with a bigger gap */
@@ -724,12 +751,13 @@ body.chat-page {
   font-size: 13px;
 }
 
-/* Time and ticks float at the end of the last line, like Telegram */
+/* Time and ticks sit in the bubble's bottom-right corner, like Telegram.
+   An invisible spacer (.meta-space, as wide as the time) ends the text, so
+   the last line leaves room for them, or wraps and makes a line for them. */
 .bubble .meta {
-  float: right;
-  position: relative;
-  top: 7px;
-  margin: 0 -3px 0 10px;
+  position: absolute;
+  right: 9px;
+  bottom: 5px;
   color: #93a1ae;
   font-size: 11px;
   line-height: 14px;
@@ -797,8 +825,14 @@ body.chat-page {
 }
 
 .bubble.media .meta {
-  margin-right: 4px;
-  top: 4px;
+  right: 10px;
+  bottom: 5px;
+}
+
+/* Room for the time at the end of the text (width set by the server) */
+.bubble .meta-space {
+  display: inline-block;
+  height: 1px;
 }
 
 .photo {

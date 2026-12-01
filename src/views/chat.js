@@ -234,6 +234,18 @@ function replyQuote(m, chat, peers, replies) {
   return html`<a class="reply" href="/chat/${chat.id}?at=${target.id}" data-reply="${target.id}"><span class="reply-name n${colorIndex(peers.senderAccent(target), senderKey(target))}">${peers.senderName(target)}</span><span class="reply-text">${quoteText(target)}</span></a>`;
 }
 
+// Width the time (and "edited", ticks) takes in the bubble's corner, in px
+// at 11px Helvetica, plus a gap. The text ends with a spacer this wide.
+function metaWidth(edited, m, saved, chat) {
+  let w = 28; // "12:34"
+  if (edited) w += 36; // "edited "
+  if (m.is_outgoing && !saved) {
+    if (m.sending_state) w += m.sending_state._ === 'messageSendingStateFailed' ? 15 : 11;
+    else w += m.id <= (chat.last_read_outbox_message_id || 0) ? 18 : 14;
+  }
+  return w + 6;
+}
+
 // One bubble for a unit. The header (sender, "Forwarded from") comes from
 // the first message, the time and ticks from the last, and an album's
 // caption from whichever item has one.
@@ -277,7 +289,7 @@ ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), 
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${replyQuote(head, chat, peers, pos.replies)}
-${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}</span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+${media ? media.markup : ''}${text ? html`<span class="text">${multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, pos.saved, chat)}px"></span></span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
 </div>
 </li>`;
 }
@@ -329,6 +341,8 @@ function messageItems(chat, messages, peers, opts) {
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
 //   pinned: the chat's pinned message, for the banner under the header
+//   forward: { from, ids, title, preview } to forward from here (with an
+//            optional comment typed in the box), or null
 function chatPage(opts) {
   const chat = opts.chat;
   const peers = opts.peers;
@@ -342,10 +356,11 @@ function chatPage(opts) {
       : '';
   const scripted = opts.isLatest || !!opts.aroundId;
   const pinned = opts.pinned;
+  const fwd = opts.forward;
   return layout({
     title: title,
     platform: opts.platform,
-    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : ''),
+    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : ''),
     back: { href: '/chats', label: 'Chats' },
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
@@ -361,9 +376,11 @@ ${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump s
 <form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
-  <div class="compose-mode" id="compose-mode" style="display:none"><a href="#" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title"></span><span class="compose-text" id="compose-mode-text"></span></div>
+  <div class="compose-mode" id="compose-mode"${fwd ? '' : html` style="display:none"`}><a href="${fwd ? '/chat/' + chat.id + '#bottom' : '#'}" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title">${fwd ? fwd.title : ''}</span><span class="compose-text" id="compose-mode-text">${fwd ? fwd.preview : ''}</span></div>
   <input type="hidden" name="reply_to" id="compose-reply" value="">
   <input type="hidden" name="edit" id="compose-edit" value="">
+  <input type="hidden" name="fwd_from" id="compose-fwd-from" value="${fwd ? fwd.from : ''}">
+  <input type="hidden" name="fwd_ids" id="compose-fwd-ids" value="${fwd ? fwd.ids.join(',') : ''}">
   <div class="row">
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>

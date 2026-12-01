@@ -87,6 +87,10 @@ their own session.
   previous one when both are normal messages from the same sender, on the
   same day, less than 900 s apart. Groups get a bigger gap; the sender name
   goes on the first bubble, and the tail and (in groups) the avatar on the last.
+- **Message time:** `.meta` is absolutely positioned in the bubble's
+  bottom-right corner, and the text ends with an invisible `.meta-space` as
+  wide as the time (`metaWidth()` estimates it: time, "edited", ticks). It
+  used to float, which put it against the bubble's edge whenever it wrapped.
 - **Icons** are small inline SVGs (`views/icons.js`, our own shapes, colored
   with `currentColor`); ticks and the sending clock are drawn with CSS.
   Bubble tails are SVG data URIs in the bubble color (`.last .bubble:after`).
@@ -154,7 +158,26 @@ their own session.
   - Reply and Edit use the strip in the send bar (hidden `reply_to` / `edit`
     fields of the send form).
   - Delete and pin are XHR POSTs (`/chat/:id/delete`, `/chat/:id/pin`).
-  - Forward goes to `/forward`, a chat picker of plain forms.
+  - Forward goes to `/forward`, a chat picker of plain forms, listing only
+    chats `tg.canPostTo(chat)` (private chats with existing users; groups
+    by our membership status and the chat's/our permissions; channels only
+    as owner or admin with `can_post_messages`; memberships come from
+    `updateSupergroup` / `updateBasicGroup`). Picking a chat opens it with
+    `?fwd_from=&fwd_ids=`: a "Forward message" strip in the send bar, where
+    a comment can be typed. Sending sends the comment first, then forwards.
+  - **Swipe left to reply:** the row follows the finger (up to 80 px) with
+    a reply arrow coming in, and past 55 px it starts a reply. Only clearly
+    sideways moves take over (`preventDefault`); vertical ones stay scrolls.
+    The input is focused in the touchend handler (so the keyboard opens),
+    and the "Reply to" details arrive afterwards.
+  - Focusing the message box from a script (swipe, the sheet's Reply/Edit)
+    must go through `focusInput()`: iOS 6 opens the keyboard but doesn't
+    scroll the fixed send bar into view as it does for a tap, so
+    `focusInput` scrolls by the height the keyboard took (or uses
+    `scrollIntoView` if the visible height doesn't change), plus the height
+    of the reply/edit strip above the box when it's showing.
+  - The whole row (`li.msg`, `cursor: pointer`) opens the sheet, not just the
+    bubble, so a reply can be opened without hitting its quote.
   - **No Copy action** (iOS 6 can't write the clipboard): text must stay
     selectable with a long press, so never put `-webkit-user-select: none` or
     `-webkit-touch-callout: none` on bubbles. A tap while text is selected

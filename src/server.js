@@ -289,9 +289,26 @@ async function renderChat(req, res, tg, chat, opts, status) {
     aroundId: aroundId,
     replies: replies,
     pinned: pinned,
+    forward: opts.forward,
     error: opts.error,
     draft: opts.draft
   }), status);
+}
+
+// A pending forward into `chat` (from the forward picker): { from, ids,
+// title, preview }, or null if it isn't valid.
+async function forwardDraft(tg, chat, fromValue, idsValue) {
+  const from = parseId(String(fromValue || ''));
+  const ids = idList(idsValue);
+  if (!from || !ids.length || !tg.getChat(from) || !tg.canPostTo(chat)) return null;
+  const first = await tg.getMessage(from, ids[0]);
+  if (!first) return null;
+  return {
+    from: from,
+    ids: ids,
+    title: 'Forward ' + (ids.length > 1 ? ids.length + ' messages' : 'message') + ' from ' + tg.senderName(first),
+    preview: quoteLine(first)
+  };
 }
 
 function chatNotFound(res) {
@@ -306,7 +323,8 @@ app.get('/chat/:id', async function (req, res) {
   if (!chat) return chatNotFound(res);
   const beforeId = req.query.before !== undefined ? parseId(String(req.query.before)) : 0;
   const aroundId = req.query.at !== undefined ? parseId(String(req.query.at)) : 0;
-  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0 });
+  const forward = await forwardDraft(tg, chat, req.query.fwd_from, req.query.fwd_ids);
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward });
 });
 
 function isXhr(req) {
@@ -404,10 +422,20 @@ app.post('/chat/:id/send', async function (req, res) {
   const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
   const replyTo = parseId(String(req.body.reply_to || '')) || 0;
   const editId = parseId(String(req.body.edit || '')) || 0;
-  if (text) {
+  const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
+  const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
+  if (text || fwdIds.length) {
     try {
-      if (editId) await tg.editText(chat.id, editId, text);
-      else await tg.sendText(chat.id, text, replyTo);
+      if (editId) {
+        await tg.editText(chat.id, editId, text);
+      } else {
+        // The comment goes first, then the forwarded messages (like Telegram).
+        if (text) await tg.sendText(chat.id, text, replyTo);
+        if (fwdIds.length) {
+          if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
+          await tg.forwardMessages(chat.id, fwdFrom, fwdIds);
+        }
+      }
     } catch (err) {
       const msg = err instanceof UserError ? err.message : describeError(err);
       if (xhr) return res.status(400).type('text/plain').send(msg);
@@ -505,23 +533,21 @@ app.get('/forward', async function (req, res) {
   const from = parseId(String(req.query.from || ''));
   const ids = idList(req.query.ids);
   if (!from || !tg.getChat(from) || !ids.length) return res.redirect(303, '/chats');
-  send(res, forwardPage(res.locals.platform, req.rgSession.csrf, from, ids, tg.getMainChats(CHAT_LIMIT), tg));
+  const targets = tg.getMainChats(CHAT_LIMIT).filter(function (c) { return tg.canPostTo(c); });
+  send(res, forwardPage(res.locals.platform, req.rgSession.csrf, from, ids, targets, tg));
 });
 
+// Picking a chat opens it with a "Forward message" strip in the send bar, so
+// a comment can be added first (like Telegram); sending forwards.
 app.post('/forward', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.redirect(303, '/tg');
   const from = parseId(String(req.body.from || ''));
   const to = parseId(String(req.body.to || ''));
   const ids = idList(req.body.ids);
-  if (!from || !to || !tg.getChat(from) || !tg.getChat(to) || !ids.length) return res.redirect(303, '/chats');
-  try {
-    await tg.forwardMessages(to, from, ids);
-  } catch (err) {
-    const msg = err instanceof UserError ? err.message : describeError(err);
-    return send(res, messagePage(res.locals.platform, 'Not forwarded', msg, '/chat/' + from + '#bottom', 'Back'), 400);
-  }
-  res.redirect(303, '/chat/' + to + '#bottom');
+  const target = to ? tg.getChat(to) : null;
+  if (!from || !target || !tg.getChat(from) || !ids.length || !tg.canPostTo(target)) return res.redirect(303, '/chats');
+  res.redirect(303, '/chat/' + to + '?fwd_from=' + from + '&fwd_ids=' + ids.join(',') + '#bottom');
 });
 
 // ---- Files (photos, avatars) -----------------------------------------------
