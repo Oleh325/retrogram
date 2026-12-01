@@ -200,6 +200,10 @@ All settings go in `.env` (see `.env.example`):
   can ban the `api_id` for everyone, which is why logins per IP are limited.
 - Never commit `.env` or `data/`.
 
+## Roadmap
+
+What's planned until 1.0.0 and after is in [ROADMAP.md](ROADMAP.md).
+
 ## Versioning
 
 `X.Y.Z`: **X** is a major release, **Y** a new feature release, and **Z**

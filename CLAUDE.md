@@ -388,6 +388,12 @@ the app version, via `src/version.js`):
 Bump the version with every change that ships. Commits that bump it say so,
 e.g. "Release 0.1.0: chat view".
 
+## Roadmap
+
+`ROADMAP.md` holds the agreed plan until 1.0.0 and after, and the iOS 6
+limits behind it. Update it in the same commit when a release ships (tick
+it off) or the plan changes.
+
 ## README
 
 `README.md` is the user-facing recap and local setup guide. Keep it current

@@ -1,0 +1,45 @@
+# Retrogram roadmap
+
+What's planned until 1.0.0, and what comes after. Versions are `X.Y.Z`:
+**Y** is a new feature release, **Z** fixes and improvements (see README).
+Each release is tested on the iPhone 4S before it's committed. Keep this
+file current: tick off what ships and adjust what's next.
+
+## What iOS 6 can't do (and how that shapes the plan)
+
+- **No microphone** in Safari 6: voice messages can't be recorded in the page.
+- **The file picker only offers photos and videos** (camera roll or camera):
+  documents and music can't be picked for sending.
+- **Videos play fullscreen only** (iOS's own player), no inline or autoplay.
+  GIFs (MP4 on Telegram) can't loop in the chat unless the server converts them.
+- **Formats Safari 6 can't use**: Opus audio (voice messages), WebP, animated
+  and video stickers, custom emoji. The server has to convert them, which
+  needs **ffmpeg** on the server (from 0.8.0).
+- **Newer emoji** (roughly 2013 and later) show as empty boxes.
+
+## Until 1.0.0
+
+| Version | What | Notes |
+|---|---|---|
+| ✅ 0.1.0–0.5.3 | Login, chat list, chats, sending, photos, albums, viewer, replies, message actions, forwarding, search, menu, performance | See the version history in the README |
+| **0.5.4** | **Read-only chats**: no message box where you can't post (channels you don't run, restricted groups, chats you left), with the reason and a Join button where it applies. **Clickable links and mentions** in messages: formatting (bold, italic, code...), links, and `@username` mentions that open that user or chat | Uses the post-permission check from forwarding; links and mentions are Telegram "text entities" |
+| 0.6.0 | **Settings**: edit profile (name, bio, @username, profile photo), light/dark theme, the photo auto-download setting (promised in 0.3.0), log out | iOS 6 can pick and upload a photo; the menu sidebar is its home |
+| 0.6.1 | **Create a group / channel** | |
+| 0.7.0 | **Organising chats**: archived chats, folders (switch, create, add/remove chats). **Mentions**: "@" badge for unread mentions in the chat list, jump to them in a chat, `@` suggestions while typing in groups. **"Online / last seen" and "typing..."** in the chat header. **"Unread messages" line** when opening a chat | |
+| 0.7.1 | **Topics in groups** (topic list, chat per topic, posting; closed topics read-only) and **comments in channels** (read, reply, join the discussion) | Both are message threads in TDLib: one shared piece of work |
+| 0.8.0 | **Watching and listening**: video playback, GIFs (tap to play), music, voice and video messages (listening), files (download, open in iOS's preview) | Adds ffmpeg (Opus to AAC/MP3, WebM to MP4) |
+| 0.8.1 | **Photo viewer options**: hold for Save image, Go to message, Reply, Delete | |
+| 0.9.0 | **Sending media**: photos and videos from the camera roll or camera, with captions and albums | |
+| 0.9.1 | **Profiles**: user/group/channel info, shared media (photos, voice, files, links), edit contact, block, share | |
+| 0.9.2 | **Reactions** with regular emoji (show and add), plus an **emoji fallback**: newer emoji shown as small images so they don't appear as boxes | |
+| 1.0.0 | **Stabilisation**: full pass on the 4S, security review (the server holds other people's Telegram sessions), deployment to a server, setup docs | No new features |
+
+## After 1.0
+
+| Feature | Why later |
+|---|---|
+| Custom emoji (show, then send) | Each is an animated/WebP sticker that needs converting; sending needs Telegram Premium. Builds on 0.9.2's emoji images |
+| Reactions with custom emoji | Needs custom emoji |
+| Stickers (picker, sending; animated ones as still images first) | Needs the conversion pipeline and a picker |
+| Recording voice / video messages | No microphone in Safari 6: only by recording a video with the camera and converting it on the server. Experimental |
+| Sending music and files | The iOS 6 file picker can't open them (only with a jailbreak tweak) |
