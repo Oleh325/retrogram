@@ -25,7 +25,8 @@ const gate = cfg.appPassword ? appAuthLib.create(cfg.appPassword) : null;
 const sessions = sessionsLib.create(cfg);
 
 const CHAT_LIMIT = 100;
-const CHAT_PAGE = 30; // messages per chat page
+const CHAT_PAGE = 75; // messages when a chat opens (and per no-JS page)
+const OLDER_BATCH = 50; // messages per "older messages" batch (fewer round trips)
 const LIVE_MAX = 500; // most messages a live chat page keeps after loading older ones
 const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
 
@@ -307,7 +308,7 @@ async function sendLiveList(res, tg, chat, since) {
 }
 
 // Chat XHR endpoint:
-//   ?before=<id>          the CHAT_PAGE messages older than <id>, to prepend
+//   ?before=<id>          the OLDER_BATCH messages older than <id>, to prepend
 //                         (X-Oldest, X-Has-More, X-Last-Day headers)
 //   ?v=<version>&since=<id>  204 if nothing changed, else the live list
 app.get('/chat/:id/messages', async function (req, res) {
@@ -320,12 +321,12 @@ app.get('/chat/:id/messages', async function (req, res) {
   if (req.query.before !== undefined) {
     const before = parseId(String(req.query.before));
     if (!before) return res.status(400).end();
-    const older = await tg.getHistory(chat.id, before, CHAT_PAGE);
+    const older = await tg.getHistory(chat.id, before, OLDER_BATCH);
     // The message currently at the top of the page, so grouping across the
     // join is right: X-Attach tells the page to merge it into the new group.
     const next = older.length ? await tg.getMessage(chat.id, before) : null;
     res.set('X-Oldest', older.length ? String(older[0].id) : '');
-    res.set('X-Has-More', older.length >= CHAT_PAGE ? '1' : '0');
+    res.set('X-Has-More', older.length >= OLDER_BATCH ? '1' : '0');
     res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
     res.set('X-Attach', older.length && attached(older[older.length - 1], next) ? '1' : '0');
     return send(res, older.length ? messageItems(chat, older, tg, { next: next }).__raw : '');

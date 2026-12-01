@@ -1,17 +1,17 @@
-/* Retrogram client script. ES3 ONLY: this has to run on Safari 4 (iOS 3).
-   No let/const, arrow functions, forEach, JSON, classList or trailing commas.
+/* Retrogram client script, for iOS 6 Safari: ES5 (no let/const, arrow
+   functions, Promises or fetch).
 
    Keeps the element with id="live" up to date (chat list or chat messages):
    polls data-poll; the server answers 204 if nothing changed, or new markup
-   (plus X-List-Version) to swap in.
+   (plus X-List-Version). Keyed rows (data-key, the chat list) are updated
+   one by one; page changes wait while a finger is on the screen.
 
    On a chat page (data-stick="1") it also:
    - starts at the bottom and stays there when messages arrive, unless the
      user scrolled up to read
    - adds older messages to the top of the list ("Older messages", or by
-     scrolling within two screens of the top, so they're usually there before
-     the user arrives; only the new batch is inserted, never while a finger
-     is on the screen), keeping the scroll position; the live list then
+     scrolling up until only 25 loaded messages are left above the screen;
+     only the new batch is inserted, never while a finger is on the screen), keeping the scroll position; the live list then
      covers everything from the oldest loaded message (data-oldest / since=).
      iOS only reports scrolling when a swipe ends, so this runs then.
    - sends messages without reloading the page (the keyboard's Go key sends)
@@ -38,6 +38,10 @@
   var forceBottom = false;
   var typing = false;      // the message box has focus
   var bottomLater = false; // scroll to the bottom once typing stops
+  // Our own scrolling (keeping messages in place after changes) also fires
+  // scroll events. They must never count as the user scrolling up.
+  var lastTop = 0;
+  var ignoreScrollUntil = 0;
   var PENDING = /class="[^"]*\bpending\b/;
 
   function byId(id) {
@@ -56,8 +60,15 @@
     return scrollTop() + window.innerHeight >= pageHeight() - 80;
   }
 
+  // Scrolls without it counting as the user scrolling.
+  function scrollToQuietly(y) {
+    ignoreScrollUntil = now() + 500;
+    window.scrollTo(0, y);
+    lastTop = scrollTop();
+  }
+
   function toBottom() {
-    window.scrollTo(0, pageHeight());
+    scrollToQuietly(pageHeight());
   }
 
   function now() {
@@ -78,6 +89,80 @@
       xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     }
     xhr.send(body);
+  }
+
+  // ---- finger on the screen ----
+  // Page changes wait until the finger is lifted: changing the page (and
+  // correcting the scroll position) mid-swipe interrupts scrolling on iOS 6.
+  var touching = false;
+  var afterTouch = [];
+
+  function whenNotTouching(fn) {
+    if (touching) {
+      afterTouch.push(fn);
+    } else {
+      fn();
+    }
+  }
+
+  document.addEventListener('touchstart', function () {
+    touching = true;
+  }, false);
+
+  function touchEnded() {
+    touching = false;
+    var queue = afterTouch;
+    afterTouch = [];
+    setTimeout(function () {
+      queue.forEach(function (fn) { fn(); });
+    }, 0);
+  }
+  document.addEventListener('touchend', touchEnded, false);
+  document.addEventListener('touchcancel', touchEnded, false);
+
+  // ---- updating the list ----
+
+  function elementChildren(node) {
+    var out = [];
+    for (var n = node.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 1) {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  // Puts new markup into the live list. Rows with data-key (the chat list)
+  // are matched by key: unchanged rows stay as they are, changed rows are
+  // swapped, and rows move when the order changes. Only what changed is
+  // redrawn, which keeps scrolling smooth. Lists without keys are replaced.
+  function patchList(markup) {
+    var holder = document.createElement('ul');
+    holder.innerHTML = markup;
+    var rows = elementChildren(holder);
+    var keyed = rows.length > 0 && rows.every(function (r) { return r.hasAttribute('data-key'); });
+    if (!keyed) {
+      live.innerHTML = markup;
+      return;
+    }
+    var current = {};
+    elementChildren(live).forEach(function (r) {
+      if (r.hasAttribute('data-key')) {
+        current[r.getAttribute('data-key')] = r;
+      }
+    });
+    rows.forEach(function (row, i) {
+      var old = current[row.getAttribute('data-key')];
+      var wanted = old && old.className === row.className && old.innerHTML === row.innerHTML ? old : row;
+      var at = live.children[i];
+      if (at !== wanted) {
+        live.insertBefore(wanted, at || null);
+      }
+    });
+    // Rows that were replaced or are gone have moved past the end.
+    while (live.children.length > rows.length) {
+      live.removeChild(live.lastElementChild);
+    }
   }
 
   // ---- jump to latest ----
@@ -127,7 +212,7 @@
     // Keep the messages the user is reading in place, even if things above
     // them change (e.g. grouping redone after older messages were added).
     var fromBottom = pageHeight() - scrollTop();
-    live.innerHTML = xhr.responseText;
+    patchList(xhr.responseText);
     if (keepBottom) {
       if (typing) {
         bottomLater = true;
@@ -135,7 +220,7 @@
         toBottom();
       }
     } else if (stick && !typing) {
-      window.scrollTo(0, pageHeight() - fromBottom);
+      scrollToQuietly(pageHeight() - fromBottom);
     }
     updateJump();
   }
@@ -159,12 +244,14 @@
     request('GET', url + q, null, function (xhr) {
       busy = false;
       if (xhr.status === 200) {
-        // If older messages were added meanwhile, this list is missing them.
-        if (asked === oldest) {
-          applyList(xhr);
-        } else {
-          again = true;
-        }
+        whenNotTouching(function () {
+          // If older messages were added meanwhile, this list is missing them.
+          if (asked === oldest) {
+            applyList(xhr);
+          } else {
+            poll();
+          }
+        });
       } else if (xhr.status === 401 || xhr.status === 409) {
         // Instance locked or Telegram logged out: let the server decide where to go.
         window.location.href = '/';
@@ -184,31 +271,6 @@
   var olderWrap = byId('older-wrap');
   var olderLink = byId('older');
   var loadingOlder = false;
-
-  // Finger on the screen: wait with page changes until it's lifted, or the
-  // scroll position correction lands in the middle of the user's swipe.
-  var touching = false;
-  var afterTouch = null;
-
-  function whenNotTouching(fn) {
-    if (touching) {
-      afterTouch = fn;
-    } else {
-      fn();
-    }
-  }
-
-  document.ontouchstart = function () {
-    touching = true;
-  };
-  document.ontouchend = document.ontouchcancel = function () {
-    touching = false;
-    if (afterTouch) {
-      var fn = afterTouch;
-      afterTouch = null;
-      setTimeout(fn, 0);
-    }
-  };
 
   function firstElement(node) {
     var n = node.firstChild;
@@ -253,13 +315,43 @@
     oldest = xhr.getResponseHeader('X-Oldest');
     olderLink.href = url.replace('/messages', '') + '?before=' + oldest;
     // Keep the same messages on screen.
-    window.scrollTo(0, top + pageHeight() - height);
+    scrollToQuietly(top + pageHeight() - height);
+  }
+
+  // Older messages load when the user has scrolled up so far that only
+  // LOAD_WHEN_LEFT loaded messages are left above the screen: the
+  // LOAD_WHEN_LEFT-th message from the top comes into view. After a batch is
+  // added that message is far above again, so loading can't run away.
+  var LOAD_WHEN_LEFT = 25;
+  var noMore = false;
+
+  var lastOlderAt = 0;
+
+  // Position in the page, from the layout (offsetTop). Not
+  // getBoundingClientRect(): iOS 6 can report it in page coordinates instead
+  // of screen coordinates, which made the trigger fire forever.
+  function pageBottomOf(el) {
+    var y = el.offsetHeight;
+    for (var n = el; n; n = n.offsetParent) {
+      y += n.offsetTop;
+    }
+    return y;
+  }
+
+  function nearTop() {
+    var msgs = live.getElementsByClassName('msg');
+    if (msgs.length < LOAD_WHEN_LEFT) {
+      return true;
+    }
+    return scrollTop() < pageBottomOf(msgs[LOAD_WHEN_LEFT - 1]);
   }
 
   function loadOlder() {
-    if (loadingOlder || !olderLink || !oldest || olderWrap.style.display === 'none') {
+    // At most one batch per second, whatever triggers it.
+    if (loadingOlder || noMore || !olderLink || !oldest || now() - lastOlderAt < 1000) {
       return false;
     }
+    lastOlderAt = now();
     loadingOlder = true;
     olderLink.innerHTML = 'Loading...';
     request('GET', url + '?before=' + encodeURIComponent(oldest) + '&t=' + now(), null, function (xhr) {
@@ -273,6 +365,7 @@
           insertOlder(xhr);
         }
         if (xhr.getResponseHeader('X-Has-More') !== '1') {
+          noMore = true;
           olderWrap.style.display = 'none';
         }
         loadingOlder = false;
@@ -287,11 +380,17 @@
   }
 
   if (stick) {
+    // Older messages load only when the user scrolled up to the trigger
+    // point; our own scroll corrections (which only move down) don't count.
     window.onscroll = function () {
+      var top = scrollTop();
+      var movedUp = top < lastTop;
+      lastTop = top;
       updateJump();
-      // Start two screens early, so the batch is usually there before the
-      // user reaches the top.
-      if (scrollTop() < window.innerHeight * 2) {
+      if (now() < ignoreScrollUntil) {
+        return;
+      }
+      if (movedUp && nearTop()) {
         loadOlder();
       }
     };
@@ -370,6 +469,10 @@
     window.onload = function () {
       toBottom();
       updateJump();
+      // A short chat may already be near the top.
+      if (nearTop()) {
+        loadOlder();
+      }
     };
   }
   schedule();

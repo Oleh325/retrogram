@@ -17,17 +17,33 @@ their own session.
   Poll endpoints answer `204` when nothing changed, otherwise an **HTML
   fragment** to swap in with `innerHTML` (not JSON). `public/app.js` keeps
   the element with `id="live"` updated (`data-poll`, `data-version`;
-  `data-stick="1"` keeps a chat scrolled to the bottom).
+  `data-stick="1"` keeps a chat scrolled to the bottom). Rows with
+  `data-key` (chat list rows: the chat id) are patched one by one
+  (`patchList`): unchanged rows are kept, so only what changed is redrawn.
+  Without keys the list is replaced. Poll results and older batches are
+  applied only when no finger is on the screen (`whenNotTouching`).
+  Changing the page mid-swipe interrupts scrolling on iOS 6.
   - Versions come from `nextVersion()` in `src/telegram.js`: a per-process
     prefix plus a counter shared by all clients, so they never repeat.
   - The chat list has one version; each chat has its own messages version,
     bumped by new, edited, deleted and sent messages.
-- **Chat page** (`/chat/:id`): the newest 30 messages, oldest first. The
+- **Chat page** (`/chat/:id`): the newest 75 messages (`CHAT_PAGE`), oldest first. The
   page is live, calls `openChat` (the previous chat gets `closeChat`) and
   marks the newest messages as read.
-  - **With JavaScript:** "Older messages" (or scrolling within two screens of
-    the top) fetches `/chat/:id/messages?before=<oldest>` and inserts only
-    that batch at the top of the same list (no rebuild of the whole list),
+  - **With JavaScript:** "Older messages", or scrolling up until only 25
+    loaded messages are left above the screen (the 25th message from the top
+    comes into view, `LOAD_WHEN_LEFT`), fetches
+    `/chat/:id/messages?before=<oldest>`: 50 messages (`OLDER_BATCH`), one
+    batch at a time, at most one per second. Rules that keep it from running
+    away (it did, twice):
+    - load only when the user scrolled **up** to the trigger point; the
+      script's own scrolling goes through `scrollToQuietly()` and never
+      counts (`scrollTo` fires scroll events too)
+    - measure positions with `offsetTop`, not `getBoundingClientRect()`
+      (iOS 6 can report it in page coordinates, so it always looks visible)
+    - don't trigger on a fraction of the page height or chain loads after an
+      insert: every insert makes the page longer It inserts only the new batch at the
+    top of the same list (no rebuild of the whole list),
     keeping the scroll position, and never while a finger is on the screen
     (that interrupts scrolling on iOS 6). The server renders the join
     correctly (it passes the top message as `next` to `messageItems`).
@@ -45,8 +61,8 @@ their own session.
     "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
   - **Scrolling:** never scroll the page from JS while the message box has
     focus (it breaks iOS autocorrect); `app.js` defers it to blur or the next
-    send. Older messages start loading when the user scrolls within two
-    screens of the top, so they're usually there before the user arrives. On
+    send. Older messages start loading when only 25 loaded messages are left
+    above the screen, so they're usually there before the user arrives. On
     iOS 6 the address bar only shows at scroll position 0 and can't be made
     to appear anywhere else (that came with iOS 7).
   - **Keyboard open on iOS 6:** `app.js` adds `typing` to `<html>` while the
@@ -117,8 +133,8 @@ don't spend effort on iOS 3 workarounds unless that decision changes.
   template literals, destructuring, default parameters, spread, Promises,
   `fetch` (use `XMLHttpRequest`)
 - no build step and no frameworks: what is in `public/` is what ships
-- `public/app.js` is still written in ES3 style, which is fine, and doesn't
-  need rewriting
+- `public/app.js` mixes ES3-style code and ES5 (`forEach`, `classList`,
+  `addEventListener`); both are fine
 
 **CSS for Safari 6:**
 - flexbox only in the old syntax (`display: -webkit-box`, `-webkit-box-flex`);

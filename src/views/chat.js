@@ -74,7 +74,8 @@ function bubble(m, chat, peers, pos) {
   if (pos.first) classes.push('first');
   if (pos.last) classes.push('last');
   if (groupAvatars) classes.push('with-avatar');
-  if (m.sending_state) classes.push('pending');
+  // Only while still sending (the page polls faster then); failed stays failed.
+  if (m.sending_state && m.sending_state._ === 'messageSendingStatePending') classes.push('pending');
 
   const fwd = m.forward_info ? peers.forwardedFrom(m) : '';
   return html`<li class="${classes.join(' ')}">
