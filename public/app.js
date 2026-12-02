@@ -247,6 +247,9 @@
     // them change (e.g. grouping redone after older messages were added).
     var fromBottom = pageHeight() - scrollTop();
     patchList(xhr.responseText);
+    if (typing) {
+      fitTyping();
+    }
     if (keepBottom) {
       // Also while typing: the send bar is then part of the page (see
       // .typing in style.css), so following new messages keeps it in view.
@@ -760,6 +763,46 @@
   var sendError = byId('send-error');
   var sending = false;
 
+  // While typing, the send bar is the end of the page (.typing), and iOS
+  // scrolls it to just above the keyboard only if the page is long enough
+  // to scroll that far. In a short chat it stayed where the last message
+  // ended, near the top of the screen (0.7.1). So the page is made at least
+  // a screen tall with a filler above the messages, which also keeps them
+  // next to the bar, like Telegram.
+  var screenHeight = window.innerHeight;
+  window.addEventListener('resize', function () {
+    if (!typing) {
+      screenHeight = window.innerHeight;
+    }
+  }, false);
+  var typingFill = null;
+
+  function fitTyping() {
+    if (!typingFill) {
+      typingFill = document.createElement('div');
+      typingFill.id = 'typing-fill';
+      live.parentNode.insertBefore(typingFill, live.parentNode.firstChild);
+    }
+    typingFill.style.height = '0';
+    var end = byId('bottom');
+    if (typing && end) {
+      // (Not pageHeight(): the document is never shorter than the window.)
+      var gap = screenHeight + 1 - pageTopOf(end);
+      if (gap > 0) {
+        typingFill.style.height = gap + 'px';
+      }
+    }
+  }
+
+  // The send bar changed height (reply strip, @ suggestions): while typing,
+  // keep it just above the keyboard.
+  function barResized() {
+    if (typing) {
+      fitTyping();
+      scrollToQuietly(pageHeight());
+    }
+  }
+
   function showError(text) {
     sendError.innerHTML = '';
     sendError.appendChild(document.createTextNode(text));
@@ -771,10 +814,12 @@
     input.onfocus = function () {
       typing = true;
       root.className += ' typing';
+      fitTyping();
     };
     input.onblur = function () {
       typing = false;
       root.className = root.className.replace(/\s*\btyping\b/g, '');
+      fitTyping();
     };
     form.onsubmit = function () {
       var text = input.value;
@@ -889,6 +934,7 @@
     byId('compose-title').textContent = mode ? mode.title : '';
     byId('compose-mode-text').textContent = mode ? mode.text : '';
     composeMode.style.display = mode ? 'block' : 'none';
+    barResized();
     // The send bar is taller with the strip: keep the last message clear of it.
     if (mode) {
       document.body.classList.add('compose-extra');
@@ -1055,25 +1101,70 @@
   }
 
   // Typing "@" + letters in a group suggests members with a username; a tap
-  // puts "@username " in the box. (The tap must not take the focus away, or
-  // the keyboard closes: it's handled on touchend with the default stopped.)
+  // puts "@username " in the box. The suggestions are a short box that
+  // scrolls by itself, so the message box stays above the keyboard. A tap
+  // must not take the focus away (the keyboard would close): it's handled on
+  // touchend with the default stopped, and only if the finger didn't move
+  // (a move scrolls the box).
   var suggest = byId('mention-suggest');
   if (suggest && input && suggest.getAttribute('data-group')) {
     var suggestTimer = null;
     var suggestFor = null;
-    var hideSuggest = function () {
-      suggest.style.display = 'none';
-      suggest.innerHTML = '';
+    var suggestBox = document.createElement('div');
+    suggestBox.className = 'suggest-scroll';
+    suggest.appendChild(suggestBox);
+    Retro.contain(suggestBox);
+    var showSuggest = function (on) {
+      var was = suggest.style.display !== 'none';
+      suggest.style.display = on ? 'block' : 'none';
+      if (!on) {
+        suggestBox.innerHTML = '';
+      }
+      if (on !== was) {
+        barResized();
+      }
     };
     var pick = function (username) {
       input.value = input.value.replace(/@(\w*)$/, '@' + username + ' ');
-      hideSuggest();
+      showSuggest(false);
+    };
+    var tapStart = null;
+    suggestBox.addEventListener('touchstart', function (e) {
+      tapStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, false);
+    suggestBox.addEventListener('touchmove', function (e) {
+      if (tapStart && (Math.abs(e.touches[0].clientX - tapStart.x) > 8 || Math.abs(e.touches[0].clientY - tapStart.y) > 8)) {
+        tapStart = null;
+      }
+    }, false);
+    suggestBox.addEventListener('touchend', function (e) {
+      var b = e.target;
+      while (b && b !== suggestBox && !b.getAttribute('data-username')) {
+        b = b.parentNode;
+      }
+      e.preventDefault(); // no click: the box keeps the focus
+      if (tapStart && b && b !== suggestBox) {
+        pick(b.getAttribute('data-username'));
+      }
+      tapStart = null;
+    }, false);
+    // Without touch (desktop testing).
+    suggestBox.onclick = function (e) {
+      var b = e.target;
+      while (b && b !== suggestBox && !b.getAttribute('data-username')) {
+        b = b.parentNode;
+      }
+      if (b && b !== suggestBox) {
+        pick(b.getAttribute('data-username'));
+        input.focus();
+      }
+      return false;
     };
     input.addEventListener('input', function () {
       clearTimeout(suggestTimer);
       var m = /(?:^|\s)@(\w*)$/.exec(input.value);
       if (!m) {
-        hideSuggest();
+        showSuggest(false);
         return;
       }
       suggestFor = m[1];
@@ -1087,32 +1178,24 @@
           try {
             list = xhr.status === 200 ? JSON.parse(xhr.responseText) : [];
           } catch (e) { /* ignore */ }
-          suggest.innerHTML = '';
+          suggestBox.innerHTML = '';
           list.forEach(function (u) {
             var b = document.createElement('a');
             b.href = '#';
             b.className = 'suggestion';
+            b.setAttribute('data-username', u.username);
             b.innerHTML = '<b></b> <span></span>';
             b.firstChild.textContent = u.name;
             b.lastChild.textContent = '@' + u.username;
-            b.addEventListener('touchstart', function (e) { e.preventDefault(); }, false);
-            b.addEventListener('touchend', function (e) {
-              e.preventDefault();
-              pick(u.username);
-            }, false);
-            b.onclick = function () {
-              pick(u.username);
-              input.focus();
-              return false;
-            };
-            suggest.appendChild(b);
+            suggestBox.appendChild(b);
           });
-          suggest.style.display = list.length ? 'block' : 'none';
+          suggestBox.scrollTop = 0;
+          showSuggest(list.length > 0);
         });
       }, 250);
     }, false);
     input.addEventListener('blur', function () {
-      setTimeout(hideSuggest, 300);
+      setTimeout(function () { showSuggest(false); }, 300);
     }, false);
   }
 

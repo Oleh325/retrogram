@@ -80,6 +80,14 @@ their own session.
       its spacer. Being at the bottom of the page therefore always means the
       bar sits just above the keyboard, and new messages keep the page at
       the bottom while typing.
+    - a short chat would leave the bar where the messages end, near the top
+      of the screen (iOS can't scroll a page shorter than the screen), so
+      `fitTyping()` puts a filler (`#typing-fill`) above the messages to
+      make the page a screen tall (`screenHeight`, measured while not
+      typing; measured to the `#bottom` anchor, since `scrollHeight` is
+      never less than the window).
+    - when the bar changes height while typing (reply strip, @ suggestions),
+      `barResized()` scrolls back to the bottom.
   - **Without JavaScript:** `?before=<id>` pages (not live) and a normal form
     POST with a 303 redirect to `#bottom`.
   - **Layout:** the send bar is `position: fixed` at the bottom, with a round ↓
@@ -301,7 +309,10 @@ their own session.
     under it, which by then is the sheet (it closed the sheet on release
     in 0.7.0, even with the touchend `preventDefault`ed). So on touch
     screens `Retro.sheet` ignores clicks on its backdrop and buttons until
-    a new touch has started.
+    a new touch has started. Its buttons scroll in `.sheet-list` (max height
+    from the window, Cancel stays below), and its transform is dropped once
+    it's open (`.settled`). `Retro.contain(box)` is the shared edge trick
+    for boxes that scroll by themselves.
   - Pages with a list of chats or contacts to tick (folder edit, New group)
     put their Save / Create / Delete buttons above it, and ticked chats
     first. The list is a **picker**: a search box over a box of about five
@@ -327,8 +338,11 @@ their own session.
   clears it. Loading a chat marks everything read **except** unread mentions
   (`readableIds` in server.js): they carry `data-mention` and `app.js`
   (`seenMentions`) posts them to `/chat/:id/seen` once they're on screen.
-  Before 0.7.1 opening a chat read them all, so the @ button vanished. Typing "@" + letters in a group suggests members with a username
-  (`searchChatMembers`). Members without one aren't offered, because a plain
+  Before 0.7.1 opening a chat read them all, so the @ button vanished.
+  Typing "@" + letters in a group suggests members with a username
+  (`searchChatMembers`, up to 30) in a short box (`.suggest-scroll`, about
+  3.5 rows) that scrolls by itself; a tap picks on touchend (default
+  stopped, so the keyboard stays) only if the finger didn't move. Members without one aren't offered, because a plain
   text message can't mention them.
 - **Unread line:** on opening, if the first unread message is among the
   loaded ones, an "Unread messages" item goes before it and the page opens
@@ -403,8 +417,14 @@ pages (`profile.js`). Load it before them.
 - `position: fixed` works, but is unpredictable while the keyboard is open:
   `app.js` adds `typing` to `<html>` while the message box has focus, and
   fixed bars must be unfixed under `.typing`
-- the page itself scrolls (no inner scrolling panels, except the sidebar and the chat/contact picker, which the user asked for): on iOS 6 the address
-  bar only shows at the top of the page
+- the page itself scrolls: on iOS 6 the address bar only shows at the top
+  of the page. An inner scrolling box is fine only where nothing follows it
+  that the user would have to reach: otherwise they "stumble" onto it while
+  scrolling the page and can't get further down. Where it saves scrolling
+  a mile down and back (pickers with the buttons above them, the sidebar,
+  long action sheets), it's the better choice. Inner boxes use
+  `-webkit-overflow-scrolling: touch` and the edge trick (never exactly at
+  the top/bottom on touchstart) so the page doesn't scroll along.
 
 **Performance (iPhone 4S):**
 - Pages and fragments are gzipped by `send()` in `server.js`.

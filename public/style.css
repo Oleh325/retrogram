@@ -2537,3 +2537,35 @@ body.crop-page {
 .folder-tabs {
   position: relative; /* tabs' offsetLeft is measured from here (app.js) */
 }
+
+/* 0.7.2: a sheet's buttons scroll in their own box when they don't fit
+   (max-height set by viewer.js); Cancel stays below. */
+.sheet-list {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sheet-list .sheet-button:last-child {
+  margin-bottom: 0;
+}
+
+#sheet.settled {
+  -webkit-transform: none;
+}
+
+/* 0.7.2: "@" suggestions: a short box (about three and a half rows) that
+   scrolls by itself, so the message box stays above the keyboard. The outer
+   box clips the corners; the inner one scrolls. */
+.suggest-scroll {
+  max-height: 116px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mention-suggest .suggestion {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

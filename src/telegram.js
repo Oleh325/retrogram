@@ -1305,7 +1305,7 @@ function create(cfg, dir) {
     // in plain text).
     async mentionSuggestions(chatId, query) {
       try {
-        const r = await client.invoke({ _: 'searchChatMembers', chat_id: chatId, query: query, limit: 10 });
+        const r = await client.invoke({ _: 'searchChatMembers', chat_id: chatId, query: query, limit: 30 });
         const out = [];
         r.members.forEach(function (m) {
           const id = m.member_id && m.member_id.user_id;

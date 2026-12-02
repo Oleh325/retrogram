@@ -238,6 +238,28 @@
   }
 
 
+  /* A box that scrolls by itself (-webkit-overflow-scrolling: touch)
+     without the page scrolling along: iOS 6 passes a scroll on to the page
+     once the box is at its top or bottom, so it's never left exactly
+     there, and when it has nothing to scroll, moves are cancelled. */
+  function contain(box) {
+    box.addEventListener('touchstart', function () {
+      var max = box.scrollHeight - box.clientHeight;
+      if (max > 0) {
+        if (box.scrollTop <= 0) {
+          box.scrollTop = 1;
+        } else if (box.scrollTop >= max) {
+          box.scrollTop = max - 1;
+        }
+      }
+    }, false);
+    box.addEventListener('touchmove', function (e) {
+      if (box.scrollHeight - box.clientHeight <= 0) {
+        e.preventDefault();
+      }
+    }, false);
+  }
+
   var sheetCleanup = null;
 
   function closeSheet() {
@@ -272,6 +294,9 @@
     sheetCleanup = function () {
       document.removeEventListener('touchstart', arm, true);
     };
+    backdrop.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+    }, false);
     backdrop.onclick = function () {
       if (armed) {
         closeSheet();
@@ -280,6 +305,21 @@
     };
     var sheet = document.createElement('div');
     sheet.id = 'sheet';
+    // The buttons scroll in their own box when there are more than fit (a
+    // long list of folders ran off the top of the screen); Cancel stays.
+    var list = document.createElement('div');
+    list.className = 'sheet-list';
+    list.style.maxHeight = Math.max(110, window.innerHeight - 100) + 'px';
+    sheet.appendChild(list);
+    contain(list);
+    sheet.addEventListener('touchmove', function (e) {
+      for (var n = e.target; n && n !== sheet; n = n.parentNode) {
+        if (n === list) {
+          return;
+        }
+      }
+      e.preventDefault();
+    }, false);
     buttons.concat([{ label: 'Cancel', cancel: true, run: function () {} }]).forEach(function (b) {
       var button = document.createElement('a');
       button.href = '#';
@@ -292,7 +332,7 @@
         }
         return false;
       };
-      sheet.appendChild(button);
+      (b.cancel ? sheet : list).appendChild(button);
     });
     document.body.appendChild(backdrop);
     document.body.appendChild(sheet);
@@ -300,6 +340,11 @@
       sheet.classList.add('open');
       backdrop.classList.add('open');
     }, 10);
+    // No transform once it's in place: iOS 6 scrolls a box inside a
+    // transformed element badly, and the GPU layer isn't needed any more.
+    setTimeout(function () {
+      sheet.classList.add('settled');
+    }, 300);
   }
 
 
@@ -418,4 +463,5 @@
   Retro.viewer = viewer;
   Retro.sheet = openSheet;
   Retro.closeSheet = closeSheet;
+  Retro.contain = contain;
 })();
