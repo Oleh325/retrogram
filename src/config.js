@@ -95,7 +95,12 @@ function load() {
     idleMinutes: int('IDLE_MINUTES', 10, 1),
     sessionTtlDays: int('SESSION_TTL_DAYS', 30, 1),
     loginsPerIpHour: int('LOGINS_PER_IP_HOUR', 10, 1),
-    filesMaxMb: int('FILES_MAX_MB', 100, 10),
+    filesMaxMb: int('FILES_MAX_MB', 500, 10),
+    // Media (0.8.0): the largest file that may be downloaded to play or
+    // open, and the ffmpeg / ffprobe programs that convert it for iOS 6.
+    mediaMaxMb: int('MEDIA_MAX_MB', 200, 1),
+    ffmpeg: (process.env.FFMPEG || '').trim() || 'ffmpeg',
+    ffprobe: (process.env.FFPROBE || '').trim() || 'ffprobe',
     rootDir,
     dataDir,
     sessionsDir: path.join(dataDir, 'sessions'),

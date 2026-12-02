@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.7.5**
+**Current version: 0.8.0**
 
 ## Features
 
@@ -26,6 +26,10 @@ light server-rendered HTML that works in Safari 6.
   ("Add to folder" lists your folders). Each folder has its own pinned
   chats; pinned chats can be moved up and down. Hold Archived chats to hide
   it (pull down at the top of the list to see it)
+- Videos and video messages play (iOS's player), GIFs loop in the chat, voice
+  messages and music play in the bubble with a progress bar, and files
+  (PDF, Office, iWork, text...) open in iOS's preview. A tap downloads
+  the file to the server first, with the progress on its button
 - Topics: groups with topics open at their topic list (unread counts, closed
   topics locked), and each topic works like a chat
 - Channel comments: "N comments" under a post opens its discussion, with the
@@ -37,8 +41,9 @@ light server-rendered HTML that works in Safari 6.
 - Menu (☰) with your profile photo, name, @username and phone, the version,
   Settings and Log out
 - Settings: edit your profile (name, bio, @username, profile photo from the
-  camera roll), dark theme, and auto-download of photos (otherwise they load
-  when tapped); theme and photo settings are per device
+  camera roll), dark theme, and auto-download of media (photos, and videos,
+  GIFs, voice messages and files up to Telegram's size limits; otherwise
+  they load when tapped); theme and media settings are per device
 - Create groups (pick members from your contacts) and channels, from the menu
 - Your profile photos: crop a new one before it's set ("Move and Scale"),
   browse all of them ("1 of 4", swipe), hold one to download or delete it
@@ -89,8 +94,10 @@ light server-rendered HTML that works in Safari 6.
 
 ## What you need
 
-- **Server:** Linux, or WSL2 on Windows, with **Node.js 26** (18 or later works)
-  and `openssl`.
+- **Server:** Linux, or WSL2 on Windows, with **Node.js 26** (18 or later works),
+  `openssl` and **ffmpeg** (`sudo apt install ffmpeg`: it converts voice
+  messages, GIFs and some videos so iOS 6 can play them; without it those
+  show an error, everything else works).
 - **Telegram API credentials** (`api_id` and `api_hash`) from
   [my.telegram.org](https://my.telegram.org) → API development tools.
 - **A domain name** for the HTTPS certificate. Let's Encrypt doesn't issue
@@ -212,7 +219,9 @@ All settings go in `.env` (see `.env.example`):
 | `IDLE_MINUTES` | `10` | Close a client after this long without requests |
 | `SESSION_TTL_DAYS` | `30` | Log out and delete sessions unused for this long |
 | `LOGINS_PER_IP_HOUR` | `10` | New sign-ins per IP per hour |
-| `FILES_MAX_MB` | `100` | Downloaded photos kept per session; files unused for 7 days are deleted |
+| `FILES_MAX_MB` | `500` | Downloaded files kept per session; files unused for 7 days are deleted |
+| `MEDIA_MAX_MB` | `200` | Largest video, audio or file that can be played or opened |
+| `FFMPEG` / `FFPROBE` | `ffmpeg` / `ffprobe` | The programs that convert media for iOS 6, if they aren't on the PATH |
 
 ## Privacy and security
 
@@ -235,6 +244,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.8.0 | Watching and listening: videos and video messages play in iOS's player, GIFs loop in the chat (a tap opens a playing one bigger), voice messages and music play in the bubble (with a progress bar to seek, and the next voice message plays after one ends), files download and open in iOS's preview; download / play icons like Telegram; "Auto-download media" with Telegram's size limits; ffmpeg converts what iOS 6 can't play |
 | 0.7.5 | Photos already downloaded show right away, also with auto-download off; auto-download also loads the photos of the post at the top of its comments |
 | 0.7.4 | Topics in groups (topic list, each topic a live chat, closed topics read-only) and comments under channel posts (read, comment, with the post on top); channel posts all on the left with the author's signature and "N comments" in the bubble; captions under photos evenly padded |
 | 0.7.3 | Pin / Unpin chats from the hold sheet, and Move up / Move down among the pins, with separate pins in All, the archive and each folder (a folder's existing pins now show); hold Archived chats to Hide it (pull down at the top of All to reveal it, scroll down to hide it again) or Unhide it; folders keep their pinned chats when edited (before, editing a folder or adding/removing a chat dropped its pinned chats) |
@@ -271,7 +281,8 @@ src/server.js         Express app, routes, HTTPS + HTTP servers
 src/sessions.js       visitor sessions, per-session TDLib clients, limits, cleanup
 src/telegram.js       one TDLib client: login state machine, chat cache
 src/appAuth.js        optional instance password
-src/views/            server-rendered HTML (chat list, chat page, login, avatars, icons)
+src/views/            server-rendered HTML (chat list, chat page, media, login, avatars, icons)
+src/media.js          ffmpeg conversions for iOS 6 (voice, GIFs, videos)
 public/app.js         polling, older messages and sending, for the chat list and the open chat
 public/style.css      styles (iOS 6 under .ios6)
 scripts/make-certs.js private CA fallback

@@ -33,8 +33,8 @@ file current: tick off what ships and adjust what's next.
 | ✅ 0.7.3 | **Archive and pins**: hold Archived chats to **Hide / Unhide** it (hidden, it's revealed by pulling the list down); **Pin / Unpin** a chat from the hold sheet, and move pins up / down; each folder has its own pinned chats, and pinning in one doesn't affect the others | |
 | ✅ 0.7.4 | **Topics in groups** (topic list, chat per topic, posting; closed topics read-only) and **comments in channels** (read, reply, join the discussion) | Postponed from 0.7.1 until the fixes above are done. Both are message threads in TDLib: one shared piece of work |
 | ✅ 0.7.5 | Fixes: photos already downloaded show right away (also with auto-download off); auto-download also loads the photos of the post atop its comments | Reported after 0.7.4 |
-| **0.8.0** (next) | **Watching and listening**: video playback, GIFs (tap to play), music, voice and video messages (listening), files (download, open in iOS's preview) | Adds ffmpeg (Opus to AAC/MP3, WebM to MP4) |
-| 0.8.1 | **Photo viewer options**: hold for Save image, Go to message, Reply, Delete | |
+| ✅ 0.8.0 | **Watching and listening**: video playback, GIFs (tap to play), music, voice and video messages (listening), files (download, open in iOS's preview) | Adds ffmpeg (Opus to AAC/MP3, WebM to MP4) |
+| **0.8.1** (next) | **Photo viewer options**: hold for Save image, Go to message, Reply, Delete | |
 | 0.9.0 | **Sending media**: photos and videos from the camera roll or camera, with captions and albums | |
 | 0.9.1 | **Profiles**: user/group/channel info, shared media (photos, voice, files, links), edit contact, block, share | |
 | 0.9.2 | **Reactions** with regular emoji (show and add), plus an **emoji fallback**: newer emoji shown as small images so they don't appear as boxes | |

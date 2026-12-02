@@ -2679,3 +2679,366 @@ body.crop-page {
 .dark .thread-start {
   color: #8a9aac;
 }
+
+/* ---- 0.8.0: videos, GIFs, video messages, voice, music, files ---- */
+
+/* Video / GIF: like a photo, with its preview (app.js) and a play button. */
+.media-item.visual {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background-color: #2b3642;
+  background-size: cover;
+  background-position: center;
+  border-radius: 13px;
+}
+
+.media-item.note {
+  border-radius: 50%;
+}
+
+/* A video message has no bubble around it, like Telegram. */
+.bubble.round {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.last .bubble.round:after {
+  display: none;
+}
+
+.play-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 50%;
+}
+
+.play-btn .tri {
+  position: absolute;
+  left: 17px;
+  top: 13px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 9px 0 9px 14px;
+  border-color: transparent transparent transparent #fff;
+}
+
+.play-btn .gif-label {
+  display: block;
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 44px;
+  text-align: center;
+}
+
+.pct {
+  display: none;
+}
+
+/* Downloading to the server: the percentage instead of the icon. */
+.preparing .play-btn .tri,
+.preparing .play-btn .gif-label,
+.preparing .doc-ext {
+  display: none;
+}
+
+.preparing .pct {
+  display: block;
+  color: #fff;
+  font-size: 12px;
+  font-weight: bold;
+  line-height: 44px;
+  text-align: center;
+}
+
+.gif-playing .play-btn {
+  display: none;
+}
+
+.media-badge {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  padding: 1px 6px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 15px;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 8px;
+}
+
+.note .media-badge {
+  left: 50%;
+  top: auto;
+  bottom: 12px;
+  margin-left: -18px;
+}
+
+/* The video element iOS plays fullscreen; the audio element. Not shown. */
+.media-video {
+  position: fixed;
+  left: -10px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.media-audio {
+  display: none;
+}
+
+/* Voice message / music player at the top of a bubble. */
+.player {
+  position: relative;
+  width: 200px;
+  min-height: 42px;
+  padding: 0 0 0 50px;
+  cursor: pointer;
+}
+
+.player-btn {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 40px;
+  height: 40px;
+  background: #4a9ae4;
+  border-radius: 50%;
+}
+
+.out .player-btn {
+  background: #5fa958;
+}
+
+.player-btn .tri {
+  position: absolute;
+  left: 15px;
+  top: 11px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 9px 0 9px 14px;
+  border-color: transparent transparent transparent #fff;
+}
+
+/* Pause: two bars */
+.player-btn .bars {
+  display: none;
+  position: absolute;
+  left: 13px;
+  top: 12px;
+  width: 4px;
+  height: 16px;
+  border-style: solid;
+  border-color: #fff;
+  border-width: 0 5px;
+}
+
+.player.playing .player-btn .tri,
+.player.loading .player-btn .tri {
+  display: none;
+}
+
+.player.playing .player-btn .bars {
+  display: block;
+}
+
+/* Loading: a spinning ring */
+.player.loading .player-btn:after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  -webkit-animation: spin 0.8s linear infinite;
+}
+
+.player.loading.playing .player-btn .bars {
+  display: none;
+}
+
+.player-title {
+  display: block;
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The bar: 4 px to see, 18 px to tap (the padding). */
+.player-bar {
+  display: block;
+  position: relative;
+  height: 4px;
+  padding: 7px 0;
+  background-color: rgba(0, 0, 0, 0.12);
+  -webkit-background-clip: content-box;
+  background-clip: content-box;
+}
+
+.player-fill {
+  display: block;
+  width: 0;
+  height: 4px;
+  background: #4a9ae4;
+  border-radius: 2px;
+}
+
+.out .player-fill {
+  background: #5fa958;
+}
+
+.player-time {
+  display: block;
+  color: #93a1ae;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+/* File: an icon with its extension, name and size. */
+.doc {
+  display: block;
+  position: relative;
+  width: 200px;
+  min-height: 44px;
+  padding: 0 0 2px 54px;
+  color: #000;
+  text-decoration: none;
+}
+
+.doc-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  background: #4a9ae4;
+  border-radius: 8px;
+}
+
+.out .doc-icon {
+  background: #5fa958;
+}
+
+.doc-ext {
+  display: block;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 44px;
+  text-align: center;
+}
+
+.doc-name {
+  display: block;
+  padding-top: 3px;
+  font-size: 15px;
+  font-weight: bold;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-size {
+  display: block;
+  margin-top: 2px;
+  color: #8e8e93;
+  font-size: 12px;
+}
+
+/* A caption under a player or file */
+.bubble.with-player .text {
+  display: block;
+  margin-top: 6px;
+}
+
+.dark .doc {
+  color: #e8eaed;
+}
+
+.dark .player-bar {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+/* ---- 0.8.0 fixes: sizes, and download / play states ---- */
+
+/* The player and the file row fit the bubble (their width includes the
+   space for the button / icon). */
+.player,
+.doc {
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.player {
+  width: 210px;
+}
+
+.doc {
+  width: 210px;
+}
+
+/* Not on the server yet: a download arrow (like Telegram); once it is,
+   play / the file's extension. While downloading: the percentage. */
+.media-item .icon-download {
+  display: none;
+  width: 20px;
+  height: 20px;
+  margin: 10px auto 0;
+  color: #fff;
+}
+
+.play-btn .icon-download {
+  margin-top: 12px;
+}
+
+.media-item:not([data-ready]) .icon-download {
+  display: block;
+}
+
+.media-item:not([data-ready]) .play-btn .tri,
+.media-item:not([data-ready]) .play-btn .gif-label,
+.media-item:not([data-ready]) .player-btn .tri,
+.media-item:not([data-ready]) .doc-ext {
+  display: none;
+}
+
+.media-item.preparing .icon-download,
+.player.loading .icon-download,
+.player.playing .icon-download {
+  display: none;
+}
+
+.player-btn .pct {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  font-size: 11px;
+  line-height: 40px;
+}
+
+.preparing .player-btn .tri {
+  display: none;
+}
+
+.player.preparing .player-btn:after {
+  display: none;
+}

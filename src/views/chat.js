@@ -18,6 +18,7 @@ const { timeOfDay, dayLabel, dayKey } = require('./time');
 const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 const { formatText } = require('./entities');
+const { mediaBlock } = require('./media');
 
 const crypto = require('node:crypto');
 
@@ -165,7 +166,13 @@ const ROW_MAX_H = 230;
 function albumBlock(msgs) {
   const items = msgs.map(function (m) {
     const info = mediaInfo(m.content);
-    if (info) info.msg = info.video ? '' : String(m.id);
+    if (info) {
+      info.msg = info.video ? '' : String(m.id);
+      // Video tiles play (0.8.0): the file comes from /media/<chat>/<msg>.
+      info.play = info.video ? '/media/' + m.chat_id + '/' + m.id : '';
+      info.playReady = info.video && m.content.video && m.content.video.video &&
+        m.content.video.video.local && m.content.video.video.local.is_downloading_completed;
+    }
     return info;
   });
   if (items.some(function (i) { return !i; })) return null;
@@ -188,7 +195,7 @@ function albumBlock(msgs) {
       const w = k === row.length - 1 ? left : Math.round(free * Math.min(Math.max(item.ratio, 0.5), 2) / ratios);
       left -= w;
       const style = 'width:' + w + 'px;height:' + h + 'px' + (k ? ';margin-left:' + ALBUM_GAP + 'px' : '') + miniStyle(item.mini);
-      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}"${item.cached ? html` data-cached="1"` : ''} style="${style}">${item.src ? downloadButton() : ''}</a>`;
+      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}"${item.cached ? html` data-cached="1"` : ''}${item.play ? html` data-media="${item.play}" data-kind="video"${item.playReady ? html` data-ready="1"` : ''}` : ''} style="${style}">${item.src ? downloadButton() : ''}</a>`;
     });
     total += h;
     return html`<div class="album-row">${tiles}</div>`;
@@ -294,6 +301,7 @@ function bubble(unit, chat, peers, pos) {
   let media = null;
   let text;
   let formatted = null; // Telegram formatted text (entities), if any
+  let inline = ''; // voice / music player or file row (views/media.js)
   if (unit.msgs.length > 1) {
     media = albumBlock(unit.msgs);
     const withCaption = unit.msgs.find(function (x) { return x.content.caption && x.content.caption.text; });
@@ -303,14 +311,25 @@ function bubble(unit, chat, peers, pos) {
     media = photoBlock(m);
     formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
     text = formatted ? formatted.text : '';
+  } else {
+    // Videos, GIFs and video messages show like photos; voice messages,
+    // music and files are a player / file row at the top of a text bubble.
+    const block = mediaBlock(m);
+    if (block) {
+      formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
+      text = formatted ? formatted.text : '';
+      if (block.visual) media = block;
+      else inline = block.markup;
+    }
   }
-  if (!media) {
+  if (!media && !inline) {
     if (unit.msgs.length === 1 && m.content._ === 'messageText') formatted = m.content.text;
     text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
   }
   // A photo bubble is as wide as the photo, so captions wrap under it.
   const comments = pos.comments ? commentsBar(chat, unit) : '';
-  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '') + (comments ? ' has-comments' : '');
+  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') + (media.round ? ' round' : '') : '') +
+    (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '');
   const sign = signature(m);
   const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
@@ -322,7 +341,7 @@ ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), 
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies)}
-${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, noTicks, chat)}px"></span></span>` : ''}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
+${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, noTicks, chat)}px"></span></span>` : ''}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
 }
@@ -407,6 +426,8 @@ function keyed(key, item) {
 //   isLatest: showing the newest messages (live updates, sticks to the bottom)
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
+//   autoLimits: { video, other } bytes when auto-download is on (data-auto:
+//               app.js downloads smaller media by itself), else null
 //   gotoId: opened at this message, but the page reaches the newest one, so
 //           it's a normal live page, highlighted and scrolled there
 //   pinned: the chat's pinned message, for the banner under the header
@@ -432,7 +453,7 @@ function chatPage(opts) {
   const qa = thread ? '&' + thread.query : '';     // for links with one
   const title = thread ? thread.title : saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const oldest = opts.messages.length ? opts.messages[0].id : '';
-  const threadAttr = thread ? html` data-thread="${thread.query}"` : '';
+  const threadAttr = html`${thread ? html` data-thread="${thread.query}"` : ''}${opts.autoLimits ? html` data-auto="${opts.autoLimits.video},${opts.autoLimits.other}"` : ''}`;
   const live = opts.isLatest
     ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}" data-unread="${opts.unreadAfter || ''}"${threadAttr}${opts.gotoId ? html` data-goto="${opts.gotoId}"` : ''}`
     : opts.aroundId

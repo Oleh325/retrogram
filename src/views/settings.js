@@ -45,11 +45,11 @@ function settingsPage(platform, csrf, me, prefs, gate) {
   ${toggle(csrf, 'theme', 'Dark theme', prefs.dark)}
 </div>
 
-<p class="group-title">Photos</p>
+<p class="group-title">Media</p>
 <div class="group">
-  ${toggle(csrf, 'photos', 'Auto-download photos', prefs.autoPhotos)}
+  ${toggle(csrf, 'photos', 'Auto-download media', prefs.autoPhotos)}
 </div>
-<p class="group-note">When off, photos load when you tap them, to save data. These settings are for this device.</p>
+<p class="group-note">Like Telegram: photos, and videos, GIFs, video messages, voice messages, music and files up to Telegram's size limits (usually 10 MB for videos, 1 MB for others), load by themselves as they come into view; bigger ones wait for a tap. When off, everything waits for a tap, to save data. These settings are for this device.</p>
 
 <div class="group">
   <form method="post" action="/tg/logout" class="item" onsubmit="return confirm('Log out? Your session will be deleted from this server.');">

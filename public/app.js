@@ -720,6 +720,65 @@
   function afterView() {
     autoLoadPhotos();
     seenMentions();
+    refreshMedia();
+    autoLoadMedia();
+  }
+
+  // Settings > Auto-download media (data-auto on the list: Telegram's limits
+  // for videos and for other files): media within about a screen of view
+  // that's small enough downloads by itself, two at a time; GIFs then play
+  // while they're in view (and stop when far away, to spare the 4S).
+  var autoLimits = (live.getAttribute('data-auto') || '').split(',');
+  var autoVideo = Number(autoLimits[0]) || 0;
+  var autoOther = Number(autoLimits[1]) || 0;
+  var autoBusy = 0;
+  var autoGifs = {}; // url -> true: GIFs started by auto-download
+
+  function inViewRange(el, screens) {
+    var top = scrollTop() - window.innerHeight * screens;
+    var bottom = scrollTop() + window.innerHeight * (1 + screens);
+    var y = pageTopOf(el);
+    return y + el.offsetHeight > top && y < bottom;
+  }
+
+  function autoLoadMedia() {
+    if (!autoVideo && !autoOther) {
+      return;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-media][data-kind]'), function (el) {
+      var url = el.getAttribute('data-media');
+      var kind = el.getAttribute('data-kind');
+      var visual = kind === 'video' || kind === 'note' || kind === 'gif';
+      var limit = visual ? autoVideo : autoOther;
+      var size = Number(el.getAttribute('data-size')) || 0;
+      if (kind === 'gif' && autoGifs[url] && !inViewRange(el, 1)) {
+        // Far away: stop it.
+        delete autoGifs[url];
+        delete playingGifs[url];
+        stopGif(el);
+        return;
+      }
+      if (!size || size > limit || !inViewRange(el, 1)) {
+        return;
+      }
+      if (kind === 'gif') {
+        if (playingGifs[url] || preparing[url] !== undefined || autoBusy >= 2 || !inViewRange(el, 0)) {
+          return;
+        }
+      } else if (el.getAttribute('data-ready') || preparing[url] !== undefined || autoBusy >= 2) {
+        return;
+      }
+      autoBusy++;
+      prepareMedia(url, function (ok) {
+        autoBusy--;
+        if (ok && kind === 'gif') {
+          autoGifs[url] = true;
+          playingGifs[url] = true;
+          refreshMedia();
+        }
+        autoLoadMedia();
+      }, true);
+    });
   }
 
   // Shows the photos loaded before on this page, and those already
@@ -756,10 +815,347 @@
     });
   }
 
+  // ---- media: videos, GIFs, video messages, voice, music, files (0.8.0) ----
+  // Items carry data-media (/media/<chat>/<msg>), data-kind and data-ready
+  // (views/media.js). A tap on something not yet on the server downloads it
+  // there first, with the progress on its button (/state); then:
+  //   video, note  plays in iOS's player. iOS only starts playback from a
+  //                tap, so a file that had to be downloaded first needs a
+  //                second tap (like Telegram's download, then play)
+  //   gif          loops in place (the server made it a real GIF)
+  //   voice, audio plays in the bubble's player at once: the request waits
+  //                on the server until the file is ready (?wait=1)
+  //   file         opens (iOS's preview) once it's on the server
+  // List refreshes replace changed rows, so state is kept by URL and put
+  // back on the new elements (refreshMedia).
+  var preparing = {};   // url -> progress text while downloading
+  var playingGifs = {}; // url -> true
+  var audio = null;     // the one audio element (voice and music)
+  var audioUrl = '';    // what it plays
+
+  function mediaItems(url) {
+    return document.querySelectorAll('[data-media="' + url + '"]');
+  }
+
+  function findMedia(node) {
+    while (node && node !== document) {
+      if (node.getAttribute && node.getAttribute('data-media')) {
+        return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function setPct(url, text) {
+    Array.prototype.forEach.call(mediaItems(url), function (el) {
+      var pct = el.querySelector('.pct');
+      if (pct) {
+        pct.textContent = text;
+      }
+      if (text) {
+        el.classList.add('preparing');
+      } else {
+        el.classList.remove('preparing');
+      }
+    });
+  }
+
+  // Downloads (and converts) a file on the server, showing the progress;
+  // done() when it's ready. quiet: no alert on errors (auto-download, the
+  // next voice message).
+  function prepareMedia(url, done, quiet) {
+    if (preparing[url] !== undefined) {
+      return;
+    }
+    preparing[url] = '...';
+    setPct(url, preparing[url]);
+    var ask = function () {
+      request('GET', url + '/state?t=' + now(), null, function (xhr) {
+        var st = null;
+        try {
+          st = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+        } catch (e) { /* ignore */ }
+        if (!st || st.state === 'error') {
+          delete preparing[url];
+          setPct(url, '');
+          if (!quiet) {
+            alert(st && st.error ? st.error : 'This file isn\'t available.');
+          } else {
+            done(false);
+          }
+          return;
+        }
+        if (st.state === 'ready') {
+          delete preparing[url];
+          setPct(url, '');
+          Array.prototype.forEach.call(mediaItems(url), function (el) {
+            el.setAttribute('data-ready', '1');
+          });
+          done(true);
+          return;
+        }
+        preparing[url] = st.state === 'converting' ? '...' : Math.round((st.progress || 0) * 100) + '%';
+        setPct(url, preparing[url]);
+        setTimeout(ask, 800);
+      });
+    };
+    ask();
+  }
+
+  // Plays a video in iOS's player (fullscreen on the iPhone).
+  function playVideo(url) {
+    var v = document.createElement('video');
+    v.className = 'media-video';
+    v.setAttribute('controls', 'controls');
+    v.src = url + '?wait=1';
+    document.body.appendChild(v);
+    var done = function () {
+      v.pause();
+      if (v.parentNode) {
+        v.parentNode.removeChild(v);
+      }
+    };
+    v.addEventListener('webkitendfullscreen', done, false);
+    v.addEventListener('ended', function () {
+      if (v.webkitExitFullscreen) {
+        try {
+          v.webkitExitFullscreen();
+        } catch (e) { /* not fullscreen */ }
+      }
+      done();
+    }, false);
+    v.play();
+  }
+
+  function showGif(el, url) {
+    el.style.backgroundImage = 'url(' + url + ')';
+    el.classList.add('gif-playing');
+  }
+
+  function stopGif(el) {
+    var thumb = el.getAttribute('data-thumb');
+    el.style.backgroundImage = thumb && el.getAttribute('data-thumb-shown') ? 'url(' + thumb + ')' : '';
+    el.classList.remove('gif-playing');
+  }
+
+  function fmtTime(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
+  }
+
+  // The player UI of the audio being played (or paused).
+  function updatePlayer() {
+    Array.prototype.forEach.call(document.querySelectorAll('.player'), function (el) {
+      var mine = el.getAttribute('data-media') === audioUrl && audio;
+      var fill = el.querySelector('.player-fill');
+      var time = el.querySelector('.player-time');
+      if (!mine) {
+        el.classList.remove('playing');
+        el.classList.remove('loading');
+        fill.style.width = '0';
+        time.textContent = time.getAttribute('data-duration');
+        return;
+      }
+      if (audio.paused) {
+        el.classList.remove('playing');
+      } else {
+        el.classList.add('playing');
+      }
+      var d = audio.duration;
+      fill.style.width = d > 0 ? Math.min(100, audio.currentTime / d * 100) + '%' : '0';
+      time.textContent = audio.currentTime > 0 || !audio.paused ? fmtTime(audio.currentTime) : time.getAttribute('data-duration');
+    });
+  }
+
+  function setPlayerLoading(on) {
+    Array.prototype.forEach.call(mediaItems(audioUrl), function (el) {
+      if (on) {
+        el.classList.add('loading');
+      } else {
+        el.classList.remove('loading');
+      }
+    });
+  }
+
+  function toggleAudio(url) {
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.className = 'media-audio';
+      document.body.appendChild(audio);
+      audio.addEventListener('timeupdate', updatePlayer, false);
+      audio.addEventListener('play', updatePlayer, false);
+      audio.addEventListener('pause', updatePlayer, false);
+      audio.addEventListener('playing', function () {
+        setPlayerLoading(false);
+        updatePlayer();
+      }, false);
+      // A voice message that played to its end goes on to the next voice
+      // message below it, like Telegram (not after a pause or a stop).
+      audio.addEventListener('ended', function () {
+        var next = nextVoice(audioUrl);
+        audioUrl = '';
+        updatePlayer();
+        if (next) {
+          toggleAudio(next); // the same audio element: no new tap needed
+        }
+      }, false);
+      audio.addEventListener('error', function () {
+        setPlayerLoading(false);
+        var failed = audioUrl;
+        audioUrl = '';
+        updatePlayer();
+        // Ask why (too big, can't convert...).
+        request('GET', failed + '/state?t=' + now(), null, function (xhr) {
+          var st = null;
+          try {
+            st = JSON.parse(xhr.responseText);
+          } catch (e) { /* ignore */ }
+          alert(st && st.error ? st.error : 'This can\'t be played.');
+        });
+      }, false);
+    }
+    if (audioUrl === url) {
+      if (audio.paused) {
+        audio.play();
+      } else {
+        audio.pause();
+      }
+      return;
+    }
+    audio.pause();
+    audioUrl = url;
+    audio.src = url + '?wait=1';
+    audio.play(); // from the tap: iOS allows it, and it waits for the file
+    setPlayerLoading(true);
+    updatePlayer();
+    // Get the next voice message ready meanwhile (it plays after this one).
+    var following = mediaItems(url)[0] && mediaItems(url)[0].classList.contains('voice') ? nextVoice(url) : '';
+    if (following && !mediaItems(following)[0].getAttribute('data-ready')) {
+      prepareMedia(following, function () {}, true);
+    }
+    // Show the download progress meanwhile, if it isn't on the server yet.
+    var el = mediaItems(url)[0];
+    if (el && !el.getAttribute('data-ready')) {
+      prepareMedia(url, function () {});
+    }
+  }
+
+  // The voice message after this one on the page (its URL), or ''.
+  function nextVoice(url) {
+    var voices = document.querySelectorAll('#live .player.voice');
+    for (var i = 0; i < voices.length - 1; i++) {
+      if (voices[i].getAttribute('data-media') === url) {
+        return voices[i + 1].getAttribute('data-media');
+      }
+    }
+    return '';
+  }
+
+  // A tap on the progress bar of the playing audio: jump there.
+  function seekAudio(el, e) {
+    var bar = el.querySelector('.player-bar');
+    var onBar = false;
+    for (var t = e.target; t && t !== el; t = t.parentNode) {
+      if (t === bar) {
+        onBar = true;
+      }
+    }
+    if (!onBar || !audio || el.getAttribute('data-media') !== audioUrl || !(audio.duration > 0)) {
+      return false;
+    }
+    var x = 0;
+    for (var n = bar; n; n = n.offsetParent) {
+      x += n.offsetLeft;
+    }
+    var frac = (e.pageX - x) / bar.offsetWidth;
+    if (frac < 0 || frac > 1) {
+      return false;
+    }
+    audio.currentTime = frac * audio.duration;
+    updatePlayer();
+    return true;
+  }
+
+  // Previews of videos and GIFs (small JPEGs), and the state of what's
+  // playing or downloading, on the current elements.
+  function refreshMedia() {
+    Array.prototype.forEach.call(document.querySelectorAll('.media-item[data-thumb]'), function (el) {
+      var url = el.getAttribute('data-media');
+      if (playingGifs[url]) {
+        if (!el.classList.contains('gif-playing')) {
+          showGif(el, url + '?wait=1');
+        }
+        return;
+      }
+      if (el.getAttribute('data-thumb-shown')) {
+        return;
+      }
+      var thumb = el.getAttribute('data-thumb');
+      var img = new Image();
+      img.onload = function () {
+        el.setAttribute('data-thumb-shown', '1');
+        if (!el.classList.contains('gif-playing')) {
+          el.style.backgroundImage = 'url(' + thumb + ')';
+        }
+      };
+      img.src = thumb;
+    });
+    Object.keys(preparing).forEach(function (url) {
+      setPct(url, preparing[url]);
+    });
+    if (audioUrl) {
+      updatePlayer();
+    }
+  }
+
+  if (stick) {
+    document.addEventListener('click', function (e) {
+      var el = findMedia(e.target);
+      if (!el) {
+        return;
+      }
+      var url = el.getAttribute('data-media');
+      var kind = el.getAttribute('data-kind');
+      var ready = !!el.getAttribute('data-ready');
+      if (kind === 'file') {
+        // Ready: the link opens it (a new page, iOS's preview).
+        if (!ready) {
+          e.preventDefault();
+          prepareMedia(url, function () {});
+        }
+        return;
+      }
+      e.preventDefault();
+      if (kind === 'voice' || kind === 'audio') {
+        if (!seekAudio(el, e)) {
+          toggleAudio(url);
+        }
+      } else if (kind === 'gif') {
+        if (playingGifs[url]) {
+          // Playing: open it bigger, like a photo (just this GIF, no
+          // swiping to others). It keeps playing in the chat.
+          Retro.viewer({ src: url + '?wait=1' });
+        } else {
+          // Also when it's downloaded: it may still need converting.
+          prepareMedia(url, function () {
+            playingGifs[url] = true;
+            refreshMedia();
+          });
+        }
+      } else if (ready) {
+        playVideo(url);
+      } else {
+        prepareMedia(url, function () {});
+      }
+    }, false);
+    refreshMedia();
+  }
+
   if (stick) {
     document.addEventListener('click', function (e) {
       var el = findPhoto(e.target);
-      if (!el) {
+      if (!el || el.getAttribute('data-media')) {
         return;
       }
       e.preventDefault();
@@ -1545,7 +1941,7 @@
           openReply(n, e);
           return;
         }
-        if (n.classList && (n.classList.contains('photo') || n.nodeName === 'A' || n.id === 'sheet')) {
+        if (n.classList && (n.classList.contains('photo') || n.classList.contains('media-item') || n.nodeName === 'A' || n.id === 'sheet')) {
           return; // photos and links have their own handling
         }
       }

@@ -145,7 +145,7 @@ their own session.
   - The phone may cache a file for a year only when `u` matches the file's
     `remote.unique_id`; otherwise it's `no-store`.
   - TDLib keeps downloads on disk, trimmed by `optimizeStorage` on login and
-    every 6 h (`FILES_MAX_MB`, 7-day TTL).
+    every 6 h (`FILES_MAX_MB`, 500 by default, 7-day TTL).
   - Build links with `fileUrl()` from `views/avatar.js`.
 - **Avatars:** the profile photo (`chat.photo.small`, a user's
   `profile_photo.small` via `tg.senderPhoto`) is an `<img>` over the
@@ -182,8 +182,45 @@ their own session.
   item has one. Grouping treats the album as one message. `getHistory`
   completes an album at the oldest end of a page (`completeAlbum`), so
   pages and older batches never split one. Each tile loads on its own.
-  Video tiles show the video's JPEG preview with a play mark; videos can't
-  play yet.
+  Video tiles show the video's JPEG preview and play like videos (0.8.0).
+- **Media** (0.8.0, `views/media.js`, `src/media.js`): videos, GIFs, video
+  messages, voice messages, music and files. Items carry `data-media`
+  (`/media/<chat>/<msg>`: the server takes the file and its kind from the
+  message, never from the page), `data-kind` and `data-ready` (already
+  downloaded on the server).
+  - `/media/<chat>/<msg>/state` starts the TDLib download in the background
+    (`tg.startDownload`, progress from `getFile`) and then the conversion,
+    answering downloading (progress) / converting / ready / error. The file
+    itself is served with Range support (Safari needs it for video/audio);
+    `?wait=1` waits up to 60 s for it, `?page=1` is the no-JS fallback
+    ("Preparing...", reloading itself).
+  - ffmpeg (`FFMPEG`/`FFPROBE`): Opus voice -> AAC .m4a, music that isn't
+    MP3/AAC -> .m4a, GIFs (silent MP4s) -> real looping GIFs (320 px, see below),
+    videos that ffprobe says aren't plain H.264 -> H.264 Baseline MP4.
+    Cached in `<session>/converted/` (3 days), at most 2 ffmpeg jobs at a
+    time, never the same one twice. Missing ffmpeg gives a clear error and
+    is checked again after a minute.
+  - Buttons show a download arrow until the file is on the server
+    (`data-ready`), then play / "GIF" / the file's extension, and the
+    percentage while it downloads (`.preparing`).
+  - A voice message that plays to its end goes on to the next one on the
+    page (`nextVoice`; the same audio element, so iOS needs no new tap),
+    which is fetched meanwhile.
+  - GIFs: real GIFs are sent as they are; others get at most 150 frames
+    (`GIF_FRAMES`: 15 a second, fewer for long ones, at least 6, cut at
+    25 s), because iOS 6 keeps every frame in memory and fails on long
+    ones. Failed conversions log ffmpeg's last error lines.
+  - iOS only starts playback from a tap: voice and music use `?wait=1` on
+    the first tap (the request waits on the server); a video that isn't on
+    the server yet downloads with its progress on the button, then plays
+    with a second tap (like Telegram). GIFs (images) play when ready.
+  - Files: only safe types are served inline (`INLINE_TYPES`: PDF, Office,
+    iWork, text as text/plain, images, audio, video); anything else is an
+    `application/octet-stream` attachment with `nosniff`, so a file from
+    Telegram can never run as a page on our site.
+  - `refreshMedia` (in `afterView`) loads video/GIF previews and puts the
+    playing / downloading state back after list refreshes replace rows.
+  - `MEDIA_MAX_MB` (200) caps what may be downloaded; `FILES_MAX_MB` is 500.
 - **Chat list previews** for photos and videos (`mediaPreview` in
   `views/content.js`): a small thumbnail (minithumbnail inline, smallest real
   size on top) and the caption, or "Photo", "Video" or "Album".
@@ -257,14 +294,22 @@ their own session.
 - **Settings** (`views/settings.js`, iOS 6 grouped tables): `/settings`
   (profile row, switches, log out, version) and `/settings/profile` (name,
   bio, @username, photo).
-  - **Preferences** (`src/prefs.js`): dark theme and auto-download photos,
+  - **Preferences** (`src/prefs.js`): dark theme and auto-download media,
     kept per device in cookies (`rg_theme`, `rg_photos`; `rg_archive` hides
     Archived chats). The middleware adds
     `dark` / `autoload` to the `<html>` classes (`res.locals.platform` is
     only used as that class list), so pages render in the right theme. The
     dark theme is CSS under `.dark`, including dark bubble-tail SVGs.
-  - **Auto-download** (`autoLoadPhotos` in `app.js`): loads photos within
-    about a screen of view, on open, scroll, refresh and older batches.
+  - **Auto-download** (`autoLoadPhotos` and `autoLoadMedia` in `app.js`,
+    from `afterView`): loads photos within about a screen of view, on open,
+    scroll, refresh and older batches. Media too (0.8.0), up to Telegram's
+    limits (`tg.autoDownloadLimits`: TDLib's "medium" preset, falling back
+    to 10 MB for videos / GIFs / video messages and 1 MB for voice, music
+    and files), passed as `data-auto="<video>,<other>"` on the list and
+    compared with each item's `data-size`; two at a time, quietly. GIFs
+    then play while in view and stop when far away. A tap on a playing GIF
+    opens it bigger in the viewer (`Retro.viewer` with just `src`: no
+    counter, no swiping). The cookie is still `rg_photos` (label: "Auto-download media").
   - **Profile:** `tg.saveProfile` only calls `setName` / `setBio` /
     `setUsername` for fields that changed; Telegram's errors are shown in
     plain words (`FRIENDLY_ERRORS`).
@@ -559,7 +604,9 @@ src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
+src/media.js         ffmpeg conversions for iOS 6 (voice, music, GIFs, videos), cache, job limit
 src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels, topics.js: topic list,
+                     media.js: video/GIF/voice/music/file blocks,
                      avatar.js: letter avatars, icons.js: inline SVG icons)
 public/app.js        polling, older messages, sending (ES5 allowed)
 public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)

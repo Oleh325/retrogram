@@ -80,6 +80,7 @@ function create(cfg, dir) {
   // updateChatFolders (pinning or reordering edits the folder) and reloaded
   // when the folder is shown.
   const folderPins = new Map();
+  let autoLimits = null; // tg.autoDownloadLimits(), read once
   const chatActions = new Map(); // chat id -> Map(sender key -> { action, until }), for "typing..."
   const MAIN = 'chatListMain';
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
@@ -813,6 +814,45 @@ function create(cfg, dir) {
       const file = await Promise.race([download, timeout]);
       clearTimeout(timer);
       return file && file.local && file.local.is_downloading_completed ? file : null;
+    },
+
+    // A file's current state (TDLib file: local.downloaded_size,
+    // local.is_downloading_completed, size / expected_size), or null.
+    async getFile(fileId) {
+      try {
+        return await client.invoke({ _: 'getFile', file_id: fileId });
+      } catch (err) {
+        return null;
+      }
+    },
+
+    // Telegram's auto-download limits (the "medium" preset, which Telegram
+    // apps use by default on mobile data): { video, other } in bytes. Videos,
+    // GIFs and video messages up to `video`, voice messages, music and files
+    // up to `other` download by themselves when auto-download is on.
+    async autoDownloadLimits() {
+      if (!autoLimits) {
+        try {
+          const p = await client.invoke({ _: 'getAutoDownloadSettingsPresets' });
+          const s = p && p.medium;
+          autoLimits = !s ? { video: 10 * 1024 * 1024, other: 1024 * 1024 }
+            : s.is_auto_download_enabled ? { video: s.max_video_file_size || 0, other: s.max_other_file_size || 0 }
+              : { video: 0, other: 0 };
+        } catch (err) {
+          return { video: 10 * 1024 * 1024, other: 1024 * 1024 };
+        }
+      }
+      return autoLimits;
+    },
+
+    // Starts downloading a file in the background (media to play or open);
+    // getFile shows the progress. Returns the file's state.
+    async startDownload(fileId) {
+      try {
+        return await client.invoke({ _: 'downloadFile', file_id: fileId, priority: 24, offset: 0, limit: 0, synchronous: false });
+      } catch (err) {
+        return null;
+      }
     },
 
     senderAccent(msg) {

@@ -22,6 +22,8 @@ const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
+const { mediaFile, fileSize } = require('./views/media');
+const { createMedia } = require('./media');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
@@ -33,6 +35,7 @@ const Busboy = require('busboy');
 const { previewText, mediaPreview } = require('./views/content');
 
 const cfg = config.load();
+const media = createMedia(cfg);
 const gate = cfg.appPassword ? appAuthLib.create(cfg.appPassword) : null;
 const sessions = sessionsLib.create(cfg);
 
@@ -902,6 +905,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     pinned: pinned,
     forward: opts.forward,
     readOnly: postBlockIn(tg, chat, thread),
+    autoLimits: res.locals.prefs.autoPhotos ? await tg.autoDownloadLimits() : null,
     subtitle: tg.chatSubtitle(chat),
     thread: await threadView(tg, chat, thread),
     mentions: chat.unread_mention_count || 0,
@@ -1351,6 +1355,84 @@ const IMAGE_TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'imag
 // reached; the path is checked to be inside the session's folder as well.
 // The unique id doesn't change for the same file, so a matching link may be
 // cached by the phone for a year.
+// ---- Media: videos, GIFs, voice messages, music, files (0.8.0) ----------
+// /media/<chat>/<message>: the message's file, downloaded by the session's
+// TDLib client in the background and converted for iOS 6 where needed
+// (src/media.js). The kind and the file come from the message itself.
+//   /state   JSON { state: downloading (progress 0-1) | converting | ready
+//            | error (error: text) }: app.js asks until it's ready
+//   (none)   the file, with Range support (Safari needs it for video and
+//            audio); ?wait=1 waits up to MEDIA_WAIT_MS for it first (a tap
+//            on play has to start playing right away on iOS); ?page=1 (no
+//            JavaScript) shows "Preparing..." until it's ready
+const MEDIA_WAIT_MS = 60000;
+
+async function mediaState(req, tg) {
+  const chatId = parseId(req.params.chat);
+  const msgId = parseId(req.params.msg);
+  if (chatId === null || !msgId || !tg.getChat(chatId)) return { status: 404 };
+  const m = await tg.getMessage(chatId, msgId);
+  const info = m ? mediaFile(m.content) : null;
+  if (!info) return { status: 404 };
+  let file = await tg.getFile(info.file.id);
+  if (!file) return { status: 404 };
+  const size = file.size || file.expected_size || 0;
+  if (size > cfg.mediaMaxMb * 1024 * 1024) {
+    return { state: 'error', error: 'This file is too big to open here (' + fileSize(size) + '; the limit is ' + cfg.mediaMaxMb + ' MB).' };
+  }
+  if (!file.local.is_downloading_completed) {
+    if (!file.local.is_downloading_active) file = (await tg.startDownload(file.id)) || file;
+    if (!file.local.is_downloading_completed) {
+      return { state: 'downloading', progress: size ? Math.min(1, file.local.downloaded_size / size) : 0 };
+    }
+  }
+  const input = path.resolve(file.local.path);
+  if (!input.startsWith(req.rgSession.dir + path.sep)) return { status: 404 };
+  const prepared = await media.prepare(req.rgSession.dir, file.remote.unique_id, info.kind, input, info.mime, info.duration);
+  if (prepared.error) return { state: 'error', error: prepared.error };
+  if (prepared.converting) return { state: 'converting', file: file, info: info };
+  return { state: 'ready', path: prepared.path, file: file, info: info };
+}
+
+app.get('/media/:chat/:msg/state', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const st = await mediaState(req, tg);
+  if (st.status) return res.status(st.status).end();
+  res.set('Cache-Control', 'no-store');
+  res.json({ state: st.state, progress: st.progress, error: st.error });
+});
+
+app.get('/media/:chat/:msg', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return req.query.page ? res.redirect(303, '/tg') : res.status(409).end();
+  let st = await mediaState(req, tg);
+  if (req.query.wait) {
+    const until = Date.now() + MEDIA_WAIT_MS;
+    while ((st.state === 'downloading' || st.state === 'converting') && Date.now() < until) {
+      if (st.state === 'converting') await media.waitFor(req.rgSession.dir, st.file.remote.unique_id, st.info.kind, 2000);
+      else await new Promise(function (r) { setTimeout(r, 700); });
+      st = await mediaState(req, tg);
+    }
+  }
+  if (st.status) return res.status(st.status).end();
+  if (st.state !== 'ready') {
+    if (!req.query.page) return res.status(st.state === 'error' ? 415 : 503).type('text/plain').send(st.error || 'Not ready yet.');
+    // Without JavaScript: a page that reloads itself until the file is ready.
+    const back = '/chat/' + req.params.chat + '?at=' + req.params.msg;
+    if (st.state === 'error') return send(res, messagePage(res.locals.platform, 'Can\'t open', st.error, back, 'Back'), 415);
+    res.set('Refresh', '3');
+    return send(res, messagePage(res.locals.platform, 'Preparing',
+      st.state === 'downloading' ? 'Downloading... ' + Math.round(st.progress * 100) + '%. This page reloads by itself.' : 'Converting for this phone... This page reloads by itself.',
+      back, 'Back'));
+  }
+  const h = media.headersFor(st.info.kind, st.path, st.info.mime, st.info.name);
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.set('X-Content-Type-Options', 'nosniff');
+  if (h.disposition) res.set('Content-Disposition', h.disposition);
+  res.type(h.type).sendFile(st.path, { acceptRanges: true });
+});
+
 app.get('/file/:id', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
