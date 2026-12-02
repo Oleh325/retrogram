@@ -671,13 +671,15 @@
   // waiting for a tap. Far-away photos wait, to save data and memory.
   var autoPhotos = /\bautoload\b/.test(document.documentElement.className);
 
+  // (Photos anywhere on the page: the post atop its comments is outside the
+  // live list.)
   function autoLoadPhotos() {
     if (!autoPhotos) {
       return;
     }
     var top = scrollTop() - window.innerHeight;
     var bottom = scrollTop() + window.innerHeight * 2;
-    Array.prototype.forEach.call(live.querySelectorAll('.photo'), function (el) {
+    Array.prototype.forEach.call(document.querySelectorAll('.photo'), function (el) {
       if (el.getAttribute('data-shown')) {
         return;
       }
@@ -720,13 +722,17 @@
     seenMentions();
   }
 
+  // Shows the photos loaded before on this page, and those already
+  // downloaded on the server (data-cached: a tap or auto-download fetched
+  // them earlier, maybe on another page), also with auto-download off.
   function restorePhotos() {
-    Array.prototype.forEach.call(live.querySelectorAll('.photo'), function (el) {
-      if (loadedPhotos[el.getAttribute('data-src')]) {
+    Array.prototype.forEach.call(document.querySelectorAll('.photo'), function (el) {
+      if (loadedPhotos[el.getAttribute('data-src')] || el.getAttribute('data-cached')) {
         showPhoto(el);
       }
     });
   }
+  restorePhotos();
 
   // Full-screen viewer (public/viewer.js). With a message id (msgId), it also
   // loads the chat's photos around this one (/chat/:id/media), shows "N of

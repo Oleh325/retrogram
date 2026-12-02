@@ -158,7 +158,9 @@ their own session.
   every album tile, each loading on its own: `app.js` loads `data-src` (≥460 px wide, for
   Retina), and a second tap opens `data-full` (the largest size) in a
   full-screen viewer. Loaded photos are remembered (`loadedPhotos`) and
-  restored after list refreshes and older batches. Without JS, the photo
+  restored after list refreshes and older batches. Photos Telegram already
+  downloaded (`local.is_downloading_completed`) carry `data-cached` and
+  show right away, also with auto-download off. Without JS, the photo
   links to the largest file. Stickers stay a label: WebP doesn't display on iOS 6.
   The viewer zooms with its own touch handling (`zoomable` in `app.js`),
   because the page has `user-scalable=no`: pinch around the fingers' midpoint

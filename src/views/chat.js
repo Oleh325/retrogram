@@ -88,7 +88,14 @@ function miniStyle(mini) {
   return mini ? ';background-image:url(data:image/jpeg;base64,' + mini.data + ')' : '';
 }
 
-// What a photo or video shows: { ratio, mini, src, full, video } or null.
+// Telegram already has this file on the server (downloaded before, by a
+// tap or auto-download): the page can show it without waiting for a tap.
+function isDownloaded(file) {
+  return !!(file && file.local && file.local.is_downloading_completed);
+}
+
+// What a photo or video shows: { ratio, mini, src, full, video, cached }
+// or null. cached: the shown size is already downloaded.
 function mediaInfo(content) {
   if (content._ === 'messagePhoto') {
     const sizes = ((content.photo && content.photo.sizes) || [])
@@ -102,7 +109,8 @@ function mediaInfo(content) {
       mini: content.photo.minithumbnail,
       src: fileUrl(shown.photo),
       full: fileUrl(big.photo),
-      video: false
+      video: false,
+      cached: isDownloaded(shown.photo)
     };
   }
   if (content._ === 'messageVideo' && content.video) {
@@ -116,7 +124,8 @@ function mediaInfo(content) {
       mini: v.minithumbnail,
       src: thumb ? fileUrl(thumb.file) : '',
       full: thumb ? fileUrl(thumb.file) : '',
-      video: true
+      video: true,
+      cached: !!thumb && isDownloaded(thumb.file)
     };
   }
   return null;
@@ -141,7 +150,7 @@ function photoBlock(m) {
   const style = 'width:' + w + 'px;height:' + h + 'px' + miniStyle(info.mini);
   return {
     width: w,
-    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" data-msg="${m.id}" style="${style}">${downloadButton()}</a>`
+    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" data-msg="${m.id}"${info.cached ? html` data-cached="1"` : ''} style="${style}">${downloadButton()}</a>`
   };
 }
 
@@ -179,7 +188,7 @@ function albumBlock(msgs) {
       const w = k === row.length - 1 ? left : Math.round(free * Math.min(Math.max(item.ratio, 0.5), 2) / ratios);
       left -= w;
       const style = 'width:' + w + 'px;height:' + h + 'px' + (k ? ';margin-left:' + ALBUM_GAP + 'px' : '') + miniStyle(item.mini);
-      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}" style="${style}">${item.src ? downloadButton() : ''}</a>`;
+      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}"${item.cached ? html` data-cached="1"` : ''} style="${style}">${item.src ? downloadButton() : ''}</a>`;
     });
     total += h;
     return html`<div class="album-row">${tiles}</div>`;
