@@ -35,6 +35,10 @@
   // bottom; the page scrolls to that message, and ↓ goes to the latest page.
   var around = live.getAttribute('data-around') || '';
   var chatUrl = url ? url.replace(/\/messages$/, '') : '';
+  // A forum topic or a post's comments ('topic=5', 'thread=..&from=..'):
+  // added to every request and link of the page.
+  var thread = live.getAttribute('data-thread') || '';
+  var pageUrl = chatUrl + (thread ? '?' + thread : '');
   var oldest = live.getAttribute('data-oldest') || '';
   var INTERVAL = stick ? 4000 : 5000;
   var timer = null;
@@ -261,6 +265,11 @@
       restorePhotos();
       afterView();
     }
+    // Comments: the "Comments" divider only once there's a comment (until
+    // then the list just says "No comments yet.").
+    if (byId('thread-start')) {
+      byId('thread-start').style.display = live.querySelector('li.msg') ? '' : 'none';
+    }
     updateJump();
   }
 
@@ -281,7 +290,8 @@
     var asked = oldest;
     var askedCount = listCount;
     var q = 'v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') +
-      (listCount ? '&n=' + listCount : '') + (unreadAfter ? '&unread=' + unreadAfter : '') + '&t=' + now();
+      (listCount ? '&n=' + listCount : '') + (unreadAfter ? '&unread=' + unreadAfter : '') +
+      (thread ? '&' + thread : '') + '&t=' + now();
     request('GET', withQuery(url, q), null, function (xhr) {
       busy = false;
       if (xhr.status === 200) {
@@ -530,7 +540,7 @@
     live.insertBefore(batch, live.firstChild);
 
     oldest = xhr.getResponseHeader('X-Oldest');
-    olderLink.href = url.replace('/messages', '') + '?before=' + oldest;
+    olderLink.href = chatUrl + '?before=' + oldest + (thread ? '&' + thread : '');
     // Keep the same messages on screen.
     scrollToQuietly(top + pageHeight() - height);
     restorePhotos();
@@ -573,7 +583,7 @@
     lastOlderAt = now();
     loadingOlder = true;
     olderLink.innerHTML = 'Loading...';
-    request('GET', url + '?before=' + encodeURIComponent(oldest) + '&t=' + now(), null, function (xhr) {
+    request('GET', url + '?before=' + encodeURIComponent(oldest) + (thread ? '&' + thread : '') + '&t=' + now(), null, function (xhr) {
       if (xhr.status !== 200) {
         loadingOlder = false;
         olderLink.innerHTML = 'Older messages';
@@ -843,7 +853,7 @@
         sendButton.disabled = false;
         if (xhr.status === 200 && around) {
           // Sent from a page opened at an older message: go to the latest.
-          window.location.href = chatUrl + '#bottom';
+          window.location.href = pageUrl + '#bottom';
           return;
         }
         if (xhr.status === 200) {
@@ -1563,6 +1573,22 @@
       if (target) {
         showMessage(target);
       }
+      afterView();
+    };
+  } else if (stick && live.getAttribute('data-goto')) {
+    // Opened at a message on a live page (back from a post's comments).
+    var gotoTarget = findMessage(live.getAttribute('data-goto'));
+    var openAtGoto = function () {
+      if (gotoTarget) {
+        scrollToQuietly(Math.max(0, pageTopOf(gotoTarget) - window.innerHeight / 3));
+      } else {
+        toBottom();
+      }
+      updateJump();
+    };
+    openAtGoto();
+    window.onload = function () {
+      openAtGoto();
       afterView();
     };
   } else if (stick && byId('unread-line')) {

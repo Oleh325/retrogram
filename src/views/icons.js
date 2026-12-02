@@ -24,4 +24,10 @@ const download = svg('0 0 24 24', '<path fill="none" stroke="currentColor" strok
 // Bookmark, the avatar of Saved Messages.
 const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M6 3h12v18l-6-4.5L6 21z"/>', 'icon-bookmark');
 
-module.exports = { send, pin, mute, bookmark, download };
+// Speech bubble, for a channel post's comments.
+const comment = svg('0 0 16 16', '<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>', 'icon-comment');
+
+// Padlock, for closed topics.
+const lock = svg('0 0 16 16', '<path fill="none" stroke="currentColor" stroke-width="1.6" d="M5 7V5a3 3 0 0 1 6 0v2"/><rect fill="currentColor" x="3.5" y="7" width="9" height="7" rx="1.5"/>', 'icon-lock');
+
+module.exports = { send, pin, mute, bookmark, download, comment, lock };

@@ -239,14 +239,23 @@ function replyQuote(m, chat, peers, replies) {
 
 // Width the time (and "edited", ticks) takes in the bubble's corner, in px
 // at 11px Helvetica, plus a gap. The text ends with a spacer this wide.
-function metaWidth(edited, m, saved, chat) {
+// noTicks: Saved Messages and channels (no read ticks there).
+function metaWidth(edited, m, noTicks, chat) {
   let w = 28; // "12:34"
   if (edited) w += 36; // "edited "
-  if (m.is_outgoing && !saved) {
+  const sign = signature(m);
+  if (sign) w += Array.from(sign).length * 6 + 6; // "Name " (about 6 px a character)
+  if (m.is_outgoing && !noTicks) {
     if (m.sending_state) w += m.sending_state._ === 'messageSendingStateFailed' ? 15 : 11;
     else w += m.id <= (chat.last_read_outbox_message_id || 0) ? 18 : 14;
   }
   return w + 6;
+}
+
+// A channel post's author signature (channels that sign posts), shortened.
+function signature(m) {
+  const s = String(m.author_signature || '').trim();
+  return s.length > 24 ? s.slice(0, 23) + '…' : s;
 }
 
 // One bubble for a unit. The header (sender, "Forwarded from") comes from
@@ -255,7 +264,9 @@ function metaWidth(edited, m, saved, chat) {
 function bubble(unit, chat, peers, pos) {
   const head = unit.msgs[0];
   const m = unit.msgs[unit.msgs.length - 1];
-  const out = m.is_outgoing;
+  // In a channel every post is on the left, also our own (like Telegram).
+  const out = m.is_outgoing && !pos.channel;
+  const noTicks = pos.saved || pos.channel;
   const groupAvatars = pos.withSenders && !out;
   const classes = ['msg', out ? 'out' : 'in'];
   if (pos.first) classes.push('first');
@@ -289,7 +300,9 @@ function bubble(unit, chat, peers, pos) {
     text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
   }
   // A photo bubble is as wide as the photo, so captions wrap under it.
-  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '');
+  const comments = pos.comments ? commentsBar(chat, unit) : '';
+  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '') + (comments ? ' has-comments' : '');
+  const sign = signature(m);
   const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
   // data-mention: an unread mention of us, marked read once it's on screen.
@@ -299,10 +312,20 @@ ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), 
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
-${replyQuote(head, chat, peers, pos.replies)}
-${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, pos.saved, chat)}px"></span></span>` : ''}<span class="meta">${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, pos.saved)}</span>
+${pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies)}
+${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, noTicks, chat)}px"></span></span>` : ''}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
+}
+
+// "N comments", the bottom part of a channel post's bubble (like Telegram)
+// when its comments are on (Telegram gives it reply_info then): opens the
+// post's discussion thread.
+function commentsBar(chat, unit) {
+  const m = unit.msgs.find(function (x) { return x.interaction_info && x.interaction_info.reply_info; });
+  if (!m) return '';
+  const n = m.interaction_info.reply_info.reply_count;
+  return html`<a class="comments-bar" href="/chat/${chat.id}/comments/${m.id}">${icons.comment}<span>${n ? n + (n === 1 ? ' comment' : ' comments') : 'Leave a comment'}</span><span class="chevron-right"></span></a>`;
 }
 
 // Just the message list markup: used in the page and by the poller.
@@ -313,9 +336,14 @@ ${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? forma
 // opts.highlight: id of a message to highlight (opened at that message).
 // opts.unreadAfter: last read message id: an "Unread messages" line goes
 // before the first incoming message after it (0: no line).
+// opts.noComments: no "N comments" links (the post atop its own comments).
+// opts.asChannel: drawn like channel posts (that post, in the discussion group).
+// opts.hideReplyTo: no reply quote for replies to this message (comments
+// reply to their post, which is already shown above them).
 function messageItems(chat, messages, peers, opts) {
   opts = opts || {};
-  if (!messages.length) return keyed('empty', html`<li class="empty"><span>No messages here yet.</span></li>`);
+  const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
+  if (!messages.length) return keyed('empty', html`<li class="empty"><span>${opts.empty || 'No messages here yet.'}</span></li>`);
   const withSenders = showsSenders(chat);
   const saved = peers.isSavedMessages(chat);
   const units = toUnits(messages);
@@ -346,7 +374,10 @@ function messageItems(chat, messages, peers, opts) {
       withSenders: withSenders,
       saved: saved,
       replies: opts.replies,
-      highlight: opts.highlight
+      highlight: opts.highlight,
+      comments: isChannel && !opts.noComments,
+      channel: isChannel || !!opts.asChannel,
+      hideReplyTo: opts.hideReplyTo
     })));
   });
   return html`${parts}`;
@@ -367,6 +398,8 @@ function keyed(key, item) {
 //   isLatest: showing the newest messages (live updates, sticks to the bottom)
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
+//   gotoId: opened at this message, but the page reaches the newest one, so
+//           it's a normal live page, highlighted and scrolled there
 //   pinned: the chat's pinned message, for the banner under the header
 //   subtitle: the header's second line (tg.chatSubtitle), updated by polls
 //   mentions: unread mentions of us: an @ button jumps to the oldest
@@ -377,48 +410,57 @@ function keyed(key, item) {
 //   muted: the chat's notifications are muted (for that button)
 //   forward: { from, ids, title, preview } to forward from here (with an
 //            optional comment typed in the box), or null
+//   thread: a forum topic or a post's comments, or null: { query
+//           ('topic=<id>' / 'thread=<root>&from=<channel>', added to every
+//           link and request of the page), title, subtitle, back: { href,
+//           label }, root: markup of the post atop its comments }
 function chatPage(opts) {
   const chat = opts.chat;
   const peers = opts.peers;
   const saved = peers.isSavedMessages(chat);
-  const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
+  const thread = opts.thread || null;
+  const q = thread ? '?' + thread.query : '';      // for links without a query
+  const qa = thread ? '&' + thread.query : '';     // for links with one
+  const title = thread ? thread.title : saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const oldest = opts.messages.length ? opts.messages[0].id : '';
+  const threadAttr = thread ? html` data-thread="${thread.query}"` : '';
   const live = opts.isLatest
-    ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}" data-unread="${opts.unreadAfter || ''}"`
+    ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}" data-unread="${opts.unreadAfter || ''}"${threadAttr}${opts.gotoId ? html` data-goto="${opts.gotoId}"` : ''}`
     : opts.aroundId
-      ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"`
+      ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"${threadAttr}`
       : '';
   const scripted = opts.isLatest || !!opts.aroundId;
   const pinned = opts.pinned;
   const fwd = opts.forward;
   return layout({
     title: title,
-    subtitle: opts.subtitle || '',
+    subtitle: thread ? thread.subtitle : opts.subtitle || '',
     platform: opts.platform,
     bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : '') +
       (opts.readOnly && opts.readOnly.join ? ' compose-tall' : ''),
-    back: { href: '/chats', label: 'Chats' },
-    action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + '#bottom', label: 'Latest', id: 'latest' },
+    back: thread ? thread.back : { href: '/chats', label: 'Chats' },
+    action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + q + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
     body: html`
 ${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message</span><span class="pinned-text">${quoteText(pinned)}</span></a>` : ''}
-${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}
-<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, highlight: opts.aroundId, unreadAfter: opts.unreadAfter })}</ul>
-${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">Latest messages</a></p>`}
+${thread && thread.root ? html`<ul class="messages thread-root">${thread.root}</ul><p class="thread-start" id="thread-start"${opts.messages.length ? '' : html` style="display:none"`}>Comments</p>` : ''}
+${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}${qa}" id="older">Older messages</a></p>` : ''}
+<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId })}</ul>
+${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}${q}#bottom">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
-${opts.isLatest ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
-${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
+${opts.isLatest && !thread ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
+${opts.aroundId ? html`<a href="/chat/${chat.id}${q}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
   <input type="hidden" name="mute" id="mute-value" value="${opts.muted ? '0' : '1'}">
   <button type="submit" class="mute-toggle" id="mute-toggle">${opts.muted ? 'Unmute' : 'Mute'}</button>
-</form>` : opts.readOnly ? html`<form method="post" action="/chat/${chat.id}/join" class="compose readonly" id="compose">
+</form>` : opts.readOnly ? html`<form method="post" action="/chat/${chat.id}/join${q}" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
   <span class="readonly-text">${opts.readOnly.text}</span>
   ${opts.readOnly.join ? html`<button type="submit" class="button join">Join</button>` : ''}
-</form>` : html`<form method="post" action="/chat/${chat.id}/send" class="compose" id="compose">
+</form>` : html`<form method="post" action="/chat/${chat.id}/send${q}" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
   <div class="compose-mode" id="compose-mode"${fwd ? '' : html` style="display:none"`}><a href="${fwd ? '/chat/' + chat.id + '#bottom' : '#'}" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title">${fwd ? fwd.title : ''}</span><span class="compose-text" id="compose-mode-text">${fwd ? fwd.preview : ''}</span></div>

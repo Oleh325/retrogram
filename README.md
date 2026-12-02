@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.7.3**
+**Current version: 0.7.4**
 
 ## Features
 
@@ -26,6 +26,10 @@ light server-rendered HTML that works in Safari 6.
   ("Add to folder" lists your folders). Each folder has its own pinned
   chats; pinned chats can be moved up and down. Hold Archived chats to hide
   it (pull down at the top of the list to see it)
+- Topics: groups with topics open at their topic list (unread counts, closed
+  topics locked), and each topic works like a chat
+- Channel comments: "N comments" under a post opens its discussion, with the
+  post on top; you can comment without joining (unless the group requires it)
 - Mentions: "@" badge on chats that mention you, an "@" button that jumps to
   the mention, and @username suggestions while typing in groups
 - The chat header shows "online" / "last seen", "typing...", or the number
@@ -231,6 +235,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.7.4 | Topics in groups (topic list, each topic a live chat, closed topics read-only) and comments under channel posts (read, comment, with the post on top); channel posts all on the left with the author's signature and "N comments" in the bubble; captions under photos evenly padded |
 | 0.7.3 | Pin / Unpin chats from the hold sheet, and Move up / Move down among the pins, with separate pins in All, the archive and each folder (a folder's existing pins now show); hold Archived chats to Hide it (pull down at the top of All to reveal it, scroll down to hide it again) or Unhide it; folders keep their pinned chats when edited (before, editing a folder or adding/removing a chat dropped its pinned chats) |
 | 0.7.2 | Typing fixes: long action sheets (many folders) scroll; @ suggestions in a short scrolling box that keeps the message box above the keyboard (also with a reply strip); in a short chat the message box sits just above the keyboard, not near the top |
 | 0.7.1 | Fixes: the hold sheet stays open after letting go and has "Add to folder" (then a list of folders); the @ button stays until you've seen the mention and steps through several; folder tabs scroll sideways; chat and contact pickers are a short scrolling box with search; Save / Delete / Create above long lists; the menu scrolls by itself, with the version at its end; Archived chats icon centred |

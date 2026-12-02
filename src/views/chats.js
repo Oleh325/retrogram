@@ -156,4 +156,4 @@ ${!opts.chats.length && /^folder:/.test(list.key) ? html`<p class="group-note ce
   });
 }
 
-module.exports = { chatsPage, chatListItems, chatRows, chatRow, searchBar };
+module.exports = { chatsPage, chatListItems, chatRows, chatRow, searchBar, previewBody, previewAuthor, ticks };

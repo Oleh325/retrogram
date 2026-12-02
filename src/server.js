@@ -17,6 +17,7 @@ const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
+const { topicsPage, topicRows } = require('./views/topics');
 const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
@@ -790,37 +791,102 @@ function readableIds(messages) {
     .map(function (m) { return m.id; });
 }
 
+// The thread a chat page shows, from ?topic= or ?thread=&from=&post= (in
+// the page's links, its form actions and its requests): null for the whole
+// chat, { topic, info (forumTopic), query } for a forum topic, or { root,
+// from (the channel), post (its post), query } for a channel post's comments
+// (root: the thread's first message in the discussion group). Passed as is
+// to tg's history calls.
+async function threadOf(fields, tg, chat) {
+  const topicId = parseInt(fields.topic, 10);
+  if (topicId > 0 && tg.isForum(chat)) {
+    const topic = await tg.forumTopic(chat.id, topicId);
+    if (topic) return { topic: topicId, info: topic, query: 'topic=' + topicId };
+  }
+  const root = parseId(String(fields.thread || ''));
+  if (root && root > 0) {
+    const from = parseId(String(fields.from || '')) || 0;
+    const post = parseId(String(fields.post || '')) || 0;
+    return { root: root, from: from, post: post, query: 'thread=' + root + (from ? '&from=' + from : '') + (post ? '&post=' + post : '') };
+  }
+  return null;
+}
+
+// A chat page's link back to itself (thread included).
+function chatHref(chat, thread) {
+  return '/chat/' + chat.id + (thread ? '?' + thread.query : '');
+}
+
+// Header and extras of a thread page (see chatPage's opts.thread).
+async function threadView(tg, chat, thread) {
+  if (!thread) return null;
+  if (thread.topic) {
+    return {
+      query: thread.query, title: thread.info.info.name, subtitle: chat.title || '',
+      back: { href: '/chat/' + chat.id, label: 'Topics' }, root: null
+    };
+  }
+  const channel = thread.from ? tg.getChat(thread.from) : null;
+  const rootMsgs = await tg.threadRoot(chat.id, thread.root);
+  return {
+    query: thread.query, title: 'Comments', subtitle: channel ? channel.title : (chat.title || ''),
+    back: channel ? { href: '/chat/' + channel.id + (thread.post ? '?at=' + thread.post : '#bottom'), label: 'Channel' } : { href: '/chats', label: 'Chats' },
+    root: rootMsgs.length ? messageItems(chat, rootMsgs, tg, { noComments: true, asChannel: true }) : null,
+    rootId: thread.root
+  };
+}
+
+// Who may post where: in a topic (closed topics too), in comments, or in
+// the chat.
+function postBlockIn(tg, chat, thread) {
+  if (thread && thread.topic) return tg.topicBlock(chat, thread.info);
+  if (thread && thread.root) return tg.commentBlock(chat);
+  return tg.postBlock(chat);
+}
+
 // Renders a chat page. opts: { beforeId, error, draft }
 // opts: { beforeId (no-JS older page), aroundId (open at a message), error, draft }
+// opts.thread: a topic or comments (threadOf), or null.
 async function renderChat(req, res, tg, chat, opts, status) {
   opts = opts || {};
+  const thread = opts.thread || null;
   const isLatest = !opts.beforeId && !opts.aroundId;
   // Read the version before the messages, so changes made meanwhile still
   // trigger a refresh on the next poll.
   const version = tg.getMessagesVersion(chat.id);
   let messages = opts.aroundId
-    ? await tg.getHistoryAround(chat.id, opts.aroundId).catch(function () { return []; })
-    : await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE);
+    ? await tg.getHistoryAround(chat.id, opts.aroundId, thread).catch(function () { return []; })
+    : await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE, thread).catch(function () { return []; });
   let aroundId = opts.aroundId;
+  let gotoId = 0;
   if (aroundId && !messages.some(function (m) { return m.id === aroundId; })) {
     // The message is gone (or never existed): open the chat normally.
-    messages = await tg.getHistory(chat.id, 0, CHAT_PAGE);
+    messages = await tg.getHistory(chat.id, 0, CHAT_PAGE, thread).catch(function () { return []; });
+    aroundId = 0;
+  } else if (aroundId && !thread && chat.last_message && messages.length &&
+      messages[messages.length - 1].id >= chat.last_message.id) {
+    // The page around the message reaches the newest one (e.g. back from a
+    // post's comments): a normal live page, scrolled to that message, with
+    // no "Latest messages" link for messages that aren't there.
+    gotoId = aroundId;
     aroundId = 0;
   }
   // "Unread messages" line: before the first unread message, if it's among
   // the loaded ones (with more unread than that, the chat opens at the bottom).
-  const unreadAfter = (isLatest || !aroundId) && chat.unread_count > 0 &&
-    messages.some(function (m) { return !m.is_outgoing && m.id > chat.last_read_inbox_message_id; }) &&
-    messages.length && messages[0].id <= chat.last_read_inbox_message_id
-    ? chat.last_read_inbox_message_id : 0;
+  // In a topic, the topic's own read state counts; comments have none.
+  const readState = thread && thread.topic ? thread.info : thread ? null : chat;
+  const unreadAfter = readState && !gotoId && (isLatest || !aroundId) && readState.unread_count > 0 &&
+    messages.some(function (m) { return !m.is_outgoing && m.id > readState.last_read_inbox_message_id; }) &&
+    messages.length && messages[0].id <= readState.last_read_inbox_message_id
+    ? readState.last_read_inbox_message_id : 0;
   if (isLatest || !aroundId) {
     await tg.viewChat(chat.id);
-    tg.markRead(chat.id, readableIds(messages));
+    tg.markRead(chat.id, readableIds(messages), thread);
   } else {
     await tg.viewChat(chat.id);
   }
   const replies = await tg.replyTargets(chat.id, messages);
-  const pinned = await tg.pinnedMessage(chat.id);
+  const pinned = thread ? null : await tg.pinnedMessage(chat.id);
   send(res, chatPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
@@ -828,14 +894,16 @@ async function renderChat(req, res, tg, chat, opts, status) {
     messages: messages,
     peers: tg,
     version: version,
-    olderId: messages.length >= (aroundId ? 10 : CHAT_PAGE) ? messages[0].id : null,
+    olderId: messages.length >= (aroundId || gotoId ? 10 : CHAT_PAGE) ? messages[0].id : null,
     isLatest: isLatest || (!!opts.aroundId && !aroundId),
     aroundId: aroundId,
+    gotoId: gotoId,
     replies: replies,
     pinned: pinned,
     forward: opts.forward,
-    readOnly: tg.postBlock(chat),
+    readOnly: postBlockIn(tg, chat, thread),
     subtitle: tg.chatSubtitle(chat),
+    thread: await threadView(tg, chat, thread),
     mentions: chat.unread_mention_count || 0,
     unreadAfter: unreadAfter,
     muted: tg.isMuted(chat),
@@ -872,8 +940,60 @@ app.get('/chat/:id', async function (req, res) {
   if (!chat) return chatNotFound(res);
   const beforeId = req.query.before !== undefined ? parseId(String(req.query.before)) : 0;
   const aroundId = req.query.at !== undefined ? parseId(String(req.query.at)) : 0;
+  const thread = await threadOf(req.query, tg, chat);
+  if (!thread && tg.isForum(chat)) {
+    // A forum opens at its topics; a message link opens its topic there.
+    const m = aroundId ? await tg.getMessage(chat.id, aroundId) : null;
+    if (m && m.topic_id && m.topic_id._ === 'messageTopicForum') {
+      return res.redirect(303, '/chat/' + chat.id + '?topic=' + m.topic_id.forum_topic_id + '&at=' + aroundId);
+    }
+    return renderTopics(req, res, tg, chat);
+  }
   const forward = await forwardDraft(tg, chat, req.query.fwd_from, req.query.fwd_ids);
-  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward });
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread });
+});
+
+// ---- Topics (forum groups) and comments (channel posts) ----
+
+async function renderTopics(req, res, tg, chat) {
+  const version = tg.getMessagesVersion(chat.id);
+  await tg.viewChat(chat.id);
+  const topics = await tg.forumTopics(chat.id).catch(function () { return []; });
+  send(res, topicsPage({
+    platform: res.locals.platform, chat: chat, topics: topics, peers: tg, version: version,
+    subtitle: tg.chatSubtitle(chat)
+  }));
+}
+
+// The topic list's poll: 204 if nothing changed since ?v=, else the rows.
+app.get('/chat/:id/topics', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat || !tg.isForum(chat)) return res.status(404).end();
+  const version = tg.getMessagesVersion(chat.id);
+  if (String(req.query.v) === String(version)) return res.status(204).end();
+  const topics = await tg.forumTopics(chat.id).catch(function () { return []; });
+  res.set('X-List-Version', String(version));
+  res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
+  send(res, topicRows(chat, topics, tg).__raw);
+});
+
+// "N comments" under a channel post: opens the post's thread in the
+// channel's discussion group.
+app.get('/chat/:id/comments/:post', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const post = parseId(req.params.post);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat || !post) return chatNotFound(res);
+  const t = await tg.commentThread(chat.id, post);
+  if (!t || !tg.getChat(t.chatId)) {
+    return send(res, messagePage(res.locals.platform, 'No comments', 'Comments aren\'t available for this post.', '/chat/' + chat.id + '?at=' + post, 'Back'), 404);
+  }
+  res.redirect(303, '/chat/' + t.chatId + '?thread=' + t.root + '&from=' + chat.id + '&post=' + post + '#bottom');
 });
 
 function isXhr(req) {
@@ -887,19 +1007,22 @@ function isXhr(req) {
 // put while the page is open). Also sends the header's second line
 // (X-Chat-Status, URL-encoded: names aren't ASCII) and the number of unread
 // mentions (X-Mentions).
-async function sendLiveList(res, tg, chat, since, unreadAfter) {
+async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   // Version first, so changes made while fetching trigger another refresh.
   const version = tg.getMessagesVersion(chat.id);
   const messages = since
-    ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
-    : await tg.getHistory(chat.id, 0, CHAT_PAGE);
+    ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
+    : await tg.getHistory(chat.id, 0, CHAT_PAGE, thread);
   await tg.viewChat(chat.id);
-  tg.markRead(chat.id, readableIds(messages.slice(-CHAT_PAGE)));
+  tg.markRead(chat.id, readableIds(messages.slice(-CHAT_PAGE)), thread);
   const replies = await tg.replyTargets(chat.id, messages);
   res.set('X-List-Version', String(version));
   res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
   res.set('X-Mentions', String(chat.unread_mention_count || 0));
-  send(res, messageItems(chat, messages, tg, { replies: replies, unreadAfter: unreadAfter }).__raw);
+  send(res, messageItems(chat, messages, tg, {
+    replies: replies, unreadAfter: unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '',
+    hideReplyTo: thread && thread.root
+  }).__raw);
 }
 
 // Chat XHR endpoint:
@@ -912,11 +1035,12 @@ app.get('/chat/:id/messages', async function (req, res) {
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
+  const thread = await threadOf(req.query, tg, chat);
 
   if (req.query.before !== undefined) {
     const before = parseId(String(req.query.before));
     if (!before) return res.status(400).end();
-    const older = await tg.getHistory(chat.id, before, OLDER_BATCH);
+    const older = await tg.getHistory(chat.id, before, OLDER_BATCH, thread);
     // The message currently at the top of the page, so grouping across the
     // join is right: X-Attach tells the page to merge it into the new group.
     const next = older.length ? await tg.getMessage(chat.id, before) : null;
@@ -925,12 +1049,12 @@ app.get('/chat/:id/messages', async function (req, res) {
     res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
     res.set('X-Attach', older.length && attached(older[older.length - 1], next) ? '1' : '0');
     const replies = await tg.replyTargets(chat.id, older);
-    return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies }).__raw : '');
+    return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies, hideReplyTo: thread && thread.root }).__raw : '');
   }
 
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
   const since = req.query.since !== undefined ? parseId(String(req.query.since)) : null;
-  await sendLiveList(res, tg, chat, since, parseId(String(req.query.unread || '')) || 0);
+  await sendLiveList(res, tg, chat, since, parseId(String(req.query.unread || '')) || 0, thread);
 });
 
 // The chat's photos around one, for swiping in the viewer (JSON):
@@ -979,9 +1103,11 @@ app.post('/chat/:id/send', async function (req, res) {
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
-  if ((text || fwdIds.length) && tg.postBlock(chat)) {
-    const msg = tg.postBlock(chat).text;
-    return xhr ? res.status(400).type('text/plain').send(msg) : renderChat(req, res, tg, chat, { error: msg }, 400);
+  // A topic or comments: from the form's action URL (?topic= / ?thread=).
+  const thread = await threadOf(req.query, tg, chat);
+  const block = postBlockIn(tg, chat, thread);
+  if ((text || fwdIds.length) && block) {
+    return xhr ? res.status(400).type('text/plain').send(block.text) : renderChat(req, res, tg, chat, { error: block.text, thread: thread }, 400);
   }
   if (text || fwdIds.length) {
     try {
@@ -989,7 +1115,7 @@ app.post('/chat/:id/send', async function (req, res) {
         await tg.editText(chat.id, editId, text);
       } else {
         // The comment goes first, then the forwarded messages (like Telegram).
-        if (text) await tg.sendText(chat.id, text, replyTo);
+        if (text) await tg.sendText(chat.id, text, replyTo, thread);
         if (fwdIds.length) {
           if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
           await tg.forwardMessages(chat.id, fwdFrom, fwdIds);
@@ -998,12 +1124,12 @@ app.post('/chat/:id/send', async function (req, res) {
     } catch (err) {
       const msg = err instanceof UserError ? err.message : describeError(err);
       if (xhr) return res.status(400).type('text/plain').send(msg);
-      return renderChat(req, res, tg, chat, { error: msg, draft: text }, 400);
+      return renderChat(req, res, tg, chat, { error: msg, draft: text, thread: thread }, 400);
     }
   }
-  if (!xhr) return res.redirect(303, '/chat/' + chat.id + '#bottom');
+  if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
-  await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0);
+  await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0, thread);
 });
 
 // Joins a group or channel (the Join button of a read-only chat).
@@ -1018,7 +1144,9 @@ app.post('/chat/:id/join', async function (req, res) {
   } catch (err) {
     return send(res, messagePage(res.locals.platform, 'Couldn\'t join', describeError(err), '/chat/' + chat.id + '#bottom', 'Back'), 400);
   }
-  res.redirect(303, '/chat/' + chat.id + '#bottom');
+  // Joined from a topic or comments: back there.
+  const thread = await threadOf(req.query, tg, chat);
+  res.redirect(303, chatHref(chat, thread) + '#bottom');
 });
 
 // Mutes (mute=1) or unmutes (mute=0) a chat: the Mute button of a channel

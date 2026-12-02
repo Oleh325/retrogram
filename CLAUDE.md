@@ -371,6 +371,38 @@ their own session.
   3.5 rows) that scrolls by itself; a tap picks on touchend (default
   stopped, so the keyboard stays) only if the finger didn't move. Members without one aren't offered, because a plain
   text message can't mention them.
+- **Topics** (forum groups, `tg.isForum`: `is_forum` from
+  `updateSupergroup`): `/chat/:id` shows the topic list (`views/topics.js`,
+  `getForumTopics`, live via `/chat/:id/topics` on the chat's messages
+  version, which `updateForumTopic(Info)` bump). A topic opens as a normal
+  chat page with `?topic=<forum_topic_id>`. `?at=` in a forum redirects to
+  the message's topic.
+- **Channel posts** are all on the left, also our own, without read ticks
+  (`pos.channel` in `bubble`), with the author's signature
+  (`author_signature`) before the time.
+- **Comments** (channel posts with `interaction_info.reply_info`): "N
+  comments" is the bottom part of the post's bubble (`.comments-bar`, the
+  time moves up above it: `.has-comments .meta`), linking to
+  `/chat/<channel>/comments/<post>`, which redirects (`getMessageThread`)
+  to the discussion group's page with
+  `?thread=<root>&from=<channel>&post=<post>`. The post is shown on top
+  (`.thread-root`, `tg.threadRoot`: all of an album), and reply quotes to
+  it are hidden (`hideReplyTo`). The "Comments" divider shows only once
+  there's a comment (`#thread-start`, toggled by `applyList`); before that
+  the list just says "No comments yet." Back opens the channel at the post: when
+  that page reaches the newest message it's a normal live page scrolled
+  there (`gotoId` / `data-goto`), not an "around" page with "Latest
+  messages". Commenting doesn't need joining unless the group
+  has `join_to_send_messages` (`tg.commentBlock`).
+- **Threads in general** (`threadOf` in server.js): `{ topic }` or
+  `{ root }`, passed to every history call (`historyRequest` in
+  telegram.js picks `getChatHistory` / `getForumTopicHistory` /
+  `getMessageThreadHistory`), to `markRead` (the matching message source)
+  and `sendText` (`topic_id`: `messageTopicForum` / `messageTopicThread`).
+  The page carries it in `data-thread` and its form actions; `app.js` adds
+  it to polls and older batches. Topics use their own read state for the
+  unread line; closed topics are read-only (`tg.topicBlock`, unless you
+  manage topics). No pinned banner or @ button in threads.
 - **Unread line:** on opening, if the first unread message is among the
   loaded ones, an "Unread messages" item goes before it and the page opens
   there. `data-unread` carries its position through polls and sends, so it
@@ -525,7 +557,7 @@ src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
-src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels,
+src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels, topics.js: topic list,
                      avatar.js: letter avatars, icons.js: inline SVG icons)
 public/app.js        polling, older messages, sending (ES5 allowed)
 public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)

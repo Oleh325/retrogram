@@ -820,8 +820,12 @@ body.chat-page {
   margin: 3px 7px 3px;
 }
 
+/* A caption is a block under the photo, with the bubble's usual side
+   padding on every line (as an inline span only its first line was
+   indented) and room at the bottom like a text bubble (3 + 4 = 7 px). */
 .bubble.media .text {
-  padding: 4px 7px 0;
+  display: block;
+  padding: 6px 7px 4px;
 }
 
 .bubble.media .meta {
@@ -2585,4 +2589,93 @@ body.crop-page {
 
 .archive-hiding.archive-instant .archive-row.collapsed {
   -webkit-transition: none;
+}
+
+/* ---- 0.7.4: topics and comments ---- */
+
+/* Topic icon in the topic list: a circle in the topic's color with its
+   first letter (style sets the color). */
+.topic-icon {
+  border-radius: 50%;
+  text-align: center;
+}
+
+.row-top .title .icon-lock {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: #a5acb3;
+  vertical-align: -1px;
+}
+
+/* "N comments": the bottom part of a channel post's bubble, like Telegram.
+   It reaches the bubble's edges (negative margins = the bubble's padding),
+   and the time moves up above it. */
+.bubble .comments-bar {
+  display: block;
+  position: relative;
+  margin: 6px -10px -7px;
+  padding: 7px 30px 8px 10px;
+  color: #2a74c4;
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 18px;
+  white-space: nowrap;
+  text-decoration: none;
+  border-top: 1px solid #e1e6ea;
+}
+
+.bubble.media .comments-bar {
+  margin: 3px -3px -3px;
+}
+
+.bubble .comments-bar .icon-comment {
+  width: 15px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+
+.bubble .comments-bar .chevron-right {
+  right: 13px;
+  border-color: #2a74c4;
+}
+
+/* The time stays level with the text's last line, above the bar. */
+.bubble.has-comments .meta {
+  bottom: 38px;
+}
+
+.bubble.media.has-comments .meta {
+  bottom: 39px;
+}
+
+.bubble.media-only.has-comments .meta {
+  bottom: 44px;
+}
+
+/* A post atop its comments, then a "Comments" divider. */
+.thread-root {
+  padding-bottom: 0;
+}
+
+.thread-start {
+  margin: 10px 0 4px;
+  color: #5d6d7e;
+  font-size: 13px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.dark .bubble .comments-bar {
+  color: #8fc1f2;
+  border-top-color: #2c3742;
+}
+
+.dark .bubble .comments-bar .chevron-right {
+  border-color: #8fc1f2;
+}
+
+.dark .thread-start {
+  color: #8a9aac;
 }

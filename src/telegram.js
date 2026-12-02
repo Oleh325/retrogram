@@ -228,7 +228,20 @@ function create(cfg, dir) {
       }
 
       case 'updateSupergroup':
-        supergroups.set(u.supergroup.id, { status: u.supergroup.status, isChannel: u.supergroup.is_channel, members: u.supergroup.member_count });
+        supergroups.set(u.supergroup.id, {
+          status: u.supergroup.status, isChannel: u.supergroup.is_channel, members: u.supergroup.member_count,
+          isForum: !!u.supergroup.is_forum, joinToSend: !!u.supergroup.join_to_send_messages
+        });
+        break;
+
+      // Topics changed (name, closed, unread...): the topic list refreshes
+      // through the chat's messages version.
+      case 'updateForumTopicInfo':
+        bumpMessages(u.info.chat_id);
+        break;
+
+      case 'updateForumTopic':
+        bumpMessages(u.chat_id);
         break;
 
       case 'updateBasicGroup':
@@ -501,21 +514,29 @@ function create(cfg, dir) {
     return null;
   }
 
+  // One page of history: of the whole chat, of a forum topic
+  // (thread.topic: forum_topic_id) or of a message thread (thread.root: the
+  // thread's first message, e.g. a channel post's comments). TDLib's three
+  // calls take the same paging arguments.
+  function historyRequest(chatId, thread, from, offset, limit) {
+    if (thread && thread.topic) {
+      return { _: 'getForumTopicHistory', chat_id: chatId, forum_topic_id: thread.topic, from_message_id: from, offset: offset, limit: limit };
+    }
+    if (thread && thread.root) {
+      return { _: 'getMessageThreadHistory', chat_id: chatId, message_id: thread.root, from_message_id: from, offset: offset, limit: limit };
+    }
+    return { _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: offset, limit: limit, only_local: false };
+  }
+
   // `page` is newest first. If its oldest message is part of an album, adds
   // the album's older items, so a page (or older batch) never starts in the
   // middle of an album and the album shows as one bubble. Albums have at
   // most 10 items.
-  async function completeAlbum(chatId, page) {
+  async function completeAlbum(chatId, page, thread) {
     const oldest = page[page.length - 1];
     if (!oldest || !oldest.media_album_id || oldest.media_album_id === '0') return;
-    const r = await client.invoke({
-      _: 'getChatHistory',
-      chat_id: chatId,
-      from_message_id: oldest.id,
-      offset: 0,
-      limit: 11,
-      only_local: false
-    }).catch(function () { return { messages: [] }; });
+    const r = await client.invoke(historyRequest(chatId, thread, oldest.id, 0, 11))
+      .catch(function () { return { messages: [] }; });
     for (const m of r.messages) {
       if (m.id >= oldest.id) continue;
       if (m.media_album_id !== oldest.media_album_id) break;
@@ -884,6 +905,87 @@ function create(cfg, dir) {
       }
     },
 
+    // ---- topics (forum groups) and comments (message threads) ----
+
+    // A group shown as topics (each topic a chat of its own).
+    isForum(chat) {
+      const t = chat.type || {};
+      const sg = t._ === 'chatTypeSupergroup' && !t.is_channel ? supergroups.get(t.supergroup_id) : null;
+      return !!(sg && sg.isForum);
+    },
+
+    // A forum's topics (TDLib forumTopic), in Telegram's order: pinned first,
+    // then the most recent. Up to 100.
+    async forumTopics(chatId) {
+      const r = await client.invoke({
+        _: 'getForumTopics', chat_id: chatId, query: '', offset_date: 0, offset_message_id: 0,
+        offset_forum_topic_id: 0, limit: 100
+      });
+      return r.topics;
+    },
+
+    async forumTopic(chatId, topicId) {
+      try {
+        return await client.invoke({ _: 'getForumTopic', chat_id: chatId, forum_topic_id: topicId });
+      } catch (err) {
+        return null;
+      }
+    },
+
+    // Why we can't post in a topic ({ text, join } like postBlock), or null:
+    // the group's own rules, then a closed topic (admins who manage topics
+    // can still write).
+    topicBlock(chat, topic) {
+      const block = this.postBlock(chat);
+      if (block || !topic || !topic.info.is_closed) return block;
+      const status = memberStatus(chat);
+      const manages = status && (status._ === 'chatMemberStatusCreator' ||
+        (status._ === 'chatMemberStatusAdministrator' && status.rights && status.rights.can_manage_topics));
+      return manages ? null : { text: 'This topic is closed.', join: false };
+    },
+
+    // A channel post's comments: { chatId (the discussion group), root (the
+    // thread's first message there), messages (that message: the post as
+    // the group got it) }, or null if the post has no comments.
+    async commentThread(channelId, postId) {
+      let info;
+      try {
+        info = await client.invoke({ _: 'getMessageThread', chat_id: channelId, message_id: postId });
+      } catch (err) {
+        return null;
+      }
+      // Make sure the discussion group is known (it may not be in our lists).
+      if (!chats.has(info.chat_id)) {
+        await client.invoke({ _: 'getChat', chat_id: info.chat_id }).catch(function () {});
+      }
+      return { chatId: info.chat_id, root: info.message_thread_id, messages: info.messages || [] };
+    },
+
+    // The messages a thread starts with (the post atop its comments: all of
+    // an album, not just its first photo), oldest first.
+    async threadRoot(chatId, rootId) {
+      try {
+        const info = await client.invoke({ _: 'getMessageThread', chat_id: chatId, message_id: rootId });
+        if (info.messages && info.messages.length) {
+          return info.messages.slice().sort(function (a, b) { return a.id - b.id; });
+        }
+      } catch (err) { /* fall back to the one message */ }
+      const m = await this.getMessage(chatId, rootId);
+      return m ? [m] : [];
+    },
+
+    // Why we can't comment (like postBlock), or null. Commenting doesn't
+    // need joining the discussion group, unless the group says so.
+    commentBlock(chat) {
+      const t = chat.type || {};
+      const sg = t._ === 'chatTypeSupergroup' ? supergroups.get(t.supergroup_id) : null;
+      const status = memberStatus(chat);
+      if (status && status._ === 'chatMemberStatusLeft' && sg && !sg.joinToSend) return null;
+      if (!status && sg && !sg.joinToSend) return null;
+      const block = this.postBlock(chat);
+      return block && block.join ? { text: 'Join the discussion group to comment.', join: true } : block;
+    },
+
     // Can we send (or forward) messages into this chat? Like postBlock, but
     // strict: an unknown membership counts as no (for the forward picker).
     canPostTo(chat) {
@@ -944,19 +1046,15 @@ function create(cfg, dir) {
     // otherwise only messages older than beforeId. TDLib may return fewer
     // messages per call than asked (e.g. while loading from the network), so
     // we ask a few times.
-    async getHistory(chatId, beforeId, limit) {
+    // thread: null for the whole chat, or { topic } / { root } (see
+    // historyRequest); the same for the other history calls.
+    async getHistory(chatId, beforeId, limit, thread) {
       const out = [];
       const seen = new Set();
       let from = beforeId || 0;
       for (let i = 0; i < HISTORY_MAX_CALLS && out.length < limit; i++) {
-        const r = await client.invoke({
-          _: 'getChatHistory',
-          chat_id: chatId,
-          from_message_id: from,
-          offset: 0,
-          limit: Math.min(100, limit - out.length + (from ? 1 : 0)),
-          only_local: false
-        });
+        const r = await client.invoke(historyRequest(chatId, thread, from, 0,
+          Math.min(100, limit - out.length + (from ? 1 : 0))));
         let added = 0;
         for (const m of r.messages) {
           // offset 0 includes from_message_id itself; skip it and repeats.
@@ -969,27 +1067,20 @@ function create(cfg, dir) {
         from = r.messages[r.messages.length - 1].id;
       }
       const page = out.slice(0, limit);
-      await completeAlbum(chatId, page);
+      await completeAlbum(chatId, page, thread);
       return page.reverse();
     },
 
     // All messages from sinceId (inclusive) to the newest, oldest first, at
     // most `cap`. Used by the live chat page once older messages were loaded
     // into it, so a refresh keeps them.
-    async getHistorySince(chatId, sinceId, cap) {
+    async getHistorySince(chatId, sinceId, cap, thread) {
       const out = [];
       const seen = new Set();
       let from = 0;
       const maxCalls = Math.ceil(cap / 50) + HISTORY_MAX_CALLS;
       for (let i = 0; i < maxCalls && out.length < cap; i++) {
-        const r = await client.invoke({
-          _: 'getChatHistory',
-          chat_id: chatId,
-          from_message_id: from,
-          offset: 0,
-          limit: 100,
-          only_local: false
-        });
+        const r = await client.invoke(historyRequest(chatId, thread, from, 0, 100));
         let added = 0;
         let reached = false;
         for (const m of r.messages) {
@@ -1066,21 +1157,23 @@ function create(cfg, dir) {
     },
 
     // Marks messages as read, also on the user's other devices.
-    async markRead(chatId, messageIds) {
+    async markRead(chatId, messageIds, thread) {
       if (!messageIds.length) return;
       await client.invoke({
         _: 'viewMessages',
         chat_id: chatId,
         message_ids: messageIds,
-        source: { _: 'messageSourceChatHistory' },
+        source: { _: thread && thread.topic ? 'messageSourceForumTopicHistory'
+          : thread && thread.root ? 'messageSourceMessageThreadHistory' : 'messageSourceChatHistory' },
         force_read: true
       }).catch(function (err) {
         console.error('[tdl] viewMessages failed:', err.message || err);
       });
     },
 
-    // replyToId: the message this one replies to, or 0.
-    async sendText(chatId, text, replyToId) {
+    // replyToId: the message this one replies to, or 0. thread: into a forum
+    // topic or a message thread (comments), as for getHistory.
+    async sendText(chatId, text, replyToId, thread) {
       checkLength(text);
       countSend();
       const request = {
@@ -1092,6 +1185,8 @@ function create(cfg, dir) {
         }
       };
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+      if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
       const pending = await client.invoke(request);
       // Wait for Telegram to confirm, so the page can show the message as
       // sent right away instead of "sending..." until the next poll.
@@ -1184,17 +1279,10 @@ function create(cfg, dir) {
 
     // About AROUND_LIMIT messages around messageId (oldest first), for
     // opening a chat at a message (replies, the pinned banner).
-    async getHistoryAround(chatId, messageId) {
-      const r = await client.invoke({
-        _: 'getChatHistory',
-        chat_id: chatId,
-        from_message_id: messageId,
-        offset: -Math.floor(AROUND_LIMIT / 2),
-        limit: AROUND_LIMIT,
-        only_local: false
-      });
+    async getHistoryAround(chatId, messageId, thread) {
+      const r = await client.invoke(historyRequest(chatId, thread, messageId, -Math.floor(AROUND_LIMIT / 2), AROUND_LIMIT));
       const page = r.messages.slice();
-      await completeAlbum(chatId, page);
+      await completeAlbum(chatId, page, thread);
       return page.reverse();
     },
 
