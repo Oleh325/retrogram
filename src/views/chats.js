@@ -77,7 +77,7 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 <span class="row-bottom">${chat.unread_count > 0
-    ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>`
+    ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${chat.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
     : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
 </span>
 </a>`;
@@ -96,11 +96,26 @@ function searchBar(query) {
 }
 
 // Just the list markup: used in the page and by the poller.
-function chatListItems(chats, loaded, peers) {
+// archive: tg.archiveSummary() on the main list (an "Archived chats" row on
+// top when there are archived chats), or null.
+function chatListItems(chats, loaded, peers, archive) {
+  const top = archive && archive.count ? archiveRow(archive) : '';
   if (chats.length === 0) {
-    return html`<li class="empty">${loaded ? 'No chats.' : 'Loading chats...'}</li>`;
+    return html`${top}<li class="empty">${loaded ? 'No chats here.' : 'Loading chats...'}</li>`;
   }
-  return chatRows(chats, peers);
+  return html`${top}${chatRows(chats, peers)}`;
+}
+
+function archiveRow(archive) {
+  const inner = html`<a href="/chats?list=archive">
+<span class="avatar archive-avatar"><span class="archive-box"></span></span>
+<span class="row-body">
+<span class="row-top"><span class="title">Archived chats</span></span>
+<span class="row-bottom">${archive.unread ? html`<span class="badge muted">${archive.unread}</span>` : ''}<span class="preview">${archive.names.join(', ')}</span></span>
+</span>
+</a>`;
+  const sig = crypto.createHash('md5').update(inner.__raw).digest('hex').slice(0, 10);
+  return html`<li class="chat archive-row" data-key="archive" data-sig="${sig}">${inner}</li>`;
 }
 
 // Just rows (no empty state): for appending more chats when scrolling.
@@ -109,21 +124,34 @@ function chatRows(chats, peers) {
 }
 
 // The chat list page: the ☰ menu (sidebar with profile, version, log out),
-// the search bar, search results (shown instead of the list while
-// searching), and the live list. data-count is how many chats the page
-// shows; app.js asks for more when scrolling near the bottom (data-more).
+// the search bar, folder tabs (All, then your folders), search results
+// (shown instead of the list while searching), and the live list.
+// data-count is how many chats the page shows; app.js asks for more when
+// scrolling near the bottom (data-more). Holding a chat opens a sheet
+// (archive, folders). opts.list: { key, query } (main, archive or a folder).
 function chatsPage(opts) {
+  const list = opts.list || { key: 'chatListMain', query: '' };
+  const inArchive = list.key === 'chatListArchive';
+  const poll = '/chats/list' + (list.query ? '?' + list.query : '');
+  const tabs = !inArchive && opts.folders && opts.folders.length
+    ? html`<div class="folder-tabs"><a href="/chats" class="${list.key === 'chatListMain' ? 'on' : ''}">All</a>${opts.folders.map(function (f) {
+      return html`<a href="/chats?folder=${f.id}" class="${list.key === 'folder:' + f.id ? 'on' : ''}">${f.name}</a>`;
+    })}</div>`
+    : '';
   return layout({
-    title: 'Chats',
+    title: inArchive ? 'Archived chats' : 'Chats',
     platform: opts.platform,
     bodyClass: 'list-page',
-    left: menuButton(),
-    scripts: ['/static/app.js'],
+    left: inArchive ? '' : menuButton(),
+    back: inArchive ? { href: '/chats', label: 'Chats' } : null,
+    scripts: ['/static/viewer.js', '/static/app.js'],
     body: html`
-${searchBar('')}
+${inArchive ? '' : searchBar('')}
+${tabs}
 <ul id="search-results" class="list chats" style="display:none"></ul>
-<ul id="live" class="list chats" data-poll="/chats/list" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}">${chatListItems(opts.chats, opts.loaded, opts.peers)}</ul>`,
-    after: sidebar(opts.me, opts.csrf, opts.gate)
+<ul id="live" class="list chats" data-poll="${poll}" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}" data-csrf="${opts.csrf}">${chatListItems(opts.chats, opts.loaded, opts.peers, opts.archive)}</ul>
+${!opts.chats.length && /^folder:/.test(list.key) ? html`<p class="group-note center">This folder is empty. Hold a chat in All to add it, or edit the folder from the menu.</p>` : ''}`,
+    after: inArchive ? '' : sidebar(opts.me, opts.csrf, opts.gate)
   });
 }
 

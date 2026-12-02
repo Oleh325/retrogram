@@ -72,7 +72,10 @@ function create(cfg, dir) {
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
-  let allChatsLoaded = false; // TDLib said there are no more chats to load
+  const allLoaded = new Set(); // list keys TDLib said have no more chats to load
+  let folders = []; // [{ id, name }] from updateChatFolders
+  const chatActions = new Map(); // chat id -> Map(sender key -> { action, until }), for "typing..."
+  const MAIN = 'chatListMain';
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
   const sendTimes = [];
   // Temporary ids of sent messages that Telegram has already confirmed (or
@@ -168,6 +171,8 @@ function create(cfg, dir) {
         events.emit('auth', authState);
         if (authState._ === 'authorizationStateReady') {
           loadChats();
+          // A few archived chats too, for the "Archived chats" row.
+          loadChats(20, 'chatListArchive');
           trimStorage();
         }
         break;
@@ -206,6 +211,8 @@ function create(cfg, dir) {
           first: u.user.first_name || '',
           last: u.user.last_name || '',
           editableUsername: u.user.usernames ? u.user.usernames.editable_username : '',
+          status: u.user.status,
+          isBot: !!(u.user.type && u.user.type._ === 'userTypeBot'),
           phone: u.user.phone_number || '',
           deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
@@ -215,11 +222,11 @@ function create(cfg, dir) {
       }
 
       case 'updateSupergroup':
-        supergroups.set(u.supergroup.id, { status: u.supergroup.status, isChannel: u.supergroup.is_channel });
+        supergroups.set(u.supergroup.id, { status: u.supergroup.status, isChannel: u.supergroup.is_channel, members: u.supergroup.member_count });
         break;
 
       case 'updateBasicGroup':
-        basicGroups.set(u.basic_group.id, u.basic_group.status);
+        basicGroups.set(u.basic_group.id, { status: u.basic_group.status, members: u.basic_group.member_count });
         break;
 
       case 'updateOption':
@@ -284,8 +291,47 @@ function create(cfg, dir) {
         }
         break;
 
+      case 'updateChatFolders':
+        folders = u.chat_folders.map(function (f) {
+          return { id: f.id, name: f.name && f.name.text ? f.name.text.text : 'Folder' };
+        });
+        bump();
+        break;
+
+      case 'updateChatUnreadMentionCount':
+      case 'updateMessageMentionRead':
+        patch(u.chat_id, function (c) { c.unread_mention_count = u.unread_mention_count; });
+        bumpMessages(u.chat_id);
+        break;
+
+      case 'updateChatAction': {
+        // "typing..." etc.: kept for a few seconds (TDLib repeats it while
+        // it lasts, and sends chatActionCancel when it stops).
+        const key = u.sender_id ? (u.sender_id.user_id || u.sender_id.chat_id) : 0;
+        let acts = chatActions.get(u.chat_id);
+        if (u.action._ === 'chatActionCancel') {
+          if (acts) acts.delete(key);
+        } else {
+          if (!acts) chatActions.set(u.chat_id, acts = new Map());
+          acts.set(key, { action: u.action._, sender: u.sender_id, until: Date.now() + 6000 });
+        }
+        bumpMessages(u.chat_id);
+        break;
+      }
+
+      case 'updateUserStatus': {
+        const user = users.get(u.user_id);
+        if (user) user.status = u.status;
+        // A private chat's id is the user's id: refresh its header.
+        if (chats.has(u.user_id)) bumpMessages(u.user_id);
+        break;
+      }
+
       case 'updateChatReadInbox':
-        patch(u.chat_id, function (c) { c.unread_count = u.unread_count; });
+        patch(u.chat_id, function (c) {
+          c.unread_count = u.unread_count;
+          c.last_read_inbox_message_id = u.last_read_inbox_message_id;
+        });
         break;
 
       default:
@@ -312,23 +358,32 @@ function create(cfg, dir) {
     return list._ === 'chatListFolder' ? 'folder:' + list.chat_folder_id : list._;
   }
 
-  // Asks TDLib for more chats of the main list (they arrive as updates).
-  // TDLib answers 404 once every chat is loaded.
-  async function loadChats(limit) {
+  // Chat lists are named by key: 'chatListMain', 'chatListArchive' or
+  // 'folder:<id>' (like listKey). This is the TDLib chatList for a key.
+  function chatListOf(key) {
+    if (key === 'chatListArchive') return { _: 'chatListArchive' };
+    if (/^folder:\d+$/.test(key)) return { _: 'chatListFolder', chat_folder_id: Number(key.slice(7)) };
+    return { _: 'chatListMain' };
+  }
+
+  // Asks TDLib for more chats of a list (they arrive as updates).
+  // TDLib answers 404 once every chat of the list is loaded.
+  async function loadChats(limit, key) {
+    key = key || MAIN;
     try {
-      await client.invoke({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: limit || 100 });
+      await client.invoke({ _: 'loadChats', chat_list: chatListOf(key), limit: limit || 100 });
     } catch (err) {
-      if (err && err.code === 404) allChatsLoaded = true;
+      if (err && err.code === 404) allLoaded.add(key);
       else console.error('[tdl] loadChats failed:', err.message || err);
     }
-    chatsLoaded = true;
+    if (key === MAIN) chatsLoaded = true;
     bump();
   }
 
-  function mainChatCount() {
+  function listChatCount(key) {
     let n = 0;
     chats.forEach(function (c) {
-      if ((c.positions || []).some(function (p) { return p.list._ === 'chatListMain'; })) n++;
+      if ((c.positions || []).some(function (p) { return listKey(p.list) === key; })) n++;
     });
     return n;
   }
@@ -351,10 +406,57 @@ function create(cfg, dir) {
     });
   }
 
+  function plural(n, word) {
+    return n + ' ' + word + (n === 1 ? '' : 's');
+  }
+
+  function actionLabel(action) {
+    switch (action) {
+      case 'chatActionRecordingVoiceNote': return 'recording a voice message';
+      case 'chatActionRecordingVideoNote': return 'recording a video message';
+      case 'chatActionUploadingPhoto': return 'sending a photo';
+      case 'chatActionUploadingVideo': return 'sending a video';
+      case 'chatActionUploadingDocument': return 'sending a file';
+      case 'chatActionChoosingSticker': return 'choosing a sticker';
+      default: return 'typing';
+    }
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  // A user's status as Telegram apps show it ("online", "last seen ...").
+  function statusText(status) {
+    if (!status) return '';
+    switch (status._) {
+      case 'userStatusOnline': return 'online';
+      case 'userStatusRecently': return 'last seen recently';
+      case 'userStatusLastWeek': return 'last seen within a week';
+      case 'userStatusLastMonth': return 'last seen within a month';
+      case 'userStatusOffline': {
+        const when = new Date(status.was_online * 1000);
+        const mins = Math.floor((Date.now() - when.getTime()) / 60000);
+        if (mins < 1) return 'last seen just now';
+        if (mins < 60) return 'last seen ' + plural(mins, 'minute') + ' ago';
+        const today = new Date();
+        const yesterday = new Date(today.getTime() - 86400000);
+        const time = pad2(when.getHours()) + ':' + pad2(when.getMinutes());
+        if (when.toDateString() === today.toDateString()) return 'last seen today at ' + time;
+        if (when.toDateString() === yesterday.toDateString()) return 'last seen yesterday at ' + time;
+        return 'last seen ' + pad2(when.getDate()) + '.' + pad2(when.getMonth() + 1) + '.' + String(when.getFullYear()).slice(2);
+      }
+      default: return 'last seen a long time ago';
+    }
+  }
+
   // Our membership status in a group or channel, or null if unknown.
   function memberStatus(chat) {
     const t = chat.type || {};
-    if (t._ === 'chatTypeBasicGroup') return basicGroups.get(t.basic_group_id) || null;
+    if (t._ === 'chatTypeBasicGroup') {
+      const bg = basicGroups.get(t.basic_group_id);
+      return bg ? bg.status : null;
+    }
     if (t._ === 'chatTypeSupergroup') {
       const sg = supergroups.get(t.supergroup_id);
       return sg ? sg.status : null;
@@ -466,11 +568,12 @@ function create(cfg, dir) {
 
     // Makes sure at least `count` chats of the main list are loaded (if there
     // are that many). Returns true if there may be more after them.
-    async ensureChats(count) {
-      for (let i = 0; i < 5 && !allChatsLoaded && mainChatCount() < count; i++) {
-        await loadChats(Math.max(20, count - mainChatCount() + 10));
+    async ensureChats(count, key) {
+      key = key || MAIN;
+      for (let i = 0; i < 5 && !allLoaded.has(key) && listChatCount(key) < count; i++) {
+        await loadChats(Math.max(20, count - listChatCount(key) + 10), key);
       }
-      return !allChatsLoaded || mainChatCount() > count;
+      return !allLoaded.has(key) || listChatCount(key) > count;
     },
 
     // The logged-in user, for the sidebar: { id, name, username, phone,
@@ -1057,15 +1160,158 @@ function create(cfg, dir) {
       return page.reverse();
     },
 
-    // Chats in the main list, newest first.
-    getMainChats(limit) {
+    // Chats of a list (key: see chatListOf; default the main list), in the
+    // list's order.
+    getChats(limit, key) {
+      key = key || MAIN;
       const out = [];
       chats.forEach(function (c) {
-        const pos = (c.positions || []).find(function (p) { return p.list._ === 'chatListMain'; });
+        const pos = (c.positions || []).find(function (p) { return listKey(p.list) === key; });
         if (pos) out.push({ chat: c, order: BigInt(pos.order) });
       });
       out.sort(function (a, b) { return a.order < b.order ? 1 : a.order > b.order ? -1 : 0; });
       return out.slice(0, limit).map(function (x) { return x.chat; });
+    },
+
+    getMainChats(limit) {
+      return this.getChats(limit, MAIN);
+    },
+
+    // ---- folders and the archive ----
+
+    getFolders() {
+      return folders.slice();
+    },
+
+    // A folder's name and chosen chats: { name, chatIds }, or null.
+    async getFolder(id) {
+      try {
+        const f = await client.invoke({ _: 'getChatFolder', chat_folder_id: id });
+        return { name: f.name && f.name.text ? f.name.text.text : '', chatIds: f.included_chat_ids || [], raw: f };
+      } catch (err) {
+        return null;
+      }
+    },
+
+    // Creates (id 0) or changes a folder: its name and chosen chats. Other
+    // folder settings (made in other apps: "all groups" etc.) are kept.
+    async saveFolder(id, name, chatIds) {
+      const existing = id ? await this.getFolder(id) : null;
+      const base = existing ? existing.raw : {
+        icon: null, color_id: -1, is_shareable: false, pinned_chat_ids: [], excluded_chat_ids: [],
+        exclude_muted: false, exclude_read: false, exclude_archived: false, include_contacts: false,
+        include_non_contacts: false, include_bots: false, include_groups: false, include_channels: false
+      };
+      const folder = Object.assign({}, base, {
+        _: 'chatFolder',
+        name: { _: 'chatFolderName', text: { _: 'formattedText', text: name, entities: [] }, animate_custom_emoji: false },
+        included_chat_ids: chatIds,
+        // A chat chosen for the folder can't also be pinned-only or excluded.
+        pinned_chat_ids: (base.pinned_chat_ids || []).filter(function (c) { return chatIds.indexOf(c) !== -1; }),
+        excluded_chat_ids: (base.excluded_chat_ids || []).filter(function (c) { return chatIds.indexOf(c) === -1; })
+      });
+      if (id) {
+        await client.invoke({ _: 'editChatFolder', chat_folder_id: id, folder: folder });
+        return id;
+      }
+      const info = await client.invoke({ _: 'createChatFolder', folder: folder });
+      return info.id;
+    },
+
+    async deleteFolder(id) {
+      await client.invoke({ _: 'deleteChatFolder', chat_folder_id: id, leave_chat_ids: [] });
+    },
+
+    async setArchived(chatId, archived) {
+      await client.invoke({ _: 'addChatToList', chat_id: chatId, chat_list: chatListOf(archived ? 'chatListArchive' : MAIN) });
+    },
+
+    // For the "Archived chats" row: { count, unread, names } (known chats).
+    archiveSummary() {
+      const list = this.getChats(1000, 'chatListArchive');
+      return {
+        count: list.length,
+        unread: list.reduce(function (n, c) { return n + (c.unread_count > 0 ? 1 : 0); }, 0),
+        names: list.slice(0, 3).map(function (c) { return c.title; })
+      };
+    },
+
+    // ---- the chat header's second line ----
+
+    // "typing...", "online", "last seen ...", "12 members", "300 subscribers", or ''.
+    chatSubtitle(chat) {
+      const now = Date.now();
+      const acts = chatActions.get(chat.id);
+      const active = [];
+      if (acts) {
+        acts.forEach(function (a, key) {
+          if (a.until > now && Number(key) !== myId) active.push(a);
+        });
+      }
+      const t = chat.type || {};
+      if (active.length) {
+        const what = actionLabel(active[0].action);
+        if (t._ === 'chatTypePrivate') return what + '...';
+        if (active.length > 1) return active.length + ' people are ' + (what === 'typing' ? 'typing' : what) + '...';
+        const s = active[0].sender;
+        const u = s && s.user_id ? users.get(s.user_id) : null;
+        return (u ? u.name.split(' ')[0] : 'Someone') + ' is ' + what + '...';
+      }
+      if (t._ === 'chatTypePrivate') {
+        if (this.isSavedMessages(chat)) return '';
+        const u = users.get(t.user_id);
+        if (!u || u.deleted) return '';
+        if (u.isBot) return 'bot';
+        return statusText(u.status);
+      }
+      if (t._ === 'chatTypeBasicGroup') {
+        const bg = basicGroups.get(t.basic_group_id);
+        return bg && bg.members ? plural(bg.members, 'member') : '';
+      }
+      if (t._ === 'chatTypeSupergroup') {
+        const sg = supergroups.get(t.supergroup_id);
+        if (!sg || !sg.members) return '';
+        return plural(sg.members, t.is_channel ? 'subscriber' : 'member');
+      }
+      return '';
+    },
+
+    // ---- mentions ----
+
+    // The oldest unread mention of us in a chat (a message id), or 0.
+    async oldestUnreadMention(chatId) {
+      try {
+        const r = await client.invoke({
+          _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: 0, offset: 0, limit: 100,
+          filter: { _: 'searchMessagesFilterUnreadMention' }
+        });
+        return r.messages.length ? r.messages[r.messages.length - 1].id : 0;
+      } catch (err) {
+        return 0;
+      }
+    },
+
+    // Group members matching what was typed after "@", for suggestions:
+    // [{ username, name }] (only members with a username can be mentioned
+    // in plain text).
+    async mentionSuggestions(chatId, query) {
+      try {
+        const r = await client.invoke({ _: 'searchChatMembers', chat_id: chatId, query: query, limit: 10 });
+        const out = [];
+        r.members.forEach(function (m) {
+          const id = m.member_id && m.member_id.user_id;
+          const u = id ? users.get(id) : null;
+          if (u && u.username && id !== myId && out.length < 5) out.push({ username: u.username, name: u.name });
+        });
+        return out;
+      } catch (err) {
+        return [];
+      }
+    },
+
+    // Whether a chat is in a list (e.g. 'chatListArchive', 'folder:3').
+    isInList(chat, key) {
+      return (chat.positions || []).some(function (p) { return listKey(p.list) === key; });
     }
   };
 }

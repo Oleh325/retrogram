@@ -309,6 +309,8 @@ ${media ? media.markup : ''}${text ? html`<span class="text">${formatted ? forma
 // page (for older batches), so the last bubble knows whether it ends a group.
 // opts.replies: Map of replied-to messages (tg.replyTargets).
 // opts.highlight: id of a message to highlight (opened at that message).
+// opts.unreadAfter: last read message id: an "Unread messages" line goes
+// before the first incoming message after it (0: no line).
 function messageItems(chat, messages, peers, opts) {
   opts = opts || {};
   if (!messages.length) return keyed('empty', html`<li class="empty"><span>No messages here yet.</span></li>`);
@@ -317,6 +319,7 @@ function messageItems(chat, messages, peers, opts) {
   const units = toUnits(messages);
   const parts = [];
   let lastDay = null;
+  let unreadShown = !opts.unreadAfter;
   units.forEach(function (unit, i) {
     const first = unit.msgs[0];
     const last = unit.msgs[unit.msgs.length - 1];
@@ -328,6 +331,10 @@ function messageItems(chat, messages, peers, opts) {
     if (isService(first)) {
       parts.push(keyed('s' + first.id, html`<li class="service"><span>${serviceText(first.content, peers.senderName(first))}</span></li>`));
       return;
+    }
+    if (!unreadShown && !first.is_outgoing && first.id > opts.unreadAfter) {
+      unreadShown = true;
+      parts.push(keyed('unread', html`<li class="unread-line" id="unread-line"><span>Unread messages</span></li>`));
     }
     const prevUnit = units[i - 1];
     const nextUnit = units[i + 1];
@@ -359,6 +366,9 @@ function keyed(key, item) {
 //   aroundId: opened at this message (replies, pinned banner): highlighted,
 //             scrolled to, no live updates (the ↓ button goes to the latest)
 //   pinned: the chat's pinned message, for the banner under the header
+//   subtitle: the header's second line (tg.chatSubtitle), updated by polls
+//   mentions: unread mentions of us: an @ button jumps to the oldest
+//   unreadAfter: where the "Unread messages" line goes (see messageItems)
 //   readOnly: { text, join, mute } when we can't post here (tg.postBlock):
 //             the send bar shows the reason (and a Join button) instead; in
 //             channels you only read (mute), a Mute/Unmute button like Telegram
@@ -372,7 +382,7 @@ function chatPage(opts) {
   const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const oldest = opts.messages.length ? opts.messages[0].id : '';
   const live = opts.isLatest
-    ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}"`
+    ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}" data-unread="${opts.unreadAfter || ''}"`
     : opts.aroundId
       ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"`
       : '';
@@ -381,6 +391,7 @@ function chatPage(opts) {
   const fwd = opts.forward;
   return layout({
     title: title,
+    subtitle: opts.subtitle || '',
     platform: opts.platform,
     bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : '') +
       (opts.readOnly && opts.readOnly.join ? ' compose-tall' : ''),
@@ -391,10 +402,11 @@ function chatPage(opts) {
     body: html`
 ${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message</span><span class="pinned-text">${quoteText(pinned)}</span></a>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}" id="older">Older messages</a></p>` : ''}
-<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, highlight: opts.aroundId })}</ul>
+<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, highlight: opts.aroundId, unreadAfter: opts.unreadAfter })}</ul>
 ${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}#bottom">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
+${opts.isLatest ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
 ${opts.aroundId ? html`<a href="/chat/${chat.id}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
@@ -412,6 +424,7 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   <input type="hidden" name="edit" id="compose-edit" value="">
   <input type="hidden" name="fwd_from" id="compose-fwd-from" value="${fwd ? fwd.from : ''}">
   <input type="hidden" name="fwd_ids" id="compose-fwd-ids" value="${fwd ? fwd.ids.join(',') : ''}">
+  <div class="mention-suggest" id="mention-suggest" style="display:none"${showsSenders(chat) ? html` data-group="1"` : ''}></div>
   <div class="row">
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>

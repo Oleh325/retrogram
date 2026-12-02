@@ -27,8 +27,8 @@ file current: tick off what ships and adjust what's next.
 | ✅ 0.6.0 | **Settings**: edit profile (name, bio, @username, profile photo), light/dark theme, the photo auto-download setting (promised in 0.3.0), log out | iOS 6 can pick and upload a photo; the menu sidebar is its home |
 | ✅ 0.6.1 | **Create a group / channel** | Also: Premium bio length, upload connection fix |
 | ✅ 0.6.2 | **Your profile photos**: crop the photo before uploading, browse all your profile photos ("1 of 4", swipe like the media viewer), hold a photo for Download / Delete; no separate Upload button | Requested after 0.6.1 |
-| **0.7.0** (next) | **Organising chats**: archived chats, folders (switch, create, add/remove chats). **Mentions**: "@" badge for unread mentions in the chat list, jump to them in a chat, `@` suggestions while typing in groups. **"Online / last seen" and "typing..."** in the chat header. **"Unread messages" line** when opening a chat | |
-| 0.7.1 | **Topics in groups** (topic list, chat per topic, posting; closed topics read-only) and **comments in channels** (read, reply, join the discussion) | Both are message threads in TDLib: one shared piece of work |
+| ✅ 0.7.0 | **Organising chats**: archived chats, folders (switch, create, add/remove chats). **Mentions**: "@" badge for unread mentions in the chat list, jump to them in a chat, `@` suggestions while typing in groups. **"Online / last seen" and "typing..."** in the chat header. **"Unread messages" line** when opening a chat | |
+| **0.7.1** (next) | **Topics in groups** (topic list, chat per topic, posting; closed topics read-only) and **comments in channels** (read, reply, join the discussion) | Both are message threads in TDLib: one shared piece of work |
 | 0.8.0 | **Watching and listening**: video playback, GIFs (tap to play), music, voice and video messages (listening), files (download, open in iOS's preview) | Adds ffmpeg (Opus to AAC/MP3, WebM to MP4) |
 | 0.8.1 | **Photo viewer options**: hold for Save image, Go to message, Reply, Delete | |
 | 0.9.0 | **Sending media**: photos and videos from the camera roll or camera, with captions and albums | |

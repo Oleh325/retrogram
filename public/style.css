@@ -2266,3 +2266,195 @@ body.crop-page {
 .crop-actions {
   padding: 0 10px 10px;
 }
+
+/* ---- 0.7.0: header status line ---- */
+
+#header h1.with-sub {
+  line-height: 1;
+  padding-top: 5px;
+}
+
+#header .h-title {
+  display: block;
+  font-size: 17px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#header .h-sub {
+  display: block;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Mentions ---- */
+
+.badge.mention {
+  min-width: 10px;
+  margin-left: 4px;
+}
+
+.mention-jump {
+  display: none;
+}
+
+.mention-jump.show {
+  display: block;
+  position: fixed;
+  right: 10px;
+  bottom: 104px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  color: #2a74c4;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 36px;
+  text-align: center;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #b4bbc2;
+  border-radius: 50%;
+  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.typing .mention-jump.show {
+  display: none;
+}
+
+/* "@" suggestions above the message box (groups) */
+.mention-suggest {
+  margin: 0 0 6px;
+  background: #fff;
+  border: 1px solid #b4bbc2;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.mention-suggest .suggestion {
+  display: block;
+  padding: 8px 10px;
+  color: #000;
+  font-size: 14px;
+  text-decoration: none;
+  border-top: 1px solid #e0e0e4;
+}
+
+.mention-suggest .suggestion:first-child {
+  border-top: 0;
+}
+
+.mention-suggest .suggestion span {
+  color: #6d7680;
+}
+
+/* ---- Unread messages line ---- */
+
+.messages .unread-line {
+  margin: 10px -8px 4px;
+  padding: 4px 0;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.messages .unread-line span {
+  color: #4e6884;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+/* ---- Folder tabs (iOS 6 segmented strip) and the archive row ---- */
+
+.folder-tabs {
+  padding: 6px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  background: -webkit-linear-gradient(top, #e3e7eb, #d3d9df);
+  border-bottom: 1px solid #a6afb8;
+}
+
+.folder-tabs a {
+  display: inline-block;
+  margin: 0 4px 0 0;
+  padding: 4px 12px;
+  color: #4c566c;
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: none;
+  background: #fff;
+  border: 1px solid #a6afb8;
+  border-radius: 12px;
+}
+
+.folder-tabs a.on {
+  color: #fff;
+  background: #4a9ae4;
+  border-color: #3a84cf;
+}
+
+/* Holding a chat row opens our sheet, not iOS's link menu */
+.chats a {
+  -webkit-touch-callout: none;
+}
+
+.archive-avatar {
+  background: #9aa6b2;
+}
+
+.archive-box {
+  display: block;
+  width: 24px;
+  height: 18px;
+  margin: 18px auto 0;
+  border: 2px solid #fff;
+  border-top-width: 6px;
+  border-radius: 2px;
+}
+
+.folder-item.new {
+  color: #2a74c4;
+  font-weight: bold;
+}
+
+/* Dark theme for the above */
+.dark .mention-jump.show,
+.dark .mention-suggest {
+  background: rgba(35, 44, 54, 0.97);
+  border-color: #3a444f;
+}
+
+.dark .mention-suggest .suggestion {
+  color: #e8eaed;
+  border-top-color: #2a323c;
+}
+
+.dark .messages .unread-line {
+  background: rgba(35, 44, 54, 0.8);
+}
+
+.dark .messages .unread-line span {
+  color: #9ec6f0;
+}
+
+.dark .folder-tabs {
+  background: -webkit-linear-gradient(top, #2a333d, #1f262e);
+  border-bottom-color: #0b0f14;
+}
+
+.dark .folder-tabs a {
+  color: #c9ced4;
+  background: #1b2128;
+  border-color: #3a444f;
+}
+
+.dark .folder-tabs a.on {
+  color: #fff;
+  background: #3a84cf;
+}

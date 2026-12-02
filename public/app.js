@@ -78,6 +78,15 @@
     return new Date().getTime();
   }
 
+  // Adds query parameters to a URL that may already have some.
+  function withQuery(u, q) {
+    return u + (u.indexOf('?') === -1 ? '?' : '&') + q;
+  }
+
+  // The "Unread messages" line stays where it was put when the page opened:
+  // polls and sends tell the server where (data-unread).
+  var unreadAfter = live.getAttribute('data-unread') || '';
+
   // GET or POST with the XHR marker header; done(xhr) when finished.
   function request(method, target, body, done) {
     var xhr = new XMLHttpRequest();
@@ -218,6 +227,14 @@
   // Swaps in a new list from the server (poll or send response).
   function applyList(xhr) {
     var v = xhr.getResponseHeader('X-List-Version');
+    var status = xhr.getResponseHeader('X-Chat-Status');
+    if (status !== null && byId('chat-status')) {
+      byId('chat-status').textContent = decodeURIComponent(status);
+    }
+    var mentions = xhr.getResponseHeader('X-Mentions');
+    if (mentions !== null && byId('mention-jump')) {
+      byId('mention-jump').className = 'mention-jump' + (Number(mentions) > 0 ? ' show' : '');
+    }
     if (listCount && xhr.getResponseHeader('X-Has-More') !== null) {
       listMore = xhr.getResponseHeader('X-Has-More') === '1';
     }
@@ -260,9 +277,9 @@
     busy = true;
     var asked = oldest;
     var askedCount = listCount;
-    var q = '?v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') +
-      (listCount ? '&n=' + listCount : '') + '&t=' + now();
-    request('GET', url + q, null, function (xhr) {
+    var q = 'v=' + encodeURIComponent(version) + (asked ? '&since=' + encodeURIComponent(asked) : '') +
+      (listCount ? '&n=' + listCount : '') + (unreadAfter ? '&unread=' + unreadAfter : '') + '&t=' + now();
+    request('GET', withQuery(url, q), null, function (xhr) {
       busy = false;
       if (xhr.status === 200) {
         whenNotTouching(function () {
@@ -306,7 +323,7 @@
     spinner.className = 'loading-more';
     spinner.innerHTML = '<span class="spinner"></span>Loading chats...';
     live.appendChild(spinner);
-    request('GET', url + '?from=' + listCount + '&t=' + now(), null, function (xhr) {
+    request('GET', withQuery(url, 'from=' + listCount + '&t=' + now()), null, function (xhr) {
       whenNotTouching(function () {
         if (spinner.parentNode) {
           spinner.parentNode.removeChild(spinner);
@@ -714,7 +731,8 @@
         '&edit=' + encodeURIComponent(byId('compose-edit').value) +
         '&fwd_from=' + encodeURIComponent(byId('compose-fwd-from').value) +
         '&fwd_ids=' + encodeURIComponent(byId('compose-fwd-ids').value) +
-        (oldest ? '&since=' + encodeURIComponent(oldest) : '');
+        (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
+        (unreadAfter ? '&unread=' + unreadAfter : '');
       request('POST', form.action, body, function (xhr) {
         sending = false;
         sendButton.disabled = false;
@@ -946,6 +964,173 @@
     };
   }
 
+  // ---- mentions ----
+  // The @ button jumps to the oldest unread mention of us (on the page, or
+  // by opening the chat there); the server marks it read.
+  var mentionJump = byId('mention-jump');
+  if (mentionJump) {
+    mentionJump.onclick = function () {
+      request('GET', chatUrl + '/mention?t=' + now(), null, function (xhr) {
+        var data = null;
+        try {
+          data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+        } catch (e) { /* ignore */ }
+        if (!data) {
+          mentionJump.className = 'mention-jump';
+          return;
+        }
+        var el = findMessage(data.id);
+        if (el) {
+          showMessage(el);
+        } else {
+          window.location.href = chatUrl + '?at=' + data.id;
+        }
+      });
+      return false;
+    };
+  }
+
+  // Typing "@" + letters in a group suggests members with a username; a tap
+  // puts "@username " in the box. (The tap must not take the focus away, or
+  // the keyboard closes: it's handled on touchend with the default stopped.)
+  var suggest = byId('mention-suggest');
+  if (suggest && input && suggest.getAttribute('data-group')) {
+    var suggestTimer = null;
+    var suggestFor = null;
+    var hideSuggest = function () {
+      suggest.style.display = 'none';
+      suggest.innerHTML = '';
+    };
+    var pick = function (username) {
+      input.value = input.value.replace(/@(\w*)$/, '@' + username + ' ');
+      hideSuggest();
+    };
+    input.addEventListener('input', function () {
+      clearTimeout(suggestTimer);
+      var m = /(?:^|\s)@(\w*)$/.exec(input.value);
+      if (!m) {
+        hideSuggest();
+        return;
+      }
+      suggestFor = m[1];
+      suggestTimer = setTimeout(function () {
+        var asked = suggestFor;
+        request('GET', chatUrl + '/members?q=' + encodeURIComponent(asked) + '&t=' + now(), null, function (xhr) {
+          if (asked !== suggestFor) {
+            return;
+          }
+          var list = [];
+          try {
+            list = xhr.status === 200 ? JSON.parse(xhr.responseText) : [];
+          } catch (e) { /* ignore */ }
+          suggest.innerHTML = '';
+          list.forEach(function (u) {
+            var b = document.createElement('a');
+            b.href = '#';
+            b.className = 'suggestion';
+            b.innerHTML = '<b></b> <span></span>';
+            b.firstChild.textContent = u.name;
+            b.lastChild.textContent = '@' + u.username;
+            b.addEventListener('touchstart', function (e) { e.preventDefault(); }, false);
+            b.addEventListener('touchend', function (e) {
+              e.preventDefault();
+              pick(u.username);
+            }, false);
+            b.onclick = function () {
+              pick(u.username);
+              input.focus();
+              return false;
+            };
+            suggest.appendChild(b);
+          });
+          suggest.style.display = list.length ? 'block' : 'none';
+        });
+      }, 250);
+    }, false);
+    input.addEventListener('blur', function () {
+      setTimeout(hideSuggest, 300);
+    }, false);
+  }
+
+  // ---- chat list: hold a chat for Archive / folders ----
+  if (listCount && window.Retro) {
+    var csrf = live.getAttribute('data-csrf');
+    var holdTimer = null;
+    var holdStart = null;
+    var cancelNextClick = false;
+
+    var listPost = function (path, fields, done) {
+      var body = '_csrf=' + encodeURIComponent(csrf);
+      Object.keys(fields).forEach(function (k) {
+        body += '&' + k + '=' + encodeURIComponent(fields[k]);
+      });
+      request('POST', path, body, done);
+    };
+
+    var afterChange = function (xhr) {
+      if (xhr.status === 204) {
+        version = '';
+        poll();
+      } else {
+        alert(xhr.responseText || 'Could not change the chat.');
+      }
+    };
+
+    var sheetForChat = function (id) {
+      request('GET', '/chat/' + id + '/lists?t=' + now(), null, function (xhr) {
+        var info = null;
+        try {
+          info = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+        } catch (e) { /* ignore */ }
+        if (!info) {
+          return;
+        }
+        var buttons = [{ label: info.archived ? 'Unarchive' : 'Archive', run: function () {
+          listPost('/chat/' + id + '/archive', { on: info.archived ? '0' : '1' }, afterChange);
+        } }];
+        info.folders.forEach(function (f) {
+          buttons.push({ label: (f.in ? 'Remove from ' : 'Add to ') + f.name, run: function () {
+            listPost('/chat/' + id + '/folder', { folder: f.id, on: f.in ? '0' : '1' }, afterChange);
+          } });
+        });
+        Retro.sheet(buttons);
+      });
+    };
+
+    live.addEventListener('touchstart', function (e) {
+      clearTimeout(holdTimer);
+      var row = e.target;
+      while (row && row !== live && !(row.nodeName === 'LI' && row.classList.contains('chat'))) {
+        row = row.parentNode;
+      }
+      var key = row && row !== live ? row.getAttribute('data-key') : null;
+      if (!key || !/^-?\d+$/.test(key) || e.touches.length !== 1) {
+        return;
+      }
+      holdStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+
+      holdTimer = setTimeout(function () {
+        cancelNextClick = true;
+        sheetForChat(key);
+      }, 600);
+    }, false);
+    live.addEventListener('touchmove', function (e) {
+      if (holdStart && (Math.abs(e.touches[0].clientX - holdStart.x) > 8 || Math.abs(e.touches[0].clientY - holdStart.y) > 8)) {
+        clearTimeout(holdTimer);
+      }
+    }, false);
+    live.addEventListener('touchend', function () {
+      clearTimeout(holdTimer);
+    }, false);
+    // A hold opened the sheet: the tap that ends it doesn't open the chat.
+    live.addEventListener('click', function (e) {
+      if (cancelNextClick) {
+        cancelNextClick = false;
+        e.preventDefault();
+      }
+    }, true);
+  }
+
   // ---- swipe left to reply ----
   // Like Telegram: the message follows the finger to the left, a reply arrow
   // appears, and letting go past SWIPE_REPLY starts a reply. Only clearly
@@ -1109,6 +1294,17 @@
       if (target) {
         showMessage(target);
       }
+      autoLoadPhotos();
+    };
+  } else if (stick && byId('unread-line')) {
+    // Unread messages: open at the "Unread messages" line, not the bottom.
+    var openAtUnread = function () {
+      scrollToQuietly(Math.max(0, pageTopOf(byId('unread-line')) - 60));
+      updateJump();
+    };
+    openAtUnread();
+    window.onload = function () {
+      openAtUnread();
       autoLoadPhotos();
     };
   } else if (stick) {

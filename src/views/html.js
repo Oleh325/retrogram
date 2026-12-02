@@ -57,7 +57,7 @@ function csrfField(token) {
 //         right?: raw markup for the right of the header (e.g. an avatar),
 //         left?: raw markup for the left of the header (instead of back),
 //         after?: raw markup after the content (e.g. the sidebar),
-//         bodyClass?: string, footer?: bool }
+//         subtitle?: second line under the title (chat status), bodyClass?: string, footer?: bool }
 function layout(opts) {
   const scripts = (opts.scripts || []).map(function (src) {
     return html`<script type="text/javascript" src="${asset(src)}"></script>`;
@@ -70,7 +70,7 @@ function layout(opts) {
 <link rel="stylesheet" type="text/css" href="${asset('/static/style.css')}">
 </head>
 <body class="${opts.bodyClass || ''}" ontouchstart="">
-<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}${opts.left || ''}<h1>${opts.title}</h1>${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}${opts.right ? html`<span class="header-right">${opts.right}</span>` : ''}</div>
+<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}${opts.left || ''}${opts.subtitle !== undefined ? html`<h1 class="with-sub"><span class="h-title">${opts.title}</span><span class="h-sub" id="chat-status">${opts.subtitle}</span></h1>` : html`<h1>${opts.title}</h1>`}${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}${opts.right ? html`<span class="header-right">${opts.right}</span>` : ''}</div>
 <div id="content">
 ${opts.body}
 </div>

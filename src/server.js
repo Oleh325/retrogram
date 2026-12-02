@@ -16,6 +16,7 @@ const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
+const { foldersPage, folderEditPage } = require('./views/folders');
 const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
@@ -257,51 +258,169 @@ const CHATS_MORE = 20;     // per batch when scrolling (small: quick to send and
 const CHATS_PRELOAD = 40;  // loaded from Telegram ahead of the next batch
 const CHATS_MAX = 1000;
 
+// Which chat list a page shows: ?list=archive, ?folder=<id>, else the main
+// list. Returns { key (see tg.getChats), query (to repeat in links) }.
+function chatListOf(req, tg) {
+  if (req.query.list === 'archive') return { key: 'chatListArchive', query: 'list=archive' };
+  const folder = parseInt(req.query.folder, 10);
+  if (folder > 0 && tg.getFolders().some(function (f) { return f.id === folder; })) {
+    return { key: 'folder:' + folder, query: 'folder=' + folder };
+  }
+  return { key: 'chatListMain', query: '' };
+}
+
 app.get('/chats', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
-  const hasMore = await tg.ensureChats(CHATS_FIRST);
+  const list = chatListOf(req, tg);
+  const hasMore = await tg.ensureChats(CHATS_FIRST, list.key);
   send(res, chatsPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
-    chats: tg.getMainChats(CHATS_FIRST),
+    chats: tg.getChats(CHATS_FIRST, list.key),
     loaded: tg.areChatsLoaded(),
     version: tg.getVersion(),
     hasMore: hasMore,
     gate: !!gate,
     peers: tg,
-    me: tg.me()
+    me: tg.me(),
+    list: list,
+    folders: tg.getFolders(),
+    archive: list.key === 'chatListMain' ? tg.archiveSummary() : null
   }));
   // Get the first scroll batch from Telegram meanwhile.
-  tg.ensureChats(CHATS_FIRST + CHATS_PRELOAD).catch(function () {});
+  tg.ensureChats(CHATS_FIRST + CHATS_PRELOAD, list.key).catch(function () {});
 });
 
 // Poll endpoint: 204 if nothing changed since ?v=, else the first n chats
 // (the page asks for more by sending a bigger n and no version).
-// X-Has-More says whether there are chats after them.
-// 409 if this session isn't logged in, so the page can reload.
+// X-Has-More says whether there are chats after them. ?list= / ?folder= as
+// for /chats. 409 if this session isn't logged in, so the page can reload.
 app.get('/chats/list', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.status(409).end();
+  const list = chatListOf(req, tg);
   if (req.query.from !== undefined) {
     // Scrolling: only the next batch of rows, to append (?from=<shown>).
     const from = Math.min(CHATS_MAX, Math.max(0, parseInt(req.query.from, 10) || 0));
-    const hasMore = await tg.ensureChats(from + CHATS_MORE);
-    const rows = tg.getMainChats(from + CHATS_MORE).slice(from);
+    const hasMore = await tg.ensureChats(from + CHATS_MORE, list.key);
+    const rows = tg.getChats(from + CHATS_MORE, list.key).slice(from);
     res.set('X-Has-More', hasMore ? '1' : '0');
     send(res, chatRows(rows, tg).__raw);
     // Get the batch after this one from Telegram meanwhile.
-    tg.ensureChats(from + CHATS_MORE + CHATS_PRELOAD).catch(function () {});
+    tg.ensureChats(from + CHATS_MORE + CHATS_PRELOAD, list.key).catch(function () {});
     return;
   }
   const n = Math.min(CHATS_MAX, Math.max(CHATS_FIRST, parseInt(req.query.n, 10) || CHATS_FIRST));
-  const hasMore = await tg.ensureChats(n);
+  const hasMore = await tg.ensureChats(n, list.key);
   const version = tg.getVersion();
   if (String(req.query.v) === String(version)) return res.status(204).end();
   res.set('X-List-Version', String(version));
   res.set('X-Has-More', hasMore ? '1' : '0');
-  send(res, chatListItems(tg.getMainChats(n), tg.areChatsLoaded(), tg).__raw);
+  send(res, chatListItems(tg.getChats(n, list.key), tg.areChatsLoaded(), tg, list.key === 'chatListMain' ? tg.archiveSummary() : null).__raw);
+});
+
+// ---- Folders and the archive -------------------------------------------------
+
+app.get('/folders', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  send(res, foldersPage(res.locals.platform, tg.getFolders()));
+});
+
+// Create (/folders/new) or edit a folder: name and chosen chats.
+app.get('/folders/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = req.params.id === 'new' ? 0 : parseInt(req.params.id, 10);
+  let folder = { name: '', chatIds: [] };
+  if (id) {
+    folder = await tg.getFolder(id);
+    if (!folder) return res.redirect(303, '/folders');
+  }
+  await tg.ensureChats(CHATS_MAX);
+  send(res, folderEditPage(res.locals.platform, req.rgSession.csrf, id, folder, tg.getChats(CHATS_MAX), tg));
+});
+
+app.post('/folders/save', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseInt(req.body.id, 10) || 0;
+  const name = String(req.body.name || '').replace(/^\s+|\s+$/g, '').slice(0, 12);
+  const chatIds = [].concat(req.body.chats || []).map(function (v) { return parseId(String(v)); })
+    .filter(function (v) { return v !== null; }).slice(0, 200);
+  const again = async function (error) {
+    send(res, folderEditPage(res.locals.platform, req.rgSession.csrf, id, { name: name, chatIds: chatIds },
+      tg.getChats(CHATS_MAX), tg, error), 400);
+  };
+  if (!name) return again('Enter a folder name.');
+  if (!chatIds.length) return again('Choose at least one chat.');
+  let saved;
+  try {
+    saved = await tg.saveFolder(id, name, chatIds);
+  } catch (err) {
+    return again(describeError(err));
+  }
+  res.redirect(303, '/chats?folder=' + saved);
+});
+
+app.post('/folders/:id/delete', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseInt(req.params.id, 10);
+  if (id > 0) {
+    try {
+      await tg.deleteFolder(id);
+    } catch (err) { /* already gone */ }
+  }
+  res.redirect(303, '/folders');
+});
+
+// For the chat list's hold sheet: is the chat archived, and which folders
+// it's in (JSON).
+app.get('/chat/:id/lists', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  res.json({
+    archived: tg.isInList(chat, 'chatListArchive'),
+    folders: tg.getFolders().map(function (f) {
+      return { id: f.id, name: f.name, in: tg.isInList(chat, 'folder:' + f.id) };
+    })
+  });
+});
+
+// Archive (on=1) or unarchive (on=0) a chat. XHR: 204.
+app.post('/chat/:id/archive', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  try {
+    await c.tg.setArchived(c.chat.id, req.body.on === '1');
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
+});
+
+// Add (on=1) or remove (on=0) a chat from a folder. XHR: 204.
+app.post('/chat/:id/folder', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const folderId = parseInt(req.body.folder, 10);
+  const folder = folderId > 0 ? await c.tg.getFolder(folderId) : null;
+  if (!folder) return res.status(404).end();
+  const ids = folder.chatIds.filter(function (x) { return x !== c.chat.id; });
+  if (req.body.on === '1') ids.push(c.chat.id);
+  if (!ids.length) return res.status(400).type('text/plain').send('A folder needs at least one chat. Delete the folder instead.');
+  try {
+    await c.tg.saveFolder(folderId, folder.name, ids);
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
 });
 
 // Search: chats by name and messages in all chats. As you type, app.js gets
@@ -628,6 +747,12 @@ async function renderChat(req, res, tg, chat, opts, status) {
     messages = await tg.getHistory(chat.id, 0, CHAT_PAGE);
     aroundId = 0;
   }
+  // "Unread messages" line: before the first unread message, if it's among
+  // the loaded ones (with more unread than that, the chat opens at the bottom).
+  const unreadAfter = (isLatest || !aroundId) && chat.unread_count > 0 &&
+    messages.some(function (m) { return !m.is_outgoing && m.id > chat.last_read_inbox_message_id; }) &&
+    messages.length && messages[0].id <= chat.last_read_inbox_message_id
+    ? chat.last_read_inbox_message_id : 0;
   if (isLatest || !aroundId) {
     await tg.viewChat(chat.id);
     tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
@@ -650,6 +775,9 @@ async function renderChat(req, res, tg, chat, opts, status) {
     pinned: pinned,
     forward: opts.forward,
     readOnly: tg.postBlock(chat),
+    subtitle: tg.chatSubtitle(chat),
+    mentions: chat.unread_mention_count || 0,
+    unreadAfter: unreadAfter,
     muted: tg.isMuted(chat),
     error: opts.error,
     draft: opts.draft
@@ -695,7 +823,11 @@ function isXhr(req) {
 // Sends the live message list: every message from `since` (the oldest one
 // the page has loaded) to the newest, or the newest page if `since` is null.
 // Marks the newest ones as read.
-async function sendLiveList(res, tg, chat, since) {
+// unreadAfter: where the page shows its "Unread messages" line (it stays
+// put while the page is open). Also sends the header's second line
+// (X-Chat-Status, URL-encoded: names aren't ASCII) and the number of unread
+// mentions (X-Mentions).
+async function sendLiveList(res, tg, chat, since, unreadAfter) {
   // Version first, so changes made while fetching trigger another refresh.
   const version = tg.getMessagesVersion(chat.id);
   const messages = since
@@ -705,7 +837,9 @@ async function sendLiveList(res, tg, chat, since) {
   tg.markRead(chat.id, messages.slice(-CHAT_PAGE).map(function (m) { return m.id; }));
   const replies = await tg.replyTargets(chat.id, messages);
   res.set('X-List-Version', String(version));
-  send(res, messageItems(chat, messages, tg, { replies: replies }).__raw);
+  res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
+  res.set('X-Mentions', String(chat.unread_mention_count || 0));
+  send(res, messageItems(chat, messages, tg, { replies: replies, unreadAfter: unreadAfter }).__raw);
 }
 
 // Chat XHR endpoint:
@@ -736,7 +870,7 @@ app.get('/chat/:id/messages', async function (req, res) {
 
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
   const since = req.query.since !== undefined ? parseId(String(req.query.since)) : null;
-  await sendLiveList(res, tg, chat, since);
+  await sendLiveList(res, tg, chat, since, parseId(String(req.query.unread || '')) || 0);
 });
 
 // The chat's photos around one, for swiping in the viewer (JSON):
@@ -809,7 +943,7 @@ app.post('/chat/:id/send', async function (req, res) {
   }
   if (!xhr) return res.redirect(303, '/chat/' + chat.id + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
-  await sendLiveList(res, tg, chat, since);
+  await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0);
 });
 
 // Joins a group or channel (the Join button of a read-only chat).
@@ -921,6 +1055,31 @@ function quoteLine(m) {
   const media = mediaPreview(m);
   return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim().slice(0, 100);
 }
+
+// The oldest unread mention of us in a chat, for the @ button (JSON
+// { id }, or 204 if there's none). It's marked as read: the page shows it now.
+app.get('/chat/:id/mention', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  const mid = await tg.oldestUnreadMention(chat.id);
+  if (!mid) return res.status(204).end();
+  tg.markRead(chat.id, [mid]);
+  res.json({ id: mid });
+});
+
+// Members to suggest after "@" while typing in a group (JSON).
+app.get('/chat/:id/members', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  const q = String(req.query.q || '').slice(0, 32);
+  res.json(await tg.mentionSuggestions(chat.id, q));
+});
 
 // Deletes messages (an album: all its items). revoke=1: for everyone.
 app.post('/chat/:id/delete', async function (req, res) {

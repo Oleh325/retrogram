@@ -284,6 +284,34 @@ their own session.
   `public/filter.js`). People whose privacy settings block being added are
   counted and reported. Channels use `createNewSupergroupChat` with
   `is_channel`. Both redirect into the new chat.
+- **Chat lists** are keyed like TDLib positions (`listKey`): 'chatListMain',
+  'chatListArchive', 'folder:<id>'. `tg.getChats(limit, key)` /
+  `ensureChats(count, key)` work on any list. Pages use `?list=archive` /
+  `?folder=<id>` (`chatListOf` in server.js), and polls carry the same query
+  (`withQuery` in app.js). The main list starts with an "Archived chats" row
+  (`archiveSummary`). Folder tabs come from `updateChatFolders`.
+- **Folders** (`views/folders.js`, menu → Folders): name (12 characters at
+  most, Telegram's limit) and chats picked by hand. `tg.saveFolder` copies a
+  folder's other settings from `getChatFolder`. Holding a chat in the list
+  opens a sheet: Archive/Unarchive (`addChatToList`), Add to / Remove from
+  each folder. Chat rows have `-webkit-touch-callout: none`, so iOS's link
+  menu doesn't open instead.
+- **Chat header line** (`tg.chatSubtitle`): "typing..." / "X is sending a
+  photo..." (`updateChatAction`, kept 6 s, cancelled by
+  `chatActionCancel`), else online / last seen (`updateUserStatus`), bot, or
+  member / subscriber counts. Polls and sends refresh it via `X-Chat-Status`
+  (URL-encoded: names aren't ASCII). Typing and status changes bump the
+  chat's message version, so the page polls them in.
+- **Mentions:** `unread_mention_count` shows an "@" badge in the list and an
+  "@" button in the chat (`X-Mentions` keeps it current). It jumps to the
+  oldest unread mention (`searchMessagesFilterUnreadMention`), marking it
+  read. Typing "@" + letters in a group suggests members with a username
+  (`searchChatMembers`). Members without one aren't offered, because a plain
+  text message can't mention them.
+- **Unread line:** on opening, if the first unread message is among the
+  loaded ones, an "Unread messages" item goes before it and the page opens
+  there. `data-unread` carries its position through polls and sends, so it
+  stays put while the page is open.
 - **Menu** (`views/menu.js`): the ☰ button in the chat list header opens a
   sidebar with your profile (`tg.me()`: photo, name, @username, phone), the
   version and Log out (and Lock with an instance password). Without
