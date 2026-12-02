@@ -328,19 +328,30 @@ function bubble(unit, chat, peers, pos) {
   }
   // A photo bubble is as wide as the photo, so captions wrap under it.
   const comments = pos.comments ? commentsBar(chat, unit) : '';
-  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') + (media.round ? ' round' : '') : '') +
+  const fromLine = pos.withSenders && pos.first && !out;
+  const quote = pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies);
+  // Like Telegram, a photo's corners are round only where it meets the
+  // bubble's edge: small where something sits above it (sender name,
+  // "Forwarded from", a reply) or below it (a caption, the comments bar).
+  const mediaEdges = media && !media.round
+    ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments ? ' media-above' : '')
+    : '';
+  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
     (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '');
   const sign = signature(m);
-  const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
+  // Exactly as wide as the photo (the bubble's 3 px padding comes on top),
+  // so the gap around it is the same on every side; a caption wraps under
+  // it. (max-width: width + 6 let a long caption make the right gap 9 px.)
+  const bubbleStyle = media ? 'width:' + media.width + 'px;max-width:none' : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
   // data-mention: an unread mention of us, marked read once it's on screen.
   const mention = unit.msgs.some(function (x) { return x.contains_unread_mention; });
   return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}"${mention ? html` data-mention="1"` : ''}>
 ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
-${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
+${fromLine ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
-${pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies)}
+${quote}
 ${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, noTicks, chat)}px"></span></span>` : ''}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;

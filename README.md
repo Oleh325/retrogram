@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.8.0**
+**Current version: 0.8.1**
 
 ## Features
 
@@ -16,7 +16,8 @@ light server-rendered HTML that works in Safari 6.
 - Profile photos for chats and group members (letter avatars as fallback)
 - Photos in chats: a blurred preview right away, a download button for the
   real photo, and tap again for full screen (pinch or double-tap to zoom,
-  swipe for the previous/next photo, with an "N of total" counter). Albums (several photos or videos
+  swipe for the previous/next photo, with an "N of total" counter; hold a
+  photo for Save image, Go to message, Reply or Delete). Albums (several photos or videos
   sent together) show as one bubble with a grid.
 - Search: chats by name and messages in all chats, as you type; a message
   result opens its chat at that message
@@ -244,6 +245,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.8.1 | Photo viewer: hold a photo for Save image, Go to message, Reply and Delete; photo bubbles exactly as wide as the photo (even margins), and photo corners only round where they meet the bubble's edge, like Telegram |
 | 0.8.0 | Watching and listening: videos and video messages play in iOS's player, GIFs loop in the chat (a tap opens a playing one bigger), voice messages and music play in the bubble (with a progress bar to seek, and the next voice message plays after one ends), files download and open in iOS's preview; download / play icons like Telegram; "Auto-download media" with Telegram's size limits; ffmpeg converts what iOS 6 can't play |
 | 0.7.5 | Photos already downloaded show right away, also with auto-download off; auto-download also loads the photos of the post at the top of its comments |
 | 0.7.4 | Topics in groups (topic list, each topic a live chat, closed topics read-only) and comments under channel posts (read, comment, with the post on top); channel posts all on the left with the author's signature and "N comments" in the bubble; captions under photos evenly padded |

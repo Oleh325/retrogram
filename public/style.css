@@ -3042,3 +3042,20 @@ body.crop-page {
 .player.preparing .player-btn:after {
   display: none;
 }
+
+/* Photo / album / video corners, like Telegram: round where they meet the
+   bubble's edge, small where something sits above (media-below: name,
+   "Forwarded from", reply) or below (media-above: caption, comments). */
+.bubble.media-below .photo:not(.tile),
+.bubble.media-below .album,
+.bubble.media-below .media-item.visual {
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
+}
+
+.bubble.media-above .photo:not(.tile),
+.bubble.media-above .album,
+.bubble.media-above .media-item.visual {
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}

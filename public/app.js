@@ -803,6 +803,7 @@
     Retro.viewer({
       src: src,
       currentId: msgId ? Number(msgId) : 0,
+      hold: msgId ? photoHold : null,
       fetchAround: mediaUrl ? function (id, done) {
         request('GET', mediaUrl + '?at=' + encodeURIComponent(id) + '&t=' + now(), null, function (xhr) {
           var data = null;
@@ -813,6 +814,60 @@
         });
       } : null
     });
+  }
+
+  // Holding a photo in the viewer (0.8.1): Save image, Go to message,
+  // Reply and Delete, as far as Telegram allows them for its message (asked
+  // like the bubble's action sheet). item: { id (the photo's message), full }.
+  function photoHold(item, close) {
+    var id = String(item.id);
+    request('GET', chatUrl + '/msg/' + id + '?t=' + now(), null, function (xhr) {
+      var p = null;
+      try {
+        p = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+      } catch (e) { /* ignore */ }
+      var buttons = [{ label: 'Save image', run: function () {
+        // iOS 6 can't save from a page: open the photo, where holding it
+        // gives Safari's own "Save Image".
+        window.open(item.full);
+      } }, { label: 'Go to message', run: function () {
+        close();
+        var el = findMessage(id);
+        if (el) {
+          showMessage(el);
+        } else {
+          window.location.href = chatUrl + '?at=' + id + (thread ? '&' + thread : '');
+        }
+      } }];
+      if (p && p.reply && input) {
+        buttons.push({ label: 'Reply', run: function () {
+          close();
+          setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
+          focusInput();
+        } });
+      }
+      if (p && (p.deleteForMe || p.deleteForAll)) {
+        buttons.push({ label: 'Delete', danger: true, run: function () {
+          var gone = function (revoke) {
+            return function () {
+              close();
+              deleteMessages(id, revoke);
+            };
+          };
+          var choices = [];
+          if (p.deleteForAll) {
+            choices.push({ label: p.deleteForMe ? 'Delete for everyone' : 'Delete', danger: true, run: gone(true) });
+          }
+          if (p.deleteForMe) {
+            choices.push({ label: p.deleteForAll ? 'Delete for me' : 'Delete', danger: true, run: gone(false) });
+          }
+          // After this sheet has closed (its button's click is still running).
+          setTimeout(function () { Retro.sheet(choices); }, 0);
+        } });
+      }
+      Retro.sheet(buttons);
+    });
+    return null; // the sheet opens once Telegram has said what's allowed
   }
 
   // ---- media: videos, GIFs, video messages, voice, music, files (0.8.0) ----

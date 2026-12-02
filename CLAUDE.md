@@ -167,6 +167,16 @@ their own session.
   (1–4×), one-finger pan within the edges, double tap to 2.5×/back, single
   tap closes (after 300 ms, in case of a double tap). It uses a
   `translate3d` + `scale` transform on the image so iOS 6 draws it on the GPU.
+  The bubble is exactly as wide as the photo (`width`, not `max-width`:
+  its 3 px padding comes on top, so the gap is even). Photo, album and
+  video corners are round only where they meet the bubble's edge: small
+  (5 px) under a sender name / "Forwarded from" / reply (`media-below`) and
+  above a caption / comments bar (`media-above`), like Telegram.
+  Holding a photo in the viewer (0.8.1, `photoHold` in app.js) opens a
+  sheet: Save image (opens the photo, for Safari's Save Image), Go to
+  message (closes the viewer and scrolls there, or opens the chat at it),
+  and Reply / Delete when `/chat/:id/msg/:mid` allows them (Delete has the
+  same second step as the bubble's sheet).
   The viewer also shows "N of total" and swipes between the chat's photos
   (not zoomed in): photos carry `data-msg`, and `/chat/:id/media?at=<msg>`
   returns up to 10 photos on each side (Telegram's photo filter, oldest
