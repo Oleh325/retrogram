@@ -2569,3 +2569,20 @@ body.crop-page {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 0.7.3: hidden Archived chats: collapsed at the top of the list until it's
+   pulled down at the very top (app.js: archive-hiding / archive-open on the
+   list). Without JavaScript it simply shows. */
+.archive-hiding .archive-row.collapsed {
+  max-height: 0;
+  overflow: hidden;
+  -webkit-transition: max-height 0.2s ease-out;
+}
+
+.archive-hiding.archive-open .archive-row.collapsed {
+  max-height: 80px;
+}
+
+.archive-hiding.archive-instant .archive-row.collapsed {
+  -webkit-transition: none;
+}

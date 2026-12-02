@@ -26,12 +26,6 @@ function isGroup(chat) {
   return t === 'chatTypeBasicGroup' || (t === 'chatTypeSupergroup' && !chat.type.is_channel);
 }
 
-function isPinned(chat) {
-  return (chat.positions || []).some(function (p) {
-    return p.list._ === 'chatListMain' && p.is_pinned;
-  });
-}
-
 function isService(msg) {
   return !!msg.content && contentText(msg.content) === null;
 }
@@ -64,8 +58,10 @@ function previewBody(msg) {
     : ''}</span>${shorten(media.text)}`;
 }
 
-// peers: the session's Telegram client (isMuted, isSavedMessages, senderName)
-function chatRow(chat, peers) {
+// peers: the session's Telegram client (isMuted, isSavedMessages, senderName,
+// isPinnedIn). key: the list shown, for its pins (each list has its own;
+// default the main list).
+function chatRow(chat, peers, key) {
   const msg = chat.last_message;
   const saved = peers.isSavedMessages(chat);
   const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
@@ -78,7 +74,7 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 <span class="row-bottom">${chat.unread_count > 0
     ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${chat.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
-    : (isPinned(chat) ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
+    : (peers.isPinnedIn(chat, key || 'chatListMain') ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
 </span>
 </a>`;
   // data-sig: a short fingerprint of the row, so app.js can tell whether a
@@ -97,16 +93,21 @@ function searchBar(query) {
 
 // Just the list markup: used in the page and by the poller.
 // archive: tg.archiveSummary() on the main list (an "Archived chats" row on
-// top when there are archived chats), or null.
-function chatListItems(chats, loaded, peers, archive) {
-  const top = archive && archive.count ? archiveRow(archive) : '';
+// top when there are archived chats), or null. archiveHidden: the row is
+// collapsed (app.js opens it when the list is pulled down at the top).
+// key: the list shown.
+function chatListItems(chats, loaded, peers, archive, key, archiveHidden) {
+  const top = archive && archive.count ? archiveRow(archive, archiveHidden) : '';
   if (chats.length === 0) {
     return html`${top}<li class="empty">${loaded ? 'No chats here.' : 'Loading chats...'}</li>`;
   }
-  return html`${top}${chatRows(chats, peers)}`;
+  return html`${top}${chatRows(chats, peers, key)}`;
 }
 
-function archiveRow(archive) {
+// hidden: Archived chats is hidden (held and "Hide"): collapsed until the
+// list is pulled down at the top, and data-hidden tells the hold sheet to
+// offer Unhide.
+function archiveRow(archive, hidden) {
   const inner = html`<a href="/chats?list=archive">
 <span class="avatar archive-avatar"><span class="archive-box"></span></span>
 <span class="row-body">
@@ -115,12 +116,12 @@ function archiveRow(archive) {
 </span>
 </a>`;
   const sig = crypto.createHash('md5').update(inner.__raw).digest('hex').slice(0, 10);
-  return html`<li class="chat archive-row" data-key="archive" data-sig="${sig}">${inner}</li>`;
+  return html`<li class="chat archive-row${hidden ? ' collapsed' : ''}" data-key="archive" data-sig="${sig}${hidden ? 'h' : ''}"${hidden ? html` data-hidden="1"` : ''}>${inner}</li>`;
 }
 
 // Just rows (no empty state): for appending more chats when scrolling.
-function chatRows(chats, peers) {
-  return html`${chats.map(function (c) { return chatRow(c, peers); })}`;
+function chatRows(chats, peers, key) {
+  return html`${chats.map(function (c) { return chatRow(c, peers, key); })}`;
 }
 
 // The chat list page: the ☰ menu (sidebar with profile, version, log out),
@@ -149,7 +150,7 @@ function chatsPage(opts) {
 ${inArchive ? '' : searchBar('')}
 ${tabs}
 <ul id="search-results" class="list chats" style="display:none"></ul>
-<ul id="live" class="list chats" data-poll="${poll}" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}" data-csrf="${opts.csrf}">${chatListItems(opts.chats, opts.loaded, opts.peers, opts.archive)}</ul>
+<ul id="live" class="list chats" data-poll="${poll}" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}" data-csrf="${opts.csrf}"${opts.list && list.query ? html` data-list="${list.query}"` : ''}>${chatListItems(opts.chats, opts.loaded, opts.peers, opts.archive, list.key, opts.archiveHidden)}</ul>
 ${!opts.chats.length && /^folder:/.test(list.key) ? html`<p class="group-note center">This folder is empty. Hold a chat in All to add it, or edit the folder from the menu.</p>` : ''}`,
     after: inArchive ? '' : sidebar(opts.me, opts.csrf, opts.gate)
   });

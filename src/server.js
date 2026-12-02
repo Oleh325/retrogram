@@ -238,7 +238,9 @@ const FRIENDLY_ERRORS = {
   IMAGE_PROCESS_FAILED: 'Telegram couldn\'t use that image. Try another photo.',
   CHAT_TITLE_EMPTY: 'Enter a name.',
   CHANNELS_TOO_MUCH: 'You\'re in too many channels and groups to create a new one. Leave some first.',
-  USER_RESTRICTED: 'Telegram doesn\'t let this account create groups or channels right now.'
+  USER_RESTRICTED: 'Telegram doesn\'t let this account create groups or channels right now.',
+  'maximum number of pinned chats': 'You can\'t pin more chats here. Unpin one first (Telegram allows 5 in All, more with Premium).',
+  PINNED_DIALOGS_TOO_MUCH: 'You can\'t pin more chats here. Unpin one first.'
 };
 
 function describeError(err) {
@@ -260,9 +262,10 @@ const CHATS_MAX = 1000;
 
 // Which chat list a page shows: ?list=archive, ?folder=<id>, else the main
 // list. Returns { key (see tg.getChats), query (to repeat in links) }.
-function chatListOf(req, tg) {
-  if (req.query.list === 'archive') return { key: 'chatListArchive', query: 'list=archive' };
-  const folder = parseInt(req.query.folder, 10);
+// fields: req.query (pages, polls) or req.body (actions from the list).
+function chatListOf(fields, tg) {
+  if (fields.list === 'archive') return { key: 'chatListArchive', query: 'list=archive' };
+  const folder = parseInt(fields.folder, 10);
   if (folder > 0 && tg.getFolders().some(function (f) { return f.id === folder; })) {
     return { key: 'folder:' + folder, query: 'folder=' + folder };
   }
@@ -273,7 +276,7 @@ app.get('/chats', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
-  const list = chatListOf(req, tg);
+  const list = chatListOf(req.query, tg);
   const hasMore = await tg.ensureChats(CHATS_FIRST, list.key);
   send(res, chatsPage({
     platform: res.locals.platform,
@@ -287,7 +290,8 @@ app.get('/chats', async function (req, res) {
     me: tg.me(),
     list: list,
     folders: tg.getFolders(),
-    archive: list.key === 'chatListMain' ? tg.archiveSummary() : null
+    archive: list.key === 'chatListMain' ? tg.archiveSummary() : null,
+    archiveHidden: res.locals.prefs.archiveHidden
   }));
   // Get the first scroll batch from Telegram meanwhile.
   tg.ensureChats(CHATS_FIRST + CHATS_PRELOAD, list.key).catch(function () {});
@@ -300,14 +304,14 @@ app.get('/chats', async function (req, res) {
 app.get('/chats/list', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.status(409).end();
-  const list = chatListOf(req, tg);
+  const list = chatListOf(req.query, tg);
   if (req.query.from !== undefined) {
     // Scrolling: only the next batch of rows, to append (?from=<shown>).
     const from = Math.min(CHATS_MAX, Math.max(0, parseInt(req.query.from, 10) || 0));
     const hasMore = await tg.ensureChats(from + CHATS_MORE, list.key);
     const rows = tg.getChats(from + CHATS_MORE, list.key).slice(from);
     res.set('X-Has-More', hasMore ? '1' : '0');
-    send(res, chatRows(rows, tg).__raw);
+    send(res, chatRows(rows, tg, list.key).__raw);
     // Get the batch after this one from Telegram meanwhile.
     tg.ensureChats(from + CHATS_MORE + CHATS_PRELOAD, list.key).catch(function () {});
     return;
@@ -318,7 +322,8 @@ app.get('/chats/list', async function (req, res) {
   if (String(req.query.v) === String(version)) return res.status(204).end();
   res.set('X-List-Version', String(version));
   res.set('X-Has-More', hasMore ? '1' : '0');
-  send(res, chatListItems(tg.getChats(n, list.key), tg.areChatsLoaded(), tg, list.key === 'chatListMain' ? tg.archiveSummary() : null).__raw);
+  const archive = list.key === 'chatListMain' ? tg.archiveSummary() : null;
+  send(res, chatListItems(tg.getChats(n, list.key), tg.areChatsLoaded(), tg, archive, list.key, res.locals.prefs.archiveHidden).__raw);
 });
 
 // ---- Folders and the archive -------------------------------------------------
@@ -388,20 +393,54 @@ app.post('/folders/:id/delete', async function (req, res) {
   res.redirect(303, '/folders');
 });
 
-// For the chat list's hold sheet: is the chat archived, and which folders
-// it's in (JSON).
+// For the chat list's hold sheet: is the chat pinned in the list shown
+// (?list= / ?folder= as for /chats), archived, and which folders it's in
+// (JSON).
 app.get('/chat/:id/lists', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
+  const place = tg.pinPlace(chat, chatListOf(req.query, tg).key);
   res.json({
+    pinned: !!place,
+    canMoveUp: !!place && place.index > 0,
+    canMoveDown: !!place && place.index < place.count - 1,
     archived: tg.isInList(chat, 'chatListArchive'),
     folders: tg.getFolders().map(function (f) {
       return { id: f.id, name: f.name, in: tg.isInList(chat, 'folder:' + f.id) };
     })
   });
+});
+
+// Pin (on=1) or unpin (on=0) a chat in one list: list=archive / folder=<id>
+// as for /chats, else All. Pins in one list don't touch the others. XHR: 204.
+app.post('/chat/:id/pin-chat', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const list = chatListOf(req.body, c.tg);
+  if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return res.status(400).type('text/plain').send('This chat isn\'t in this list.');
+  try {
+    await c.tg.setPinnedIn(c.chat.id, list.key, req.body.on === '1');
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
+});
+
+// Moves a pinned chat one place up or down (dir=up|down) among the pins of a
+// list (list= / folder= as for pin-chat). XHR: 204.
+app.post('/chat/:id/pin-move', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const list = chatListOf(req.body, c.tg);
+  try {
+    await c.tg.movePin(c.chat.id, list.key, req.body.dir === 'up' ? -1 : 1);
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
 });
 
 // Archive (on=1) or unarchive (on=0) a chat. XHR: 204.
@@ -533,6 +572,8 @@ app.get('/settings', async function (req, res) {
 // Turns a preference (dark theme, auto-download photos) on or off.
 app.post('/settings/pref', function (req, res) {
   prefs.set(res, String(req.body.name || ''), req.body.on === '1');
+  // From the chat list's hold sheet (Hide / Unhide Archived chats): XHR.
+  if (req.get('X-Requested-With') === 'XMLHttpRequest') return res.status(204).end();
   res.redirect(303, '/settings');
 });
 

@@ -475,6 +475,7 @@
 
   if (listCount) {
     window.onscroll = function () {
+      closeArchiveOnScroll();
       // Near the bottom (within two screens): load more chats.
       if (pageHeight() - scrollTop() - window.innerHeight < window.innerHeight * 2) {
         loadMoreChats();
@@ -1224,8 +1225,21 @@
       }
     };
 
+    // The list this page shows ('list=archive', 'folder=3' or ''): pins
+    // belong to it.
+    var listQuery = live.getAttribute('data-list') || '';
+    var listFields = function (fields) {
+      listQuery.split('&').forEach(function (pair) {
+        var kv = pair.split('=');
+        if (kv[0]) {
+          fields[kv[0]] = kv[1] || '';
+        }
+      });
+      return fields;
+    };
+
     var sheetForChat = function (id) {
-      request('GET', '/chat/' + id + '/lists?t=' + now(), null, function (xhr) {
+      request('GET', withQuery('/chat/' + id + '/lists?t=' + now(), listQuery), null, function (xhr) {
         var info = null;
         try {
           info = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
@@ -1233,14 +1247,42 @@
         if (!info) {
           return;
         }
-        var buttons = [{ label: info.archived ? 'Unarchive' : 'Archive', run: function () {
-          listPost('/chat/' + id + '/archive', { on: info.archived ? '0' : '1' }, afterChange);
+        var buttons = [{ label: info.pinned ? 'Unpin' : 'Pin', run: function () {
+          listPost('/chat/' + id + '/pin-chat', listFields({ on: info.pinned ? '0' : '1' }), afterChange);
         } }];
+        // Pinned chats can be moved among the pins, one place at a time.
+        if (info.canMoveUp) {
+          buttons.push({ label: 'Move up', run: function () {
+            listPost('/chat/' + id + '/pin-move', listFields({ dir: 'up' }), afterChange);
+          } });
+        }
+        if (info.canMoveDown) {
+          buttons.push({ label: 'Move down', run: function () {
+            listPost('/chat/' + id + '/pin-move', listFields({ dir: 'down' }), afterChange);
+          } });
+        }
+        buttons.push({ label: info.archived ? 'Unarchive' : 'Archive', run: function () {
+          listPost('/chat/' + id + '/archive', { on: info.archived ? '0' : '1' }, afterChange);
+        } });
         buttons.push({ label: 'Add to folder', run: function () {
           folderSheet(id, info.folders);
         } });
         Retro.sheet(buttons);
       });
+    };
+
+    // Archived chats: Hide puts it above the search bar, revealed by
+    // pulling the list down; Unhide brings it back into the list. (A
+    // per-device setting, like Telegram's.) The page reloads in its new form.
+    var sheetForArchive = function (row) {
+      var hidden = !!row.getAttribute('data-hidden');
+      Retro.sheet([{ label: hidden ? 'Unhide' : 'Hide', run: function () {
+        listPost('/settings/pref', { name: 'archive', on: hidden ? '0' : '1' }, function (xhr) {
+          if (xhr.status === 204) {
+            window.location.href = '/chats';
+          }
+        });
+      } }]);
     };
 
     // The second sheet: each folder, with a check for those the chat is
@@ -1258,48 +1300,104 @@
       setTimeout(function () { Retro.sheet(buttons); }, 0);
     };
 
-    live.addEventListener('touchstart', function (e) {
-      clearTimeout(holdTimer);
-      var row = e.target;
-      while (row && row !== live && !(row.nodeName === 'LI' && row.classList.contains('chat'))) {
-        row = row.parentNode;
-      }
-      var key = row && row !== live ? row.getAttribute('data-key') : null;
-      if (!key || !/^-?\d+$/.test(key) || e.touches.length !== 1) {
-        return;
-      }
-      holdStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-
-      held = false;
-      cancelNextClick = false;
-      holdTimer = setTimeout(function () {
-        held = true;
-        cancelNextClick = true;
-        sheetForChat(key);
-      }, 600);
-    }, false);
-    live.addEventListener('touchmove', function (e) {
-      if (holdStart && (Math.abs(e.touches[0].clientX - holdStart.x) > 8 || Math.abs(e.touches[0].clientY - holdStart.y) > 8)) {
+    var holdable = function (box) {
+      box.addEventListener('touchstart', function (e) {
         clearTimeout(holdTimer);
-      }
-    }, false);
-    // Letting go after a hold: no click at all. iOS sends it to whatever is
-    // under the finger then, which by now is the sheet's backdrop, so the
-    // sheet closed the moment the finger lifted (0.7.0).
-    live.addEventListener('touchend', function (e) {
-      clearTimeout(holdTimer);
-      if (held) {
+        var row = e.target;
+        while (row && row !== box && !(row.nodeName === 'LI' && row.classList.contains('chat'))) {
+          row = row.parentNode;
+        }
+        var key = row && row !== box ? row.getAttribute('data-key') : null;
+        if (!key || !(key === 'archive' || /^-?\d+$/.test(key)) || e.touches.length !== 1) {
+          return;
+        }
+        holdStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+
         held = false;
-        e.preventDefault();
+        cancelNextClick = false;
+        holdTimer = setTimeout(function () {
+          held = true;
+          cancelNextClick = true;
+          if (key === 'archive') {
+            sheetForArchive(row);
+          } else {
+            sheetForChat(key);
+          }
+        }, 600);
+      }, false);
+      box.addEventListener('touchmove', function (e) {
+        if (holdStart && (Math.abs(e.touches[0].clientX - holdStart.x) > 8 || Math.abs(e.touches[0].clientY - holdStart.y) > 8)) {
+          clearTimeout(holdTimer);
+        }
+      }, false);
+      // Letting go after a hold: no click on the row (the sheet ignores the
+      // one iOS sends anyway, see Retro.sheet).
+      box.addEventListener('touchend', function (e) {
+        clearTimeout(holdTimer);
+        if (held) {
+          held = false;
+          e.preventDefault();
+        }
+      }, false);
+      // A hold opened the sheet: the tap that ends it doesn't open the chat.
+      box.addEventListener('click', function (e) {
+        if (cancelNextClick) {
+          cancelNextClick = false;
+          e.preventDefault();
+        }
+      }, true);
+    };
+    holdable(live);
+  }
+
+  // Archived chats hidden (held and "Hide"): its row at the top of the
+  // list is collapsed. Pulling the list down when it's already at the very
+  // top opens it; scrolling down closes it again. (iOS 6 sends scroll
+  // events only when scrolling stops, so the pull is read from touches, and
+  // the row opens when the finger lifts: changing the page mid-swipe
+  // interrupts scrolling.) The open state is a class on the list, so it
+  // survives refreshes.
+  // (archive-hiding: only with JavaScript; without it the row just shows.)
+  if (listCount) {
+    live.classList.add('archive-hiding');
+  }
+  if (listCount) {
+    var pullFrom = null;
+    var pulled = false;
+    document.addEventListener('touchstart', function (e) {
+      pulled = false;
+      pullFrom = scrollTop() <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null;
+    }, false);
+    document.addEventListener('touchmove', function (e) {
+      if (pullFrom !== null && e.touches[0].clientY - pullFrom > 50 && scrollTop() <= 0) {
+        pulled = true;
       }
     }, false);
-    // A hold opened the sheet: the tap that ends it doesn't open the chat.
-    live.addEventListener('click', function (e) {
-      if (cancelNextClick) {
-        cancelNextClick = false;
-        e.preventDefault();
+    document.addEventListener('touchend', function () {
+      var row = live.querySelector('.archive-row.collapsed');
+      if (pulled && row && !live.classList.contains('archive-open')) {
+        live.classList.add('archive-open');
       }
-    }, true);
+      pullFrom = null;
+      pulled = false;
+    }, false);
+  }
+
+  // Called when the chat list scrolls: closes an opened hidden archive
+  // once the list has moved down, keeping the chats in view where they were.
+  function closeArchiveOnScroll() {
+    var row = live.querySelector('.archive-row.collapsed');
+    if (!row || !live.classList.contains('archive-open') || scrollTop() <= 0) {
+      return;
+    }
+    var h = row.offsetHeight;
+    var top = scrollTop();
+    live.classList.add('archive-instant');
+    live.classList.remove('archive-open');
+    scrollToQuietly(Math.max(0, top - h));
+    setTimeout(function () {
+      live.classList.remove('archive-instant');
+    }, 50);
   }
 
   // ---- swipe left to reply ----

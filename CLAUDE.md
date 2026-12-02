@@ -99,7 +99,7 @@ their own session.
   Telegram's 7 accent colors, from `accent_color_id` 0–6, else derived from
   the id), "Saved Messages" for the chat with yourself (`my_id` option), "You:"
   or the sender's first name in previews, read ticks from
-  `last_read_outbox_message_id`, and a pin for pinned chats. The unread badge
+  `last_read_outbox_message_id`, and a pin for chats pinned in the list shown. The unread badge
   is gray when muted: the chat's own `mute_for`, or its scope default from
   `updateScopeNotificationSettings` (`tg.isMuted`).
 - **Message grouping** (`views/chat.js`) follows Telegram Desktop
@@ -256,7 +256,8 @@ their own session.
   (profile row, switches, log out, version) and `/settings/profile` (name,
   bio, @username, photo).
   - **Preferences** (`src/prefs.js`): dark theme and auto-download photos,
-    kept per device in cookies (`rg_theme`, `rg_photos`). The middleware adds
+    kept per device in cookies (`rg_theme`, `rg_photos`; `rg_archive` hides
+    Archived chats). The middleware adds
     `dark` / `autoload` to the `<html>` classes (`res.locals.platform` is
     only used as that class list), so pages render in the right theme. The
     dark theme is CSS under `.dark`, including dark bubble-tail SVGs.
@@ -301,7 +302,7 @@ their own session.
 - **Folders** (`views/folders.js`, menu → Folders): name (12 characters at
   most, Telegram's limit) and chats picked by hand. `tg.saveFolder` copies a
   folder's other settings from `getChatFolder`. Holding a chat in the list
-  opens a sheet: Archive/Unarchive (`addChatToList`) and Add to folder,
+  opens a sheet: Pin/Unpin, Archive/Unarchive (`addChatToList`) and Add to folder,
   which opens a second sheet of folders (✓ = in it; a tap toggles) plus
   New folder (`/folders/new?chat=<id>`). Chat rows have
   `-webkit-touch-callout: none`, so iOS's link menu doesn't open instead.
@@ -321,6 +322,32 @@ their own session.
     the sidebar so the page doesn't scroll along). This and the sidebar are
     the exceptions to "the page itself scrolls", on request. Delete folder
     without JS: `GET /folders/:id/delete` asks first.
+  - **Pins belong to a list:** All, the archive and every folder have their
+    own (TDLib `positions[].is_pinned` per list). Rows show the pin of the
+    list shown (`chatRow(chat, peers, key)`), and Pin/Unpin
+    (`POST /chat/:id/pin-chat` with `list=archive` / `folder=<id>`, from
+    the page's `data-list`) calls `toggleChatIsPinned` for that list only.
+    Pinned chats also get Move up / Move down (`POST /chat/:id/pin-move`,
+    `setPinnedChats` with the list's pins reordered; `/lists` says which
+    moves are possible).
+  - A folder's pinned chats are kept by Telegram apart from its other chats
+    (`pinned_chat_ids` vs `included_chat_ids`): `tg.getFolder` returns both
+    as chosen, and `saveFolder` keeps chosen pinned ones pinned. Chat
+    positions alone didn't show a folder's existing pins on the 4S, so a
+    folder's pins come from the folder itself (`folderPins`, read by
+    `ensureChats`, cleared on `updateChatFolders`); `getChats` puts the
+    pins first in their order (`pinnedIds`), and `tg.isPinnedIn` /
+    `pinPlace` use the same list.
+  - **Hidden Archived chats:** holding its row offers Hide / Unhide, a
+    per-device cookie (`rg_archive=hidden`, via `/settings/pref`, 204 for
+    XHR). Hidden, the row stays first in the live list but `collapsed`
+    (`max-height: 0` under `.archive-hiding`, which only `app.js` adds, so
+    without JS it shows). Pulling down more than 50 px while the page is
+    already at the very top opens it (`.archive-open` on the list, set on
+    touchend: iOS 6 sends scroll events only when scrolling stops, and
+    changing the page mid-swipe interrupts it); the next scroll down closes
+    it and moves the scroll position up by its height, so the chats stay
+    put. The class is on the list, so refreshes keep the state.
   - Folder tabs scroll sideways (`overflow-x: auto`); `app.js` starts them
     with the open folder in view.
 - **Chat header line** (`tg.chatSubtitle`): "typing..." / "X is sending a

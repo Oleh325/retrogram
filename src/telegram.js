@@ -74,6 +74,12 @@ function create(cfg, dir) {
   let chatsLoaded = false;
   const allLoaded = new Set(); // list keys TDLib said have no more chats to load
   let folders = []; // [{ id, name }] from updateChatFolders
+  // Folder id -> its pinned chat ids, in order, from the folder itself
+  // (getChatFolder). Chat positions alone didn't show a folder's existing
+  // pins (0.7.3), so the folder's own list decides. Cleared on
+  // updateChatFolders (pinning or reordering edits the folder) and reloaded
+  // when the folder is shown.
+  const folderPins = new Map();
   const chatActions = new Map(); // chat id -> Map(sender key -> { action, until }), for "typing..."
   const MAIN = 'chatListMain';
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
@@ -295,6 +301,7 @@ function create(cfg, dir) {
         folders = u.chat_folders.map(function (f) {
           return { id: f.id, name: f.name && f.name.text ? f.name.text.text : 'Folder' };
         });
+        folderPins.clear();
         bump();
         break;
 
@@ -378,6 +385,36 @@ function create(cfg, dir) {
     }
     if (key === MAIN) chatsLoaded = true;
     bump();
+  }
+
+  // Reads a folder's pinned chats (folderPins), once until it changes, and
+  // makes sure TDLib knows those chats.
+  async function loadFolderPins(id) {
+    if (folderPins.has(id)) return;
+    let pins = [];
+    try {
+      const f = await client.invoke({ _: 'getChatFolder', chat_folder_id: id });
+      pins = f.pinned_chat_ids || [];
+    } catch (err) { /* folder gone: no pins */ }
+    folderPins.set(id, pins);
+    await Promise.all(pins.filter(function (c) { return !chats.has(c); }).map(function (c) {
+      return client.invoke({ _: 'getChat', chat_id: c }).catch(function () {});
+    }));
+    bump();
+  }
+
+  // Pinned chats of a list, in their order.
+  function pinnedIds(key) {
+    if (/^folder:\d+$/.test(key) && folderPins.has(Number(key.slice(7)))) {
+      return folderPins.get(Number(key.slice(7))).filter(function (c) { return chats.has(c); });
+    }
+    const out = [];
+    chats.forEach(function (c) {
+      const pos = (c.positions || []).find(function (p) { return listKey(p.list) === key && p.is_pinned; });
+      if (pos) out.push({ id: c.id, order: BigInt(pos.order) });
+    });
+    out.sort(function (a, b) { return a.order < b.order ? 1 : a.order > b.order ? -1 : 0; });
+    return out.map(function (x) { return x.id; });
   }
 
   function listChatCount(key) {
@@ -570,6 +607,7 @@ function create(cfg, dir) {
     // are that many). Returns true if there may be more after them.
     async ensureChats(count, key) {
       key = key || MAIN;
+      if (/^folder:\d+$/.test(key)) await loadFolderPins(Number(key.slice(7)));
       for (let i = 0; i < 5 && !allLoaded.has(key) && listChatCount(key) < count; i++) {
         await loadChats(Math.max(20, count - listChatCount(key) + 10), key);
       }
@@ -1162,15 +1200,20 @@ function create(cfg, dir) {
 
     // Chats of a list (key: see chatListOf; default the main list), in the
     // list's order.
+    // Pinned chats come first, in their pinned order (for folders, the
+    // folder's own list), then the rest.
     getChats(limit, key) {
       key = key || MAIN;
+      const pins = pinnedIds(key);
       const out = [];
       chats.forEach(function (c) {
+        if (pins.indexOf(c.id) !== -1) return;
         const pos = (c.positions || []).find(function (p) { return listKey(p.list) === key; });
         if (pos) out.push({ chat: c, order: BigInt(pos.order) });
       });
       out.sort(function (a, b) { return a.order < b.order ? 1 : a.order > b.order ? -1 : 0; });
-      return out.slice(0, limit).map(function (x) { return x.chat; });
+      return pins.map(function (id) { return chats.get(id); })
+        .concat(out.map(function (x) { return x.chat; })).slice(0, limit);
     },
 
     getMainChats(limit) {
@@ -1183,11 +1226,16 @@ function create(cfg, dir) {
       return folders.slice();
     },
 
-    // A folder's name and chosen chats: { name, chatIds }, or null.
+    // A folder's name and chosen chats: { name, chatIds }, or null. Telegram
+    // keeps the folder's pinned chats apart from its other chosen ones
+    // (pinned_chat_ids / included_chat_ids); both are chosen here.
     async getFolder(id) {
       try {
         const f = await client.invoke({ _: 'getChatFolder', chat_folder_id: id });
-        return { name: f.name && f.name.text ? f.name.text.text : '', chatIds: f.included_chat_ids || [], raw: f };
+        const chatIds = (f.pinned_chat_ids || []).concat((f.included_chat_ids || []).filter(function (c) {
+          return (f.pinned_chat_ids || []).indexOf(c) === -1;
+        }));
+        return { name: f.name && f.name.text ? f.name.text.text : '', chatIds: chatIds, raw: f };
       } catch (err) {
         return null;
       }
@@ -1202,12 +1250,14 @@ function create(cfg, dir) {
         exclude_muted: false, exclude_read: false, exclude_archived: false, include_contacts: false,
         include_non_contacts: false, include_bots: false, include_groups: false, include_channels: false
       };
+      // Chosen chats that were pinned in the folder stay pinned (and are
+      // listed only there); the rest are included; none can be excluded.
+      const pinned = (base.pinned_chat_ids || []).filter(function (c) { return chatIds.indexOf(c) !== -1; });
       const folder = Object.assign({}, base, {
         _: 'chatFolder',
         name: { _: 'chatFolderName', text: { _: 'formattedText', text: name, entities: [] }, animate_custom_emoji: false },
-        included_chat_ids: chatIds,
-        // A chat chosen for the folder can't also be pinned-only or excluded.
-        pinned_chat_ids: (base.pinned_chat_ids || []).filter(function (c) { return chatIds.indexOf(c) !== -1; }),
+        included_chat_ids: chatIds.filter(function (c) { return pinned.indexOf(c) === -1; }),
+        pinned_chat_ids: pinned,
         excluded_chat_ids: (base.excluded_chat_ids || []).filter(function (c) { return chatIds.indexOf(c) === -1; })
       });
       if (id) {
@@ -1220,6 +1270,46 @@ function create(cfg, dir) {
 
     async deleteFolder(id) {
       await client.invoke({ _: 'deleteChatFolder', chat_folder_id: id, leave_chat_ids: [] });
+    },
+
+    // Is the chat pinned in this list (key: see chatListOf)? Each list has
+    // its own pins: All, the archive, and every folder.
+    isPinnedIn(chat, key) {
+      return pinnedIds(key).indexOf(chat.id) !== -1;
+    },
+
+    // Where a pinned chat is among the list's pins: { index, count }, or null.
+    pinPlace(chat, key) {
+      const pins = pinnedIds(key);
+      const i = pins.indexOf(chat.id);
+      return i === -1 ? null : { index: i, count: pins.length };
+    },
+
+    async setPinnedIn(chatId, key, pinned) {
+      await client.invoke({ _: 'toggleChatIsPinned', chat_list: chatListOf(key), chat_id: chatId, is_pinned: pinned });
+      await this.refreshPins(key);
+    },
+
+    // Moves a pinned chat one place up (dir -1) or down (+1) among the pins.
+    async movePin(chatId, key, dir) {
+      const pins = pinnedIds(key);
+      const i = pins.indexOf(chatId);
+      const j = i + dir;
+      if (i === -1 || j < 0 || j >= pins.length) return;
+      pins[i] = pins[j];
+      pins[j] = chatId;
+      await client.invoke({ _: 'setPinnedChats', chat_list: chatListOf(key), chat_ids: pins });
+      await this.refreshPins(key);
+    },
+
+    // After changing a folder's pins: read them again (don't wait for
+    // updateChatFolders).
+    async refreshPins(key) {
+      if (/^folder:\d+$/.test(key)) {
+        folderPins.delete(Number(key.slice(7)));
+        await loadFolderPins(Number(key.slice(7)));
+      }
+      bump();
     },
 
     async setArchived(chatId, archived) {
