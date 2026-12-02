@@ -33,13 +33,13 @@ ${opts.error ? html`<p class="group-message error">${opts.error}</p>` : ''}
   <div class="group fields">
     <input type="text" name="title" value="${opts.title || ''}" placeholder="Group name" maxlength="128">
   </div>
-  <p class="group-title">Members</p>
+  <div class="actions top-actions"><button type="submit" class="button">Create group</button></div>
+  ${contacts.length ? html`<p class="group-note">Pick members below, or create the group alone and add people later.</p>` : ''}
+  <p class="group-title">Members<span class="picked-count" id="picked-count"></span></p>
   ${contacts.length ? html`
-  <div class="group fields filter-box" style="display:none"><input type="search" id="contact-filter" placeholder="Filter contacts" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
-  <div class="group contacts" id="contacts">${rows}</div>
-  <p class="group-note">You can also create the group alone and add people later.</p>` : html`
+  <div class="group fields filter-box" style="display:none"><input type="search" id="contact-filter" placeholder="Search contacts" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
+  <div class="group contacts picker"><div class="picker-scroll" id="contacts">${rows}</div></div>` : html`
   <p class="group-note">You have no contacts yet. You can still create the group and invite people with a link later.</p>`}
-  <div class="actions"><button type="submit" class="button">Create group</button></div>
 </form>`
   });
 }

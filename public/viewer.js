@@ -238,7 +238,13 @@
   }
 
 
+  var sheetCleanup = null;
+
   function closeSheet() {
+    if (sheetCleanup) {
+      sheetCleanup();
+      sheetCleanup = null;
+    }
     var sheet = document.getElementById('sheet');
     var backdrop = document.getElementById('sheet-backdrop');
     if (sheet) {
@@ -254,7 +260,24 @@
     closeSheet();
     var backdrop = document.createElement('div');
     backdrop.id = 'sheet-backdrop';
-    backdrop.onclick = closeSheet;
+    // A sheet opened by holding a finger down must ignore the click iOS
+    // sends when that finger lifts (it lands on the backdrop or a button,
+    // and closed the sheet in 0.7.0-0.7.1). So on a touch screen, clicks
+    // only count after a new touch has started.
+    var armed = !('ontouchstart' in window);
+    var arm = function () {
+      armed = true;
+    };
+    document.addEventListener('touchstart', arm, true);
+    sheetCleanup = function () {
+      document.removeEventListener('touchstart', arm, true);
+    };
+    backdrop.onclick = function () {
+      if (armed) {
+        closeSheet();
+      }
+      return false;
+    };
     var sheet = document.createElement('div');
     sheet.id = 'sheet';
     buttons.concat([{ label: 'Cancel', cancel: true, run: function () {} }]).forEach(function (b) {
@@ -263,8 +286,10 @@
       button.className = 'sheet-button' + (b.danger ? ' danger' : '') + (b.cancel ? ' cancel' : '');
       button.textContent = b.label;
       button.onclick = function () {
-        closeSheet();
-        b.run();
+        if (armed) {
+          closeSheet();
+          b.run();
+        }
         return false;
       };
       sheet.appendChild(button);

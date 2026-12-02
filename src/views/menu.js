@@ -38,7 +38,7 @@ ${gate ? html`<form method="post" action="/lock">
 
 // The off-canvas sidebar for the chat list page.
 function sidebar(me, csrf, gate) {
-  return html`<div id="sidebar-backdrop"></div><div id="sidebar">${menuBody(me, csrf, gate)}</div>`;
+  return html`<div id="sidebar-backdrop"></div><div id="sidebar"><div class="sidebar-inner" id="sidebar-inner">${menuBody(me, csrf, gate)}</div></div>`;
 }
 
 // The /menu page (no JavaScript).

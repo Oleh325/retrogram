@@ -2412,7 +2412,7 @@ body.crop-page {
   display: block;
   width: 24px;
   height: 18px;
-  margin: 18px auto 0;
+  margin: 13px auto 0; /* (52 - 26) / 2: the box is 26 px tall with its borders */
   border: 2px solid #fff;
   border-top-width: 6px;
   border-radius: 2px;
@@ -2457,4 +2457,83 @@ body.crop-page {
 .dark .folder-tabs a.on {
   color: #fff;
   background: #3a84cf;
+}
+
+/* 0.7.1: Save / Delete / Create above long chat and contact lists. */
+.settings-page .top-actions {
+  padding: 12px 10px 4px;
+}
+
+.top-actions .button + .button {
+  margin-top: 10px;
+}
+
+/* The archive row's names fit one line, with the badge level with them. */
+.archive-row .row-bottom .preview {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.archive-row .badge {
+  margin-top: 0;
+}
+
+/* The sidebar scrolls by itself (app.js keeps the page behind it still),
+   and the version line comes after the menu items, at the bottom when
+   they're short. */
+#sidebar {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sidebar-inner {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  min-height: 100%;
+}
+
+.sidebar-inner .menu-items {
+  -webkit-box-flex: 1;
+}
+
+#sidebar .menu-version {
+  position: static;
+  padding: 18px 16px 14px;
+}
+
+/* 0.7.1: the chat / contact picker (folder and New group pages): a box of
+   about five rows that scrolls by itself, under its search box. The group
+   clips the corners; the inner element scrolls (iOS 6 doesn't clip a
+   touch-scrolling element by its own border-radius). */
+.picker-scroll {
+  max-height: 264px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.picked-count {
+  font-weight: normal;
+}
+
+/* Folder tabs scroll sideways when they don't fit. */
+.folder-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* The sidebar scrolls up and down only. */
+#sidebar {
+  overflow-x: hidden;
+}
+
+#sidebar .menu-item {
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+}
+
+.folder-tabs {
+  position: relative; /* tabs' offsetLeft is measured from here (app.js) */
 }

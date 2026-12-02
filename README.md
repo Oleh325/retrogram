@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.7.0**
+**Current version: 0.7.1**
 
 ## Features
 
@@ -22,7 +22,8 @@ light server-rendered HTML that works in Safari 6.
   result opens its chat at that message
 - The chat list loads more chats as you scroll down
 - Folders (tabs above the chat list; create and edit them from the menu) and
-  archived chats; hold a chat to archive it or add it to a folder
+  archived chats; hold a chat to archive it or add it to a folder ("Add to
+  folder" lists your folders)
 - Mentions: "@" badge on chats that mention you, an "@" button that jumps to
   the mention, and @username suggestions while typing in groups
 - The chat header shows "online" / "last seen", "typing...", or the number
@@ -228,6 +229,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.7.1 | Fixes: the hold sheet stays open after letting go and has "Add to folder" (then a list of folders); the @ button stays until you've seen the mention and steps through several; folder tabs scroll sideways; chat and contact pickers are a short scrolling box with search; Save / Delete / Create above long lists; the menu scrolls by itself, with the version at its end; Archived chats icon centred |
 | 0.7.0 | Folders and archived chats; mentions (badge, jump, suggestions); online / last seen / typing in the header; unread messages line |
 | 0.6.2 | Crop a new profile photo before setting it; browse, download and delete your profile photos |
 | 0.6.1 | Create groups and channels; longer bio for Premium (and a wrapping bio box); photo uploads no longer fail on reused connections |

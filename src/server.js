@@ -16,7 +16,7 @@ const { layout, html } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
-const { foldersPage, folderEditPage } = require('./views/folders');
+const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
@@ -334,7 +334,9 @@ app.get('/folders/:id', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.redirect(303, '/tg');
   const id = req.params.id === 'new' ? 0 : parseInt(req.params.id, 10);
-  let folder = { name: '', chatIds: [] };
+  // ?chat=<id>: "New folder..." from a chat's hold sheet starts with that chat.
+  const preset = parseId(String(req.query.chat || ''));
+  let folder = { name: '', chatIds: preset !== null && !id ? [preset] : [] };
   if (id) {
     folder = await tg.getFolder(id);
     if (!folder) return res.redirect(303, '/folders');
@@ -363,6 +365,15 @@ app.post('/folders/save', async function (req, res) {
     return again(describeError(err));
   }
   res.redirect(303, '/chats?folder=' + saved);
+});
+
+app.get('/folders/:id/delete', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseInt(req.params.id, 10);
+  const folder = id > 0 ? await tg.getFolder(id) : null;
+  if (!folder) return res.redirect(303, '/folders');
+  send(res, folderDeletePage(res.locals.platform, req.rgSession.csrf, id, folder.name));
 });
 
 app.post('/folders/:id/delete', async function (req, res) {
@@ -730,6 +741,14 @@ function parseId(value) {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+// The messages a page marks as read when it shows them: all but unread
+// mentions of us, which wait until they've been on screen (POST /seen), so
+// the @ button doesn't vanish just because the chat was opened.
+function readableIds(messages) {
+  return messages.filter(function (m) { return !m.contains_unread_mention; })
+    .map(function (m) { return m.id; });
+}
+
 // Renders a chat page. opts: { beforeId, error, draft }
 // opts: { beforeId (no-JS older page), aroundId (open at a message), error, draft }
 async function renderChat(req, res, tg, chat, opts, status) {
@@ -755,7 +774,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     ? chat.last_read_inbox_message_id : 0;
   if (isLatest || !aroundId) {
     await tg.viewChat(chat.id);
-    tg.markRead(chat.id, messages.map(function (m) { return m.id; }));
+    tg.markRead(chat.id, readableIds(messages));
   } else {
     await tg.viewChat(chat.id);
   }
@@ -834,7 +853,7 @@ async function sendLiveList(res, tg, chat, since, unreadAfter) {
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
     : await tg.getHistory(chat.id, 0, CHAT_PAGE);
   await tg.viewChat(chat.id);
-  tg.markRead(chat.id, messages.slice(-CHAT_PAGE).map(function (m) { return m.id; }));
+  tg.markRead(chat.id, readableIds(messages.slice(-CHAT_PAGE)));
   const replies = await tg.replyTargets(chat.id, messages);
   res.set('X-List-Version', String(version));
   res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
@@ -1056,18 +1075,38 @@ function quoteLine(m) {
   return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim().slice(0, 100);
 }
 
-// The oldest unread mention of us in a chat, for the @ button (JSON
-// { id }, or 204 if there's none). It's marked as read: the page shows it now.
+// The @ button: the next unread mention of us in a chat (JSON { id, left }),
+// or 204 if there's none. ?after=<id>: the one the button showed last, so
+// taps go on to newer ones even before Telegram has counted it as read.
+// It's marked as read: the page shows it now.
 app.get('/chat/:id/mention', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
-  const mid = await tg.oldestUnreadMention(chat.id);
+  const after = parseId(String(req.query.after || '')) || 0;
+  const ids = await tg.unreadMentions(chat.id);
+  const next = ids.filter(function (m) { return m > after; });
+  const mid = next.length ? next[0] : ids[0];
   if (!mid) return res.status(204).end();
   tg.markRead(chat.id, [mid]);
-  res.json({ id: mid });
+  res.json({ id: mid, left: (next.length || ids.length) - 1 });
+});
+
+// Messages that came into view on the page (unread mentions of us): marks
+// them read. ids: comma-separated (an album lists all its items).
+app.post('/chat/:id/seen', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  const ids = String(req.body.ids || '').split(',').slice(0, 100)
+    .map(function (v) { return parseId(v); })
+    .filter(function (v) { return v !== null && v > 0; });
+  await tg.markRead(chat.id, ids);
+  res.status(204).end();
 });
 
 // Members to suggest after "@" while typing in a group (JSON).

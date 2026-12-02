@@ -256,7 +256,7 @@
     }
     if (stick) {
       restorePhotos();
-      autoLoadPhotos();
+      afterView();
     }
     updateJump();
   }
@@ -428,6 +428,13 @@
     }, false);
   }
 
+  // Folder tabs scroll sideways: start with the open folder in view.
+  var tabs = document.querySelector('.folder-tabs');
+  var tabOn = tabs && tabs.querySelector('a.on');
+  if (tabOn && tabOn.offsetLeft + tabOn.offsetWidth > tabs.clientWidth) {
+    tabs.scrollLeft = tabOn.offsetLeft - 40;
+  }
+
   // The sidebar (menu): ☰ slides it in, tapping beside it closes it.
   var menuButton = byId('menu-button');
   if (menuButton && byId('sidebar')) {
@@ -438,6 +445,29 @@
     byId('sidebar-backdrop').onclick = function () {
       document.body.classList.remove('sidebar-open');
     };
+    // Scrolling the sidebar mustn't scroll the chat list behind it. iOS 6
+    // passes a scroll on to the page once the sidebar is at its top or
+    // bottom, so it's never left exactly there; and when the sidebar has
+    // nothing to scroll, moves are cancelled.
+    var side = byId('sidebar');
+    byId('sidebar-backdrop').addEventListener('touchmove', function (e) {
+      e.preventDefault();
+    }, false);
+    side.addEventListener('touchstart', function () {
+      var max = side.scrollHeight - side.clientHeight;
+      if (max > 0) {
+        if (side.scrollTop <= 0) {
+          side.scrollTop = 1;
+        } else if (side.scrollTop >= max) {
+          side.scrollTop = max - 1;
+        }
+      }
+    }, false);
+    side.addEventListener('touchmove', function (e) {
+      if (side.scrollHeight - side.clientHeight <= 0) {
+        e.preventDefault();
+      }
+    }, false);
   }
 
   if (listCount) {
@@ -500,7 +530,7 @@
     // Keep the same messages on screen.
     scrollToQuietly(top + pageHeight() - height);
     restorePhotos();
-    autoLoadPhotos();
+    afterView();
   }
 
   // Older messages load when the user has scrolled up so far that only
@@ -572,7 +602,7 @@
       var movedUp = top < lastTop;
       lastTop = top;
       updateJump();
-      autoLoadPhotos();
+      afterView();
       if (now() < ignoreScrollUntil) {
         return;
       }
@@ -645,6 +675,35 @@
         showPhoto(el);
       }
     });
+  }
+
+  // Unread mentions of us are marked read once they've been on screen
+  // (opening the chat doesn't mark them, so the @ button stays until then).
+  function seenMentions() {
+    var form = document.querySelector('input[name=_csrf]');
+    if (!form || !chatUrl) {
+      return;
+    }
+    var top = scrollTop();
+    var bottom = top + window.innerHeight;
+    var ids = [];
+    Array.prototype.forEach.call(live.querySelectorAll('li[data-mention]'), function (el) {
+      var y = pageTopOf(el);
+      if (y + el.offsetHeight > top + 40 && y < bottom - 40) {
+        el.removeAttribute('data-mention');
+        ids.push(el.getAttribute('data-ids'));
+      }
+    });
+    if (ids.length) {
+      request('POST', chatUrl + '/seen', '_csrf=' + encodeURIComponent(form.value) +
+        '&ids=' + encodeURIComponent(ids.join(',')), function () {});
+    }
+  }
+
+  // After scrolling or a change to the list: what's in view now.
+  function afterView() {
+    autoLoadPhotos();
+    seenMentions();
   }
 
   function restorePhotos() {
@@ -969,8 +1028,9 @@
   // by opening the chat there); the server marks it read.
   var mentionJump = byId('mention-jump');
   if (mentionJump) {
+    var lastMention = 0;
     mentionJump.onclick = function () {
-      request('GET', chatUrl + '/mention?t=' + now(), null, function (xhr) {
+      request('GET', chatUrl + '/mention?after=' + lastMention + '&t=' + now(), null, function (xhr) {
         var data = null;
         try {
           data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
@@ -978,6 +1038,10 @@
         if (!data) {
           mentionJump.className = 'mention-jump';
           return;
+        }
+        lastMention = data.id;
+        if (!data.left) {
+          mentionJump.className = 'mention-jump';
         }
         var el = findMessage(data.id);
         if (el) {
@@ -1058,6 +1122,7 @@
     var holdTimer = null;
     var holdStart = null;
     var cancelNextClick = false;
+    var held = false;
 
     var listPost = function (path, fields, done) {
       var body = '_csrf=' + encodeURIComponent(csrf);
@@ -1088,13 +1153,26 @@
         var buttons = [{ label: info.archived ? 'Unarchive' : 'Archive', run: function () {
           listPost('/chat/' + id + '/archive', { on: info.archived ? '0' : '1' }, afterChange);
         } }];
-        info.folders.forEach(function (f) {
-          buttons.push({ label: (f.in ? 'Remove from ' : 'Add to ') + f.name, run: function () {
-            listPost('/chat/' + id + '/folder', { folder: f.id, on: f.in ? '0' : '1' }, afterChange);
-          } });
-        });
+        buttons.push({ label: 'Add to folder', run: function () {
+          folderSheet(id, info.folders);
+        } });
         Retro.sheet(buttons);
       });
+    };
+
+    // The second sheet: each folder, with a check for those the chat is
+    // already in (a tap there takes it out), and New folder.
+    var folderSheet = function (id, folders) {
+      var buttons = folders.map(function (f) {
+        return { label: f.name + (f.in ? ' \u2713' : ''), run: function () {
+          listPost('/chat/' + id + '/folder', { folder: f.id, on: f.in ? '0' : '1' }, afterChange);
+        } };
+      });
+      buttons.push({ label: 'New folder...', run: function () {
+        window.location.href = '/folders/new?chat=' + id;
+      } });
+      // After the first sheet has closed (its button's click is still running).
+      setTimeout(function () { Retro.sheet(buttons); }, 0);
     };
 
     live.addEventListener('touchstart', function (e) {
@@ -1109,7 +1187,10 @@
       }
       holdStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
 
+      held = false;
+      cancelNextClick = false;
       holdTimer = setTimeout(function () {
+        held = true;
         cancelNextClick = true;
         sheetForChat(key);
       }, 600);
@@ -1119,8 +1200,15 @@
         clearTimeout(holdTimer);
       }
     }, false);
-    live.addEventListener('touchend', function () {
+    // Letting go after a hold: no click at all. iOS sends it to whatever is
+    // under the finger then, which by now is the sheet's backdrop, so the
+    // sheet closed the moment the finger lifted (0.7.0).
+    live.addEventListener('touchend', function (e) {
       clearTimeout(holdTimer);
+      if (held) {
+        held = false;
+        e.preventDefault();
+      }
     }, false);
     // A hold opened the sheet: the tap that ends it doesn't open the chat.
     live.addEventListener('click', function (e) {
@@ -1294,7 +1382,7 @@
       if (target) {
         showMessage(target);
       }
-      autoLoadPhotos();
+      afterView();
     };
   } else if (stick && byId('unread-line')) {
     // Unread messages: open at the "Unread messages" line, not the bottom.
@@ -1305,7 +1393,7 @@
     openAtUnread();
     window.onload = function () {
       openAtUnread();
-      autoLoadPhotos();
+      afterView();
     };
   } else if (stick) {
     // The #bottom anchor already does this without JS; this covers old
@@ -1314,7 +1402,7 @@
     window.onload = function () {
       toBottom();
       updateJump();
-      autoLoadPhotos();
+      afterView();
       // A short chat may already be near the top.
       if (nearTop()) {
         loadOlder();

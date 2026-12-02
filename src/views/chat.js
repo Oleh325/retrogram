@@ -292,7 +292,9 @@ function bubble(unit, chat, peers, pos) {
   const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') : '');
   const bubbleStyle = media ? 'max-width:' + (media.width + 6) + 'px' : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
-  return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}">
+  // data-mention: an unread mention of us, marked read once it's on screen.
+  const mention = unit.msgs.some(function (x) { return x.contains_unread_mention; });
+  return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}"${mention ? html` data-mention="1"` : ''}>
 ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
 ${pos.withSenders && pos.first && !out ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}

@@ -293,9 +293,25 @@ their own session.
 - **Folders** (`views/folders.js`, menu → Folders): name (12 characters at
   most, Telegram's limit) and chats picked by hand. `tg.saveFolder` copies a
   folder's other settings from `getChatFolder`. Holding a chat in the list
-  opens a sheet: Archive/Unarchive (`addChatToList`), Add to / Remove from
-  each folder. Chat rows have `-webkit-touch-callout: none`, so iOS's link
-  menu doesn't open instead.
+  opens a sheet: Archive/Unarchive (`addChatToList`) and Add to folder,
+  which opens a second sheet of folders (✓ = in it; a tap toggles) plus
+  New folder (`/folders/new?chat=<id>`). Chat rows have
+  `-webkit-touch-callout: none`, so iOS's link menu doesn't open instead.
+  - When the finger that held lifts, iOS still sends a click to whatever is
+    under it, which by then is the sheet (it closed the sheet on release
+    in 0.7.0, even with the touchend `preventDefault`ed). So on touch
+    screens `Retro.sheet` ignores clicks on its backdrop and buttons until
+    a new touch has started.
+  - Pages with a list of chats or contacts to tick (folder edit, New group)
+    put their Save / Create / Delete buttons above it, and ticked chats
+    first. The list is a **picker**: a search box over a box of about five
+    rows that scrolls by itself (`.picker` > `#contacts.picker-scroll`,
+    `public/filter.js`: search, "N selected", and the same edge trick as
+    the sidebar so the page doesn't scroll along). This and the sidebar are
+    the exceptions to "the page itself scrolls", on request. Delete folder
+    without JS: `GET /folders/:id/delete` asks first.
+  - Folder tabs scroll sideways (`overflow-x: auto`); `app.js` starts them
+    with the open folder in view.
 - **Chat header line** (`tg.chatSubtitle`): "typing..." / "X is sending a
   photo..." (`updateChatAction`, kept 6 s, cancelled by
   `chatActionCancel`), else online / last seen (`updateUserStatus`), bot, or
@@ -303,9 +319,15 @@ their own session.
   (URL-encoded: names aren't ASCII). Typing and status changes bump the
   chat's message version, so the page polls them in.
 - **Mentions:** `unread_mention_count` shows an "@" badge in the list and an
-  "@" button in the chat (`X-Mentions` keeps it current). It jumps to the
-  oldest unread mention (`searchMessagesFilterUnreadMention`), marking it
-  read. Typing "@" + letters in a group suggests members with a username
+  "@" button in the chat (`X-Mentions` keeps it current). Each tap jumps to
+  the next unread mention, oldest first (`tg.unreadMentions`,
+  `searchMessagesFilterUnreadMention`; `?after=` the last one shown, since
+  Telegram's count lags), marking it read. If the search finds none while
+  the chat still counts some, the count is stale and `readAllChatMentions`
+  clears it. Loading a chat marks everything read **except** unread mentions
+  (`readableIds` in server.js): they carry `data-mention` and `app.js`
+  (`seenMentions`) posts them to `/chat/:id/seen` once they're on screen.
+  Before 0.7.1 opening a chat read them all, so the @ button vanished. Typing "@" + letters in a group suggests members with a username
   (`searchChatMembers`). Members without one aren't offered, because a plain
   text message can't mention them.
 - **Unread line:** on opening, if the first unread message is among the
@@ -315,7 +337,12 @@ their own session.
 - **Menu** (`views/menu.js`): the ☰ button in the chat list header opens a
   sidebar with your profile (`tg.me()`: photo, name, @username, phone), the
   version and Log out (and Lock with an instance password). Without
-  JavaScript, ☰ links to the `/menu` page. Settings and profile editing go
+  JavaScript, ☰ links to the `/menu` page. The sidebar scrolls by itself
+  (`overflow-y: auto`, `-webkit-overflow-scrolling: touch`); `app.js` keeps
+  its scroll off the exact top/bottom on touchstart and cancels moves when
+  there's nothing to scroll, so iOS 6 never passes the scroll on to the
+  page. The version line is the last item in its flow (`.sidebar-inner`, an
+  old-syntax flexbox with `min-height: 100%`), not fixed. Settings and profile editing go
   here in 0.6.0. There's no version footer any more (`footer` in `layout()`
   is unused).
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
@@ -376,7 +403,7 @@ pages (`profile.js`). Load it before them.
 - `position: fixed` works, but is unpredictable while the keyboard is open:
   `app.js` adds `typing` to `<html>` while the message box has focus, and
   fixed bars must be unfixed under `.typing`
-- the page itself scrolls (no inner scrolling panels): on iOS 6 the address
+- the page itself scrolls (no inner scrolling panels, except the sidebar and the chat/contact picker, which the user asked for): on iOS 6 the address
   bar only shows at the top of the page
 
 **Performance (iPhone 4S):**

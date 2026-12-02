@@ -1278,17 +1278,26 @@ function create(cfg, dir) {
 
     // ---- mentions ----
 
-    // The oldest unread mention of us in a chat (a message id), or 0.
-    async oldestUnreadMention(chatId) {
+    // Unread mentions of us in a chat: message ids, oldest first (at most
+    // 100). If Telegram finds none while the chat still counts some, the
+    // count is stale: it's cleared, so the @ button goes away.
+    async unreadMentions(chatId) {
+      let ids = [];
       try {
         const r = await client.invoke({
           _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: 0, offset: 0, limit: 100,
           filter: { _: 'searchMessagesFilterUnreadMention' }
         });
-        return r.messages.length ? r.messages[r.messages.length - 1].id : 0;
+        ids = r.messages.map(function (m) { return m.id; }).sort(function (a, b) { return a - b; });
       } catch (err) {
-        return 0;
+        console.error('[tdl] unread mentions search failed:', err.message || err);
+        return [];
       }
+      const chat = chats.get(chatId);
+      if (!ids.length && chat && chat.unread_mention_count > 0) {
+        await client.invoke({ _: 'readAllChatMentions', chat_id: chatId }).catch(function () {});
+      }
+      return ids;
     },
 
     // Group members matching what was typed after "@", for suggestions:

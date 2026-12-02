@@ -25,12 +25,16 @@ ${folders.length ? html`<div class="group">${folders.map(function (f) {
 }
 
 // id: 0 for a new folder; folder: { name, chatIds }; chats: tg.getChats()
+// Save and Delete sit above the chats (people have thousands of them), and
+// the chats already in the folder come first.
 function folderEditPage(platform, csrf, id, folder, chats, peers, error) {
-  const rows = chats.map(function (c) {
+  const inFolder = function (c) { return folder.chatIds.indexOf(c.id) !== -1; };
+  const sorted = chats.filter(inFolder).concat(chats.filter(function (c) { return !inFolder(c); }));
+  const rows = sorted.map(function (c) {
     const saved = peers.isSavedMessages(c);
     const title = saved ? 'Saved Messages' : (c.title || 'Deleted account');
     return html`<label class="item contact" data-name="${title.toLowerCase()}">
-  <input type="checkbox" name="chats" value="${c.id}"${folder.chatIds.indexOf(c.id) !== -1 ? ' checked' : ''}>
+  <input type="checkbox" name="chats" value="${c.id}"${inFolder(c) ? ' checked' : ''}>
   ${saved ? savedMessagesAvatar('small') : avatar(c.title, c.accent_color_id, c.id, 'small', chatPhoto(c))}
   <span class="contact-name">${title}</span>
   <span class="check"></span>
@@ -51,16 +55,30 @@ ${error ? html`<p class="group-message error">${error}</p>` : ''}
   <div class="group fields">
     <input type="text" name="name" value="${folder.name}" placeholder="e.g. Work" maxlength="12">
   </div>
-  <p class="group-title">Chats</p>
-  <div class="group fields filter-box" style="display:none"><input type="search" id="contact-filter" placeholder="Filter chats" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
-  <div class="group contacts" id="contacts">${rows}</div>
-  <div class="actions"><button type="submit" class="button">${id ? 'Save' : 'Create folder'}</button></div>
+  <div class="actions top-actions"><button type="submit" class="button">${id ? 'Save' : 'Create folder'}</button>${id ? html`
+    <a href="/folders/${id}/delete" class="button danger" onclick="if (confirm('Delete this folder? The chats stay where they are.')) { document.getElementById('delete-form').submit(); } return false;">Delete folder</a>` : ''}</div>
+  <p class="group-title">Chats<span class="picked-count" id="picked-count"></span></p>
+  <div class="group fields filter-box" style="display:none"><input type="search" id="contact-filter" placeholder="Search chats" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
+  <div class="group contacts picker"><div class="picker-scroll" id="contacts">${rows}</div></div>
 </form>
-${id ? html`<form method="post" action="/folders/${id}/delete" class="actions" onsubmit="return confirm('Delete this folder? The chats stay where they are.');">
-  ${csrfField(csrf)}
-  <button type="submit" class="button danger">Delete folder</button>
-</form>` : ''}`
+${id ? html`<form method="post" action="/folders/${id}/delete" id="delete-form">${csrfField(csrf)}</form>` : ''}`
   });
 }
 
-module.exports = { foldersPage, folderEditPage };
+// Without JavaScript, Delete folder asks here.
+function folderDeletePage(platform, csrf, id, name) {
+  return layout({
+    title: 'Delete folder',
+    platform: platform,
+    bodyClass: 'settings-page',
+    back: { href: '/folders/' + id, label: 'Folder' },
+    body: html`
+<p class="group-note">Delete the folder "${name}"? The chats stay where they are.</p>
+<form method="post" action="/folders/${id}/delete" class="actions">
+  ${csrfField(csrf)}
+  <button type="submit" class="button danger">Delete folder</button>
+</form>`
+  });
+}
+
+module.exports = { foldersPage, folderEditPage, folderDeletePage };
