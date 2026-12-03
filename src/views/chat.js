@@ -58,6 +58,17 @@ function senderKey(m) {
   return m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id) : 0;
 }
 
+// The info page of a message's sender (0.9.3: tapping a sender's picture or
+// name in a group or in comments): a person's, or a channel's / group's
+// when it posted as itself.
+// back: the page to return to (the chat, with its topic / thread), so the
+// info page's Back goes there and not to the person's own chat.
+function senderInfo(m, back) {
+  const s = m.sender_id || {};
+  const url = s._ === 'messageSenderChat' ? '/chat/' + s.chat_id + '/info' : '/user/' + (s.user_id || 0) + '/info';
+  return url + (back ? '?back=' + encodeURIComponent(back) : '');
+}
+
 // Clock while sending, "!" if it failed, one tick when sent, two when read.
 // No ticks in Saved Messages (pos.saved).
 function status(chat, m, saved) {
@@ -352,9 +363,9 @@ function bubble(unit, chat, peers, pos) {
   // data-mention: an unread mention of us, marked read once it's on screen.
   const mention = unit.msgs.some(function (x) { return x.contains_unread_mention; });
   return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}"${mention ? html` data-mention="1"` : ''}>
-${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m)) : ''}
+${groupAvatars && pos.last ? html`<a href="${senderInfo(m, pos.back)}" class="sender-pic">${avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m))}</a>` : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
-${fromLine ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
+${fromLine ? html`<a href="${senderInfo(head, pos.back)}" class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</a>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${quote}
 ${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}${reactions ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
@@ -405,6 +416,8 @@ function commentsBar(chat, unit) {
 // before the first incoming message after it (0: no line).
 // opts.noComments: no "N comments" links (the post atop its own comments).
 // opts.asChannel: drawn like channel posts (that post, in the discussion group).
+// opts.back: this page (with its topic / thread query), for "Back" on the
+// info pages that sender names and pictures open (default: the chat).
 // opts.hideReplyTo: no reply quote for replies to this message (comments
 // reply to their post, which is already shown above them).
 function messageItems(chat, messages, peers, opts) {
@@ -426,7 +439,12 @@ function messageItems(chat, messages, peers, opts) {
       lastDay = day;
     }
     if (isService(first)) {
-      parts.push(keyed('s' + first.id, html`<li class="service"><span>${serviceText(first.content, peers.senderName(first))}</span></li>`));
+      // The name at the start links to that person's info (0.9.3).
+      const who = peers.senderName(first);
+      const said = serviceText(first.content, who);
+      parts.push(keyed('s' + first.id, html`<li class="service"><span>${who && said.indexOf(who) === 0
+        ? html`<a href="${senderInfo(first, opts.back || '/chat/' + chat.id)}" class="service-who">${who}</a>${said.slice(who.length)}`
+        : said}</span></li>`));
       return;
     }
     if (!unreadShown && !first.is_outgoing && first.id > opts.unreadAfter) {
@@ -444,7 +462,8 @@ function messageItems(chat, messages, peers, opts) {
       highlight: opts.highlight,
       comments: isChannel && !opts.noComments,
       channel: isChannel || !!opts.asChannel,
-      hideReplyTo: opts.hideReplyTo
+      hideReplyTo: opts.hideReplyTo,
+      back: opts.back || '/chat/' + chat.id
     })));
   });
   return html`${parts}`;
@@ -542,7 +561,7 @@ function chatPage(opts) {
 ${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message</span><span class="pinned-text">${quoteText(pinned)}</span></a>` : ''}
 ${thread && thread.root ? html`<ul class="messages thread-root">${thread.root}</ul><p class="thread-start" id="thread-start"${opts.messages.length ? '' : html` style="display:none"`}>Comments</p>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}${qa}" id="older">Older messages</a></p>` : ''}
-<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId })}</ul>
+<ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId, back: '/chat/' + chat.id + q })}</ul>
 ${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}${q}#bottom">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}

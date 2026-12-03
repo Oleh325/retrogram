@@ -48,9 +48,11 @@ function previewAuthor(chat, msg, peers, saved) {
 }
 
 // The preview text, with a small thumbnail for photos and videos.
-function previewBody(msg) {
+// peers: for the sender's name in service messages ("Alice joined the group").
+function previewBody(msg, peers) {
   const media = mediaPreview(msg);
-  if (!media) return shorten(previewText(msg));
+  const who = peers && isService(msg) ? (msg.is_outgoing ? 'You' : peers.senderName(msg)) : '';
+  if (!media) return shorten(previewText(msg, who));
   const url = fileUrl(media.file);
   const style = media.mini ? 'background-image:url(data:image/jpeg;base64,' + media.mini.data + ')' : '';
   return html`<span class="thumb"${style ? html` style="${style}"` : ''}>${url
@@ -69,12 +71,12 @@ function chatRow(chat, peers, key) {
   const who = previewAuthor(chat, msg, peers, saved);
   const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
   const inner = html`<a href="/chat/${chat.id}#bottom">
-${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}
+${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}${!saved && peers.isOnline(chat) ? html`<span class="online-dot"></span>` : ''}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 <span class="row-bottom">${chat.unread_count > 0
     ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${chat.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
-    : (peers.isPinnedIn(chat, key || 'chatListMain') ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}</span></span>
+    : (peers.isPinnedIn(chat, key || 'chatListMain') ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}</span></span>
 </span>
 </a>`;
   // data-sig: a short fingerprint of the row, so app.js can tell whether a

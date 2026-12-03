@@ -32,7 +32,7 @@ ${topicIcon(info)}
 <span class="row-top"><span class="time">${ticks(chat, msg, false)}${shortLabel(msg && msg.date)}</span><span class="title">${info.name}${info.is_closed ? icons.lock : ''}</span></span>
 <span class="row-bottom">${topic.unread_count > 0
     ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${topic.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
-    : (topic.is_pinned ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg)}` : 'No messages yet'}</span></span>
+    : (topic.is_pinned ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}` : 'No messages yet'}</span></span>
 </span>
 </a>`;
   const sig = crypto.createHash('md5').update(inner.__raw).digest('hex').slice(0, 10);

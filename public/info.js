@@ -219,14 +219,20 @@
   // Delete when Telegram allows them (like the chat's viewer). Reply opens
   // the chat with the reply set up.
   function photoHold(item, close) {
-    var id = String(item.id);
+    mediaMenu(String(item.id), close, { label: 'Save image', url: item.full });
+    return null; // the sheet opens once Telegram has said what's allowed
+  }
+
+  // A photo's or video's menu: Save (opens the file), Go to message, and
+  // Reply / Delete when Telegram allows them.
+  function mediaMenu(id, close, save) {
     request(chatPath + '/msg/' + id + '?t=' + new Date().getTime(), function (xhr) {
       var p = null;
       try {
         p = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
       } catch (err) { /* ignore */ }
-      var buttons = [{ label: 'Save image', run: function () {
-        window.open(item.full); // where holding it gives Safari's Save Image
+      var buttons = [{ label: save.label, run: function () {
+        window.open(save.url); // a photo: holding it there gives Safari's Save Image
       } }, { label: 'Go to message', run: function () {
         close();
         window.location.href = chatPath + '?at=' + id;
@@ -266,6 +272,45 @@
       }
       Retro.sheet(buttons);
     });
-    return null; // the sheet opens once Telegram has said what's allowed
   }
+
+  // Holding a video tile opens its menu (the tap that ends the hold doesn't
+  // play it).
+  var vidTimer = null;
+  var vidStart = null;
+  var vidHeld = false;
+  list.addEventListener('touchstart', function (e) {
+    clearTimeout(vidTimer);
+    vidHeld = false;
+    var el = e.target;
+    while (el && el !== list && !(el.getAttribute && el.getAttribute('data-media'))) {
+      el = el.parentNode;
+    }
+    if (!el || el === list || e.touches.length !== 1) {
+      return;
+    }
+    vidStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    vidTimer = setTimeout(function () {
+      vidHeld = true;
+      mediaMenu(el.getAttribute('data-msg'), function () {}, { label: 'Save video', url: el.getAttribute('data-media') + '?page=1' });
+    }, 600);
+  }, false);
+  list.addEventListener('touchmove', function (e) {
+    if (vidStart && (Math.abs(e.touches[0].clientX - vidStart.x) > 8 || Math.abs(e.touches[0].clientY - vidStart.y) > 8)) {
+      clearTimeout(vidTimer);
+    }
+  }, false);
+  list.addEventListener('touchend', function (e) {
+    clearTimeout(vidTimer);
+    if (vidHeld) {
+      e.preventDefault();
+    }
+  }, false);
+  list.addEventListener('click', function (e) {
+    if (vidHeld) {
+      vidHeld = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
 })();

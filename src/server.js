@@ -869,7 +869,7 @@ async function threadView(tg, chat, thread) {
   return {
     query: thread.query, title: 'Comments', subtitle: channel ? channel.title : (chat.title || ''),
     back: channel ? { href: '/chat/' + channel.id + (thread.post ? '?at=' + thread.post : '#bottom'), label: 'Channel' } : { href: '/chats', label: 'Chats' },
-    root: rootMsgs.length ? messageItems(chat, rootMsgs, tg, { noComments: true, asChannel: true }) : null,
+    root: rootMsgs.length ? messageItems(chat, rootMsgs, tg, { noComments: true, asChannel: true, back: chatHref(chat, thread) }) : null,
     rootId: thread.root
   };
 }
@@ -1038,7 +1038,8 @@ app.get('/chat/:id/comments/:post', async function (req, res) {
   if (!t || !tg.getChat(t.chatId)) {
     return send(res, messagePage(res.locals.platform, 'No comments', 'Comments aren\'t available for this post.', '/chat/' + chat.id + '?at=' + post, 'Back'), 404);
   }
-  res.redirect(303, '/chat/' + t.chatId + '?thread=' + t.root + '&from=' + chat.id + '&post=' + post + '#bottom');
+  // Comments open at the top: the post, then the first comment (app.js).
+  res.redirect(303, '/chat/' + t.chatId + '?thread=' + t.root + '&from=' + chat.id + '&post=' + post);
 });
 
 function isXhr(req) {
@@ -1065,6 +1066,7 @@ async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
   res.set('X-Mentions', String(chat.unread_mention_count || 0));
   send(res, messageItems(chat, messages, tg, {
+    back: chatHref(chat, thread),
     replies: replies, unreadAfter: unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '',
     hideReplyTo: thread && thread.root
   }).__raw);
@@ -1094,7 +1096,7 @@ app.get('/chat/:id/messages', async function (req, res) {
     res.set('X-Last-Day', older.length ? dayKey(older[older.length - 1].date) : '');
     res.set('X-Attach', older.length && attached(older[older.length - 1], next) ? '1' : '0');
     const replies = await tg.replyTargets(chat.id, older);
-    return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies, hideReplyTo: thread && thread.root }).__raw : '');
+    return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies, hideReplyTo: thread && thread.root, back: chatHref(chat, thread) }).__raw : '');
   }
 
   if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
@@ -1435,10 +1437,18 @@ async function infoChat(req, res) {
   return { tg: tg, chat: chat };
 }
 
+// ?back=: where the info page was opened from (a chat or a group's info),
+// for its Back button. Only this server's own chat paths.
+function infoBack(req) {
+  const b = String(req.query.back || '');
+  return /^\/chat\/-?\d+(\/info)?(\?[A-Za-z0-9=&_-]{0,80})?$/.test(b) ? b : '';
+}
+
 async function renderInfo(req, res, c, notes, status) {
   notes = notes || {};
   const info = await c.tg.profile(c.chat);
   send(res, profileViews.infoPage({
+    back: infoBack(req),
     platform: res.locals.platform, csrf: req.rgSession.csrf, chat: c.chat, peers: c.tg, info: info,
     status: c.tg.chatSubtitle(c.chat), muted: c.tg.isMuted(c.chat), saved: c.tg.isSavedMessages(c.chat),
     message: notes.message, error: notes.error
@@ -1468,6 +1478,7 @@ app.get('/chat/:id/info/:type', async function (req, res, next) {
     return send(res, profileViews.mediaItems(c.chat, req.params.type, found.messages, c.tg).__raw);
   }
   send(res, profileViews.mediaListPage({
+    back: infoBack(req),
     platform: res.locals.platform, csrf: req.rgSession.csrf, peers: c.tg,
     chat: c.chat, type: req.params.type, messages: found.messages, next: found.next
   }));
@@ -1497,7 +1508,7 @@ function infoUser(c, res) {
 app.get('/chat/:id/info/contact', async function (req, res) {
   const c = await infoChat(req, res);
   if (!c || !infoUser(c, res)) return;
-  send(res, profileViews.contactPage(res.locals.platform, req.rgSession.csrf, c.chat, await c.tg.profile(c.chat)));
+  send(res, profileViews.contactPage(res.locals.platform, req.rgSession.csrf, c.chat, await c.tg.profile(c.chat), '', infoBack(req)));
 });
 
 app.post('/chat/:id/info/contact', async function (req, res) {
@@ -1586,7 +1597,8 @@ app.get('/user/:id/info', async function (req, res) {
   const id = parseId(req.params.id);
   const chat = id ? await tg.privateChat(id) : null;
   if (!chat) return chatNotFound(res);
-  res.redirect(303, '/chat/' + chat.id + '/info');
+  const back = infoBack(req);
+  res.redirect(303, '/chat/' + chat.id + '/info' + (back ? '?back=' + encodeURIComponent(back) : ''));
 });
 
 app.get('/user/:id', async function (req, res) {

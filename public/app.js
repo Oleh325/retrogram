@@ -827,25 +827,34 @@
   // Reply and Delete, as far as Telegram allows them for its message (asked
   // like the bubble's action sheet). item: { id (the photo's message), full }.
   function photoHold(item, close) {
-    var id = String(item.id);
+    mediaSheet(String(item.id), close, { label: 'Save image', url: item.full }, true);
+    return null; // the sheet opens once Telegram has said what's allowed
+  }
+
+  // The menu of a photo or video (0.8.1, videos 0.9.3): Save (opens the
+  // file: iOS 6 can't save from a page; for a photo, holding it there gives
+  // Safari's Save Image), Go to message (in the viewer), and Reply / Delete
+  // as far as Telegram allows them. close: closes the viewer (or nothing).
+  function mediaSheet(id, close, save, goTo) {
     request('GET', chatUrl + '/msg/' + id + '?t=' + now(), null, function (xhr) {
       var p = null;
       try {
         p = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
       } catch (e) { /* ignore */ }
-      var buttons = [{ label: 'Save image', run: function () {
-        // iOS 6 can't save from a page: open the photo, where holding it
-        // gives Safari's own "Save Image".
-        window.open(item.full);
-      } }, { label: 'Go to message', run: function () {
-        close();
-        var el = findMessage(id);
-        if (el) {
-          showMessage(el);
-        } else {
-          window.location.href = chatUrl + '?at=' + id + (thread ? '&' + thread : '');
-        }
+      var buttons = [{ label: save.label, run: function () {
+        window.open(save.url);
       } }];
+      if (goTo) {
+        buttons.push({ label: 'Go to message', run: function () {
+          close();
+          var el = findMessage(id);
+          if (el) {
+            showMessage(el);
+          } else {
+            window.location.href = chatUrl + '?at=' + id + (thread ? '&' + thread : '');
+          }
+        } });
+      }
       if (p && p.reply && input) {
         buttons.push({ label: 'Reply', run: function () {
           close();
@@ -874,7 +883,47 @@
       }
       Retro.sheet(buttons);
     });
-    return null; // the sheet opens once Telegram has said what's allowed
+  }
+
+  // Holding a video (or a video message) in the chat opens its menu; the
+  // tap that ends the hold doesn't play it.
+  if (stick && window.Retro) {
+    var vidTimer = null;
+    var vidStart = null;
+    var vidHeld = false;
+    document.addEventListener('touchstart', function (e) {
+      clearTimeout(vidTimer);
+      vidHeld = false;
+      var el = e.touches.length === 1 ? findMedia(e.target) : null;
+      var kind = el ? el.getAttribute('data-kind') : '';
+      if (kind !== 'video' && kind !== 'note') {
+        return;
+      }
+      vidStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      vidTimer = setTimeout(function () {
+        vidHeld = true;
+        var url = el.getAttribute('data-media');
+        mediaSheet(url.split('/').pop(), function () {}, { label: 'Save video', url: url + '?page=1' }, false);
+      }, 600);
+    }, false);
+    document.addEventListener('touchmove', function (e) {
+      if (vidStart && (Math.abs(e.touches[0].clientX - vidStart.x) > 8 || Math.abs(e.touches[0].clientY - vidStart.y) > 8)) {
+        clearTimeout(vidTimer);
+      }
+    }, false);
+    document.addEventListener('touchend', function (e) {
+      clearTimeout(vidTimer);
+      if (vidHeld) {
+        e.preventDefault();
+      }
+    }, false);
+    document.addEventListener('click', function (e) {
+      if (vidHeld) {
+        vidHeld = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   // ---- media: videos, GIFs, video messages, voice, music, files (0.8.0) ----
@@ -2300,6 +2349,19 @@
       if (target) {
         showMessage(target);
       }
+      afterView();
+    };
+  } else if (stick && /^thread=/.test(thread)) {
+    // A post's comments open at the top, like Telegram: the post, then the
+    // comments from the first one down. (Not older-loading here: the user
+    // starts at the top on purpose.)
+    var toTop = function () {
+      scrollToQuietly(0);
+      updateJump();
+    };
+    toTop();
+    window.onload = function () {
+      toTop();
       afterView();
     };
   } else if (stick && live.getAttribute('data-goto')) {

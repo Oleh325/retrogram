@@ -350,9 +350,14 @@ function create(cfg, dir) {
 
       case 'updateUserStatus': {
         const user = users.get(u.user_id);
+        const wasOnline = user && user.status && user.status._ === 'userStatusOnline';
         if (user) user.status = u.status;
-        // A private chat's id is the user's id: refresh its header.
-        if (chats.has(u.user_id)) bumpMessages(u.user_id);
+        // A private chat's id is the user's id: refresh its header, and the
+        // chat list when its online dot comes or goes (0.9.3).
+        if (chats.has(u.user_id)) {
+          bumpMessages(u.user_id);
+          if (wasOnline !== (u.status && u.status._ === 'userStatusOnline')) bump();
+        }
         break;
       }
 
@@ -951,6 +956,16 @@ function create(cfg, dir) {
         default:
           return { text: 'You can\'t send messages here.', join: false };
       }
+    },
+
+    // Is the other person of a private chat online now? (The chat list's
+    // blue dot; not for ourselves, bots or deleted accounts.)
+    isOnline(chat) {
+      const t = chat.type || {};
+      if (t._ !== 'chatTypePrivate' || t.user_id === myId) return false;
+      const u = users.get(t.user_id);
+      if (!u || u.isBot || u.deleted || !u.status || u.status._ !== 'userStatusOnline') return false;
+      return !u.status.expires || u.status.expires * 1000 > Date.now();
     },
 
     // ---- reactions (0.9.2) ----

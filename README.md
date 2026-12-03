@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.9.2**
+**Current version: 0.9.3**
 
 ## Features
 
@@ -34,7 +34,8 @@ light server-rendered HTML that works in Safari 6.
   message menu), with Telegram's own emoji pictures; emoji newer than iOS 6
   show as Telegram's pictures too (Twemoji where Telegram has none)
   instead of empty boxes
-- Chat info: tap a chat's name or picture for its profile (phone, username,
+- A blue dot on the picture of people who are online (chat list)
+- Chat info: tap a chat's name or picture (or a sender's in a group) for its profile (phone, username,
   bio or description, link, members), notifications, contact editing,
   sharing, blocking, and its shared photos, voice messages, files and links
 - Videos and video messages play (iOS's player), GIFs loop in the chat, voice
@@ -262,6 +263,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.9.3 | Online dot on people's pictures in the chat list; hold a video for Save video, Reply, Delete (and Go to message on the info page); tap a sender's name or picture (or the name in "… joined the group") in groups and comments for their info, and Back returns to the chat; service messages in the chat list say who; comments open at the top |
 | 0.9.2 | Reactions: shown under messages (tap one to add or take back yours) and "React..." in the message menu; reactions and emoji newer than iOS 6 (and skin tones, combined emoji) shown with Telegram's own pictures (Twemoji where Telegram has none) instead of boxes |
 | 0.9.1 | Chat info (tap the chat's name or picture): profile, phone, username, bio or description and link, notifications, add / edit / delete contact, share contact or link, block, members, and shared photos and videos, voice messages, files and links (loading more as you scroll; hold a photo or link for more) |
 | 0.9.0 | Sending photos and videos: a camera button and a paperclip that picks several from the library (an album), with a caption, upload progress and previews; big videos compressed on the server like Telegram does (up to 2 GB), iPhone videos sent with the right orientation; Saved Messages title centered |

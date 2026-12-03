@@ -3558,3 +3558,41 @@ img.emoji {
 .bubble.media .reactions {
   padding-right: 7px;
 }
+
+/* ---- 0.9.3: online dot, video hold, sender links ---- */
+
+/* A blue dot on the bottom-right of a person's picture while they're
+   online (chat list), with a ring in the row's color. */
+.chats .online-dot {
+  position: absolute;
+  left: 48px;
+  top: 47px;
+  width: 11px;
+  height: 11px;
+  background: #4a9ae4;
+  border: 2px solid #fff;
+  border-radius: 50%;
+}
+
+.dark .chats .online-dot {
+  border-color: #1b2128;
+}
+
+/* Sender names and pictures link to their info (they look the same). */
+a.from {
+  text-decoration: none;
+}
+
+/* Holding a video opens our menu, not iOS's link menu. */
+.media-item.visual,
+.photo.tile.video,
+.shared-photo.video {
+  -webkit-touch-callout: none;
+}
+
+/* The name in a service message links to their info, but looks like the
+   rest of the line. */
+.messages .service a.service-who {
+  color: inherit;
+  text-decoration: none;
+}

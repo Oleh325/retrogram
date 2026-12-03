@@ -100,6 +100,20 @@ their own session.
     keeps everything in page flow, with a "Latest" header button.)
   - **Limits:** message length (4096) and send rate (20/min per session) are
     checked on the server.
+- **Online dot** (0.9.3): a blue dot on the bottom-right of a private
+  chat's picture in the list while the person is online (`tg.isOnline`;
+  `updateUserStatus` bumps the list only when being online changes).
+- **Sender links** (0.9.3): in groups and comments a sender's name and
+  picture, and the name in a service message ("Bob joined the group"),
+  link to `/user/<id>/info` (the service one styled like the rest of the
+  line) (or `/chat/<id>/info` for a chat posting as itself; `senderInfo` in views/chat.js). They're links, so the bubble's
+  tap handler leaves them alone. They carry `?back=<this page>` (with its
+  topic / thread query; `opts.back` of `messageItems`), so the info page's
+  Back returns there, not to the person's own chat; its subpages keep it.
+  `infoBack` only accepts this server's `/chat/<id>[/info][?...]` paths.
+  Group members link back to the group's info the same way.
+- Service messages in the chat list name who did it (`previewText(msg,
+  who)`; "You" for us).
 - **Chat list rows:** a letter avatar (`views/avatar.js`: initials on one of
   Telegram's 7 accent colors, from `accent_color_id` 0–6, else derived from
   the id), "Saved Messages" for the chat with yourself (`my_id` option), "You:"
@@ -177,6 +191,11 @@ their own session.
   video corners are round only where they meet the bubble's edge: small
   (5 px) under a sender name / "Forwarded from" / reply (`media-below`) and
   above a caption / comments bar (`media-above`), like Telegram.
+  Holding a video or video message in a chat (0.9.3) opens Save video
+  (opens the file: iOS 6 can't save videos), Reply, Delete
+  (`mediaSheet` in app.js, shared with the photo viewer's menu); a video
+  tile on the info page's grid adds Go to message (`mediaMenu` in info.js).
+  The tap that ends a hold doesn't play it.
   Holding a photo in the viewer (0.8.1, `photoHold` in app.js) opens a
   sheet: Save image (opens the photo, for Safari's Save Image), Go to
   message (closes the viewer and scrolls there, or opens the chat at it),
@@ -538,7 +557,10 @@ their own session.
   to the discussion group's page with
   `?thread=<root>&from=<channel>&post=<post>`. The post is shown on top
   (`.thread-root`, `tg.threadRoot`: all of an album), and reply quotes to
-  it are hidden (`hideReplyTo`). The "Comments" divider shows only once
+  it are hidden (`hideReplyTo`). Comments open at the top (the post, then
+  the first comment; app.js, `data-thread` starting with `thread=`), like
+  Telegram. A thread longer than one page still shows its newest 75 there
+  until newer-loading comes (0.9.4). The "Comments" divider shows only once
   there's a comment (`#thread-start`, toggled by `applyList`); before that
   the list just says "No comments yet." Back opens the channel at the post: when
   that page reaches the newest message it's a normal live page scrolled

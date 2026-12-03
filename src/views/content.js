@@ -81,10 +81,12 @@ function mediaPreview(msg) {
 }
 
 // One-line preview for the chat list.
-function previewText(msg) {
+// who: the sender's name, for service messages ("Alice joined the group");
+// without it they read "joined the group".
+function previewText(msg, who) {
   if (!msg || !msg.content) return '';
   const t = contentText(msg.content);
-  return t !== null ? t : serviceText(msg.content, '').trim();
+  return t !== null ? t : serviceText(msg.content, who || '').trim();
 }
 
 module.exports = { contentText, serviceText, previewText, mediaPreview };

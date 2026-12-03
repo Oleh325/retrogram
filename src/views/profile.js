@@ -53,12 +53,19 @@ function muteSwitch(chat, csrf, muted) {
 </form>`;
 }
 
+// The query that keeps "where we came from" on the info subpages.
+function backQuery(back) {
+  return back ? '?back=' + encodeURIComponent(back) : '';
+}
+
 // opts: { platform, csrf, chat, peers, info (tg.profile), status, muted,
-//         saved (Saved Messages), message, error }
+//         saved (Saved Messages), message, error, back (where it was opened
+//         from: Back goes there, else to the chat) }
 function infoPage(opts) {
   const chat = opts.chat;
   const info = opts.info;
   const base = '/chat/' + chat.id + '/info';
+  const bq = backQuery(opts.back);
   const title = opts.saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const user = info.kind === 'user';
   const link = info.username ? 'https://t.me/' + info.username : info.inviteLink;
@@ -73,18 +80,18 @@ function infoPage(opts) {
   const actions = [row('/chat/' + chat.id + '#bottom', user ? 'Send message' : 'Open chat')];
   if (!opts.saved) actions.push(muteSwitch(chat, opts.csrf, opts.muted));
   if (user && !info.self && !info.deleted && !info.isBot) {
-    actions.push(row(base + '/contact', info.isContact ? 'Edit contact' : 'Add to contacts'));
+    actions.push(row(base + '/contact' + bq, info.isContact ? 'Edit contact' : 'Add to contacts'));
   }
   if ((user && !info.deleted && !info.self) || (!user && link)) {
     actions.push(row(base + '/share', user ? 'Share contact' : 'Share link'));
   }
 
-  const media = Object.keys(TYPES).map(function (t) { return row(base + '/' + t, TYPES[t]); });
+  const media = Object.keys(TYPES).map(function (t) { return row(base + '/' + t + bq, TYPES[t]); });
 
   const members = !user && info.memberList.length ? html`
 <p class="group-title">${info.members ? info.members + ' members' : 'Members'}</p>
 <div class="group members">${info.memberList.map(function (m) {
-    return html`<a href="/user/${m.id}/info" class="item member">
+    return html`<a href="/user/${m.id}/info?back=${encodeURIComponent(base)}" class="item member">
   ${avatar(m.name, m.accent, m.id, 'small', m.photo)}
   <span class="member-name">${m.name}</span>
   <span class="member-status${m.status === 'online' ? ' online' : ''}">${m.role ? m.role + (m.status ? ' · ' : '') : ''}${m.status}</span>
@@ -101,7 +108,7 @@ ${info.isContact ? html`<div class="group">${buttonForm(base + '/contact/delete'
     title: user ? 'Info' : info.kind === 'channel' ? 'Channel info' : 'Group info',
     platform: opts.platform,
     bodyClass: 'settings-page info-page',
-    back: { href: '/chat/' + chat.id + '#bottom', label: 'Back' },
+    back: { href: opts.back ? opts.back + (/\/info$/.test(opts.back) ? '' : '#bottom') : '/chat/' + chat.id + '#bottom', label: 'Back' },
     body: html`
 ${opts.message ? html`<p class="group-message saved">${opts.message}</p>` : ''}
 ${opts.error ? html`<p class="group-message error">${opts.error}</p>` : ''}
@@ -240,20 +247,20 @@ function mediaListPage(opts) {
     title: TYPES[opts.type],
     platform: opts.platform,
     bodyClass: 'settings-page info-page',
-    back: { href: base, label: 'Info' },
+    back: { href: base + backQuery(opts.back), label: 'Info' },
     scripts: ['/static/viewer.js', '/static/info.js'],
     body: html`${empty && !opts.next ? html`<p class="group-note center">Nothing here yet.</p>` : ''}${list}
-${opts.next ? html`<p class="more" id="shared-more"><a href="${base}/${opts.type}?from=${opts.next}">More</a></p>` : ''}`
+${opts.next ? html`<p class="more" id="shared-more"><a href="${base}/${opts.type}?from=${opts.next}${opts.back ? '&back=' + encodeURIComponent(opts.back) : ''}">More</a></p>` : ''}`
   });
 }
 
 // Edit contact / Add to contacts. info: tg.profile(chat).
-function contactPage(platform, csrf, chat, info, error) {
+function contactPage(platform, csrf, chat, info, error, back) {
   return layout({
     title: info.isContact ? 'Edit contact' : 'New contact',
     platform: platform,
     bodyClass: 'settings-page',
-    back: { href: '/chat/' + chat.id + '/info', label: 'Info' },
+    back: { href: '/chat/' + chat.id + '/info' + backQuery(back), label: 'Info' },
     body: html`
 ${error ? html`<p class="group-message error">${error}</p>` : ''}
 <form method="post" action="/chat/${chat.id}/info/contact">
