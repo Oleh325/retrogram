@@ -43,6 +43,7 @@ file current: tick off what ships and adjust what's next.
 | ✅ 0.9.5 | **Reaction badge**: like mentions, a badge on chats with unread reactions to your messages, and a button in the chat that jumps to them. **Scheduled messages**: send later (pick a date and time), and see / send now / delete the scheduled ones | Requested after 0.9.2 |
 | ✅ 0.9.6 | **Back to the chat list keeps your place**: "Chats" from a chat opens the list scrolled to that chat, not to the top | Requested after 0.9.4 |
 | ✅ 0.9.7 | **Message drafts**: what you typed but didn't send stays in the box when you leave a chat and come back (kept by Telegram, so other devices see it too), with "Draft:" in the chat list | Requested after 0.9.5 |
+| ✅ 0.9.8 | **Release preparation**: security review and fixes, VPS deployment kit, the HTTP landing page removed | Toward 1.0.0 |
 | **1.0.0** (next) | **Stabilisation**: full pass on the 4S, security review (the server holds other people's Telegram sessions), deployment to a server, setup docs | No new features |
 
 ## After 1.0

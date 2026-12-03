@@ -21,6 +21,11 @@ const { spawn } = require('node:child_process');
 const sharp = require('sharp');
 
 const MAX_JOBS = 2;
+// The only formats ffmpeg / ffprobe may read (1.0.0 security review): files
+// come from other people (anything sent on Telegram, uploads here), and
+// some formats (HLS playlists, concat lists) make ffmpeg open other files
+// or URLs, e.g. a "video" that's a playlist of /etc files. Real media only.
+const FORMAT_WHITELIST = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,aac,flac,wav,gif,mpegts,avi,flv,amr,asf';
 const GIF_FRAMES = 150;
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const CONVERTED_DAYS = 3;
@@ -87,6 +92,8 @@ function createMedia(cfg) {
       let out = '';
       let errTail = '';
       let child;
+      if (program === ffmpeg) args = ['-nostdin', '-format_whitelist', FORMAT_WHITELIST].concat(args);
+      if (program === ffprobe) args = ['-format_whitelist', FORMAT_WHITELIST].concat(args);
       try {
         child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) {
@@ -336,7 +343,7 @@ function createMedia(cfg) {
     return new Promise(function (resolve, reject) {
       let child;
       try {
-        child = spawn(ffmpeg, ['-progress', 'pipe:1', '-nostats'].concat(args), { stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(ffmpeg, ['-nostdin', '-format_whitelist', FORMAT_WHITELIST, '-progress', 'pipe:1', '-nostats'].concat(args), { stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) {
         return reject(err);
       }
@@ -384,7 +391,7 @@ function createMedia(cfg) {
       const bitrate = v.duration > 0 ? size * 8 / v.duration : 0;
       const compress = !v.plain || Math.max(v.width, v.height) > 1280 || bitrate > COMPRESS_BITRATE;
       if (compress) {
-        await runWithProgress(['-y', '-i', input, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+        await runWithProgress(['-y', '-i', input, '-threads', '2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
           '-maxrate', '2500k', '-bufsize', '5000k', '-profile:v', 'high', '-level', '4.0', '-pix_fmt', 'yuv420p',
           '-vf', 'scale=\'if(gt(iw,ih),min(1280,iw),-2)\':\'if(gt(iw,ih),-2,min(1280,ih))\'',
           '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', base + '.mp4'],

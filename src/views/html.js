@@ -66,6 +66,7 @@ function layout(opts) {
   return '<!DOCTYPE html>\n' + html`<html class="${opts.platform}">
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="referrer" content="never">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>${opts.title} - Retrogram</title>
 <link rel="stylesheet" type="text/css" href="${asset('/static/style.css')}">

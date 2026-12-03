@@ -65,7 +65,7 @@ function create(cfg) {
 
   function setCookie(res, sid) {
     const expires = new Date(Date.now() + 365 * 24 * 3600 * 1000).toUTCString();
-    res.append('Set-Cookie', COOKIE + '=' + sid + '; Path=/; Expires=' + expires + '; HttpOnly; Secure');
+    res.append('Set-Cookie', COOKIE + '=' + sid + '; Path=/; Expires=' + expires + '; HttpOnly; Secure; SameSite=Lax');
   }
 
   function newSession(req, res) {

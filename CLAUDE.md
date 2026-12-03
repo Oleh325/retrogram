@@ -773,11 +773,12 @@ Two certificate modes:
   `data/certs/` (gitignored), and `/ca.crt` serves the CA but nothing links
   to it. Never ask users to install a private root: it could impersonate
   any site for them.
-- `TLS_HOST` is the name the certificate is for. Landing page links and HTTP
-  redirects always use it, never the Host header, so phones end up on the
-  name that matches the certificate.
-- The HTTP landing page only sends users to tlsroot.litten.ca (plus TLSFix)
-  and then to Retrogram.
+- `TLS_HOST` is the name the certificate is for. HTTP redirects always use
+  it, never the Host header, so phones end up on the name that matches the
+  certificate.
+- There's no HTTP landing page any more (removed in 1.0.0: iOS 5/6 open the
+  HTTPS site directly). The README tells people about tlsroot.litten.ca
+  (root certificates, if Safari can't verify the site) and TLSFix (iOS 3/4).
 
 Rules for both:
 - Use **RSA 2048 keys only, never ECDSA** (for Let's Encrypt:
@@ -786,8 +787,9 @@ Rules for both:
 - Put the host in both the CN and the subjectAltName.
 - The CA is reused when the server certificate is reissued, so phones don't
   need to reinstall it.
-- Plain HTTP (`HTTP_PORT`) serves only the landing page (and the unlinked
-  `/ca.crt` in private-CA mode). Everything else redirects to HTTPS.
+- Plain HTTP (`HTTP_PORT`) only redirects to HTTPS, apart from Let's
+  Encrypt's check (`/.well-known/acme-challenge/` from `data/acme/`) and the
+  unlinked `/ca.crt` in private-CA mode.
 - `TLS_LEGACY=1` also accepts TLS 1.0 with `AES128-SHA` and `@SECLEVEL=0`, for
   a stock phone without TLSFix. It's weak, so keep it off by default and
   never remove the option.
@@ -809,8 +811,22 @@ src/views/*.js       HTML rendering (content.js: message labels, time.js: date l
 public/app.js        polling, older messages, sending (ES5 allowed)
 public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)
 scripts/make-certs.js  private CA + server cert via system openssl
+deploy/              install.sh (Ubuntu VPS), retrogram.service (systemd, own user,
+                     ports 80/443 via CAP_NET_BIND_SERVICE, writes only data/),
+                     certbot-deploy-hook.sh (copies renewed certs to data/le/)
 data/                sessions/, secret.key, certs/ (gitignored)
 ```
+
+## Deploying
+
+`deploy/install.sh` sets up an Ubuntu/Debian VPS (see the README): Node,
+ffmpeg, certbot, the `retrogram` user, `/opt/retrogram`, a Let's Encrypt
+RSA certificate (first with `--standalone`, then switched to `--webroot`
+on `data/acme/`, which the plain-HTTP app serves at
+`/.well-known/acme-challenge/`, so renewals don't stop the server) and the
+systemd service. Node serves 443/80 itself, no reverse proxy. The HTTPS
+server's `requestTimeout` is an hour (big uploads); plain HTTP keeps
+Node's default.
 
 ## Running
 
@@ -820,8 +836,8 @@ npm install
 npm start               # without TLS_CERT/TLS_KEY: run `npm run certs` first (private CA)
 ```
 
-Then on each phone open `http://<TLS_HOST>:<HTTP_PORT>/`, install the
-updated roots from tlsroot.litten.ca, and continue to HTTPS.
+Then open `https://<TLS_HOST>:<PORT>/` on the phone (root certificates from
+tlsroot.litten.ca if Safari can't verify it).
 
 ## Versioning
 
@@ -857,3 +873,18 @@ table, the version line and the version history table.
   of redirecting, so XHR never injects a full page.
 - Everyone shares one `TG_API_ID`, and abuse can get it banned. Keep the
   per-IP login limit, and don't add bulk or automated sending features.
+  Per session: 20 sends a minute (`countSend`), 60 other actions a minute
+  (`countAction`: reactions, drafts, pins, archive/folders, contacts,
+  block, join, edit, delete, forward, notifications) and 5 new groups or
+  channels an hour (`countCreate`). New methods that change something on
+  Telegram call one of them.
+- Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options:
+  nosniff` and `Referrer-Policy: no-referrer` (plus `<meta name="referrer"
+  content="never">` for Safari 6); no `X-Powered-By`. Cookies are
+  `HttpOnly; Secure; SameSite=Lax`.
+- ffmpeg and ffprobe only read real media formats (`FORMAT_WHITELIST` in
+  media.js): files come from other people, and playlist formats (HLS,
+  concat) can make ffmpeg read server files into its output. Big video
+  compression uses at most 2 threads.
+- Each session's outbox (uploads waiting to be sent) is capped at 4 GB
+  (`OUTBOX_MAX_BYTES`).

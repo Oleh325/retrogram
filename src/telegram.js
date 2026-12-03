@@ -23,6 +23,13 @@ const INIT_STATE = 'authorizationStateWaitTdlibParameters';
 const HISTORY_MAX_CALLS = 5;
 const MAX_MESSAGE_LENGTH = 4096;
 const SENDS_PER_MINUTE = 20;
+// Everything else that changes something on Telegram (reactions, drafts,
+// pins, archiving, folders, contacts, blocking, joining, deleting,
+// editing, notifications): at most this many a minute per session. All
+// visitors share one API ID, and scripted floods could get it banned.
+const ACTIONS_PER_MINUTE = 60;
+// New groups and channels: at most this many an hour per session.
+const CREATES_PER_HOUR = 5;
 const SEND_CONFIRM_MS = 3000; // how long sendText waits for Telegram to confirm
 const DOWNLOAD_TIMEOUT_MS = 30000;
 const STORAGE_CHECK_MS = 6 * 3600 * 1000; // how often downloaded files are trimmed
@@ -86,6 +93,8 @@ function create(cfg, dir) {
   const MAIN = 'chatListMain';
   let openChatId = null; // the chat whose page the user is on (TDLib openChat)
   const sendTimes = [];
+  const actionTimes = [];
+  const createTimes = [];
   // Temporary ids of sent messages that Telegram has already confirmed (or
   // rejected), for sendText's wait. The update can arrive before
   // sendMessage's own reply, so results are remembered for a short while.
@@ -107,6 +116,22 @@ function create(cfg, dir) {
       throw new UserError('You are sending messages too fast. Wait a minute.');
     }
     sendTimes.push(now);
+  }
+
+  // Rate limits for actions and for creating groups/channels (see above).
+  function countAction() {
+    limit(actionTimes, 60000, ACTIONS_PER_MINUTE, 'You are doing that too fast. Wait a minute.');
+  }
+
+  function countCreate() {
+    limit(createTimes, 3600000, CREATES_PER_HOUR, 'You have created several groups or channels already. Wait an hour.');
+  }
+
+  function limit(times, windowMs, max, message) {
+    const now = Date.now();
+    while (times.length && now - times[0] > windowMs) times.shift();
+    if (times.length >= max) throw new UserError(message);
+    times.push(now);
   }
 
   function checkLength(text) {
@@ -718,6 +743,7 @@ function create(cfg, dir) {
     // Creates a group with these members (may be none). Returns { chatId,
     // failed }: failed = how many couldn't be added (their privacy settings).
     async createGroup(title, userIds) {
+      countCreate();
       const r = await client.invoke({ _: 'createNewBasicGroupChat', user_ids: userIds, title: title, message_auto_delete_time: 0 });
       const failed = r.failed_to_add_members ? r.failed_to_add_members.failed_to_add_members.length : 0;
       return { chatId: r.chat_id, failed: failed };
@@ -725,6 +751,7 @@ function create(cfg, dir) {
 
     // Creates a channel; returns its chat id.
     async createChannel(title, description) {
+      countCreate();
       const chat = await client.invoke({
         _: 'createNewSupergroupChat',
         title: title,
@@ -1023,6 +1050,7 @@ function create(cfg, dir) {
     // Saves what's in the message box as the chat's draft (Telegram keeps
     // it, so other devices see it), or clears it (empty text).
     async setDraft(chatId, text, replyToId) {
+      countAction();
       await client.invoke({
         _: 'setChatDraftMessage',
         chat_id: chatId,
@@ -1102,6 +1130,7 @@ function create(cfg, dir) {
 
     // Puts (on) or takes back (off) our reaction on a message.
     async setReaction(chatId, messageId, emoji, on) {
+      countAction();
       const type = { _: 'reactionTypeEmoji', emoji: emoji };
       if (on) {
         await client.invoke({ _: 'addMessageReaction', chat_id: chatId, message_id: messageId, reaction_type: type,
@@ -1182,6 +1211,7 @@ function create(cfg, dir) {
 
     // Adds a user to contacts, or renames one (Edit contact).
     async saveContact(userId, first, last) {
+      countAction();
       const u = users.get(userId) || {};
       await client.invoke({ _: 'addContact', user_id: userId,
         contact: { _: 'importedContact', phone_number: u.phone || '', first_name: first, last_name: last },
@@ -1193,6 +1223,7 @@ function create(cfg, dir) {
     },
 
     async setBlocked(userId, blocked) {
+      countAction();
       await client.invoke({ _: 'setMessageSenderBlockList', sender_id: { _: 'messageSenderUser', user_id: userId },
         block_list: blocked ? { _: 'blockListMain' } : null });
     },
@@ -1300,6 +1331,7 @@ function create(cfg, dir) {
     // Mutes (forever) or unmutes a chat's notifications. setChatNotificationSettings
     // replaces all of them, so the chat's other settings are copied over.
     async setMuted(chatId, muted) {
+      countAction();
       const c = chats.get(chatId);
       const settings = Object.assign({}, c && c.notification_settings, {
         _: 'chatNotificationSettings',
@@ -1314,6 +1346,7 @@ function create(cfg, dir) {
     },
 
     async joinChat(chatId) {
+      countAction();
       await client.invoke({ _: 'joinChat', chat_id: chatId });
     },
 
@@ -1578,6 +1611,7 @@ function create(cfg, dir) {
     },
 
     async editText(chatId, messageId, text) {
+      countAction();
       checkLength(text);
       await client.invoke({
         _: 'editMessageText',
@@ -1592,10 +1626,12 @@ function create(cfg, dir) {
 
     // revoke: also for the other people in the chat.
     async deleteMessages(chatId, messageIds, revoke) {
+      countAction();
       await client.invoke({ _: 'deleteMessages', chat_id: chatId, message_ids: messageIds, revoke: !!revoke });
     },
 
     async setPinned(chatId, messageId, pinned) {
+      countAction();
       if (pinned) {
         await client.invoke({ _: 'pinChatMessage', chat_id: chatId, message_id: messageId, disable_notification: false, only_for_self: false });
       } else {
@@ -1604,6 +1640,7 @@ function create(cfg, dir) {
     },
 
     async forwardMessages(toChatId, fromChatId, messageIds) {
+      countAction();
       countSend();
       await client.invoke({
         _: 'forwardMessages',
@@ -1701,6 +1738,7 @@ function create(cfg, dir) {
     // Creates (id 0) or changes a folder: its name and chosen chats. Other
     // folder settings (made in other apps: "all groups" etc.) are kept.
     async saveFolder(id, name, chatIds) {
+      countAction();
       const existing = id ? await this.getFolder(id) : null;
       const base = existing ? existing.raw : {
         icon: null, color_id: -1, is_shareable: false, pinned_chat_ids: [], excluded_chat_ids: [],
@@ -1726,6 +1764,7 @@ function create(cfg, dir) {
     },
 
     async deleteFolder(id) {
+      countAction();
       await client.invoke({ _: 'deleteChatFolder', chat_folder_id: id, leave_chat_ids: [] });
     },
 
@@ -1743,12 +1782,14 @@ function create(cfg, dir) {
     },
 
     async setPinnedIn(chatId, key, pinned) {
+      countAction();
       await client.invoke({ _: 'toggleChatIsPinned', chat_list: chatListOf(key), chat_id: chatId, is_pinned: pinned });
       await this.refreshPins(key);
     },
 
     // Moves a pinned chat one place up (dir -1) or down (+1) among the pins.
     async movePin(chatId, key, dir) {
+      countAction();
       const pins = pinnedIds(key);
       const i = pins.indexOf(chatId);
       const j = i + dir;
@@ -1770,6 +1811,7 @@ function create(cfg, dir) {
     },
 
     async setArchived(chatId, archived) {
+      countAction();
       await client.invoke({ _: 'addChatToList', chat_id: chatId, chat_list: chatListOf(archived ? 'chatListArchive' : MAIN) });
     },
 

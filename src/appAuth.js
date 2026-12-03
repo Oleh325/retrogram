@@ -57,7 +57,7 @@ function create(appPassword) {
     // Expires instead of only Max-Age, for old Safari.
     const expires = new Date(Date.now() + 365 * 24 * 3600 * 1000).toUTCString();
     res.append('Set-Cookie', AUTH_COOKIE + '=' + sessionToken +
-      '; Path=/; Expires=' + expires + '; HttpOnly; Secure');
+      '; Path=/; Expires=' + expires + '; HttpOnly; Secure; SameSite=Lax');
     return 'ok';
   }
 

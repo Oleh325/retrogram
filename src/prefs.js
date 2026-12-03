@@ -37,7 +37,7 @@ function set(res, name, on) {
   const pref = PREFS[name];
   if (!pref) return false;
   const expires = on ? new Date(Date.now() + 5 * 365 * 24 * 3600 * 1000).toUTCString() : 'Thu, 01 Jan 1970 00:00:00 GMT';
-  res.append('Set-Cookie', pref.cookie + '=' + (on ? pref.on : '') + '; Path=/; Expires=' + expires + '; HttpOnly; Secure');
+  res.append('Set-Cookie', pref.cookie + '=' + (on ? pref.on : '') + '; Path=/; Expires=' + expires + '; HttpOnly; Secure; SameSite=Lax');
   return true;
 }
 

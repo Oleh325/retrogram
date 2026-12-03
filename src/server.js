@@ -12,7 +12,7 @@ const config = require('./config');
 const appAuthLib = require('./appAuth');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
-const { layout, html, esc } = require('./views/html');
+const { esc } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
@@ -106,6 +106,12 @@ app.use(platform.middleware);
 app.use(prefs.middleware);
 app.use(function (req, res, next) {
   res.set('Cache-Control', 'no-store');
+  // 1.0.0 security review: no framing by other sites (clickjacking), no
+  // content-type guessing, and no page addresses (chat ids) sent to the
+  // sites that links open.
+  res.set('X-Frame-Options', 'DENY');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
   next();
 });
 
@@ -257,6 +263,8 @@ const FRIENDLY_ERRORS = {
 };
 
 function describeError(err) {
+  // Our own messages (limits, checks) are already in plain words.
+  if (err instanceof UserError) return err.message;
   const msg = (err && err.message) || String(err);
   for (const key of Object.keys(FRIENDLY_ERRORS)) {
     if (msg.indexOf(key) !== -1) return FRIENDLY_ERRORS[key];
@@ -306,7 +314,7 @@ app.get('/chats', async function (req, res) {
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
   const list = chatListOf(req.query, tg);
-  res.append('Set-Cookie', LIST_COOKIE + '=' + list.query + '; Path=/; HttpOnly; Secure');
+  res.append('Set-Cookie', LIST_COOKIE + '=' + list.query + '; Path=/; HttpOnly; Secure; SameSite=Lax');
   // ?at=<chat>: back from that chat: show enough chats to include it, and
   // the page opens scrolled to it (data-at).
   const at = parseId(String(req.query.at || ''));
@@ -1336,10 +1344,30 @@ const SEND_PHOTO_MAX = 10 * 1024 * 1024;
 // Reads a multipart form: the CSRF token must come first; files are saved
 // into the session's outbox as they arrive. Resolves { csrfOk, fields,
 // files: [{ path, kind, tooBig }] }.
+// One session's waiting uploads may take at most this much disk (1.0.0
+// security review: 2 GB videos, ten a form, would otherwise fill it).
+const OUTBOX_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+
+function outboxBytes(dir) {
+  let total = 0;
+  try {
+    fs.readdirSync(dir).forEach(function (f) {
+      try {
+        total += fs.statSync(path.join(dir, f)).size;
+      } catch (e) { /* gone */ }
+    });
+  } catch (e) { /* none yet */ }
+  return total;
+}
+
 function receiveUploads(req, maxFiles) {
   const dir = path.join(req.rgSession.dir, 'outbox');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   media.cleanOutbox(req.rgSession.dir);
+  if (outboxBytes(dir) > OUTBOX_MAX_BYTES) {
+    req.resume();
+    return Promise.resolve({ csrfOk: true, fields: {}, files: [{ problem: 'Too many uploads are waiting to be sent. Send or remove some, or try again tomorrow.' }] });
+  }
   return new Promise(function (resolve) {
     let csrfOk = false;
     const fields = {};
@@ -2052,37 +2080,28 @@ app.use(function (err, req, res, next) { // eslint-disable-line no-unused-vars
   send(res, messagePage(p, 'Error', 'Something went wrong on the server.', '/', 'Home'), 500);
 });
 
-// ---- Plain HTTP: setup page, CA download, redirect -----------------------
+// ---- Plain HTTP: redirect to HTTPS (plus Let's Encrypt's check) ----------
+// There's no landing page any more (1.0.0): iOS 5/6 open the HTTPS site
+// directly; the README explains TLSFix / root certificates for phones that
+// need them.
 
 function sendCaCert(req, res) {
   const der = path.join(cfg.certDir, 'ca.der');
-  // Private-CA mode only, for development; the landing page doesn't link it.
+  // Private-CA mode only, for development; nothing links it.
   if (publicCert || !fs.existsSync(der)) return res.status(404).type('text/plain').send('Not available.');
   // This content type makes iOS Safari offer "Install Profile".
   res.type('application/x-x509-ca-cert').sendFile(der);
-}
-
-// The landing page on plain HTTP: what a phone needs before it can use HTTPS.
-function setupBody(host) {
-  return html`
-<div class="panel">
-  <p><b>Step 1.</b> On iOS 3 to 9, install <b>TLSFix</b> from Cydia, so the phone can use modern HTTPS.</p>
-  <p><b>Step 2.</b> Install the updated root certificates. The "Unsigned iOS Bundle" works on any iOS version.</p>
-  <p><a href="http://tlsroot.litten.ca/" class="button">Get root certificates</a></p>
-  <p><b>Step 3.</b> Open Retrogram.</p>
-  <p><a href="https://${host}/" class="button">Open Retrogram</a></p>
-</div>`;
 }
 
 function httpApp() {
   const a = express();
   a.disable('x-powered-by');
   a.get('/ca.crt', sendCaCert);
-  a.use(platform.middleware);
-  a.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
-  a.get('/', function (req, res) {
-    send(res, layout({ title: 'Retrogram setup', platform: res.locals.platform, body: setupBody(httpsHost(req)) }));
-  });
+  // Let's Encrypt's HTTP check (certbot --webroot -w data/acme): renewal
+  // works while Retrogram keeps port 80 (1.0.0 deployment).
+  a.use('/.well-known/acme-challenge', express.static(path.join(cfg.dataDir, 'acme', '.well-known', 'acme-challenge'), {
+    dotfiles: 'deny', index: false, fallthrough: false
+  }));
   a.use(function (req, res) {
     res.redirect(301, 'https://' + httpsHost(req) + req.originalUrl);
   });
@@ -2117,10 +2136,11 @@ const httpServer = http.createServer(httpApp());
 [httpsServer, httpServer].forEach(function (server) {
   server.keepAliveTimeout = 120 * 1000;
   server.headersTimeout = 125 * 1000; // must be longer than keepAliveTimeout
-  // A whole request may take up to an hour: sending a big video from the
-  // phone (Node's default of 5 minutes cut uploads off).
-  server.requestTimeout = 60 * 60 * 1000;
 });
+// On HTTPS a whole request may take up to an hour: sending a big video from
+// the phone (Node's default of 5 minutes cut uploads off). The plain HTTP
+// redirect keeps the default.
+httpsServer.requestTimeout = 60 * 60 * 1000;
 
 // Pick up renewed certificates (e.g. certbot) without a restart.
 fs.watchFile(certPath, { interval: 60 * 1000 }, function () {
@@ -2139,7 +2159,7 @@ httpsServer.listen(cfg.port, function () {
     (gate ? ' [password protected]' : ' [open to everyone]'));
 });
 httpServer.listen(cfg.httpPort, function () {
-  console.log('Setup page (HTTP) on port ' + cfg.httpPort);
+  console.log('Redirect to HTTPS (HTTP) on port ' + cfg.httpPort);
 });
 
 let stopping = false;

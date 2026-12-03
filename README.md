@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.9.7**
+**Current version: 0.9.8**
 
 ## Features
 
@@ -180,13 +180,18 @@ couple of months. Retrogram picks up the renewed certificate without a restart.
 npm start
 ```
 
-It should report `[public certificate]`. The app listens on HTTPS port 8443,
-with a landing page on HTTP port 8080.
+It should report `[public certificate]`. The app listens on HTTPS port 8443;
+HTTP port 8080 only redirects to it.
 
 ### 4. Open it on the phone
 
-Go to `http://NAME.duckdns.org:8080/`. The landing page lists the one-time
-phone setup (TLSFix, root certificates) and links to Retrogram.
+Go to `https://NAME.duckdns.org:8443/`. iOS 5 and 6 open it as it is (they
+support TLS 1.2). If Safari says **"Cannot Verify Server Identity"**, the
+phone doesn't know Let's Encrypt's root certificate yet (iOS only trusts it
+from about iOS 10): install the updated root certificates from
+[tlsroot.litten.ca](http://tlsroot.litten.ca/) (the "Unsigned iOS Bundle"
+works on any iOS version), or tap Continue for this session. iOS 3 and 4
+also need the **TLSFix** tweak (Cydia) for modern HTTPS.
 
 ### Running on Windows with WSL2
 
@@ -217,6 +222,53 @@ New-NetFirewallRule -DisplayName "Retrogram" -Direction Inbound -Protocol TCP -L
 - **"Invalid TLS certificate or key" at startup:** the certificate request
   failed and left empty files behind. Run the acme.sh commands again.
 
+## Deploying on a VPS
+
+For a public instance on an Ubuntu/Debian server (Ubuntu 22.04 or 24.04), with Retrogram serving HTTPS itself on 443 (port 80 redirects to
+it and answers Let's Encrypt's renewal check), no reverse proxy:
+
+1. Get a domain (or a free DuckDNS name) and point its **A record** at the
+   server's IP. Open ports **80** and **443** in the provider's firewall
+   (on Oracle Cloud: the subnet's security list; `install.sh` opens them in
+   the server's own firewall too).
+
+   A free server that fits: Oracle Cloud's Always Free Ampere A1 (ARM:
+   everything Retrogram uses has ARM builds), with Ubuntu 24.04. When A1
+   is out of capacity, the free VM.Standard.E2.1.Micro (x86, 1 GB RAM, with
+   Ubuntu 22.04: Oracle doesn't offer 24.04 for it) works for a few people: `install.sh` then adds 2 GB of swap and sets
+   `MAX_ACTIVE=8` and `SEND_VIDEO_MAX_MB=300`. Moving to a bigger server
+   later is copying `/opt/retrogram/data/` and changing the DNS.
+2. On the server, as root:
+
+   ```bash
+   git clone https://github.com/Oleh325/retrogram.git /opt/retrogram
+   cd /opt/retrogram
+   DOMAIN=retrogram.example.org EMAIL=you@example.org bash deploy/install.sh
+   ```
+
+   The first run installs Node.js, ffmpeg and certbot, creates the
+   `retrogram` user and `/opt/retrogram/.env`, and stops. Put your
+   `TG_API_ID` and `TG_API_HASH` into `.env`, then run the same command
+   again: it gets a Let's Encrypt **RSA** certificate, installs the
+   `retrogram` systemd service (`deploy/retrogram.service`) and starts it.
+3. Phones open `https://retrogram.example.org/` (see "Open it on the
+   phone" above for the root certificates if Safari shows a warning).
+
+What it sets up:
+
+- The service runs as the unprivileged `retrogram` user (allowed to bind
+  ports 80/443), can only write to `data/`, and restarts on failure.
+- Certificates renew automatically (certbot's timer). Renewals use
+  Retrogram's own port 80 (`data/acme/`), so it never stops for them, and
+  `deploy/certbot-deploy-hook.sh` copies the new certificate to `data/le/`,
+  where Retrogram picks it up without a restart.
+- **Updating:** run `deploy/install.sh` again (same `DOMAIN`/`EMAIL`): it
+  pulls the code, reinstalls packages and restarts the service.
+- **Logs:** `journalctl -u retrogram -f`.
+- **Backups:** `data/` holds the users' sessions and the server secret.
+  Keep it private; backing it up means backing up other people's
+  Telegram logins.
+
 ## Configuration
 
 All settings go in `.env` (see `.env.example`):
@@ -245,8 +297,20 @@ All settings go in `.env` (see `.env.example`):
   runs the server could access those accounts, so only sign in on instances
   you trust.
 - "Log out" ends the Telegram session and deletes its data from the server.
+  Sessions unused for `SESSION_TTL_DAYS` are logged out and deleted.
+- Each visitor's session and files are kept apart: folders are named by a
+  keyed hash of the cookie, and every file and media request is checked to
+  stay inside the visitor's own folder.
 - Everyone on an instance shares its `api_id`. If someone abuses it, Telegram
-  can ban the `api_id` for everyone, which is why logins per IP are limited.
+  can ban the `api_id` for everyone, so the server limits logins per IP,
+  sending (20 messages a minute), other actions (60 a minute: reactions,
+  pins, drafts...) and new groups/channels (5 an hour) per session.
+- Pages can't be framed by other sites, don't send their address to the
+  sites links open, and every form needs a per-session token. Files from
+  Telegram are only shown in the browser when they're a safe type (never
+  as HTML), and ffmpeg only reads real audio/video formats.
+- Each session's waiting uploads are capped (4 GB), and big media is
+  limited by `MEDIA_MAX_MB` / `SEND_VIDEO_MAX_MB`.
 - Never commit `.env` or `data/`.
 
 ## Credits
@@ -266,6 +330,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.9.8 | Release preparation: security review (security headers, action limits, upload quota, safer ffmpeg input), VPS deployment kit (`deploy/`: install script, systemd service, certificate renewal while running), no more HTTP landing page (plain HTTP redirects to HTTPS) |
 | 0.9.7 | Message drafts: what you typed but didn't send stays in the box (with its reply) when you come back, also on your other devices, and the chat list shows "Draft:" |
 | 0.9.6 | "Chats" from a chat goes back to the list you came from (All, a folder or the archive), scrolled to that chat |
 | 0.9.5 | Unread reactions to your messages: a ♥ badge in the chat list and a ♥ button in the chat that jumps to them; scheduled messages: hold Send to send later (quick times or iOS's date and time picker), and a list of scheduled messages (shown like the chat) with Send now and Delete |
@@ -317,6 +382,8 @@ src/media.js          ffmpeg conversions for iOS 6 (voice, GIFs, videos)
 public/app.js         polling, older messages and sending, for the chat list and the open chat
 public/style.css      styles (iOS 6 under .ios6)
 scripts/make-certs.js private CA fallback
+deploy/               VPS install script, systemd service, certbot hook
+TESTING.md            the release checklist for the iPhone 4S
 ```
 
 Rules for contributors (iOS 6 target, ES5, security) are in
