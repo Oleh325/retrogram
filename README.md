@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.9.6**
+**Current version: 0.9.7**
 
 ## Features
 
@@ -37,6 +37,7 @@ light server-rendered HTML that works in Safari 6.
 - A blue dot on the picture of people who are online (chat list)
 - Unread reactions to your messages: a ♥ badge and a button that jumps to them
 - Scheduled messages: hold Send to send later; see, send now or delete them
+- Drafts: unsent text stays in the box (and syncs with your other devices)
 - Chat info: tap a chat's name or picture (or a sender's in a group) for its profile (phone, username,
   bio or description, link, members), notifications, contact editing,
   sharing, blocking, and its shared photos, voice messages, files and links
@@ -265,6 +266,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.9.7 | Message drafts: what you typed but didn't send stays in the box (with its reply) when you come back, also on your other devices, and the chat list shows "Draft:" |
 | 0.9.6 | "Chats" from a chat goes back to the list you came from (All, a folder or the archive), scrolled to that chat |
 | 0.9.5 | Unread reactions to your messages: a ♥ badge in the chat list and a ♥ button in the chat that jumps to them; scheduled messages: hold Send to send later (quick times or iOS's date and time picker), and a list of scheduled messages (shown like the chat) with Send now and Delete |
 | 0.9.4 | Photo viewer shows who sent the photo and when; a chat opened at an older message loads newer ones as you scroll down (then goes live); comments start from the first one; the ↓ button goes back along the replies you followed before going to the latest; in chats, iOS's tap-the-status-bar scroll to the top is undone (it took taps on the chat's name); tapping "Chats" scrolls the chat list to the top |

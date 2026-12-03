@@ -100,13 +100,17 @@ function chatRow(chat, peers, key) {
   const muted = peers.isMuted(chat);
   const who = previewAuthor(chat, msg, peers, saved);
   const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
+  // A draft (0.9.7) replaces the preview, like Telegram ("Draft: ...").
+  const draft = peers.draftOf ? peers.draftOf(chat) : null;
   const badges = badgeGroup(chat.unread_count > 0 ? count : '', muted, chat.unread_mention_count > 0,
     chat.unread_reaction_count > 0, peers.isPinnedIn(chat, key || 'chatListMain'));
   const inner = html`<a href="/chat/${chat.id}#bottom">
 ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}${!saved && peers.isOnline(chat) ? html`<span class="online-dot"></span>` : ''}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
-${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}</span></span>
+${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${draft
+    ? html`<span class="draft">Draft: </span>${shorten(draft.text)}`
+    : html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}`}</span></span>
 </span>
 </a>`;
   // data-sig: a short fingerprint of the row, so app.js can tell whether a

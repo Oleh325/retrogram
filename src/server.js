@@ -1054,11 +1054,14 @@ app.get('/chat/:id', async function (req, res) {
   const forward = await forwardDraft(tg, chat, req.query.fwd_from, req.query.fwd_ids);
   // ?reply=<id>: open with a reply to that message set up (the info page's
   // viewer: Reply).
-  const replyId = parseId(String(req.query.reply || ''));
+  // The chat's draft (0.9.7: kept by Telegram) fills the box, with its
+  // reply, unless the page is about something else.
+  const draft = !thread && !forward ? tg.draftOf(chat) : null;
+  const replyId = parseId(String(req.query.reply || '')) || (draft && draft.replyTo) || null;
   const replyMsg = replyId && !forward && !postBlockIn(tg, chat, thread) ? await tg.getMessage(chat.id, replyId) : null;
   const reply = replyMsg ? { id: replyMsg.id, title: 'Reply to ' + tg.senderName(replyMsg), text: quoteLine(replyMsg) } : null;
   await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread, reply: reply,
-    latest: !!req.query.latest });
+    latest: !!req.query.latest, draft: draft ? draft.text : '' });
 });
 
 // ---- Topics (forum groups) and comments (channel posts) ----
@@ -1503,6 +1506,21 @@ app.post('/chat/:id/attach', async function (req, res) {
     return send(res, attachPage(res.locals.platform, req.rgSession.csrf, chat, query, msg), 400);
   }
   res.redirect(303, '/chat/' + chat.id + (query ? '?' + query : '') + '#bottom');
+});
+
+// The message box's draft (0.9.7): saved by the page a moment after typing
+// and when leaving the chat (XHR, 204). Empty text clears it.
+app.post('/chat/:id/draft', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const text = String(req.body.text || '').slice(0, 4096);
+  const replyTo = parseId(String(req.body.reply_to || '')) || 0;
+  try {
+    await c.tg.setDraft(c.chat.id, /\S/.test(text) ? text : '', replyTo);
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
 });
 
 // Joins a group or channel (the Join button of a read-only chat).

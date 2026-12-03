@@ -421,6 +421,15 @@ their own session.
   otherwise. An unknown id opens the chat normally.
 - **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
   under the header. Pinning/unpinning reloads the page.
+- **Drafts** (0.9.7): the chat's draft (`chat.draft_message`, kept from
+  `updateChatDraftMessage`; `tg.draftOf`) fills the message box, with its
+  reply strip, when the chat opens (not in topics or comments). `app.js`
+  saves the box (`POST /chat/:id/draft`, `setChatDraftMessage` with
+  `draftMessageContentText`; empty clears it) two seconds after typing
+  stops, when the reply changes, and on `pagehide` / `beforeunload` with a
+  synchronous XHR (iOS drops others as the page goes); not while editing
+  or forwarding. The chat list shows a red "Draft: …" instead of the
+  preview.
 - **Back to the list at the chat** (0.9.6): "Chats" in a chat (and in a
   forum's topic list) links to `/chats?<last list>&at=<chat>`. The last
   list (All, archive or a folder) is a cookie (`rg_list`, set by /chats).

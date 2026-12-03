@@ -3830,3 +3830,12 @@ a.from {
   vertical-align: top;
   margin-top: 2px;
 }
+
+/* ---- 0.9.7: drafts ("Draft:" in the chat list, red like Telegram) ---- */
+.row-bottom .draft {
+  color: #d23b3b;
+}
+
+.dark .row-bottom .draft {
+  color: #ff7b7b;
+}

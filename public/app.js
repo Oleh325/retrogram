@@ -2003,6 +2003,9 @@
     byId('compose-mode-text').textContent = mode ? mode.text : '';
     composeMode.style.display = mode ? 'block' : 'none';
     barResized();
+    if (typeof draftLater === 'function' && !(mode && (mode.kind === 'edit' || mode.kind === 'forward'))) {
+      draftLater(); // a reply (or its end) belongs to the draft too
+    }
     // The send bar is taller with the strip: keep the last message clear of it.
     if (mode) {
       document.body.classList.add('compose-extra');
@@ -2032,6 +2035,53 @@
       body += '&' + k + '=' + encodeURIComponent(fields[k]);
     });
     request('POST', chatUrl + path, body, done);
+  }
+
+  // ---- drafts (0.9.7) ----
+  // What's in the message box is saved as the chat's draft (Telegram keeps
+  // it, so it's there on coming back and on other devices): two seconds
+  // after typing stops, and when leaving the page (then with a synchronous
+  // request: iOS drops others as the page goes). Not while editing or
+  // forwarding, and not in topics or comments. An empty box clears it.
+  var draftTimer = null;
+  var savedDraft = input && byId('compose-reply') ? input.value + '|' + byId('compose-reply').value : '|';
+
+  function saveDraft(sync) {
+    clearTimeout(draftTimer);
+    if (!stick || thread || !input || !form || !form.elements._csrf ||
+        byId('compose-edit').value || byId('compose-fwd-from').value) {
+      return;
+    }
+    var reply = byId('compose-reply').value;
+    var key = input.value + '|' + reply;
+    if (key === savedDraft) {
+      return;
+    }
+    savedDraft = key;
+    var body = '_csrf=' + encodeURIComponent(form.elements._csrf.value) +
+      '&text=' + encodeURIComponent(input.value) + '&reply_to=' + encodeURIComponent(reply);
+    if (sync) {
+      try {
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', chatUrl + '/draft', false);
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.send(body);
+      } catch (e) { /* leaving anyway */ }
+    } else {
+      request('POST', chatUrl + '/draft', body, function () {});
+    }
+  }
+
+  function draftLater() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () { saveDraft(false); }, 2000);
+  }
+
+  if (stick && input && form && byId('compose-reply')) {
+    input.addEventListener('input', draftLater, false);
+    window.addEventListener('pagehide', function () { saveDraft(true); }, false);
+    window.addEventListener('beforeunload', function () { saveDraft(true); }, false);
   }
 
   function deleteMessages(ids, revoke) {

@@ -207,6 +207,7 @@ function create(cfg, dir) {
 
       case 'updateChatDraftMessage':
         patch(u.chat_id, function (c) {
+          c.draft_message = u.draft_message || null;
           u.positions.forEach(function (p) { setPosition(c, p); });
         });
         break;
@@ -1006,6 +1007,32 @@ function create(cfg, dir) {
       const u = users.get(t.user_id);
       if (!u || u.isBot || u.deleted || !u.status || u.status._ !== 'userStatusOnline') return false;
       return !u.status.expires || u.status.expires * 1000 > Date.now();
+    },
+
+    // ---- drafts (0.9.7) ----
+
+    // A chat's draft: { text, replyTo } (replyTo: a message id or 0), or null.
+    draftOf(chat) {
+      const d = chat && chat.draft_message;
+      const text = d && d.content && d.content._ === 'draftMessageContentText' && d.content.text ? d.content.text.text : '';
+      if (!text) return null;
+      const r = d.reply_to;
+      return { text: text, replyTo: r && r._ === 'inputMessageReplyToMessage' ? r.message_id : 0 };
+    },
+
+    // Saves what's in the message box as the chat's draft (Telegram keeps
+    // it, so other devices see it), or clears it (empty text).
+    async setDraft(chatId, text, replyToId) {
+      await client.invoke({
+        _: 'setChatDraftMessage',
+        chat_id: chatId,
+        draft_message: text ? {
+          _: 'draftMessage',
+          reply_to: replyToId ? { _: 'inputMessageReplyToMessage', message_id: replyToId } : null,
+          date: 0,
+          content: { _: 'draftMessageContentText', text: { _: 'formattedText', text: text } }
+        } : null
+      });
     },
 
     // ---- scheduled messages (0.9.5) ----
