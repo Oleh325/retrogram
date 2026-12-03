@@ -235,7 +235,11 @@
     if (status !== null && byId('chat-status')) {
       byId('chat-status').textContent = decodeURIComponent(status);
       // No second line (e.g. Saved Messages): the title is centered.
-      byId('chat-status').parentNode.className = 'with-sub' + (status ? '' : ' no-sub');
+      var h1 = byId('chat-status').parentNode;
+      if (h1.nodeName !== 'H1') {
+        h1 = h1.parentNode; // inside the link to the chat's info
+      }
+      h1.className = 'with-sub' + (status ? '' : ' no-sub');
     }
     var mentions = xhr.getResponseHeader('X-Mentions');
     if (mentions !== null && byId('mention-jump')) {
@@ -543,7 +547,8 @@
 
     oldest = xhr.getResponseHeader('X-Oldest');
     olderLink.href = chatUrl + '?before=' + oldest + (thread ? '&' + thread : '');
-    // Keep the same messages on screen.
+    // Keep the same messages on screen. (iOS 6 redraws the screen for this,
+    // so the chat flickers once; reserving room above didn't help, 0.9.1.)
     scrollToQuietly(top + pageHeight() - height);
     restorePhotos();
     afterView();

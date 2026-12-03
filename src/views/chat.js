@@ -495,13 +495,18 @@ function chatPage(opts) {
   const scripted = opts.isLatest || !!opts.aroundId;
   const pinned = opts.pinned;
   const fwd = opts.forward;
+  // A reply set up from elsewhere (the info page's viewer): { id, title, text }.
+  const rep = !fwd && opts.reply ? opts.reply : null;
+  const strip = fwd ? { title: fwd.title, text: fwd.preview } : rep;
   return layout({
     title: title,
     subtitle: thread ? thread.subtitle : opts.subtitle || '',
     platform: opts.platform,
-    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (fwd ? ' compose-extra' : '') +
+    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (strip ? ' compose-extra' : '') +
       (opts.readOnly && opts.readOnly.join ? ' compose-tall' : ''),
     back: thread ? thread.back : { href: '/chats', label: 'Chats' },
+    // The title and picture open the chat's info (a topic: the group's).
+    titleHref: thread && thread.root ? null : '/chat/' + chat.id + '/info',
     action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + q + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
@@ -526,8 +531,8 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
 </form>` : html`<form method="post" action="/chat/${chat.id}/send${q}" class="compose" id="compose">
   ${csrfField(opts.csrf)}
   <p class="error" id="send-error"${opts.error ? '' : html` style="display:none"`}>${opts.error || ''}</p>
-  <div class="compose-mode" id="compose-mode"${fwd ? '' : html` style="display:none"`}><a href="${fwd ? '/chat/' + chat.id + '#bottom' : '#'}" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title">${fwd ? fwd.title : ''}</span><span class="compose-text" id="compose-mode-text">${fwd ? fwd.preview : ''}</span></div>
-  <input type="hidden" name="reply_to" id="compose-reply" value="">
+  <div class="compose-mode" id="compose-mode"${strip ? '' : html` style="display:none"`}><a href="${strip ? '/chat/' + chat.id + q + '#bottom' : '#'}" class="compose-cancel" id="compose-cancel" aria-label="Cancel">&#215;</a><span class="compose-title" id="compose-title">${strip ? strip.title : ''}</span><span class="compose-text" id="compose-mode-text">${strip ? strip.text : ''}</span></div>
+  <input type="hidden" name="reply_to" id="compose-reply" value="${rep ? rep.id : ''}">
   <input type="hidden" name="edit" id="compose-edit" value="">
   <input type="hidden" name="fwd_from" id="compose-fwd-from" value="${fwd ? fwd.from : ''}">
   <input type="hidden" name="fwd_ids" id="compose-fwd-ids" value="${fwd ? fwd.ids.join(',') : ''}">

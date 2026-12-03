@@ -36,4 +36,7 @@ const clip = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-wi
 // Camera, for taking a photo or video to send.
 const camera = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle fill="none" stroke="currentColor" stroke-width="2" cx="12" cy="13" r="3.5"/>', 'icon-camera');
 
-module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera };
+// Microphone, for voice messages in shared media.
+const mic = svg('0 0 24 24', '<rect fill="currentColor" x="9" y="3" width="6" height="11" rx="3"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 11a6 6 0 0 0 12 0M12 17v4"/>', 'icon-mic');
+
+module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera, mic };

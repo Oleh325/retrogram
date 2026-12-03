@@ -47,7 +47,10 @@ their own session.
     - measure positions with `offsetTop`, not `getBoundingClientRect()`
       (iOS 6 can report it in page coordinates, so it always looks visible)
     - don't trigger on a fraction of the page height or chain loads after an
-      insert: every insert makes the page longer It inserts only the new batch at the
+      insert: every insert makes the page longer
+    - iOS 6 flickers once per batch (it redraws the screen for the scroll
+      correction). Reserving empty room above the list (0.9.1) didn't help,
+      so it was dropped: it's an iOS 6 quirk. It inserts only the new batch at the
     top of the same list (no rebuild of the whole list),
     keeping the scroll position, and never while a finger is on the screen
     (that interrupts scrolling on iOS 6). The server renders the join
@@ -233,6 +236,33 @@ their own session.
   - `refreshMedia` (in `afterView`) loads video/GIF previews and puts the
     playing / downloading state back after list refreshes replace rows.
   - `MEDIA_MAX_MB` (200) caps what may be downloaded; `FILES_MAX_MB` is 500.
+- **Chat info** (0.9.1, `views/profile.js`, `tg.profile`): the chat
+  header's title and picture link to `/chat/:id/info` (`titleHref` in
+  `layout`; a topic links to its group's). Users: picture, name, status,
+  phone (tel: link), @username, bio (`getUserFullInfo`), Send message,
+  Notifications switch, Add to / Edit contact (`addContact` with
+  `importedContact`), Delete contact (`removeContacts`), Share contact
+  (`inputMessageContact` to a chat picked like Forward), Block / Unblock
+  (`setMessageSenderBlockList`, `blockListMain`). Groups and channels:
+  description, t.me link or invite link, Share link (sends the link),
+  members (groups: up to 50, `/user/:id/info` opens a member's info).
+  Shared media (`/chat/:id/info/photos|voice|files|links`,
+  `searchChatMessages` with a filter): one page that grows: `public/info.js`
+  loads the next batch near the end (`#shared-list` `data-next`; an XHR
+  gets just the items, `X-Next` where the next starts; without JS, "More"
+  links ?from=). Photos and videos share a 4-across grid
+  (`searchMessagesFilterPhotoAndVideo`; smallest size >= 160 px with the
+  minithumbnail behind it): a photo opens the viewer like in the chat
+  (`fetchAround` /chat/:id/media, so "N of total" counts all the chat's
+  photos and swiping goes on; hold: Go to message), a video plays
+  (`?wait=1`). Voice messages open the chat there, files open via /media
+  (the icon is `.shared-icon.file-ext`: `.doc` is the chat's file row),
+  links come from text entities (only http(s); other schemes are left out).
+  Rows show the sender. Holding a link: Open link / Go to message. The
+  viewer's hold menu has Save image, Go to message, and Reply / Delete when
+  `/chat/:id/msg/:mid` allows them; Reply opens `/chat/:id?reply=<id>`,
+  which renders the chat with that reply set up in the send bar. All plain
+  forms with 303 redirects (`?done=` shows a note).
 - **Sending photos and videos** (0.9.0): a camera button and a paperclip
   left of the message box, each with a transparent file field over it
   (`filePicker` in app.js: a tap on it opens iOS's picker; a script can't).

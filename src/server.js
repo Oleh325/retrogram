@@ -18,6 +18,7 @@ const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { topicsPage, topicRows } = require('./views/topics');
+const profileViews = require('./views/profile');
 const { chatPage, attachPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
@@ -907,6 +908,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     replies: replies,
     pinned: pinned,
     forward: opts.forward,
+    reply: opts.reply,
     readOnly: postBlockIn(tg, chat, thread),
     autoLimits: res.locals.prefs.autoPhotos ? await tg.autoDownloadLimits() : null,
     subtitle: tg.chatSubtitle(chat),
@@ -957,7 +959,12 @@ app.get('/chat/:id', async function (req, res) {
     return renderTopics(req, res, tg, chat);
   }
   const forward = await forwardDraft(tg, chat, req.query.fwd_from, req.query.fwd_ids);
-  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread });
+  // ?reply=<id>: open with a reply to that message set up (the info page's
+  // viewer: Reply).
+  const replyId = parseId(String(req.query.reply || ''));
+  const replyMsg = replyId && !forward && !postBlockIn(tg, chat, thread) ? await tg.getMessage(chat.id, replyId) : null;
+  const reply = replyMsg ? { id: replyMsg.id, title: 'Reply to ' + tg.senderName(replyMsg), text: quoteLine(replyMsg) } : null;
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread, reply: reply });
 });
 
 // ---- Topics (forum groups) and comments (channel posts) ----
@@ -1378,6 +1385,177 @@ app.get('/resolve/:username', async function (req, res) {
   const post = parseInt(req.query.post, 10);
   // Telegram's post numbers are server ids; TDLib's message ids are those x 2^20.
   res.redirect(303, '/chat/' + chat.id + (post > 0 ? '?at=' + post * 1048576 : '#bottom'));
+});
+
+// ---- Chat info (profiles, 0.9.1) -------------------------------------------
+
+async function infoChat(req, res) {
+  const tg = await readyClient(req);
+  if (!tg) {
+    res.redirect(303, '/tg');
+    return null;
+  }
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) {
+    chatNotFound(res);
+    return null;
+  }
+  return { tg: tg, chat: chat };
+}
+
+async function renderInfo(req, res, c, notes, status) {
+  notes = notes || {};
+  const info = await c.tg.profile(c.chat);
+  send(res, profileViews.infoPage({
+    platform: res.locals.platform, csrf: req.rgSession.csrf, chat: c.chat, peers: c.tg, info: info,
+    status: c.tg.chatSubtitle(c.chat), muted: c.tg.isMuted(c.chat), saved: c.tg.isSavedMessages(c.chat),
+    message: notes.message, error: notes.error
+  }), status);
+}
+
+app.get('/chat/:id/info', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const notes = { saved: 'Saved.', blocked: 'Blocked.', unblocked: 'Unblocked.', deleted: 'Contact deleted.', shared: 'Shared.' };
+  await renderInfo(req, res, c, { message: notes[req.query.done] || '' });
+});
+
+// Shared photos, voice messages, files or links (?from= for more).
+app.get('/chat/:id/info/:type', async function (req, res, next) {
+  // (contact and share have their own routes below; Express 5 has no
+  // patterns in route paths.)
+  if (!profileViews.TYPES[req.params.type]) return next();
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const from = parseId(String(req.query.from || '')) || 0;
+  const found = await c.tg.sharedMedia(c.chat.id, req.params.type, from);
+  if (isXhr(req)) {
+    // The next batch for the page (info.js): just the items; X-Next is
+    // where the one after starts ('' at the end).
+    res.set('X-Next', String(found.next || ''));
+    return send(res, profileViews.mediaItems(c.chat, req.params.type, found.messages, c.tg).__raw);
+  }
+  send(res, profileViews.mediaListPage({
+    platform: res.locals.platform, csrf: req.rgSession.csrf, peers: c.tg,
+    chat: c.chat, type: req.params.type, messages: found.messages, next: found.next
+  }));
+});
+
+app.post('/chat/:id/info/mute', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  try {
+    await c.tg.setMuted(c.chat.id, req.body.mute === '1');
+  } catch (err) {
+    return renderInfo(req, res, c, { error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/chat/' + c.chat.id + '/info');
+});
+
+// The user of a private chat's info page, or null (after answering).
+function infoUser(c, res) {
+  const t = c.chat.type || {};
+  if (t._ !== 'chatTypePrivate') {
+    res.redirect(303, '/chat/' + c.chat.id + '/info');
+    return null;
+  }
+  return t.user_id;
+}
+
+app.get('/chat/:id/info/contact', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c || !infoUser(c, res)) return;
+  send(res, profileViews.contactPage(res.locals.platform, req.rgSession.csrf, c.chat, await c.tg.profile(c.chat)));
+});
+
+app.post('/chat/:id/info/contact', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const userId = infoUser(c, res);
+  if (!userId) return;
+  const first = String(req.body.first || '').trim().slice(0, 64);
+  const last = String(req.body.last || '').trim().slice(0, 64);
+  const info = await c.tg.profile(c.chat);
+  if (!first) {
+    return send(res, profileViews.contactPage(res.locals.platform, req.rgSession.csrf, c.chat,
+      Object.assign(info, { first: first, last: last }), 'Enter a first name.'), 400);
+  }
+  try {
+    await c.tg.saveContact(userId, first, last);
+  } catch (err) {
+    return send(res, profileViews.contactPage(res.locals.platform, req.rgSession.csrf, c.chat,
+      Object.assign(info, { first: first, last: last }), describeError(err)), 400);
+  }
+  res.redirect(303, '/chat/' + c.chat.id + '/info?done=saved');
+});
+
+app.post('/chat/:id/info/contact/delete', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const userId = infoUser(c, res);
+  if (!userId) return;
+  try {
+    await c.tg.deleteContact(userId);
+  } catch (err) {
+    return renderInfo(req, res, c, { error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/chat/' + c.chat.id + '/info?done=deleted');
+});
+
+app.post('/chat/:id/info/block', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const userId = infoUser(c, res);
+  if (!userId) return;
+  const on = req.body.on === '1';
+  try {
+    await c.tg.setBlocked(userId, on);
+  } catch (err) {
+    return renderInfo(req, res, c, { error: describeError(err) }, 400);
+  }
+  res.redirect(303, '/chat/' + c.chat.id + '/info?done=' + (on ? 'blocked' : 'unblocked'));
+});
+
+// Share a user's contact card, or a group's / channel's link, with a chat.
+app.get('/chat/:id/info/share', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const user = (c.chat.type || {})._ === 'chatTypePrivate';
+  const targets = c.tg.getMainChats(CHAT_LIMIT).filter(function (t) { return c.tg.canPostTo(t); });
+  send(res, profileViews.sharePage(res.locals.platform, req.rgSession.csrf, c.chat,
+    user ? 'Share contact' : 'Share link', targets, c.tg));
+});
+
+app.post('/chat/:id/info/share', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const to = parseId(String(req.body.to || ''));
+  const target = to === null ? null : c.tg.getChat(to);
+  if (!target || !c.tg.canPostTo(target)) return res.redirect(303, '/chat/' + c.chat.id + '/info');
+  try {
+    if ((c.chat.type || {})._ === 'chatTypePrivate') {
+      await c.tg.sendContact(target.id, c.chat.type.user_id);
+    } else {
+      const info = await c.tg.profile(c.chat);
+      const link = info.username ? 'https://t.me/' + info.username : info.inviteLink;
+      if (!link) throw new UserError('This chat has no link to share.');
+      await c.tg.sendText(target.id, link, 0);
+    }
+  } catch (err) {
+    return renderInfo(req, res, c, { error: err instanceof UserError ? err.message : describeError(err) }, 400);
+  }
+  res.redirect(303, '/chat/' + target.id + '#bottom');
+});
+
+// A group member's info: their private chat's info page.
+app.get('/user/:id/info', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id ? await tg.privateChat(id) : null;
+  if (!chat) return chatNotFound(res);
+  res.redirect(303, '/chat/' + chat.id + '/info');
 });
 
 app.get('/user/:id', async function (req, res) {

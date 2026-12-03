@@ -222,6 +222,7 @@ function create(cfg, dir) {
           status: u.user.status,
           isBot: !!(u.user.type && u.user.type._ === 'userTypeBot'),
           phone: u.user.phone_number || '',
+          isContact: !!u.user.is_contact,
           deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
           photo: u.user.profile_photo ? u.user.profile_photo.small : null
@@ -232,7 +233,8 @@ function create(cfg, dir) {
       case 'updateSupergroup':
         supergroups.set(u.supergroup.id, {
           status: u.supergroup.status, isChannel: u.supergroup.is_channel, members: u.supergroup.member_count,
-          isForum: !!u.supergroup.is_forum, joinToSend: !!u.supergroup.join_to_send_messages
+          isForum: !!u.supergroup.is_forum, joinToSend: !!u.supergroup.join_to_send_messages,
+          username: u.supergroup.usernames && u.supergroup.usernames.active_usernames.length ? u.supergroup.usernames.active_usernames[0] : ''
         });
         break;
 
@@ -944,6 +946,103 @@ function create(cfg, dir) {
         default:
           return { text: 'You can\'t send messages here.', join: false };
       }
+    },
+
+    // ---- profiles (0.9.1) ----
+
+    // What a chat's info page shows. For a private chat: { kind: 'user',
+    // userId, name, first, last, phone, username, bio, isContact, isBot,
+    // blocked, deleted }; for groups and channels: { kind: 'group' |
+    // 'channel', description, username, inviteLink, members (count),
+    // memberList: [{ id, name, accent, photo, status }] (groups only, up to
+    // 50) }. Telegram's own data, fetched when the page opens.
+    async profile(chat) {
+      const t = chat.type || {};
+      if (t._ === 'chatTypePrivate' || t._ === 'chatTypeSecret') {
+        const u = users.get(t.user_id) || {};
+        const full = await client.invoke({ _: 'getUserFullInfo', user_id: t.user_id }).catch(function () { return {}; });
+        return {
+          kind: 'user', userId: t.user_id, name: u.name || chat.title, first: u.first || '', last: u.last || '',
+          phone: u.phone || '', username: u.username || '', bio: full.bio ? full.bio.text : '',
+          isContact: !!u.isContact, isBot: !!u.isBot, deleted: !!u.deleted,
+          blocked: !!full.block_list, self: t.user_id === myId
+        };
+      }
+      const out = { kind: t._ === 'chatTypeSupergroup' && t.is_channel ? 'channel' : 'group', description: '', username: '',
+        inviteLink: '', members: 0, memberList: [] };
+      let memberIds = [];
+      if (t._ === 'chatTypeSupergroup') {
+        const sg = supergroups.get(t.supergroup_id) || {};
+        out.username = sg.username || '';
+        const full = await client.invoke({ _: 'getSupergroupFullInfo', supergroup_id: t.supergroup_id }).catch(function () { return {}; });
+        out.description = full.description || '';
+        out.members = full.member_count || sg.members || 0;
+        out.inviteLink = full.invite_link ? full.invite_link.invite_link : '';
+        if (out.kind === 'group') {
+          const r = await client.invoke({ _: 'getSupergroupMembers', supergroup_id: t.supergroup_id,
+            filter: { _: 'supergroupMembersFilterRecent' }, offset: 0, limit: 50 }).catch(function () { return { members: [] }; });
+          memberIds = r.members;
+        }
+      } else if (t._ === 'chatTypeBasicGroup') {
+        const full = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: t.basic_group_id }).catch(function () { return {}; });
+        out.description = full.description || '';
+        out.inviteLink = full.invite_link ? full.invite_link.invite_link : '';
+        memberIds = (full.members || []).slice(0, 50);
+        out.members = (basicGroups.get(t.basic_group_id) || {}).members || memberIds.length;
+      }
+      out.memberList = memberIds.filter(function (m) { return m.member_id && m.member_id._ === 'messageSenderUser'; })
+        .map(function (m) {
+          const id = m.member_id.user_id;
+          const u = users.get(id) || {};
+          const st = m.status ? m.status._ : '';
+          return { id: id, name: u.name || 'Unknown', accent: u.accent, photo: u.photo || null,
+            status: id === myId ? 'you' : statusText(u.status),
+            role: st === 'chatMemberStatusCreator' ? 'owner' : st === 'chatMemberStatusAdministrator' ? 'admin' : '' };
+        });
+      return out;
+    },
+
+    // A chat's shared media for its info page, newest first: type 'photos'
+    // (photos and videos),
+    // 'voice', 'files' or 'links'; fromId: the oldest one already shown (0
+    // for the first page). Returns { messages, next (fromId for more, or 0) }.
+    async sharedMedia(chatId, type, fromId) {
+      const filters = { photos: 'searchMessagesFilterPhotoAndVideo', voice: 'searchMessagesFilterVoiceNote',
+        files: 'searchMessagesFilterDocument', links: 'searchMessagesFilterUrl' };
+      if (!filters[type]) return { messages: [], next: 0 };
+      const limit = type === 'photos' ? 60 : 40;
+      const r = await client.invoke({ _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: fromId || 0,
+        offset: 0, limit: limit, filter: { _: filters[type] } }).catch(function () { return { messages: [] }; });
+      const messages = (r.messages || []).filter(function (m) { return !fromId || m.id < fromId; });
+      return { messages: messages, next: messages.length >= limit - 1 ? messages[messages.length - 1].id : 0 };
+    },
+
+    // Adds a user to contacts, or renames one (Edit contact).
+    async saveContact(userId, first, last) {
+      const u = users.get(userId) || {};
+      await client.invoke({ _: 'addContact', user_id: userId,
+        contact: { _: 'importedContact', phone_number: u.phone || '', first_name: first, last_name: last },
+        share_phone_number: false });
+    },
+
+    async deleteContact(userId) {
+      await client.invoke({ _: 'removeContacts', user_ids: [userId] });
+    },
+
+    async setBlocked(userId, blocked) {
+      await client.invoke({ _: 'setMessageSenderBlockList', sender_id: { _: 'messageSenderUser', user_id: userId },
+        block_list: blocked ? { _: 'blockListMain' } : null });
+    },
+
+    // Sends a user's contact card to a chat (Share contact).
+    async sendContact(chatId, userId) {
+      const u = users.get(userId) || {};
+      countSend();
+      const pending = await client.invoke({ _: 'sendMessage', chat_id: chatId, input_message_content: {
+        _: 'inputMessageContact',
+        contact: { _: 'contact', phone_number: u.phone || '', first_name: u.first || u.name || '', last_name: u.last || '', vcard: '', user_id: userId }
+      } });
+      await waitForSent(pending.id);
     },
 
     // ---- topics (forum groups) and comments (message threads) ----

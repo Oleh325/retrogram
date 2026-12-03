@@ -55,6 +55,7 @@ function topicsPage(opts) {
     platform: opts.platform,
     bodyClass: 'list-page topics-page',
     back: { href: '/chats', label: 'Chats' },
+    titleHref: '/chat/' + chat.id + '/info',
     right: avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: ['/static/viewer.js', '/static/app.js'],
     body: html`<ul id="live" class="list chats" data-poll="/chat/${chat.id}/topics" data-version="${opts.version}">${topicRows(chat, opts.topics, opts.peers)}</ul>`
