@@ -1660,10 +1660,70 @@
     });
   }
 
+  // ---- reactions (0.9.2) ----
+  // A tap on a reaction pill puts ours there or takes it back (shown at
+  // once, then the list refreshes). "React..." in the message sheet opens a
+  // grid of the emoji this chat allows (newer ones as pictures).
+  function react(msgId, emoji, on) {
+    post('/react', { msg: msgId, emoji: emoji, on: on ? '1' : '0' }, function (xhr) {
+      if (xhr.status === 204) {
+        poll();
+      } else {
+        alert(xhr.responseText || 'Could not react to the message.');
+        poll();
+      }
+    });
+  }
+
+  function reactSheet(msgId) {
+    request('GET', chatUrl + '/msg/' + msgId + '/reactions?t=' + now(), null, function (xhr) {
+      var data = null;
+      try {
+        data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+      } catch (e) { /* ignore */ }
+      if (!data || !data.reactions.length) {
+        alert('Reactions are turned off here.');
+        return;
+      }
+      Retro.sheet(data.reactions.map(function (r) {
+        return { html: r.html, run: function () { react(msgId, r.emoji, true); } };
+      }), { grid: true });
+    });
+  }
+
+  if (stick) {
+    document.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== document && !(el.className && /(^| )reaction( |$)/.test(el.className))) {
+        el = el.parentNode;
+      }
+      if (!el || el === document || !el.getAttribute('data-react')) {
+        return;
+      }
+      e.preventDefault();
+      var on = !el.classList.contains('chosen');
+      // Show it at once; the refresh brings the real counts.
+      var count = el.querySelector('.count');
+      var n = parseInt(count.textContent, 10);
+      if (!isNaN(n) && String(n) === count.textContent) {
+        count.textContent = String(Math.max(0, n + (on ? 1 : -1)));
+      }
+      if (on) {
+        el.classList.add('chosen');
+      } else {
+        el.classList.remove('chosen');
+      }
+      react(el.getAttribute('data-msg'), el.getAttribute('data-react'), on);
+    }, false);
+  }
+
   function sheetFor(li, p) {
     var ids = li.getAttribute('data-ids');
     var id = ids.split(',')[0];
     var buttons = [];
+    buttons.push({ label: 'React...', run: function () {
+      reactSheet(id);
+    } });
     if (p.reply && input) {
       buttons.push({ label: 'Reply', run: function () {
         setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });

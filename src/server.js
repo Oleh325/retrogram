@@ -12,7 +12,7 @@ const config = require('./config');
 const appAuthLib = require('./appAuth');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
-const { layout, html } = require('./views/html');
+const { layout, html, esc } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
@@ -25,6 +25,7 @@ const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
 const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
+const { emojify, emojiPng, emojiImage } = require('./emoji');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
@@ -109,9 +110,11 @@ app.use(function (req, res, next) {
 // Sends HTML, gzipped when the browser accepts it (Safari 6 does): chat
 // pages and refreshes are mostly repetitive markup and shrink a lot, which
 // matters on slow connections.
+// Sends a page or fragment (HTML): newer emoji become pictures (emoji.js),
+// gzipped when the phone asks for it.
 function send(res, body, status) {
   res.status(status || 200).type('html');
-  const text = String(body);
+  const text = emojify(String(body));
   if (text.length > 1024 && /\bgzip\b/.test(res.req.get('accept-encoding') || '')) {
     res.set('Content-Encoding', 'gzip');
     res.vary('Accept-Encoding');
@@ -431,6 +434,34 @@ app.post('/chat/:id/pin-chat', async function (req, res) {
   if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return res.status(400).type('text/plain').send('This chat isn\'t in this list.');
   try {
     await c.tg.setPinnedIn(c.chat.id, list.key, req.body.on === '1');
+  } catch (err) {
+    return res.status(400).type('text/plain').send(describeError(err));
+  }
+  res.status(204).end();
+});
+
+// Reactions (0.9.2). The emoji we may react with (JSON { reactions: [{
+// emoji, html }] }: html shows newer emoji as pictures), and putting /
+// taking back a reaction (XHR, 204).
+app.get('/chat/:id/msg/:mid/reactions', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const mid = parseId(req.params.mid);
+  if (id === null || !mid || !tg.getChat(id)) return res.status(404).end();
+  const list = await tg.availableReactions(id, mid);
+  res.set('Cache-Control', 'no-store');
+  res.json({ reactions: list.map(function (e) { return { emoji: e, html: emojiImage(e) }; }) });
+});
+
+app.post('/chat/:id/react', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const mid = parseId(String(req.body.msg || ''));
+  const emoji = String(req.body.emoji || '');
+  if (!mid || !emoji || emoji.length > 16) return res.status(400).type('text/plain').send('Not a reaction.');
+  try {
+    await c.tg.setReaction(c.chat.id, mid, emoji, req.body.on === '1');
   } catch (err) {
     return res.status(400).type('text/plain').send(describeError(err));
   }
@@ -1801,6 +1832,19 @@ app.get('/media/:chat/:msg', async function (req, res) {
   res.set('X-Content-Type-Options', 'nosniff');
   if (h.disposition) res.set('Content-Disposition', h.disposition);
   res.type(h.type).sendFile(st.path, { acceptRanges: true });
+});
+
+// Pictures for emoji iOS 6 can't show, and for reactions (emoji.js):
+// /emoji/<codepoints>.png, the same for everyone, so the phone may keep
+// them. Telegram's pictures are fetched through this visitor's session.
+app.get('/emoji/:file', async function (req, res) {
+  const m = /^([0-9a-f-]+)\.png$/.exec(String(req.params.file));
+  const tg = await currentClient(req).catch(function () { return null; });
+  const fetchTelegram = tg && tg.isReady() ? function (e) { return tg.emojiPicture(e); } : null;
+  const png = m ? await emojiPng(cfg.dataDir, m[1], fetchTelegram).catch(function () { return null; }) : null;
+  if (!png) return res.status(404).end();
+  res.set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.type('image/png').sendFile(png);
 });
 
 app.get('/file/:id', async function (req, res) {

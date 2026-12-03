@@ -278,8 +278,9 @@
     }
   }
 
-  // buttons: [{ label, danger, run }]
-  function openSheet(buttons) {
+  // buttons: [{ label (or html: trusted markup from the server), danger,
+  // run }]; opts.grid: small square buttons in rows (the emoji picker).
+  function openSheet(buttons, opts) {
     closeSheet();
     var backdrop = document.createElement('div');
     backdrop.id = 'sheet-backdrop';
@@ -309,7 +310,7 @@
     // The buttons scroll in their own box when there are more than fit (a
     // long list of folders ran off the top of the screen); Cancel stays.
     var list = document.createElement('div');
-    list.className = 'sheet-list';
+    list.className = 'sheet-list' + (opts && opts.grid ? ' grid' : '');
     list.style.maxHeight = Math.max(110, window.innerHeight - 100) + 'px';
     sheet.appendChild(list);
     contain(list);
@@ -325,7 +326,11 @@
       var button = document.createElement('a');
       button.href = '#';
       button.className = 'sheet-button' + (b.danger ? ' danger' : '') + (b.cancel ? ' cancel' : '');
-      button.textContent = b.label;
+      if (b.html) {
+        button.innerHTML = b.html; // from the server, escaped there
+      } else {
+        button.textContent = b.label;
+      }
       if (b.input) {
         // A file field lies over the button (transparent): a tap opens iOS's
         // picker directly, which a script can't do. Its handler closes the

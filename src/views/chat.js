@@ -19,6 +19,7 @@ const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require(
 const icons = require('./icons');
 const { formatText } = require('./entities');
 const { mediaBlock } = require('./media');
+const { emojiImage } = require('../emoji');
 
 const crypto = require('node:crypto');
 
@@ -328,22 +329,26 @@ function bubble(unit, chat, peers, pos) {
   }
   // A photo bubble is as wide as the photo, so captions wrap under it.
   const comments = pos.comments ? commentsBar(chat, unit) : '';
+  const edited = unit.msgs.some(function (x) { return x.edit_date; });
+  const metaW = metaWidth(edited, m, noTicks, chat);
+  // Reactions: a row of pills at the bottom of the bubble, leaving room on
+  // the right for the time (which then sits on the row instead of the text).
+  const reactions = reactionsRow(unit, metaW);
   const fromLine = pos.withSenders && pos.first && !out;
   const quote = pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies);
   // Like Telegram, a photo's corners are round only where it meets the
   // bubble's edge: small where something sits above it (sender name,
   // "Forwarded from", a reply) or below it (a caption, the comments bar).
   const mediaEdges = media && !media.round
-    ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments ? ' media-above' : '')
+    ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments || reactions ? ' media-above' : '')
     : '';
-  const bubbleClass = 'bubble' + (media ? ' media' + (text ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
-    (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '');
+  const bubbleClass = 'bubble' + (media ? ' media' + (text || reactions ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
+    (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '');
   const sign = signature(m);
   // Exactly as wide as the photo (the bubble's 3 px padding comes on top),
   // so the gap around it is the same on every side; a caption wraps under
   // it. (max-width: width + 6 let a long caption make the right gap 9 px.)
   const bubbleStyle = media ? 'width:' + media.width + 'px;max-width:none' : '';
-  const edited = unit.msgs.some(function (x) { return x.edit_date; });
   // data-mention: an unread mention of us, marked read once it's on screen.
   const mention = unit.msgs.some(function (x) { return x.contains_unread_mention; });
   return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}"${mention ? html` data-mention="1"` : ''}>
@@ -352,9 +357,32 @@ ${groupAvatars && pos.last ? avatar(peers.senderName(m), peers.senderAccent(m), 
 ${fromLine ? html`<span class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</span>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${quote}
-${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}<span class="meta-space" style="width:${metaWidth(edited, m, noTicks, chat)}px"></span></span>` : ''}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
+${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}${reactions ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
+}
+
+// A unit's reactions as pills: emoji and count, ours highlighted (a tap
+// toggles ours: app.js). Custom-emoji reactions show as a diamond and paid
+// ones as a star (they can't be shown yet), not tappable. metaW: room left
+// at the end for the time.
+function reactionsRow(unit, metaW) {
+  const m = unit.msgs.find(function (x) {
+    return x.interaction_info && x.interaction_info.reactions && x.interaction_info.reactions.reactions &&
+      x.interaction_info.reactions.reactions.length;
+  });
+  if (!m) return '';
+  const pills = m.interaction_info.reactions.reactions.map(function (r) {
+    const n = r.total_count > 999 ? Math.floor(r.total_count / 1000) + 'K' : String(r.total_count);
+    if (r.type._ === 'reactionTypeEmoji') {
+      // Telegram's reaction pictures, also for emoji iOS 6 has (emoji.js).
+      return html`<a href="#" class="reaction${r.is_chosen ? ' chosen' : ''}" data-react="${r.type.emoji}" data-msg="${m.id}">${raw(emojiImage(r.type.emoji))}<span class="count">${n}</span></a>`;
+    }
+    return html`<span class="reaction other">${r.type._ === 'reactionTypePaid' ? '⭐' : '◆'}<span class="count">${n}</span></span>`;
+  });
+  // Pills wrap only when there are too many for a line; the time takes the
+  // end of the last line (a spacer as wide as it, like after text).
+  return html`<span class="reactions">${pills}<span class="meta-space" style="width:${metaW}px"></span></span>`;
 }
 
 // "N comments", the bottom part of a channel post's bubble (like Telegram)

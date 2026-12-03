@@ -236,6 +236,37 @@ their own session.
   - `refreshMedia` (in `afterView`) loads video/GIF previews and puts the
     playing / downloading state back after list refreshes replace rows.
   - `MEDIA_MAX_MB` (200) caps what may be downloaded; `FILES_MAX_MB` is 500.
+- **Emoji pictures** (0.9.2, `src/emoji.js`): iOS 6 has the emoji of
+  Unicode 6.0 (Emoji 0.6 in `unicode-emoji-json`) plus 12 faces of 6.1;
+  anything newer, skin tones and ZWJ sequences become
+  `<img class="emoji" src="/emoji/<codepoints>.png?v=tg">`. The picture is
+  Telegram's own when it has one (`tg.emojiPicture`: the reaction's
+  static icon, else the still frame of the animated emoji, fetched through
+  the visitor's session), else Twemoji's (`@twemoji/svg`, CC-BY 4.0,
+  credited in the README); made into 44 px PNGs by sharp once and cached
+  for everyone in `data/emoji/` (`tg-*.png`, `tg-*.none` = Telegram had
+  none, asked again after a week, `tw-*.png`). Only names Twemoji knows are
+  served (no files for made-up names). A picture that fails to load turns
+  back into the emoji (`onerror`). `emojify()` runs in
+  `send()` over every page and fragment: text between tags only, never
+  inside `<title>`, `<textarea>`, `<script>`, `<style>` or attributes
+  (escaping never touches emoji, so it's safe on escaped HTML). A trie
+  over the emoji list finds the longest match. Text set by scripts
+  (`textContent`) isn't converted.
+- **Reactions** (0.9.2): pills at the bottom of the bubble
+  (`reactionsRow`; pills wrap only when they don't fit, and a
+  `.meta-space` after the last one makes room for the time, as after text;
+  the text then has none). Emoji names are matched in their full form
+  (`canonical` in emoji.js): Telegram sends e.g. ❤‍🔥 without VS16, but
+  Twemoji's file (and so the URL) has it. A tap toggles ours
+  (`POST /chat/:id/react`, add/removeMessageReaction, shown at once);
+  "React..." in the message sheet opens a grid (`Retro.sheet(buttons,
+  { grid: true })`, buttons with server-made `html`) of
+  `getMessageAvailableReactions` (regular emoji, no Premium-only).
+  Reaction pills and the grid always use pictures (`emojiImage`), also
+  for emoji iOS 6 has, so reactions look like Telegram's.
+  Custom-emoji reactions show as ◆, paid ones as ⭐ (not tappable).
+  `updateMessageInteractionInfo` bumps the chat so polls bring new counts.
 - **Chat info** (0.9.1, `views/profile.js`, `tg.profile`): the chat
   header's title and picture link to `/chat/:id/info` (`titleHref` in
   `layout`; a topic links to its group's). Users: picture, name, status,

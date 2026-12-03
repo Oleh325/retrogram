@@ -304,6 +304,11 @@ function create(cfg, dir) {
         bumpMessages(u.chat_id);
         break;
 
+      // Reactions, views, comment counts changed: the chat refreshes.
+      case 'updateMessageInteractionInfo':
+        bumpMessages(u.chat_id);
+        break;
+
       case 'updateDeleteMessages':
         // from_cache = only dropped from TDLib's memory, not really deleted.
         if (u.is_permanent || !u.from_cache) {
@@ -945,6 +950,62 @@ function create(cfg, dir) {
           return { text: isChannel ? 'You were banned from this channel.' : 'You were removed from this group.', join: false };
         default:
           return { text: 'You can\'t send messages here.', join: false };
+      }
+    },
+
+    // ---- reactions (0.9.2) ----
+
+    // The regular-emoji reactions we may put on a message, in Telegram's
+    // order (top, recent, popular), without Premium-only ones: [emoji].
+    // Custom-emoji reactions are left out (they can't be shown yet).
+    async availableReactions(chatId, messageId) {
+      let r;
+      try {
+        r = await client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 });
+      } catch (err) {
+        return [];
+      }
+      const out = [];
+      [r.top_reactions, r.recent_reactions, r.popular_reactions].forEach(function (list) {
+        (list || []).forEach(function (a) {
+          if (a.needs_premium || !a.type || a.type._ !== 'reactionTypeEmoji') return;
+          if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
+        });
+      });
+      return out.slice(0, 40);
+    },
+
+    // Telegram's own picture of an emoji (0.9.2): the reaction's static icon
+    // if it's a reaction, else the still frame of Telegram's animated emoji.
+    // Resolves the downloaded file's path (WebP/JPEG/PNG), or null.
+    async emojiPicture(emoji) {
+      const still = function (s) {
+        if (!s) return null;
+        if (s.format && s.format._ === 'stickerFormatWebp') return s.sticker;
+        const t = s.thumbnail;
+        return t && t.format && /^thumbnailFormat(Webp|Jpeg|Png)$/.test(t.format._) ? t.file : null;
+      };
+      const variants = [emoji, emoji.replace(/\uFE0F/g, '')].filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+      for (const e of variants) {
+        for (const ask of ['getEmojiReaction', 'getAnimatedEmoji']) {
+          const r = await client.invoke({ _: ask, emoji: e }).catch(function () { return null; });
+          const file = r ? still(ask === 'getEmojiReaction' ? r.static_icon : r.sticker) : null;
+          if (!file) continue;
+          const got = await this.downloadFile(file.id);
+          if (got && got.local && got.local.path) return got.local.path;
+        }
+      }
+      return null;
+    },
+
+    // Puts (on) or takes back (off) our reaction on a message.
+    async setReaction(chatId, messageId, emoji, on) {
+      const type = { _: 'reactionTypeEmoji', emoji: emoji };
+      if (on) {
+        await client.invoke({ _: 'addMessageReaction', chat_id: chatId, message_id: messageId, reaction_type: type,
+          is_big: false, update_recent_reactions: true });
+      } else {
+        await client.invoke({ _: 'removeMessageReaction', chat_id: chatId, message_id: messageId, reaction_type: type });
       }
     },
 

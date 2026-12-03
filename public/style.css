@@ -3451,3 +3451,110 @@ body.crop-page {
 .link-row {
   -webkit-touch-callout: none;
 }
+
+/* ---- 0.9.2: emoji pictures (emoji newer than iOS 6) and reactions ---- */
+
+img.emoji {
+  width: 1.25em;
+  height: 1.25em;
+  margin: 0 0.05em;
+  vertical-align: -0.25em;
+}
+
+/* Reactions: pills at the bottom of the bubble (the time sits at the end
+   of the row: padding-right is set to its width). */
+.bubble .reactions {
+  display: block;
+  margin: 4px 0 0;
+}
+
+.bubble.media .reactions {
+  padding-left: 7px;
+  padding-bottom: 1px;
+}
+
+.reaction {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 1px 8px 1px 6px;
+  color: #2a74c4;
+  font-size: 14px;
+  line-height: 22px;
+  text-decoration: none;
+  white-space: nowrap;
+  background: #e1edf9;
+  border-radius: 12px;
+}
+
+.out .reaction {
+  color: #3d8b37;
+  background: #cdeeb6;
+}
+
+.reaction.chosen {
+  color: #fff;
+  background: #4a9ae4;
+}
+
+.out .reaction.chosen {
+  background: #5fa958;
+}
+
+.reaction.other {
+  color: #6d7680;
+}
+
+.reaction .count {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.reaction img.emoji {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  vertical-align: -4px;
+}
+
+.dark .reaction {
+  color: #8fc1f2;
+  background: #26394d;
+}
+
+.dark .out .reaction {
+  color: #a6dc9b;
+  background: #2f4a2b;
+}
+
+.dark .reaction.chosen {
+  color: #fff;
+  background: #3a84cf;
+}
+
+/* The emoji grid sheet (React...) */
+#sheet .sheet-list.grid {
+  text-align: center;
+  white-space: normal;
+}
+
+#sheet .sheet-list.grid .sheet-button {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  margin: 0 3px 7px;
+  font-size: 24px;
+  line-height: 44px;
+  vertical-align: top;
+}
+
+#sheet .sheet-list.grid .sheet-button img.emoji {
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  vertical-align: -5px;
+}
+
+.bubble.media .reactions {
+  padding-right: 7px;
+}
