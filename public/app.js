@@ -217,6 +217,7 @@
     } else {
       jump.className = atBottom() ? 'jump' : 'jump show';
     }
+    placeButtons();
   }
 
   // Smooth scroll to the bottom (about 300 ms, easing out).
@@ -282,6 +283,18 @@
     var mentions = xhr.getResponseHeader('X-Mentions');
     if (mentions !== null && byId('mention-jump')) {
       byId('mention-jump').className = 'mention-jump' + (Number(mentions) > 0 ? ' show' : '');
+    }
+    var scheduled = xhr.getResponseHeader('X-Scheduled');
+    if (scheduled !== null && byId('scheduled-link')) {
+      var n = Number(scheduled);
+      byId('scheduled-link').style.display = n > 0 ? '' : 'none';
+      byId('scheduled-count').textContent = n === 1 ? '1 scheduled message' : n + ' scheduled messages';
+      fitSpacer();
+    }
+    var reacts = xhr.getResponseHeader('X-Reactions');
+    if (reacts !== null && byId('reaction-jump')) {
+      byId('reaction-jump').className = 'reaction-jump' + (Number(reacts) > 0 ? ' show' : '');
+      placeButtons();
     }
     if (listCount && xhr.getResponseHeader('X-Has-More') !== null) {
       listMore = xhr.getResponseHeader('X-Has-More') === '1';
@@ -1502,13 +1515,122 @@
   // The send bar changed height (reply strip, @ suggestions): while typing,
   // keep it just above the keyboard.
   function barResized() {
+    fitSpacer();
     if (typing) {
       fitTyping();
       scrollToQuietly(pageHeight());
     }
   }
 
+  // ---- scheduled messages (0.9.5) ----
+  // Holding the send button (with something to send) offers to schedule it:
+  // in an hour, tonight at 20:00, tomorrow at 9:00, or a time picked with
+  // iOS's date and time picker. The time goes in the form's "schedule"
+  // field (a unix time) and the message is sent as scheduled.
+  var scheduleField = byId('compose-schedule');
+  var scheduleRow = byId('schedule-row');
+
+  function pad(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+
+  // "today at 14:05", "tomorrow at 09:00", "12.03 at 09:00"
+  function whenLabel(t) {
+    var d = new Date(t * 1000);
+    var today = new Date();
+    var tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    var day = d.toDateString() === today.toDateString() ? 'today'
+      : d.toDateString() === tomorrow.toDateString() ? 'tomorrow'
+        : pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + (d.getFullYear() !== today.getFullYear() ? '.' + d.getFullYear() : '');
+    return day + ' at ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function scheduleFor(t) {
+    scheduleField.value = String(Math.floor(t / 1000));
+    scheduleRow.style.display = 'none';
+    barResized();
+    form.onsubmit();
+  }
+
+  function showScheduleRow() {
+    var at = new Date(now() + 3600000);
+    // datetime-local wants local time as YYYY-MM-DDTHH:MM
+    byId('schedule-at').value = at.getFullYear() + '-' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()) +
+      'T' + pad(at.getHours()) + ':' + pad(at.getMinutes());
+    scheduleRow.style.display = 'block';
+    barResized();
+  }
+
+  function scheduleSheet() {
+    var d = new Date();
+    var buttons = [{ label: 'In 1 hour', run: function () { scheduleFor(now() + 3600000); } }];
+    if (d.getHours() < 19) {
+      buttons.push({ label: 'Tonight at 20:00', run: function () {
+        scheduleFor(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 20, 0).getTime());
+      } });
+    }
+    buttons.push({ label: 'Tomorrow at 9:00', run: function () {
+      scheduleFor(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 9, 0).getTime());
+    } });
+    buttons.push({ label: 'Choose a time...', run: showScheduleRow });
+    Retro.sheet(buttons);
+  }
+
+  if (scheduleField && scheduleRow && sendButton && window.Retro) {
+    var sendTimer = null;
+    var sendHeld = false;
+    sendButton.addEventListener('touchstart', function () {
+      sendHeld = false;
+      clearTimeout(sendTimer);
+      if (!/\S/.test(input.value) && !attachTokens()) {
+        return; // nothing to schedule
+      }
+      sendTimer = setTimeout(function () {
+        sendHeld = true;
+        scheduleSheet();
+      }, 600);
+    }, false);
+    sendButton.addEventListener('touchmove', function () {
+      clearTimeout(sendTimer);
+    }, false);
+    sendButton.addEventListener('touchend', function (e) {
+      clearTimeout(sendTimer);
+      if (sendHeld) {
+        e.preventDefault(); // the hold isn't a tap: don't send now
+        sendHeld = false;
+      }
+    }, false);
+    byId('schedule-go').onclick = function () {
+      // "2026-12-04T09:30" as local time (iOS's picker fills it in).
+      var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(byId('schedule-at').value || '');
+      if (!m) {
+        showError('Choose a date and time.');
+        return false;
+      }
+      scheduleFor(new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime());
+      return false;
+    };
+    byId('schedule-cancel').onclick = function () {
+      scheduleRow.style.display = 'none';
+      scheduleField.value = '';
+      barResized();
+      return false;
+    };
+  }
+
+  // A short green note in the send bar ("Scheduled for tomorrow at 9:00.").
+  function showNote(text) {
+    showError(text);
+    sendError.className = 'error note';
+    setTimeout(function () {
+      if (sendError.textContent === text) {
+        showError('');
+      }
+    }, 4000);
+  }
+
   function showError(text) {
+    sendError.className = 'error';
     sendError.innerHTML = '';
     sendError.appendChild(document.createTextNode(text));
     sendError.style.display = text ? 'block' : 'none';
@@ -1536,10 +1658,7 @@
   // typing, the bar above the keyboard).
   function stripChanged() {
     strip.style.display = attachments.length ? 'block' : 'none';
-    var spacer = document.querySelector('.compose-spacer');
-    if (spacer) {
-      spacer.style.height = attachments.length ? form.offsetHeight + 'px' : '';
-    }
+    fitSpacer();
     barResized();
   }
 
@@ -1742,6 +1861,7 @@
         '&fwd_from=' + encodeURIComponent(byId('compose-fwd-from').value) +
         '&fwd_ids=' + encodeURIComponent(byId('compose-fwd-ids').value) +
         '&media=' + encodeURIComponent(attachedMedia) +
+        '&schedule=' + encodeURIComponent(scheduleField ? scheduleField.value : '') +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
         (unreadAfter ? '&unread=' + unreadAfter : '');
       request('POST', form.action, body, function (xhr) {
@@ -1753,10 +1873,15 @@
           return;
         }
         if (xhr.status === 200) {
+          var wasScheduled = scheduleField && scheduleField.value;
           input.value = '';
           setMode(null);
           clearAttachments();
           showError('');
+          if (wasScheduled) {
+            showNote('Scheduled for ' + whenLabel(Number(wasScheduled)) + '.');
+            scheduleField.value = '';
+          }
           forceBottom = true;
           applyList(xhr);
           if (newest) {
@@ -1765,6 +1890,9 @@
           }
           schedule();
         } else if (xhr.status === 400) {
+          if (scheduleField) {
+            scheduleField.value = '';
+          }
           showError(xhr.responseText || 'Could not send the message.');
         } else if (xhr.status === 0) {
           showError('Could not reach the server. Check your connection.');
@@ -2057,22 +2185,26 @@
   // ---- mentions ----
   // The @ button jumps to the oldest unread mention of us (on the page, or
   // by opening the chat there); the server marks it read.
-  var mentionJump = byId('mention-jump');
-  if (mentionJump) {
-    var lastMention = 0;
-    mentionJump.onclick = function () {
-      request('GET', chatUrl + '/mention?after=' + lastMention + '&t=' + now(), null, function (xhr) {
+  // The @ button (mentions) and the ♥ button (new reactions to our
+  // messages, 0.9.5): each tap goes to the next one, oldest first.
+  function jumpButton(button, kind) {
+    var last = 0;
+    var base = button.className.replace(/ show\b/, '');
+    button.onclick = function () {
+      request('GET', chatUrl + '/' + kind + '?after=' + last + '&t=' + now(), null, function (xhr) {
         var data = null;
         try {
           data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
         } catch (e) { /* ignore */ }
         if (!data) {
-          mentionJump.className = 'mention-jump';
+          button.className = base;
+          placeButtons();
           return;
         }
-        lastMention = data.id;
+        last = data.id;
         if (!data.left) {
-          mentionJump.className = 'mention-jump';
+          button.className = base;
+          placeButtons();
         }
         var el = findMessage(data.id);
         if (el) {
@@ -2083,6 +2215,39 @@
       });
       return false;
     };
+  }
+
+  // The round buttons stack up from the send bar with no gaps: ↓ (when
+  // shown), then @, then ♥ (0.9.5: the ♥ alone floated high, at @'s place
+  // above a ↓ that wasn't there).
+  function placeButtons() {
+    var base = (form ? form.offsetHeight : 50) + 8;
+    var i = 0;
+    ['jump', 'mention-jump', 'reaction-jump'].forEach(function (id) {
+      var b = byId(id);
+      if (b && b.classList.contains('show')) {
+        b.style.bottom = (base + 46 * i) + 'px';
+        i++;
+      }
+    });
+  }
+
+  // The space under the last message is as tall as the send bar, which
+  // grows with the reply strip, the attachments, the scheduled link and
+  // the time picker (0.9.5: the scheduled link covered the last message).
+  function fitSpacer() {
+    var spacer = document.querySelector('.compose-spacer');
+    if (spacer && form && !typing) {
+      spacer.style.height = form.offsetHeight + 'px';
+    }
+    placeButtons();
+  }
+
+  if (byId('mention-jump')) {
+    jumpButton(byId('mention-jump'), 'mention');
+  }
+  if (byId('reaction-jump')) {
+    jumpButton(byId('reaction-jump'), 'reaction');
   }
 
   // Typing "@" + letters in a group suggests members with a username; a tap
@@ -2602,6 +2767,11 @@
         loadOlder();
       }
     };
+  }
+  // The send bar may be taller than the default room under the messages
+  // (e.g. with the scheduled link).
+  if (stick) {
+    fitSpacer();
   }
   // No version (a page opened at an older message): no live updates.
   if (version !== null) {

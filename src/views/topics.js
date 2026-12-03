@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const { html, layout } = require('./html');
 const { shortLabel } = require('./time');
 const { avatar, chatPhoto } = require('./avatar');
-const { previewBody, previewAuthor, ticks } = require('./chats');
+const { previewBody, previewAuthor, ticks, badgeGroup } = require('./chats');
 const icons = require('./icons');
 
 function topicIcon(info) {
@@ -26,13 +26,12 @@ function topicRow(chat, topic, peers) {
   const who = previewAuthor(chat, msg, peers, false);
   const count = topic.unread_count > 999 ? '999+' : topic.unread_count;
   const muted = peers.isMuted(chat);
+  const badges = badgeGroup(topic.unread_count > 0 ? count : '', muted, topic.unread_mention_count > 0, false, topic.is_pinned);
   const inner = html`<a href="/chat/${chat.id}?topic=${info.forum_topic_id}#bottom">
 ${topicIcon(info)}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, false)}${shortLabel(msg && msg.date)}</span><span class="title">${info.name}${info.is_closed ? icons.lock : ''}</span></span>
-<span class="row-bottom">${topic.unread_count > 0
-    ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${topic.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
-    : (topic.is_pinned ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}` : 'No messages yet'}</span></span>
+${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}` : 'No messages yet'}</span></span>
 </span>
 </a>`;
   const sig = crypto.createHash('md5').update(inner.__raw).digest('hex').slice(0, 10);

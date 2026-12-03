@@ -5,7 +5,7 @@
 // "You: hi" for our own), and the unread badge (blue, or gray when the chat
 // is muted) or a pin for pinned chats.
 
-const { html, layout } = require('./html');
+const { html, raw, layout } = require('./html');
 const { previewText, contentText, mediaPreview } = require('./content');
 const { shortLabel } = require('./time');
 const { avatar, savedMessagesAvatar, chatPhoto, fileUrl } = require('./avatar');
@@ -60,6 +60,36 @@ function previewBody(msg, peers) {
     : ''}</span>${shorten(media.text)}`;
 }
 
+// A row's badges as one group (0.9.5): the unread count, @, ♥, or the pin
+// when there's nothing unread. The group sits at a fixed place on the
+// right of the row, its badges level with each other: as separate floats
+// beside the preview they ended up at different heights on iOS 6 (the ♥
+// higher, and all of them higher next to a long message). room: the width
+// it takes, kept free at the end of the preview's lines.
+function badgeGroup(count, muted, mention, reaction, pinned) {
+  // Left to right like Telegram: ♥, @, then the count at the right edge.
+  const parts = [];
+  let room = 0;
+  if (reaction) {
+    parts.push(html`<span class="badge reaction">${raw('&nbsp;')}</span>`);
+    room += 24;
+  }
+  if (mention) {
+    parts.push(html`<span class="badge mention">@</span>`);
+    room += 24;
+  }
+  if (count !== '') {
+    parts.push(html`<span class="badge${muted ? ' muted' : ''}">${count}</span>`);
+    room += Math.max(20, 10 + 8 * String(count).length) + 4;
+  }
+  if (!parts.length && pinned) {
+    parts.push(html`<span class="pinned">${icons.pin}</span>`);
+    room += 22;
+  }
+  if (!parts.length) return { markup: '', room: 0 };
+  return { markup: html`<span class="badges">${parts}</span>`, room: room + 4 };
+}
+
 // peers: the session's Telegram client (isMuted, isSavedMessages, senderName,
 // isPinnedIn). key: the list shown, for its pins (each list has its own;
 // default the main list).
@@ -70,13 +100,13 @@ function chatRow(chat, peers, key) {
   const muted = peers.isMuted(chat);
   const who = previewAuthor(chat, msg, peers, saved);
   const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
+  const badges = badgeGroup(chat.unread_count > 0 ? count : '', muted, chat.unread_mention_count > 0,
+    chat.unread_reaction_count > 0, peers.isPinnedIn(chat, key || 'chatListMain'));
   const inner = html`<a href="/chat/${chat.id}#bottom">
 ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}${!saved && peers.isOnline(chat) ? html`<span class="online-dot"></span>` : ''}
 <span class="row-body">
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
-<span class="row-bottom">${chat.unread_count > 0
-    ? html`<span class="badge${muted ? ' muted' : ''}">${count}</span>${chat.unread_mention_count > 0 ? html`<span class="badge mention">@</span>` : ''}`
-    : (peers.isPinnedIn(chat, key || 'chatListMain') ? html`<span class="pinned">${icons.pin}</span>` : '')}<span class="preview">${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}</span></span>
+${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}</span></span>
 </span>
 </a>`;
   // data-sig: a short fingerprint of the row, so app.js can tell whether a
@@ -158,4 +188,4 @@ ${!opts.chats.length && /^folder:/.test(list.key) ? html`<p class="group-note ce
   });
 }
 
-module.exports = { chatsPage, chatListItems, chatRows, chatRow, searchBar, previewBody, previewAuthor, ticks };
+module.exports = { chatsPage, chatListItems, chatRows, chatRow, searchBar, previewBody, previewAuthor, ticks, badgeGroup };

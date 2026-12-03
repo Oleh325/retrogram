@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.9.4**
+**Current version: 0.9.5**
 
 ## Features
 
@@ -35,6 +35,8 @@ light server-rendered HTML that works in Safari 6.
   show as Telegram's pictures too (Twemoji where Telegram has none)
   instead of empty boxes
 - A blue dot on the picture of people who are online (chat list)
+- Unread reactions to your messages: a ♥ badge and a button that jumps to them
+- Scheduled messages: hold Send to send later; see, send now or delete them
 - Chat info: tap a chat's name or picture (or a sender's in a group) for its profile (phone, username,
   bio or description, link, members), notifications, contact editing,
   sharing, blocking, and its shared photos, voice messages, files and links
@@ -263,6 +265,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.9.5 | Unread reactions to your messages: a ♥ badge in the chat list and a ♥ button in the chat that jumps to them; scheduled messages: hold Send to send later (quick times or iOS's date and time picker), and a list of scheduled messages (shown like the chat) with Send now and Delete |
 | 0.9.4 | Photo viewer shows who sent the photo and when; a chat opened at an older message loads newer ones as you scroll down (then goes live); comments start from the first one; the ↓ button goes back along the replies you followed before going to the latest; in chats, iOS's tap-the-status-bar scroll to the top is undone (it took taps on the chat's name); tapping "Chats" scrolls the chat list to the top |
 | 0.9.3 | Online dot on people's pictures in the chat list; hold a video for Save video, Reply, Delete (and Go to message on the info page); tap a sender's name or picture (or the name in "… joined the group") in groups and comments for their info, and Back returns to the chat; service messages in the chat list say who; comments open at the top |
 | 0.9.2 | Reactions: shown under messages (tap one to add or take back yours) and "React..." in the message menu; reactions and emoji newer than iOS 6 (and skin tones, combined emoji) shown with Telegram's own pictures (Twemoji where Telegram has none) instead of boxes |

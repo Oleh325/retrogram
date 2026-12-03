@@ -3629,3 +3629,204 @@ a.from {
 .list-page #header h1 {
   cursor: pointer;
 }
+
+/* ---- 0.9.5: unread reactions ---- */
+
+/* Chat list: a red heart badge, like the @ one */
+.badge.reaction {
+  min-width: 10px;
+  margin-left: 4px;
+  background: #e0464e;
+}
+
+/* Chat: the ♥ button jumps to new reactions to our messages; above the @
+   button when that one shows too. */
+.reaction-jump {
+  display: none;
+}
+
+.reaction-jump.show {
+  display: block;
+  position: fixed;
+  right: 10px;
+  bottom: 104px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  color: #e0464e;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 38px;
+  text-align: center;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #b4bbc2;
+  border-radius: 50%;
+  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.reaction-jump.show.above {
+  bottom: 150px;
+}
+
+.typing .reaction-jump.show {
+  display: none;
+}
+
+.dark .reaction-jump.show {
+  background: rgba(35, 44, 54, 0.97);
+  border-color: #3a444f;
+}
+
+/* ---- 0.9.5: scheduled messages ---- */
+
+/* "2 scheduled messages" above the message box */
+.scheduled-link {
+  display: block;
+  margin: 0 2px 6px;
+  color: #2a74c4;
+  font-size: 13px;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.scheduled-link .icon-clock {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+/* Picking a time: iOS's date and time picker, Schedule, cancel */
+.schedule-row {
+  position: relative;
+  margin: 0 0 6px;
+  padding: 0 30px 0 0;
+}
+
+.schedule-row input {
+  width: 58%;
+  height: 32px;
+  margin: 0 6px 0 0;
+  padding: 0 8px;
+  font-size: 15px;
+  vertical-align: middle;
+  border: 1px solid #b4bbc2;
+  border-radius: 8px;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+}
+
+.schedule-row .schedule-go {
+  display: inline-block;
+  width: auto;
+  padding: 6px 12px;
+  font-size: 15px;
+  vertical-align: middle;
+}
+
+.schedule-row .compose-cancel {
+  top: 6px;
+}
+
+/* A note (not an error) in the send bar */
+.compose .error.note {
+  color: #2d6a2a;
+}
+
+.scheduled-item {
+  margin-bottom: 12px;
+}
+
+.dark .scheduled-link {
+  color: #8fc1f2;
+}
+
+/* 0.9.5 fixes: the @ and heart badges are circles, level with the count;
+   the heart is an icon (the ♥ character could show as a red emoji on the
+   red badge). */
+.badge.mention,
+.badge.reaction {
+  width: 20px;
+  min-width: 0;
+  padding: 0;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.badge.reaction .icon-heart {
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 4px auto 0;
+  color: #fff;
+}
+
+.reaction-jump .icon-heart {
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: 9px auto 0;
+  color: #e0464e;
+}
+
+/* Scheduled messages page: bubbles like the chat, the buttons under each */
+.scheduled-page .scheduled-item {
+  margin: 0 0 14px;
+}
+
+.scheduled-actions {
+  padding: 4px 8px 0;
+  text-align: right;
+}
+
+.scheduled-actions form {
+  display: inline-block;
+  margin: 0 0 0 6px;
+}
+
+.scheduled-actions .button {
+  display: inline-block;
+  width: auto;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+
+/* The heart badge is laid out like the text badges (it holds a space, as
+   the @ badge holds its @), with the heart as its background: with an SVG
+   inside, iOS 6 drew it a few pixels higher than the others. */
+.badge.reaction {
+  background: #e0464e url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff' d='M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7 13.5 10.6 8 14 8 14z'/%3E%3C/svg%3E") no-repeat center;
+  -webkit-background-size: 12px 12px;
+  background-size: 12px 12px;
+}
+
+/* The badges of a chat row as one group (0.9.5): at a fixed place on the
+   right, level with each other (inline-blocks on one 20 px line), whatever
+   the preview next to them; the preview keeps their width free. */
+.chats .badges {
+  position: absolute;
+  right: 10px;
+  top: 38px;
+  height: 20px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.chats .badges .badge,
+.chats .badges .pinned {
+  display: inline-block;
+  float: none;
+  margin: 0 0 0 4px;
+  vertical-align: top;
+}
+
+.chats .badges .pinned {
+  height: 20px;
+}
+
+.chats .badges .pinned .icon-pin {
+  vertical-align: top;
+  margin-top: 2px;
+}

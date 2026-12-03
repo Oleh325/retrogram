@@ -360,8 +360,11 @@ function bubble(unit, chat, peers, pos) {
   // so the gap around it is the same on every side; a caption wraps under
   // it. (max-width: width + 6 let a long caption make the right gap 9 px.)
   const bubbleStyle = media ? 'width:' + media.width + 'px;max-width:none' : '';
-  // data-mention: an unread mention of us, marked read once it's on screen.
-  const mention = unit.msgs.some(function (x) { return x.contains_unread_mention; });
+  // data-mention: an unread mention of us (or, 0.9.5, new reactions to our
+  // message), marked read once it's on screen.
+  const mention = unit.msgs.some(function (x) {
+    return x.contains_unread_mention || (x.unread_reactions && x.unread_reactions.length);
+  });
   return html`<li class="${classes.join(' ')}" id="m${head.id}" data-ids="${ids}"${mention ? html` data-mention="1"` : ''}>
 ${groupAvatars && pos.last ? html`<a href="${senderInfo(m, pos.back)}" class="sender-pic">${avatar(peers.senderName(m), peers.senderAccent(m), senderKey(m), 'small', peers.senderPhoto(m))}</a>` : ''}
 <div class="${bubbleClass}"${bubbleStyle ? html` style="${bubbleStyle}"` : ''}>
@@ -510,6 +513,52 @@ function keyed(key, item) {
 //           ('topic=<id>' / 'thread=<root>&from=<channel>', added to every
 //           link and request of the page), title, subtitle, back: { href,
 //           label }, root: markup of the post atop its comments }
+// "2 scheduled messages" (the link above the message box, 0.9.5).
+function scheduledLabel(n) {
+  return n === 1 ? '1 scheduled message' : (n || 0) + ' scheduled messages';
+}
+
+// A chat's scheduled messages (0.9.5), drawn like the chat: each one as
+// its bubble (photos, albums, files as usual), dated by when it will be
+// sent (TDLib gives scheduled messages no date of their own), with Send now
+// and Delete under it (plain forms). public/scheduled.js shows the photos.
+// list: tg.scheduledMessages().
+function scheduledPage(platform, csrf, chat, list, peers, message, error) {
+  // Albums stay together: the messages of one album share a block.
+  const groups = [];
+  list.forEach(function (m) {
+    const at = m.scheduling_state && m.scheduling_state.send_date || 0;
+    const shown = Object.assign({}, m, { date: at || m.date });
+    const prev = groups[groups.length - 1];
+    if (prev && m.media_album_id && m.media_album_id !== '0' && prev.album === m.media_album_id) {
+      prev.msgs.push(shown);
+    } else {
+      groups.push({ album: m.media_album_id, msgs: [shown] });
+    }
+  });
+  const rows = groups.map(function (g) {
+    const ids = g.msgs.map(function (m) { return m.id; });
+    return html`<div class="scheduled-item">
+<ul class="messages">${messageItems(chat, g.msgs, peers, { back: '/chat/' + chat.id + '/scheduled' })}</ul>
+<div class="scheduled-actions">
+  <form method="post" action="/chat/${chat.id}/scheduled/${ids[0]}/send">${csrfField(csrf)}<input type="hidden" name="ids" value="${ids.join(',')}"><button type="submit" class="button secondary">Send now</button></form>
+  <form method="post" action="/chat/${chat.id}/scheduled/${ids[0]}/delete">${csrfField(csrf)}<input type="hidden" name="ids" value="${ids.join(',')}"><button type="submit" class="button danger">Delete</button></form>
+</div>
+</div>`;
+  });
+  return layout({
+    title: 'Scheduled',
+    platform: platform,
+    bodyClass: 'chat-page scheduled-page',
+    back: { href: '/chat/' + chat.id + '#bottom', label: 'Back' },
+    scripts: ['/static/scheduled.js'],
+    body: html`
+${message ? html`<p class="group-message saved">${message}</p>` : ''}
+${error ? html`<p class="group-message error">${error}</p>` : ''}
+${rows.length ? rows : html`<p class="group-note center">No scheduled messages.</p>`}`
+  });
+}
+
 // Sending photos and videos without JavaScript: a plain multipart form.
 // query: the thread's query ('topic=5'...), error: what went wrong.
 function attachPage(platform, csrf, chat, query, error) {
@@ -581,6 +630,7 @@ ${opts.isLatest ? '' : html`<p class="more" id="latest-wrap"><a href="${latestHr
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.isLatest && !thread ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
+${opts.isLatest && !thread ? html`<a href="#" id="reaction-jump" class="reaction-jump${opts.reactions ? ' show' : ''}${opts.mentions ? ' above' : ''}" aria-label="Jump to a new reaction">${icons.heart}</a>` : ''}
 ${opts.aroundId || opts.fromStart ? html`<a href="${latestHref}" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
@@ -599,6 +649,13 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   <input type="hidden" name="fwd_from" id="compose-fwd-from" value="${fwd ? fwd.from : ''}">
   <input type="hidden" name="fwd_ids" id="compose-fwd-ids" value="${fwd ? fwd.ids.join(',') : ''}">
   <input type="hidden" name="media" id="compose-media" value="">
+  <input type="hidden" name="schedule" id="compose-schedule" value="">
+  <a href="/chat/${chat.id}/scheduled" class="scheduled-link" id="scheduled-link"${opts.scheduled ? '' : html` style="display:none"`}>${icons.clock}<span id="scheduled-count">${scheduledLabel(opts.scheduled)}</span></a>
+  <div class="schedule-row" id="schedule-row" style="display:none">
+    <input type="datetime-local" id="schedule-at">
+    <button type="button" class="button schedule-go" id="schedule-go">Schedule</button>
+    <a href="#" class="compose-cancel" id="schedule-cancel" aria-label="Cancel">&#215;</a>
+  </div>
   <div class="attach-strip" id="attach-strip" style="display:none"></div>
   <div class="mention-suggest" id="mention-suggest" style="display:none"${showsSenders(chat) ? html` data-group="1"` : ''}></div>
   <div class="row">
@@ -612,4 +669,4 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   });
 }
 
-module.exports = { chatPage, attachPage, messageItems, attached, mediaInfo };
+module.exports = { chatPage, attachPage, scheduledPage, messageItems, attached, mediaInfo };

@@ -600,6 +600,39 @@ their own session.
   it to polls and older batches. Topics use their own read state for the
   unread line; closed topics are read-only (`tg.topicBlock`, unless you
   manage topics). No pinned banner or @ button in threads.
+- **Unread reactions** (0.9.5): like mentions. `unread_reaction_count`
+  (`updateChatUnreadReactionCount` / `updateMessageUnreadReactions`) shows a
+  red ♥ badge in the list (also when nothing else is unread) and a ♥ button
+  in the chat (above @ when both show; `X-Reactions`), which steps through
+  them (`/chat/:id/reaction`, `searchMessagesFilterUnreadReaction`,
+  `readAllChatReactions` clears a stale count; `unreadOf` in telegram.js is
+  shared with mentions). Messages with `unread_reactions` aren't marked
+  read on load (`readableIds`) but once on screen (`data-mention`).
+- **Scheduled messages** (0.9.5): holding Send (with something to send)
+  opens In 1 hour / Tonight at 20:00 (before 19:00) / Tomorrow at 9:00 /
+  Choose a time... (a `datetime-local` row: iOS's picker); the time goes in
+  the form's `schedule` field (unix seconds, a minute to a year ahead) and
+  `sendText` / `sendMedia` send with `messageSchedulingStateSendAtDate`.
+  Forwards can't be scheduled. "N scheduled messages" above the box
+  (`X-Scheduled`, `tg.scheduledMessages` = `getChatScheduledMessages`)
+  opens `/chat/:id/scheduled`: each message drawn as its bubble (dated by
+  its send time: scheduled messages have date 0; albums kept together;
+  `public/scheduled.js` shows the photos), with Send now
+  (`editMessageSchedulingState` with null) and Delete under it; plain
+  forms (`ids`: all of an album).
+- **Send bar room and round buttons** (0.9.5): the space under the last
+  message is measured from the send bar (`fitSpacer`: reply strip,
+  attachments, scheduled link, time picker), and the round buttons stack
+  up from the bar with no gaps (`placeButtons`: ↓, then @, then ♥).
+  The list's @ and ♥ badges are 20 px circles. The ♥ badge holds a space
+  like the text badges, with the heart as an SVG background (the ♥
+  character could show as a red emoji on the red badge).
+- **Chat row badges** (0.9.5, `badgeGroup` in views/chats.js, also topics):
+  ♥, @ and the count (or the pin) are one group, absolutely placed at the
+  row's right (`.chats .badges`, top 38 px), inline-blocks on one 20 px
+  line, so they're always level and don't move with the preview; the
+  preview gets `padding-right` as wide as the group. As separate floats
+  beside the (-webkit-box) preview, iOS 6 put them at different heights.
 - **Unread line:** on opening, if the first unread message is among the
   loaded ones, an "Unread messages" item goes before it and the page opens
   there. `data-unread` carries its position through polls and sends, so it

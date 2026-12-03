@@ -19,7 +19,7 @@ const { chatsPage, chatListItems, chatRows } = require('./views/chats');
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { topicsPage, topicRows } = require('./views/topics');
 const profileViews = require('./views/profile');
-const { chatPage, attachPage, messageItems, attached, mediaInfo } = require('./views/chat');
+const { chatPage, attachPage, scheduledPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey, dayLabel, timeOfDay } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -826,8 +826,14 @@ function parseId(value) {
 // mentions of us, which wait until they've been on screen (POST /seen), so
 // the @ button doesn't vanish just because the chat was opened.
 function readableIds(messages) {
-  return messages.filter(function (m) { return !m.contains_unread_mention; })
+  return messages.filter(function (m) { return !m.contains_unread_mention && !hasUnreadReactions(m); })
     .map(function (m) { return m.id; });
+}
+
+// New reactions to our message that we haven't seen (0.9.5): like unread
+// mentions, read once on screen.
+function hasUnreadReactions(m) {
+  return !!(m.unread_reactions && m.unread_reactions.length);
 }
 
 // The thread a chat page shows, from ?topic= or ?thread=&from=&post= (in
@@ -967,6 +973,8 @@ async function renderChat(req, res, tg, chat, opts, status) {
     subtitle: tg.chatSubtitle(chat),
     thread: await threadView(tg, chat, thread),
     mentions: chat.unread_mention_count || 0,
+    reactions: chat.unread_reaction_count || 0,
+    scheduled: thread ? 0 : (await tg.scheduledMessages(chat.id)).length,
     unreadAfter: unreadAfter,
     muted: tg.isMuted(chat),
     error: opts.error,
@@ -1088,6 +1096,9 @@ async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   res.set('X-List-Version', String(version));
   res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
   res.set('X-Mentions', String(chat.unread_mention_count || 0));
+  res.set('X-Reactions', String(chat.unread_reaction_count || 0));
+  // How many messages are scheduled here (0.9.5: the "N scheduled" link).
+  res.set('X-Scheduled', String(thread ? 0 : (await tg.scheduledMessages(chat.id)).length));
   send(res, messageItems(chat, messages, tg, {
     back: chatHref(chat, thread),
     replies: replies, unreadAfter: unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '',
@@ -1198,6 +1209,13 @@ app.post('/chat/:id/send', async function (req, res) {
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
   // Attached photos/videos (tokens from /upload); the text is their caption.
   const tokens = String(req.body.media || '').split(',').filter(Boolean).slice(0, 10);
+  // Scheduled for later (0.9.5): a unix time, at least a minute ahead and
+  // at most a year (Telegram's limit is 365 days).
+  const sendAt = parseInt(req.body.schedule, 10) || 0;
+  if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
+    const msg = 'Choose a time at least a minute from now (and within a year).';
+    return xhr ? res.status(400).type('text/plain').send(msg) : renderChat(req, res, tg, chat, { error: msg, draft: text, thread: thread }, 400);
+  }
   // A topic or comments: from the form's action URL (?topic= / ?thread=).
   const thread = await threadOf(req.query, tg, chat);
   const block = postBlockIn(tg, chat, thread);
@@ -1208,12 +1226,13 @@ app.post('/chat/:id/send', async function (req, res) {
     try {
       if (tokens.length && !editId) {
         const items = readyUploads(tokens.map(function (t) { return media.upload(req.rgSession.dir, t); }));
-        await tg.sendMedia(chat.id, items, text, replyTo, thread);
+        await tg.sendMedia(chat.id, items, text, replyTo, thread, sendAt);
       } else if (editId) {
         await tg.editText(chat.id, editId, text);
       } else {
         // The comment goes first, then the forwarded messages (like Telegram).
-        if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread);
+        if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
+        if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread, sendAt);
         if (fwdIds.length) {
           if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
           await tg.forwardMessages(chat.id, fwdFrom, fwdIds);
@@ -1228,6 +1247,45 @@ app.post('/chat/:id/send', async function (req, res) {
   if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0, thread);
+});
+
+// ---- Scheduled messages (0.9.5) --------------------------------------------
+// The list of a chat's scheduled messages (from the "N scheduled" link),
+// each with Send now and Delete. Plain forms.
+app.get('/chat/:id/scheduled', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const list = await tg.scheduledMessages(chat.id);
+  const notes = { sent: 'Sent.', deleted: 'Deleted.' };
+  send(res, scheduledPage(res.locals.platform, req.rgSession.csrf, chat, list, tg, notes[req.query.done] || ''));
+});
+
+app.post('/chat/:id/scheduled/:mid/:action', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const mid = parseId(req.params.mid);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat || !mid || (req.params.action !== 'send' && req.params.action !== 'delete')) return chatNotFound(res);
+  // An album: all its messages (ids), else the one.
+  const ids = idList(req.body.ids).filter(function (x) { return x; });
+  if (!ids.length) ids.push(mid);
+  try {
+    if (req.params.action === 'send') {
+      for (const one of ids) await tg.sendScheduledNow(chat.id, one);
+    } else {
+      await tg.deleteMessages(chat.id, ids, true);
+    }
+  } catch (err) {
+    const list = await tg.scheduledMessages(chat.id);
+    return send(res, scheduledPage(res.locals.platform, req.rgSession.csrf, chat, list, tg, '', describeError(err)), 400);
+  }
+  const left = await tg.scheduledMessages(chat.id);
+  if (!left.length) return res.redirect(303, '/chat/' + chat.id + '#bottom');
+  res.redirect(303, '/chat/' + chat.id + '/scheduled?done=' + (req.params.action === 'send' ? 'sent' : 'deleted'));
 });
 
 // ---- Sending photos and videos (0.9.0) ------------------------------------
@@ -1711,14 +1769,15 @@ function quoteLine(m) {
 // or 204 if there's none. ?after=<id>: the one the button showed last, so
 // taps go on to newer ones even before Telegram has counted it as read.
 // It's marked as read: the page shows it now.
-app.get('/chat/:id/mention', async function (req, res) {
+// /chat/:id/reaction: the same for unread reactions to our messages (0.9.5).
+app.get(['/chat/:id/mention', '/chat/:id/reaction'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
   const after = parseId(String(req.query.after || '')) || 0;
-  const ids = await tg.unreadMentions(chat.id);
+  const ids = /\/reaction$/.test(req.path) ? await tg.unreadReactions(chat.id) : await tg.unreadMentions(chat.id);
   const next = ids.filter(function (m) { return m > after; });
   const mid = next.length ? next[0] : ids[0];
   if (!mid) return res.status(204).end();

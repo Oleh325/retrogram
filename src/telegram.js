@@ -333,6 +333,19 @@ function create(cfg, dir) {
         bumpMessages(u.chat_id);
         break;
 
+      // Scheduled messages came or went (0.9.5): the chat shows how many.
+      case 'updateChatHasScheduledMessages':
+        patch(u.chat_id, function (c) { c.has_scheduled_messages = u.has_scheduled_messages; });
+        bumpMessages(u.chat_id);
+        break;
+
+      // Unread reactions to our messages (0.9.5): like mentions.
+      case 'updateChatUnreadReactionCount':
+      case 'updateMessageUnreadReactions':
+        patch(u.chat_id, function (c) { c.unread_reaction_count = u.unread_reaction_count; });
+        bumpMessages(u.chat_id);
+        break;
+
       case 'updateChatAction': {
         // "typing..." etc.: kept for a few seconds (TDLib repeats it while
         // it lasts, and sends chatActionCancel when it stops).
@@ -526,6 +539,33 @@ function create(cfg, dir) {
       return sg ? sg.status : null;
     }
     return null;
+  }
+
+  // Send options for a message scheduled for a unix time (0.9.5).
+  function scheduleOptions(sendAt) {
+    return { _: 'messageSendOptions', scheduling_state: { _: 'messageSchedulingStateSendAtDate', send_date: sendAt } };
+  }
+
+  // Unread mentions or reactions of a chat: message ids, oldest first (at
+  // most 100). If Telegram finds none while the chat still counts some, the
+  // count is stale: it's cleared (readAll), so the button goes away.
+  async function unreadOf(chatId, filter, countField, readAll) {
+    let ids = [];
+    try {
+      const r = await client.invoke({
+        _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: 0, offset: 0, limit: 100,
+        filter: { _: filter }
+      });
+      ids = r.messages.map(function (m) { return m.id; }).sort(function (a, b) { return a - b; });
+    } catch (err) {
+      console.error('[tdl] ' + filter + ' search failed:', err.message || err);
+      return [];
+    }
+    const chat = chats.get(chatId);
+    if (!ids.length && chat && chat[countField] > 0) {
+      await client.invoke({ _: readAll, chat_id: chatId }).catch(function () {});
+    }
+    return ids;
   }
 
   // One page of history: of the whole chat, of a forum topic
@@ -968,6 +1008,26 @@ function create(cfg, dir) {
       return !u.status.expires || u.status.expires * 1000 > Date.now();
     },
 
+    // ---- scheduled messages (0.9.5) ----
+
+    // A chat's scheduled messages, soonest first (TDLib message objects with
+    // scheduling_state). Empty when the chat has none.
+    async scheduledMessages(chatId) {
+      const chat = chats.get(chatId);
+      if (chat && chat.has_scheduled_messages === false) return [];
+      const r = await client.invoke({ _: 'getChatScheduledMessages', chat_id: chatId }).catch(function () { return { messages: [] }; });
+      return (r.messages || []).slice().sort(function (a, b) {
+        const da = a.scheduling_state && a.scheduling_state.send_date || 0;
+        const db = b.scheduling_state && b.scheduling_state.send_date || 0;
+        return da - db;
+      });
+    },
+
+    // Sends a scheduled message now.
+    async sendScheduledNow(chatId, messageId) {
+      await client.invoke({ _: 'editMessageSchedulingState', chat_id: chatId, message_id: messageId, scheduling_state: null });
+    },
+
     // ---- reactions (0.9.2) ----
 
     // The regular-emoji reactions we may put on a message, in Telegram's
@@ -1389,7 +1449,8 @@ function create(cfg, dir) {
 
     // replyToId: the message this one replies to, or 0. thread: into a forum
     // topic or a message thread (comments), as for getHistory.
-    async sendText(chatId, text, replyToId, thread) {
+    // sendAt (0.9.5): a unix time to schedule it for, or 0 to send now.
+    async sendText(chatId, text, replyToId, thread, sendAt) {
       checkLength(text);
       countSend();
       const request = {
@@ -1403,6 +1464,7 @@ function create(cfg, dir) {
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      if (sendAt) request.options = scheduleOptions(sendAt);
       const pending = await client.invoke(request);
       // Wait for Telegram to confirm, so the page can show the message as
       // sent right away instead of "sending..." until the next poll.
@@ -1413,7 +1475,7 @@ function create(cfg, dir) {
     // thumb, width, height, duration, thumbWidth, thumbHeight }): one as a
     // message, 2-10 as an album. The caption goes on the first one (Telegram
     // shows an album's caption from it). replyToId / thread as for sendText.
-    async sendMedia(chatId, items, caption, replyToId, thread) {
+    async sendMedia(chatId, items, caption, replyToId, thread, sendAt) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
@@ -1438,6 +1500,7 @@ function create(cfg, dir) {
         };
       });
       const request = { chat_id: chatId };
+      if (sendAt) request.options = scheduleOptions(sendAt);
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
@@ -1739,22 +1802,12 @@ function create(cfg, dir) {
     // 100). If Telegram finds none while the chat still counts some, the
     // count is stale: it's cleared, so the @ button goes away.
     async unreadMentions(chatId) {
-      let ids = [];
-      try {
-        const r = await client.invoke({
-          _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: 0, offset: 0, limit: 100,
-          filter: { _: 'searchMessagesFilterUnreadMention' }
-        });
-        ids = r.messages.map(function (m) { return m.id; }).sort(function (a, b) { return a - b; });
-      } catch (err) {
-        console.error('[tdl] unread mentions search failed:', err.message || err);
-        return [];
-      }
-      const chat = chats.get(chatId);
-      if (!ids.length && chat && chat.unread_mention_count > 0) {
-        await client.invoke({ _: 'readAllChatMentions', chat_id: chatId }).catch(function () {});
-      }
-      return ids;
+      return unreadOf(chatId, 'searchMessagesFilterUnreadMention', 'unread_mention_count', 'readAllChatMentions');
+    },
+
+    // The same for unread reactions to our messages (0.9.5).
+    async unreadReactions(chatId) {
+      return unreadOf(chatId, 'searchMessagesFilterUnreadReaction', 'unread_reaction_count', 'readAllChatReactions');
     },
 
     // Group members matching what was typed after "@", for suggestions:

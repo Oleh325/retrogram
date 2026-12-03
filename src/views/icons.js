@@ -39,4 +39,10 @@ const camera = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-
 // Microphone, for voice messages in shared media.
 const mic = svg('0 0 24 24', '<rect fill="currentColor" x="9" y="3" width="6" height="11" rx="3"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 11a6 6 0 0 0 12 0M12 17v4"/>', 'icon-mic');
 
-module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera, mic };
+// Clock, for scheduled messages.
+const clock = svg('0 0 16 16', '<circle fill="none" stroke="currentColor" stroke-width="1.6" cx="8" cy="8" r="6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 4.5V8l2.5 1.5"/>', 'icon-clock');
+
+// Heart, for unread reactions (white in the badge, red on the button).
+const heart = svg('0 0 16 16', '<path fill="currentColor" d="M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7 13.5 10.6 8 14 8 14z"/>', 'icon-heart');
+
+module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };
