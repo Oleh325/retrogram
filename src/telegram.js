@@ -1534,6 +1534,28 @@ function create(cfg, dir) {
       }
     },
 
+    // Up to `limit` messages newer than afterId, oldest first (0.9.4: a page
+    // opened at an older message loads newer ones as you scroll down; a
+    // post's comments start from the first). Returns { messages, hasMore }.
+    // An album at the newest end that may go on is left for the next batch,
+    // so a batch never splits one.
+    async getHistoryAfter(chatId, afterId, limit, thread) {
+      const r = await client.invoke(historyRequest(chatId, thread, afterId, -limit, limit + 1));
+      let page = r.messages.filter(function (m) { return m.id > afterId; })
+        .sort(function (a, b) { return a.id - b.id; }).slice(0, limit);
+      const chat = chats.get(chatId);
+      const newest = page.length ? page[page.length - 1].id : 0;
+      let hasMore = page.length > 0 && (thread
+        ? page.length >= limit
+        : !!(chat && chat.last_message && newest < chat.last_message.id));
+      const last = page[page.length - 1];
+      if (hasMore && last && last.media_album_id && last.media_album_id !== '0') {
+        const kept = page.filter(function (m) { return m.media_album_id !== last.media_album_id; });
+        if (kept.length) page = kept;
+      }
+      return { messages: page, hasMore: hasMore };
+    },
+
     // About AROUND_LIMIT messages around messageId (oldest first), for
     // opening a chat at a message (replies, the pinned banner).
     async getHistoryAround(chatId, messageId, thread) {

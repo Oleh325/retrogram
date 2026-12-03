@@ -196,6 +196,8 @@ their own session.
   (`mediaSheet` in app.js, shared with the photo viewer's menu); a video
   tile on the info page's grid adds Go to message (`mediaMenu` in info.js).
   The tap that ends a hold doesn't play it.
+  The viewer shows who sent the photo and when under "N of total" (0.9.4:
+  `info` in /chat/:id/media items).
   Holding a photo in the viewer (0.8.1, `photoHold` in app.js) opens a
   sheet: Save image (opens the photo, for Safari's Save Image), Go to
   message (closes the viewer and scrolls there, or opens the chat at it),
@@ -388,6 +390,29 @@ their own session.
     doesn't open the sheet.
   - Bubbles have `cursor: pointer`: iOS only sends `click` to elements that
     look clickable.
+- **Newer messages** (0.9.4): a page that doesn't reach the newest
+  message (`data-newest`: around pages, and a post's comments, which now
+  start from the first) loads `/chat/:id/messages?after=<newest>`
+  (`tg.getHistoryAfter`, 50 a batch, oldest first; an album at the end is
+  left for the next batch) when the user scrolls down near the end, at
+  most one a second. Batches go at the end of the list (`opts.prev`: no
+  repeated date line, X-Attach: the page's last bubble loses its tail).
+  At the end (X-Has-Newer 0) the page goes live (`goLive`: polls with
+  X-List-Version, "Latest messages" goes). Comments' "latest" is
+  `?latest=1`.
+- **Status-bar scroll-to-top** (0.9.4): iOS scrolls to the top on a tap
+  on the status bar, and iOS 6 also takes taps on the header just below
+  it (taps meant for the chat's name scrolled up). A page can't turn it
+  off, so chat pages undo it: a jump to the top with no finger on the
+  page for 3 s puts the page back (`lastTouchAt`), and doesn't load older
+  messages. The chat list keeps it, and its title scrolls to the top when
+  tapped (its own handler, tap only, not a swipe starting there; without
+  one, iOS 6 sometimes passed the tap through the fixed header to the chat
+  row under it).
+- **Reply trail** (0.9.4): jumping to a replied message (a quote) pushes
+  the message it was jumped from; the ↓ button goes back along it
+  (3 → 2 → 1) before the latest, also across pages (`?trail=1,2`); it's
+  cleared at the bottom of a live chat.
 - **Opening a chat at a message** (`/chat/:id?at=<id>`, `getHistoryAround`):
   about 50 messages around it, highlighted and scrolled to, with no live
   updates (no `data-version`). The ↓ button links to the latest page, and
@@ -559,8 +584,7 @@ their own session.
   (`.thread-root`, `tg.threadRoot`: all of an album), and reply quotes to
   it are hidden (`hideReplyTo`). Comments open at the top (the post, then
   the first comment; app.js, `data-thread` starting with `thread=`), like
-  Telegram. A thread longer than one page still shows its newest 75 there
-  until newer-loading comes (0.9.4). The "Comments" divider shows only once
+  Telegram, from the first comment (0.9.4; more load while scrolling down). The "Comments" divider shows only once
   there's a comment (`#thread-start`, toggled by `applyList`); before that
   the list just says "No comments yet." Back opens the channel at the post: when
   that page reaches the newest message it's a normal live page scrolled

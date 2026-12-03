@@ -21,7 +21,7 @@ const { topicsPage, topicRows } = require('./views/topics');
 const profileViews = require('./views/profile');
 const { chatPage, attachPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
-const { dayKey } = require('./views/time');
+const { dayKey, dayLabel, timeOfDay } = require('./views/time');
 const { messagePage } = require('./views/message');
 const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
@@ -44,6 +44,7 @@ const sessions = sessionsLib.create(cfg);
 const CHAT_LIMIT = 100;
 const CHAT_PAGE = 75; // messages when a chat opens (and per no-JS page)
 const OLDER_BATCH = 50; // messages per "older messages" batch (fewer round trips)
+const NEWER_BATCH = 50; // newer messages per batch when scrolling down (0.9.4)
 const LIVE_MAX = 500; // most messages a live chat page keeps after loading older ones
 const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
 
@@ -892,9 +893,23 @@ async function renderChat(req, res, tg, chat, opts, status) {
   // Read the version before the messages, so changes made meanwhile still
   // trigger a refresh on the next poll.
   const version = tg.getMessagesVersion(chat.id);
-  let messages = opts.aroundId
-    ? await tg.getHistoryAround(chat.id, opts.aroundId, thread).catch(function () { return []; })
-    : await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE, thread).catch(function () { return []; });
+  let messages;
+  // A post's comments start from the first one (0.9.4); if there are more
+  // than a page, newer ones load while scrolling down (?latest=1: the
+  // newest, e.g. after sending or from the ↓ button).
+  let fromStart = false;
+  if (thread && thread.root && !opts.beforeId && !opts.aroundId && !opts.latest) {
+    const first = await tg.getHistoryAfter(chat.id, thread.root, CHAT_PAGE, thread).catch(function () { return null; });
+    if (first && first.hasMore) {
+      messages = first.messages;
+      fromStart = true;
+    }
+  }
+  if (!messages) {
+    messages = opts.aroundId
+      ? await tg.getHistoryAround(chat.id, opts.aroundId, thread).catch(function () { return []; })
+      : await tg.getHistory(chat.id, opts.beforeId || 0, CHAT_PAGE, thread).catch(function () { return []; });
+  }
   let aroundId = opts.aroundId;
   let gotoId = 0;
   if (aroundId && !messages.some(function (m) { return m.id === aroundId; })) {
@@ -917,7 +932,12 @@ async function renderChat(req, res, tg, chat, opts, status) {
     messages.some(function (m) { return !m.is_outgoing && m.id > readState.last_read_inbox_message_id; }) &&
     messages.length && messages[0].id <= readState.last_read_inbox_message_id
     ? readState.last_read_inbox_message_id : 0;
-  if (isLatest || !aroundId) {
+  // An around page that doesn't reach the newest message: newer ones load
+  // while scrolling down (data-newest).
+  const newestId = (aroundId && !thread && chat.last_message && messages.length &&
+    messages[messages.length - 1].id < chat.last_message.id) || fromStart
+    ? messages[messages.length - 1].id : 0;
+  if ((isLatest && !fromStart) || (!aroundId && !fromStart)) {
     await tg.viewChat(chat.id);
     tg.markRead(chat.id, readableIds(messages), thread);
   } else {
@@ -932,8 +952,10 @@ async function renderChat(req, res, tg, chat, opts, status) {
     messages: messages,
     peers: tg,
     version: version,
-    olderId: messages.length >= (aroundId || gotoId ? 10 : CHAT_PAGE) ? messages[0].id : null,
-    isLatest: isLatest || (!!opts.aroundId && !aroundId),
+    olderId: fromStart ? null : messages.length >= (aroundId || gotoId ? 10 : CHAT_PAGE) ? messages[0].id : null,
+    isLatest: !fromStart && (isLatest || (!!opts.aroundId && !aroundId)),
+    fromStart: fromStart,
+    newestId: newestId,
     aroundId: aroundId,
     gotoId: gotoId,
     replies: replies,
@@ -995,7 +1017,8 @@ app.get('/chat/:id', async function (req, res) {
   const replyId = parseId(String(req.query.reply || ''));
   const replyMsg = replyId && !forward && !postBlockIn(tg, chat, thread) ? await tg.getMessage(chat.id, replyId) : null;
   const reply = replyMsg ? { id: replyMsg.id, title: 'Reply to ' + tg.senderName(replyMsg), text: quoteLine(replyMsg) } : null;
-  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread, reply: reply });
+  await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread, reply: reply,
+    latest: !!req.query.latest });
 });
 
 // ---- Topics (forum groups) and comments (channel posts) ----
@@ -1084,6 +1107,28 @@ app.get('/chat/:id/messages', async function (req, res) {
   if (!chat) return res.status(404).end();
   const thread = await threadOf(req.query, tg, chat);
 
+  if (req.query.after !== undefined) {
+    // Newer messages after <id> (a page opened at an older message, or
+    // comments from the first): X-Newest, X-Has-Newer, X-Attach (the first
+    // continues the page's last group: it loses its tail). At the end,
+    // X-List-Version: the page goes live.
+    const after = parseId(String(req.query.after));
+    if (!after) return res.status(400).end();
+    const version = tg.getMessagesVersion(chat.id);
+    const got = await tg.getHistoryAfter(chat.id, after, NEWER_BATCH, thread).catch(function () { return { messages: [], hasMore: false }; });
+    const newer = got.messages;
+    const prev = newer.length ? await tg.getMessage(chat.id, after) : null;
+    res.set('X-Newest', newer.length ? String(newer[newer.length - 1].id) : String(after));
+    res.set('X-Has-Newer', got.hasMore ? '1' : '0');
+    res.set('X-Attach', newer.length && prev && attached(prev, newer[0]) ? '1' : '0');
+    if (!got.hasMore) res.set('X-List-Version', String(version));
+    tg.markRead(chat.id, readableIds(newer), thread);
+    const replies = await tg.replyTargets(chat.id, newer);
+    return send(res, newer.length ? messageItems(chat, newer, tg, {
+      prev: prev, replies: replies, hideReplyTo: thread && thread.root, back: chatHref(chat, thread)
+    }).__raw : '');
+  }
+
   if (req.query.before !== undefined) {
     const before = parseId(String(req.query.before));
     if (!before) return res.status(400).end();
@@ -1124,9 +1169,10 @@ app.get('/chat/:id/media', async function (req, res) {
     return res.status(502).end();
   }
   const fromNewest = await tg.photoPosition(chat.id, at);
+  // info (0.9.4): who sent it and when, under "N of total" in the viewer.
   const items = found.messages.slice().reverse().map(function (m) {
     const info = mediaInfo(m.content);
-    return info && !info.video ? { id: m.id, full: info.full } : null;
+    return info && !info.video ? { id: m.id, full: info.full, info: tg.senderName(m) + ' · ' + dayLabel(m.date) + ', ' + timeOfDay(m.date) } : null;
   }).filter(Boolean);
   const atIndex = items.findIndex(function (i) { return i.id === at; });
   const atPos = fromNewest && atIndex >= 0 ? found.total - fromNewest + 1 : null;

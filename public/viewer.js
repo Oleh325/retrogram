@@ -365,10 +365,11 @@
   function viewer(opts) {
     var el = document.createElement('div');
     el.id = 'viewer';
-    el.innerHTML = '<div class="viewer-bar"><span class="viewer-count"></span></div>' +
+    el.innerHTML = '<div class="viewer-bar"><span class="viewer-count"></span><span class="viewer-info"></span></div>' +
       '<span class="viewer-loading">Loading...</span><img alt="">';
     var img = el.lastChild;
     var count = el.querySelector('.viewer-count');
+    var infoLine = el.querySelector('.viewer-info');
     var items = (opts.items || []).slice();
     var total = opts.total || items.length;
     var currentId = opts.currentId || 0;
@@ -385,8 +386,15 @@
     function updateCount() {
       var item = items[index];
       count.textContent = item && item.pos ? item.pos + ' of ' + total : '';
+      // Who sent it and when (0.9.4), under the count.
+      infoLine.textContent = item && item.info ? item.info : '';
+      if (infoLine.textContent) {
+        el.classList.add('with-info');
+      } else {
+        el.classList.remove('with-info');
+      }
       // (classList.toggle's second argument isn't supported on iOS 6)
-      if (count.textContent) {
+      if (count.textContent || infoLine.textContent) {
         el.classList.add('has-count');
       } else {
         el.classList.remove('has-count');

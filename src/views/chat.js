@@ -410,6 +410,7 @@ function commentsBar(chat, unit) {
 // peers: the session's Telegram client (senderName, senderAccent, forwardedFrom).
 // opts.next: the message right after the last one, if it's already on the
 // page (for older batches), so the last bubble knows whether it ends a group.
+// opts.prev: the message right before the first one (newer batches).
 // opts.replies: Map of replied-to messages (tg.replyTargets).
 // opts.highlight: id of a message to highlight (opened at that message).
 // opts.unreadAfter: last read message id: an "Unread messages" line goes
@@ -428,7 +429,10 @@ function messageItems(chat, messages, peers, opts) {
   const saved = peers.isSavedMessages(chat);
   const units = toUnits(messages);
   const parts = [];
-  let lastDay = null;
+  // opts.prev: the message right before these, already on the page (newer
+  // batches, 0.9.4): its day needs no new date line, and the first bubble
+  // may continue its group.
+  let lastDay = opts.prev ? dayKey(opts.prev.date) : null;
   let unreadShown = !opts.unreadAfter;
   units.forEach(function (unit, i) {
     const first = unit.msgs[0];
@@ -454,7 +458,7 @@ function messageItems(chat, messages, peers, opts) {
     const prevUnit = units[i - 1];
     const nextUnit = units[i + 1];
     parts.push(keyed('m' + first.id, bubble(unit, chat, peers, {
-      first: !attached(prevUnit && prevUnit.msgs[prevUnit.msgs.length - 1], first),
+      first: !attached(prevUnit ? prevUnit.msgs[prevUnit.msgs.length - 1] : opts.prev, first),
       last: !attached(last, nextUnit ? nextUnit.msgs[0] : opts.next),
       withSenders: withSenders,
       saved: saved,
@@ -486,6 +490,10 @@ function keyed(key, item) {
 //             scrolled to, no live updates (the ↓ button goes to the latest)
 //   autoLimits: { video, other } bytes when auto-download is on (data-auto:
 //               app.js downloads smaller media by itself), else null
+//   newestId: the newest message shown, when there are newer ones (around
+//             pages, comments from the first): loaded while scrolling down
+//   fromStart: a post's comments from the first one (not live until the
+//              newest is loaded)
 //   gotoId: opened at this message, but the page reaches the newest one, so
 //           it's a normal live page, highlighted and scrolled there
 //   pinned: the chat's pinned message, for the banner under the header
@@ -534,12 +542,19 @@ function chatPage(opts) {
   const title = thread ? thread.title : saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const oldest = opts.messages.length ? opts.messages[0].id : '';
   const threadAttr = html`${thread ? html` data-thread="${thread.query}"` : ''}${opts.autoLimits ? html` data-auto="${opts.autoLimits.video},${opts.autoLimits.other}"` : ''}`;
+  // data-newest (0.9.4): the page doesn't reach the newest message yet;
+  // app.js loads newer ones while scrolling down and goes live at the end.
+  const newestAttr = opts.newestId ? html` data-newest="${opts.newestId}"` : '';
   const live = opts.isLatest
     ? html`id="live" data-poll="/chat/${chat.id}/messages" data-version="${opts.version}" data-stick="1" data-oldest="${oldest}" data-unread="${opts.unreadAfter || ''}"${threadAttr}${opts.gotoId ? html` data-goto="${opts.gotoId}"` : ''}`
     : opts.aroundId
-      ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"${threadAttr}`
-      : '';
-  const scripted = opts.isLatest || !!opts.aroundId;
+      ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}" data-around="${opts.aroundId}"${threadAttr}${newestAttr}`
+      : opts.fromStart
+        ? html`id="live" data-poll="/chat/${chat.id}/messages" data-stick="1" data-oldest="${oldest}"${threadAttr}${newestAttr}`
+        : '';
+  const scripted = opts.isLatest || !!opts.aroundId || !!opts.fromStart;
+  // The newest messages (comments started from the first: ?latest=1).
+  const latestHref = '/chat/' + chat.id + (thread ? '?' + thread.query + '&latest=1' : '') + '#bottom';
   const pinned = opts.pinned;
   const fwd = opts.forward;
   // A reply set up from elsewhere (the info page's viewer): { id, title, text }.
@@ -562,11 +577,11 @@ ${pinned ? html`<a class="pinned-bar" href="/chat/${chat.id}?at=${pinned.id}" da
 ${thread && thread.root ? html`<ul class="messages thread-root">${thread.root}</ul><p class="thread-start" id="thread-start"${opts.messages.length ? '' : html` style="display:none"`}>Comments</p>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}${qa}" id="older">Older messages</a></p>` : ''}
 <ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId, back: '/chat/' + chat.id + q })}</ul>
-${opts.isLatest ? '' : html`<p class="more"><a href="/chat/${chat.id}${q}#bottom">Latest messages</a></p>`}
+${opts.isLatest ? '' : html`<p class="more" id="latest-wrap"><a href="${latestHref}">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.isLatest && !thread ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
-${opts.aroundId ? html`<a href="/chat/${chat.id}${q}#bottom" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
+${opts.aroundId || opts.fromStart ? html`<a href="${latestHref}" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
   <input type="hidden" name="mute" id="mute-value" value="${opts.muted ? '0' : '1'}">

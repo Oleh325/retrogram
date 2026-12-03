@@ -121,12 +121,15 @@
     }
   }
 
+  var lastTouchAt = 0; // when a finger last touched or left the page
   document.addEventListener('touchstart', function () {
     touching = true;
+    lastTouchAt = now();
   }, false);
 
   function touchEnded() {
     touching = false;
+    lastTouchAt = now();
     var queue = afterTouch;
     afterTouch = [];
     setTimeout(function () {
@@ -196,8 +199,22 @@
 
   var jump = byId('jump');
 
+  // The way back through replies (0.9.4): jumping from a message to the one
+  // it replies to remembers where from; the ↓ button then goes back the
+  // same way (3 -> 2 -> 1) before going to the latest. Carried to pages
+  // opened at a message as ?trail=1,2 (message ids, oldest step first).
+  var trail = (function () {
+    var m = /[?&]trail=([0-9,]+)/.exec(window.location.search);
+    return m ? m[1].split(',').filter(function (x) { return x; }).slice(-20) : [];
+  })();
+
   function updateJump() {
-    if (jump && !around) {
+    if (!jump) {
+      return;
+    }
+    if (around || newest || trail.length) {
+      jump.className = 'jump show';
+    } else {
       jump.className = atBottom() ? 'jump' : 'jump show';
     }
   }
@@ -219,8 +236,29 @@
     return false;
   }
 
-  if (jump && !around) {
-    jump.onclick = jumpToLatest;
+  // The ↓ button: back along the trail of replies first, then the latest
+  // (a page that isn't live follows its link to the latest page).
+  function jumpToBack() {
+    if (trail.length) {
+      var id = trail.pop();
+      var el = findMessage(id);
+      if (el) {
+        showMessage(el);
+        updateJump();
+      } else {
+        window.location.href = chatUrl + '?at=' + id + (trail.length ? '&trail=' + trail.join(',') : '') +
+          (thread ? '&' + thread : '');
+      }
+      return false;
+    }
+    if (around || newest) {
+      return true;
+    }
+    return jumpToLatest();
+  }
+
+  if (jump) {
+    jump.onclick = jumpToBack;
   }
   if (byId('latest')) {
     byId('latest').onclick = jumpToLatest;
@@ -454,6 +492,44 @@
     tabs.scrollLeft = tabOn.offsetLeft - 40;
   }
 
+  // The chat list's title scrolls the list to the top (0.9.4), smoothly,
+  // like a tap on the status bar. It's a handler of its own, so the tap
+  // belongs to the header: without one, iOS 6 sometimes passed it through
+  // to the chat row under the header and opened that chat.
+  var listTitle = listCount ? document.querySelector('#header h1') : null;
+  if (listTitle) {
+    listTitle.addEventListener('click', function (e) {
+      e.preventDefault();
+      var start = scrollTop();
+      var began = now();
+      var step = setInterval(function () {
+        var t = Math.min(1, (now() - began) / 300);
+        window.scrollTo(0, start * Math.pow(1 - t, 3));
+        if (t >= 1) {
+          clearInterval(step);
+        }
+      }, 16);
+    }, false);
+    // A tap (not a swipe that started on the header): handled here, with no
+    // click left to go through to what's under the header.
+    var titleTouch = null;
+    listTitle.addEventListener('touchstart', function (e) {
+      titleTouch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    }, false);
+    listTitle.addEventListener('touchmove', function (e) {
+      if (titleTouch && (Math.abs(e.touches[0].clientX - titleTouch.x) > 10 || Math.abs(e.touches[0].clientY - titleTouch.y) > 10)) {
+        titleTouch = null;
+      }
+    }, false);
+    listTitle.addEventListener('touchend', function (e) {
+      if (titleTouch) {
+        e.preventDefault();
+        listTitle.click();
+      }
+      titleTouch = null;
+    }, false);
+  }
+
   // The sidebar (menu): ☰ slides it in, tapping beside it closes it.
   var menuButton = byId('menu-button');
   if (menuButton && byId('sidebar')) {
@@ -620,8 +696,23 @@
     // point; our own scroll corrections (which only move down) don't count.
     window.onscroll = function () {
       var top = scrollTop();
+      // iOS's own scroll-to-top (a tap on the status bar, which iOS 6 also
+      // takes from taps on the header just below it, so a tap meant for the
+      // chat's name scrolled up instead): a jump to the top with no finger
+      // on the page for 3 s (a fling that glides to the top had one, and
+      // its glide is shorter). Chats undo it; the chat list keeps it.
+      if (top <= 5 && lastTop > 300 && !touching && now() - lastTouchAt > 3000 && now() >= ignoreScrollUntil) {
+        scrollToQuietly(lastTop);
+        updateJump();
+        return;
+      }
       var movedUp = top < lastTop;
+      var movedDown = top > lastTop;
       lastTop = top;
+      // At the bottom of a live chat the way back through replies is done.
+      if (!around && !newest && atBottom()) {
+        trail = [];
+      }
       updateJump();
       afterView();
       if (now() < ignoreScrollUntil) {
@@ -630,7 +721,97 @@
       if (movedUp && nearTop()) {
         loadOlder();
       }
+      if (movedDown && nearBottom()) {
+        loadNewer();
+      }
     };
+  }
+
+  // ---- newer messages (0.9.4) ----
+  // A page opened at an older message (or a post's comments from the first)
+  // doesn't reach the newest message (data-newest): newer batches load when
+  // the user scrolls down near the end, one at a time, at most one a
+  // second, and go at the end of the list. With the newest loaded the page
+  // goes live (polls), like a chat opened normally.
+  var newest = live.getAttribute('data-newest') || '';
+  var loadingNewer = false;
+  var lastNewerAt = 0;
+
+  function nearBottom() {
+    return pageHeight() - scrollTop() - window.innerHeight < window.innerHeight * 1.5;
+  }
+
+  function appendNewer(xhr) {
+    var holder = document.createElement('ul');
+    holder.innerHTML = xhr.responseText;
+    if (xhr.getResponseHeader('X-Attach') === '1') {
+      // The first new message continues the page's last group: that one
+      // loses its tail (and, in groups, its picture).
+      var msgs = live.getElementsByClassName('msg');
+      var lastMsg = msgs[msgs.length - 1];
+      if (lastMsg) {
+        lastMsg.classList.remove('last');
+        var pic = lastMsg.querySelector('.sender-pic');
+        if (pic) {
+          pic.parentNode.removeChild(pic);
+        }
+      }
+    }
+    var batch = document.createDocumentFragment();
+    while (holder.firstChild) {
+      batch.appendChild(holder.firstChild);
+    }
+    live.appendChild(batch);
+    restorePhotos();
+    afterView();
+  }
+
+  // The page reached the newest message: live from now on.
+  function goLive(v) {
+    newest = '';
+    around = '';
+    if (v) {
+      version = v;
+    }
+    var wrap = byId('latest-wrap');
+    if (wrap) {
+      wrap.parentNode.removeChild(wrap);
+    }
+    if (jump) {
+      jump.onclick = jumpToBack;
+    }
+    updateJump();
+    schedule();
+  }
+
+  function loadNewer() {
+    if (!newest || loadingNewer || now() - lastNewerAt < 1000) {
+      return;
+    }
+    lastNewerAt = now();
+    loadingNewer = true;
+    request('GET', url + '?after=' + encodeURIComponent(newest) + (thread ? '&' + thread : '') + '&t=' + now(), null, function (xhr) {
+      if (xhr.status !== 200) {
+        loadingNewer = false;
+        return;
+      }
+      whenNotTouching(function () {
+        appendNewer(xhr);
+        newest = xhr.getResponseHeader('X-Newest') || newest;
+        loadingNewer = false;
+        if (xhr.getResponseHeader('X-Has-Newer') !== '1') {
+          goLive(xhr.getResponseHeader('X-List-Version'));
+        } else if (nearBottom()) {
+          // A short batch: still at the end. Once more in a second (never
+          // faster: loads mustn't run away).
+          setTimeout(function () {
+            if (nearBottom()) {
+              loadNewer();
+            }
+          }, 1100);
+        }
+      });
+    });
   }
 
   // ---- photos ----
@@ -1578,6 +1759,10 @@
           showError('');
           forceBottom = true;
           applyList(xhr);
+          if (newest) {
+            // The answer is the whole list up to the newest: live now.
+            goLive(xhr.getResponseHeader('X-List-Version'));
+          }
           schedule();
         } else if (xhr.status === 400) {
           showError(xhr.responseText || 'Could not send the message.');
@@ -1629,10 +1814,23 @@
   // A reply quote or the pinned banner: go to the message if it's on the
   // page, otherwise let the link open the chat around it.
   function openReply(link, e) {
+    // Where we jump from: the message holding the quote (not the pinned bar).
+    var from = link;
+    while (from && !(from.nodeName === 'LI' && from.getAttribute('data-ids'))) {
+      from = from.parentNode;
+    }
+    if (from) {
+      trail.push(from.getAttribute('data-ids').split(',')[0]);
+      trail = trail.slice(-20);
+    }
     var el = findMessage(link.getAttribute('data-reply'));
     if (el) {
       e.preventDefault();
       showMessage(el);
+      updateJump();
+    } else if (trail.length) {
+      // Opens the chat at the message: take the way back along.
+      link.href = link.href.replace(/#.*$/, '') + (link.href.indexOf('?') === -1 ? '?' : '&') + 'trail=' + trail.join(',');
     }
   }
 
