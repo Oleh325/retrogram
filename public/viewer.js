@@ -12,7 +12,8 @@
      opts.hold         function (item) returning action sheet buttons for a
                        long press on the photo (optional)
    Retro.sheet(buttons) opens an action sheet (like iOS 6's):
-     buttons [{ label, danger, run }]; Cancel is added. Retro.closeSheet(). */
+     buttons [{ label, danger, run }] or [{ label, input }] (a file field
+     over the button); Cancel is added. Retro.closeSheet(). */
 (function () {
   var Retro = window.Retro = {};
 
@@ -325,13 +326,21 @@
       button.href = '#';
       button.className = 'sheet-button' + (b.danger ? ' danger' : '') + (b.cancel ? ' cancel' : '');
       button.textContent = b.label;
-      button.onclick = function () {
-        if (armed) {
-          closeSheet();
-          b.run();
-        }
-        return false;
-      };
+      if (b.input) {
+        // A file field lies over the button (transparent): a tap opens iOS's
+        // picker directly, which a script can't do. Its handler closes the
+        // sheet once files are chosen.
+        b.input.className = 'sheet-input';
+        button.appendChild(b.input);
+      } else {
+        button.onclick = function () {
+          if (armed) {
+            closeSheet();
+            b.run();
+          }
+          return false;
+        };
+      }
       (b.cancel ? sheet : list).appendChild(button);
     });
     document.body.appendChild(backdrop);

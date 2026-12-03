@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 0.8.1**
+**Current version: 0.9.0**
 
 ## Features
 
@@ -27,6 +27,9 @@ light server-rendered HTML that works in Safari 6.
   ("Add to folder" lists your folders). Each folder has its own pinned
   chats; pinned chats can be moved up and down. Hold Archived chats to hide
   it (pull down at the top of the list to see it)
+- Send photos and videos: the camera button takes one (or picks one), the
+  paperclip picks several from the library (an album); the text becomes
+  the caption, and big videos are compressed on the server first
 - Videos and video messages play (iOS's player), GIFs loop in the chat, voice
   messages and music play in the bubble with a progress bar, and files
   (PDF, Office, iWork, text...) open in iOS's preview. A tap downloads
@@ -222,6 +225,7 @@ All settings go in `.env` (see `.env.example`):
 | `LOGINS_PER_IP_HOUR` | `10` | New sign-ins per IP per hour |
 | `FILES_MAX_MB` | `500` | Downloaded files kept per session; files unused for 7 days are deleted |
 | `MEDIA_MAX_MB` | `200` | Largest video, audio or file that can be played or opened |
+| `SEND_VIDEO_MAX_MB` | `2000` | Largest video that can be sent from the phone (big ones are compressed on the server first) |
 | `FFMPEG` / `FFPROBE` | `ffmpeg` / `ffprobe` | The programs that convert media for iOS 6, if they aren't on the PATH |
 
 ## Privacy and security
@@ -245,6 +249,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 0.9.0 | Sending photos and videos: a camera button and a paperclip that picks several from the library (an album), with a caption, upload progress and previews; big videos compressed on the server like Telegram does (up to 2 GB), iPhone videos sent with the right orientation; Saved Messages title centered |
 | 0.8.1 | Photo viewer: hold a photo for Save image, Go to message, Reply and Delete; photo bubbles exactly as wide as the photo (even margins), and photo corners only round where they meet the bubble's edge, like Telegram |
 | 0.8.0 | Watching and listening: videos and video messages play in iOS's player, GIFs loop in the chat (a tap opens a playing one bigger), voice messages and music play in the bubble (with a progress bar to seek, and the next voice message plays after one ends), files download and open in iOS's preview; download / play icons like Telegram; "Auto-download media" with Telegram's size limits; ffmpeg converts what iOS 6 can't play |
 | 0.7.5 | Photos already downloaded show right away, also with auto-download off; auto-download also loads the photos of the post at the top of its comments |

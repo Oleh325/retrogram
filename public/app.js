@@ -234,6 +234,8 @@
     var status = xhr.getResponseHeader('X-Chat-Status');
     if (status !== null && byId('chat-status')) {
       byId('chat-status').textContent = decodeURIComponent(status);
+      // No second line (e.g. Saved Messages): the title is centered.
+      byId('chat-status').parentNode.className = 'with-sub' + (status ? '' : ' no-sub');
     }
     var mentions = xhr.getResponseHeader('X-Mentions');
     if (mentions !== null && byId('mention-jump')) {
@@ -1277,6 +1279,202 @@
     sendError.style.display = text ? 'block' : 'none';
   }
 
+  // ---- attaching photos and videos (0.9.0) ----
+  // The paperclip holds a transparent file field (a tap on it opens iOS's
+  // "Take Photo or Video / Choose Existing"; several can be picked). Each
+  // file uploads on its own with its progress in the strip above the box;
+  // the server answers a token and a preview, and sending names the tokens
+  // (the text becomes the caption). Without JavaScript the paperclip opens
+  // the /attach page.
+  var attachments = []; // { el, token, uploading }
+  var strip = byId('attach-strip');
+
+  function attachTokens() {
+    return attachments.filter(function (a) { return a.token; }).map(function (a) { return a.token; }).join(',');
+  }
+
+  function attachUploading() {
+    return attachments.some(function (a) { return a.uploading; });
+  }
+
+  // The bar's height changed: keep the last message clear of it (and, while
+  // typing, the bar above the keyboard).
+  function stripChanged() {
+    strip.style.display = attachments.length ? 'block' : 'none';
+    var spacer = document.querySelector('.compose-spacer');
+    if (spacer) {
+      spacer.style.height = attachments.length ? form.offsetHeight + 'px' : '';
+    }
+    barResized();
+  }
+
+  function removeAttachment(a) {
+    attachments = attachments.filter(function (x) { return x !== a; });
+    if (a.xhr) {
+      a.xhr.abort();
+    }
+    if (a.el.parentNode) {
+      a.el.parentNode.removeChild(a.el);
+    }
+    stripChanged();
+  }
+
+  function clearAttachments() {
+    attachments.slice().forEach(removeAttachment);
+  }
+
+  function showAttached(a, kind, preview, duration) {
+    a.uploading = false;
+    a.el.className = 'attach-item' + (kind === 'video' ? ' video' : '');
+    a.el.style.backgroundImage = 'url(' + preview + ')';
+    a.el.firstChild.textContent = kind === 'video' ? fmtTime(duration) : '';
+  }
+
+  // Asks how the server is doing with a video until it's ready: the
+  // percentage is the compressing (big videos are made smaller first).
+  function waitForVideo(a, preview) {
+    request('GET', chatUrl + '/upload/' + a.token + '/state?t=' + now(), null, function (xhr) {
+      if (attachments.indexOf(a) === -1) {
+        return; // removed meanwhile
+      }
+      var st = null;
+      try {
+        st = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+      } catch (e) { /* ignore */ }
+      if (!st || st.status === 'error') {
+        removeAttachment(a);
+        alert(st && st.error ? st.error : 'That video couldn\'t be prepared for sending.');
+        return;
+      }
+      if (st.status === 'ready') {
+        showAttached(a, 'video', preview, st.duration);
+        return;
+      }
+      a.el.firstChild.textContent = st.progress > 0 ? Math.round(st.progress * 100) + '%' : '...';
+      a.el.className = 'attach-item uploading compressing';
+      setTimeout(function () { waitForVideo(a, preview); }, 1000);
+    });
+  }
+
+  function uploadFile(file) {
+    var a = { uploading: true, token: '' };
+    a.el = document.createElement('span');
+    a.el.className = 'attach-item uploading';
+    a.el.innerHTML = '<span class="attach-pct">0%</span><a href="#" class="attach-remove" aria-label="Remove">&#215;</a>';
+    a.el.lastChild.onclick = function () {
+      removeAttachment(a);
+      return false;
+    };
+    strip.appendChild(a.el);
+    attachments.push(a);
+    stripChanged();
+    var fd = new FormData();
+    fd.append('_csrf', form.elements._csrf.value); // first: the server checks it before the file
+    fd.append('file', file);
+    var xhr = new XMLHttpRequest();
+    a.xhr = xhr;
+    if (xhr.upload) {
+      xhr.upload.onprogress = function (e) {
+        if (e.lengthComputable) {
+          // The last part is the server preparing it.
+          a.el.firstChild.textContent = Math.min(99, Math.round(e.loaded / e.total * 100)) + '%';
+        }
+      };
+    }
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) {
+        return;
+      }
+      a.uploading = false;
+      a.xhr = null;
+      var data = null;
+      try {
+        data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+      } catch (e) { /* ignore */ }
+      if (!data) {
+        if (xhr.status !== 0 || attachments.indexOf(a) !== -1) {
+          removeAttachment(a);
+          if (xhr.status) {
+            alert(xhr.responseText || 'The upload failed. Try again.');
+          }
+        }
+        return;
+      }
+      a.token = data.token;
+      if (data.status === 'processing') {
+        // A video: the server prepares (and maybe compresses) it now.
+        a.uploading = true;
+        a.el.firstChild.textContent = '...';
+        waitForVideo(a, data.preview);
+        return;
+      }
+      showAttached(a, data.kind, data.preview, data.duration);
+    };
+    xhr.open('POST', chatUrl + '/upload', true);
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    xhr.send(fd);
+  }
+
+  // A transparent file field over a send bar button (a tap on it opens
+  // iOS's picker; a script can't). camera: one item, so iOS 6 shows its own
+  // "Take Photo or Video / Choose Existing" (it can't go straight to the
+  // camera, and leaves the camera out when several can be picked); else
+  // the library, several at once.
+  function filePicker(camera) {
+    var picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'image/*,video/*';
+    if (camera) {
+      picker.setAttribute('capture', 'camera');
+    } else {
+      picker.multiple = true;
+    }
+    // Tapping a file field makes iOS 6 scroll the page "to it": in the fixed
+    // sheet that lands on some older message. Keep the place, and put the
+    // page back after the picker (and once more when iOS has settled).
+    var keepAt = null;
+    var restore = function () {
+      if (keepAt !== null) {
+        scrollToQuietly(keepAt);
+        updateJump();
+      }
+    };
+    var restoreSoon = function () {
+      restore();
+      setTimeout(restore, 300);
+      setTimeout(restore, 800);
+    };
+    picker.addEventListener('touchstart', function () {
+      keepAt = scrollTop();
+      // iOS's jump isn't the user scrolling up: don't load older messages.
+      ignoreScrollUntil = now() + 2000;
+    }, false);
+    picker.addEventListener('focus', restoreSoon, false);
+    picker.addEventListener('blur', restoreSoon, false);
+    picker.className = 'attach-input';
+    picker.addEventListener('change', function () {
+      restoreSoon();
+      var files = Array.prototype.slice.call(picker.files || []);
+      var room = 10 - attachments.length;
+      if (files.length > room) {
+        alert('You can send up to 10 photos and videos at a time.');
+        files = files.slice(0, Math.max(0, room));
+      }
+      files.forEach(uploadFile);
+      try {
+        picker.value = ''; // so the same file can be picked again
+      } catch (e) { /* old browsers */ }
+    }, false);
+    return picker;
+  }
+
+  // The camera button and the paperclip (library). Without JavaScript both
+  // links open the /attach page.
+  if (byId('attach') && form && input && window.FormData && strip) {
+    byId('attach-camera').appendChild(filePicker(true));
+    byId('attach').appendChild(filePicker(false));
+  }
+
   if (stick && form && input) {
     var root = document.documentElement;
     input.onfocus = function () {
@@ -1292,7 +1490,12 @@
     form.onsubmit = function () {
       var text = input.value;
       var forwarding = !!byId('compose-fwd-from').value;
-      if (sending || (!/\S/.test(text) && !forwarding)) {
+      var attachedMedia = attachTokens();
+      if (attachUploading()) {
+        showError('Wait until the photos and videos have uploaded.');
+        return false;
+      }
+      if (sending || (!/\S/.test(text) && !forwarding && !attachedMedia)) {
         return false;
       }
       sending = true;
@@ -1303,6 +1506,7 @@
         '&edit=' + encodeURIComponent(byId('compose-edit').value) +
         '&fwd_from=' + encodeURIComponent(byId('compose-fwd-from').value) +
         '&fwd_ids=' + encodeURIComponent(byId('compose-fwd-ids').value) +
+        '&media=' + encodeURIComponent(attachedMedia) +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
         (unreadAfter ? '&unread=' + unreadAfter : '');
       request('POST', form.action, body, function (xhr) {
@@ -1316,6 +1520,7 @@
         if (xhr.status === 200) {
           input.value = '';
           setMode(null);
+          clearAttachments();
           showError('');
           forceBottom = true;
           applyList(xhr);

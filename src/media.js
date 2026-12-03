@@ -18,11 +18,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const sharp = require('sharp');
 
 const MAX_JOBS = 2;
 const GIF_FRAMES = 150;
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const CONVERTED_DAYS = 3;
+// Sending (0.9.0): photos and videos the visitor uploads go into
+// <session>/outbox/<token>.*, kept OUTBOX_HOURS (TDLib reads them while it
+// uploads them to Telegram, which can take a while for videos).
+const OUTBOX_HOURS = 24;
+const TOKEN = /^m[0-9a-z]{6,20}$/;
+const PHOTO_MAX_SIDE = 2560; // Telegram's largest photo size
+const PREVIEW_SIDE = 200;    // the thumbnails in the send bar
+const COMPRESS_BITRATE = 3000000; // bits/s above which a video is compressed
+const COMPRESS_TIMEOUT_MS = 60 * 60 * 1000;
 const KINDS = ['video', 'note', 'gif', 'voice', 'audio', 'file'];
 
 // Audio Safari 6 plays as it is.
@@ -286,7 +296,206 @@ function createMedia(cfg) {
   const cleanupTimer = setInterval(cleanup, 6 * 3600 * 1000);
   cleanupTimer.unref();
 
-  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup };
+  // ---- uploads to send (0.9.0) ----
+
+  function outboxDir(sessionDir) {
+    return path.join(sessionDir, 'outbox');
+  }
+
+  // A new token for an upload (also its file name).
+  function newToken() {
+    return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  // Width, height (as shown: iPhone videos are stored sideways with a
+  // rotation), duration and codec of a video.
+  async function probeVideo(input) {
+    const out = JSON.parse(await exec(ffprobe, ['-v', 'error', '-show_entries',
+      'stream=codec_type,codec_name,width,height,pix_fmt:stream_side_data=rotation:stream_tags=rotate:format=duration',
+      '-of', 'json', input], 30000));
+    const v = (out.streams || []).find(function (s) { return s.codec_type === 'video'; });
+    if (!v) throw new Error('no video stream');
+    const a = (out.streams || []).find(function (s) { return s.codec_type === 'audio'; });
+    let rotation = 0;
+    (v.side_data_list || []).forEach(function (d) { if (d.rotation !== undefined) rotation = Number(d.rotation); });
+    if (!rotation && v.tags && v.tags.rotate) rotation = Number(v.tags.rotate);
+    const sideways = Math.abs(rotation) % 180 === 90;
+    return {
+      width: sideways ? v.height : v.width,
+      height: sideways ? v.width : v.height,
+      duration: Math.round(Number(out.format && out.format.duration) || 0),
+      plain: v.codec_name === 'h264' && (v.pix_fmt === 'yuv420p' || v.pix_fmt === 'yuvj420p') &&
+        (!a || a.codec_name === 'aac' || a.codec_name === 'mp3')
+    };
+  }
+
+  const progress = new Map(); // token -> 0..1 while a video is being prepared
+
+  // Runs ffmpeg with -progress, reporting how far it got (0..1 of seconds).
+  function runWithProgress(args, seconds, onProgress, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      let child;
+      try {
+        child = spawn(ffmpeg, ['-progress', 'pipe:1', '-nostats'].concat(args), { stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (err) {
+        return reject(err);
+      }
+      let errTail = '';
+      let buf = '';
+      const timer = setTimeout(function () { child.kill('SIGKILL'); }, timeoutMs);
+      child.stdout.on('data', function (d) {
+        buf += d;
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        lines.forEach(function (line) {
+          const m = /^out_time_(?:us|ms)=(\d+)/.exec(line);
+          if (m && seconds > 0) onProgress(Math.min(1, Number(m[1]) / 1e6 / seconds));
+        });
+      });
+      child.stderr.on('data', function (d) { errTail = (errTail + d).slice(-400); });
+      child.on('error', function (err) { clearTimeout(timer); reject(err); });
+      child.on('close', function (code) {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error('ffmpeg exited with ' + code + ': ' + errTail.replace(/\s+/g, ' ').trim()));
+      });
+    });
+  }
+
+  // Makes an uploaded video ready for Telegram, in the background. Like
+  // Telegram's apps, big videos are compressed: anything over 1280 px, over
+  // COMPRESS_BITRATE, or not plain H.264 becomes 720p-class H.264 (at most
+  // 1280 px on the long side, CRF 26, capped at 2.5 Mbit/s); others are
+  // only repackaged. Then a thumbnail and the send bar's preview.
+  async function prepareVideo(input, base, token) {
+    const done = function (meta) {
+      progress.delete(token);
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+    };
+    await slot();
+    try {
+      let v;
+      try {
+        v = await probeVideo(input);
+      } catch (err) {
+        throw new Error('That file isn\'t a video Retrogram can read.');
+      }
+      const size = fs.statSync(input).size;
+      const bitrate = v.duration > 0 ? size * 8 / v.duration : 0;
+      const compress = !v.plain || Math.max(v.width, v.height) > 1280 || bitrate > COMPRESS_BITRATE;
+      if (compress) {
+        await runWithProgress(['-y', '-i', input, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+          '-maxrate', '2500k', '-bufsize', '5000k', '-profile:v', 'high', '-level', '4.0', '-pix_fmt', 'yuv420p',
+          '-vf', 'scale=\'if(gt(iw,ih),min(1280,iw),-2)\':\'if(gt(iw,ih),-2,min(1280,ih))\'',
+          '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', base + '.mp4'],
+        v.duration, function (p) { progress.set(token, p); }, COMPRESS_TIMEOUT_MS);
+        v = await probeVideo(base + '.mp4'); // upright now, and its new size
+      } else {
+        await exec(ffmpeg, ['-y', '-i', input, '-c', 'copy', '-movflags', '+faststart', base + '.mp4'], JOB_TIMEOUT_MS);
+      }
+      // Thumbnail (Telegram: at most 320 px) and the send bar's preview,
+      // from a frame half a second in (ffmpeg turns it upright).
+      await exec(ffmpeg, ['-y', '-ss', v.duration > 1 ? '0.5' : '0', '-i', base + '.mp4', '-frames:v', '1',
+        '-vf', 'scale=\'if(gt(iw,ih),320,-2)\':\'if(gt(iw,ih),-2,320)\'', base + '-thumb.jpg'], 60000);
+      const thumb = await sharp(base + '-thumb.jpg').metadata();
+      await sharp(base + '-thumb.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' })
+        .jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
+      done({ token: token, kind: 'video', status: 'ready', width: v.width, height: v.height, duration: v.duration,
+        thumbWidth: thumb.width, thumbHeight: thumb.height, compressed: compress });
+    } catch (err) {
+      ['.mp4', '-thumb.jpg', '-preview.jpg'].forEach(function (s) { fs.rmSync(base + s, { force: true }); });
+      if (!/Retrogram/.test(err.message)) console.error('[media] video upload failed:', err.message);
+      done({ token: token, kind: 'video', status: 'error',
+        error: /Retrogram/.test(err.message) ? err.message : 'That video couldn\'t be prepared for sending.' });
+    } finally {
+      release();
+      fs.rm(input, { force: true }, function () {});
+    }
+  }
+
+  // Turns an uploaded file into what Telegram gets: a JPEG (upright, at most
+  // PHOTO_MAX_SIDE) or an MP4 (an iPhone's .MOV is only repackaged; other
+  // videos are converted), plus a thumbnail for the video and a preview for
+  // the send bar. Returns { token, kind, width, height, duration }; throws a
+  // plain-words Error if the file can't be used.
+  async function processUpload(sessionDir, kind, input) {
+    const dir = outboxDir(sessionDir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const token = newToken();
+    const base = path.join(dir, token);
+    let meta;
+    if (kind === 'photo') {
+      let info;
+      try {
+        info = await sharp(input).rotate().flatten({ background: '#ffffff' })
+          .resize(PHOTO_MAX_SIDE, PHOTO_MAX_SIDE, { fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 87 }).toFile(base + '.jpg');
+        await sharp(base + '.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' })
+          .jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
+      } catch (err) {
+        throw new Error('That file isn\'t a photo Retrogram can read.');
+      }
+      meta = { token: token, kind: 'photo', width: info.width, height: info.height };
+    } else {
+      if (!(await hasFfmpeg())) throw new Error('Videos can\'t be sent from this server (ffmpeg isn\'t installed).');
+      // Videos are prepared in the background (compressing a long one takes
+      // minutes): the page asks uploadState() until it's ready.
+      meta = { token: token, kind: 'video', status: 'processing' };
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+      progress.set(token, 0);
+      prepareVideo(input, base, token).catch(function () {});
+      return meta;
+    }
+    fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+    return meta;
+  }
+
+  // An upload of this session by its token: { token, kind, width, height,
+  // duration, path, thumb, preview }, or null.
+  function upload(sessionDir, token) {
+    if (!TOKEN.test(String(token || ''))) return null;
+    const base = path.join(outboxDir(sessionDir), token);
+    let meta;
+    try {
+      meta = JSON.parse(fs.readFileSync(base + '.json', 'utf8'));
+    } catch (err) {
+      return null;
+    }
+    meta.status = meta.status || 'ready';
+    if (meta.status === 'processing') {
+      if (!progress.has(token)) {
+        // The server restarted while preparing it.
+        meta.status = 'error';
+        meta.error = 'That video\'s preparation was interrupted. Attach it again.';
+      }
+      meta.progress = progress.get(token) || 0;
+    }
+    meta.path = base + (meta.kind === 'photo' ? '.jpg' : '.mp4');
+    meta.thumb = meta.kind === 'video' ? base + '-thumb.jpg' : null;
+    meta.preview = base + '-preview.jpg';
+    if (meta.status === 'ready' && !fs.existsSync(meta.path)) return null;
+    return meta;
+  }
+
+  // Deletes uploads older than OUTBOX_HOURS in one session's outbox.
+  function cleanOutbox(sessionDir) {
+    const dir = outboxDir(sessionDir);
+    const cutoff = Date.now() - OUTBOX_HOURS * 3600 * 1000;
+    let files = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch (err) {
+      return;
+    }
+    files.forEach(function (f) {
+      const p = path.join(dir, f);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true });
+      } catch (err) { /* gone */ }
+    });
+  }
+
+  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox };
 }
 
 module.exports = { createMedia };

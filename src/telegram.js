@@ -42,6 +42,7 @@ function nextVersion() {
 
 // Thrown for problems the user can fix (too long, sending too fast).
 class UserError extends Error {}
+const CAPTION_MAX = 1024; // Telegram's caption limit (more with Premium)
 
 let configured = false;
 
@@ -1231,6 +1232,47 @@ function create(cfg, dir) {
       // Wait for Telegram to confirm, so the page can show the message as
       // sent right away instead of "sending..." until the next poll.
       await waitForSent(pending.id);
+    },
+
+    // Sends uploaded photos and videos (media.upload() items: { kind, path,
+    // thumb, width, height, duration, thumbWidth, thumbHeight }): one as a
+    // message, 2-10 as an album. The caption goes on the first one (Telegram
+    // shows an album's caption from it). replyToId / thread as for sendText.
+    async sendMedia(chatId, items, caption, replyToId, thread) {
+      if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
+      if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
+      countSend();
+      const contents = items.map(function (it, i) {
+        const cap = i === 0 && caption ? { _: 'formattedText', text: caption } : undefined;
+        if (it.kind === 'photo') {
+          return {
+            _: 'inputMessagePhoto',
+            photo: { _: 'inputPhoto', photo: { _: 'inputFileLocal', path: it.path }, width: it.width, height: it.height },
+            caption: cap
+          };
+        }
+        return {
+          _: 'inputMessageVideo',
+          video: {
+            _: 'inputVideo',
+            video: { _: 'inputFileLocal', path: it.path },
+            thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
+            duration: it.duration, width: it.width, height: it.height, supports_streaming: true
+          },
+          caption: cap
+        };
+      });
+      const request = { chat_id: chatId };
+      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+      if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      if (contents.length === 1) {
+        const pending = await client.invoke(Object.assign({ _: 'sendMessage', input_message_content: contents[0] }, request));
+        await waitForSent(pending.id);
+      } else {
+        const r = await client.invoke(Object.assign({ _: 'sendMessageAlbum', input_message_contents: contents }, request));
+        if (r.messages && r.messages[0]) await waitForSent(r.messages[0].id);
+      }
     },
 
     // The messages replied to by `messages` (same chat only), as a Map

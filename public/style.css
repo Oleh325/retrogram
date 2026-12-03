@@ -3059,3 +3059,162 @@ body.crop-page {
   border-bottom-left-radius: 5px;
   border-bottom-right-radius: 5px;
 }
+
+/* ---- 0.9.0: attaching photos and videos ---- */
+
+/* The paperclip left of the box; a transparent file field lies on top of
+   it (app.js), so a tap opens iOS's photo picker. */
+.compose .attach {
+  display: block;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  margin: 0 6px 0 0;
+  overflow: hidden;
+}
+
+.compose .attach a {
+  display: block;
+  width: 34px;
+  height: 34px;
+  color: #7d8a97;
+}
+
+.compose .attach .icon-clip {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 5px auto 0;
+}
+
+
+/* The attached items above the box: previews with a remove button, the
+   upload progress, a video's length. */
+.attach-strip {
+  margin: 0 0 6px;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.attach-item {
+  display: inline-block;
+  position: relative;
+  width: 60px;
+  height: 60px;
+  margin: 0 6px 0 0;
+  vertical-align: top;
+  background-color: #b7c4d1;
+  background-size: cover;
+  background-position: center;
+  border-radius: 8px;
+}
+
+.attach-pct {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 15px;
+  border-radius: 7px;
+}
+
+.attach-item.uploading .attach-pct,
+.attach-item.video .attach-pct {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.attach-item.uploading .attach-pct {
+  left: 50%;
+  bottom: 22px;
+  margin-left: -16px;
+  width: 24px;
+  text-align: center;
+}
+
+.attach-remove {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  width: 20px;
+  height: 20px;
+  color: #fff;
+  font-size: 16px;
+  line-height: 19px;
+  text-align: center;
+  text-decoration: none;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid #fff;
+  border-radius: 50%;
+}
+
+/* Room for the remove buttons poking out of the top */
+.attach-strip {
+  padding-top: 6px;
+}
+
+/* A file field over an action sheet button (Take Photo / Choose from
+   Library): a tap on the button is a tap on the field. */
+.sheet-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.sheet-input {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 100px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Compressing a video on the server: the percentage in the preview */
+.attach-item.compressing {
+  background-color: #8796a5;
+}
+
+/* A chat header without a second line (Saved Messages): the title is
+   centered in the bar. */
+#header h1.with-sub.no-sub {
+  padding-top: 12px;
+}
+
+#header h1.no-sub .h-sub {
+  display: none;
+}
+
+/* The file field lying over the camera and paperclip buttons (app.js). */
+.attach-input {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  font-size: 100px; /* the "Choose File" button covers the whole area */
+  opacity: 0;
+  cursor: pointer;
+}
+
+.compose .attach {
+  width: 30px;
+  margin-right: 4px;
+}
+
+.compose .attach .icon-camera {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 5px auto 0;
+}
+
+.compose .attach a,
+.compose .attach .attach-input {
+  width: 30px;
+}

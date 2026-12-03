@@ -30,4 +30,10 @@ const comment = svg('0 0 16 16', '<path fill="none" stroke="currentColor" stroke
 // Padlock, for closed topics.
 const lock = svg('0 0 16 16', '<path fill="none" stroke="currentColor" stroke-width="1.6" d="M5 7V5a3 3 0 0 1 6 0v2"/><rect fill="currentColor" x="3.5" y="7" width="9" height="7" rx="1.5"/>', 'icon-lock');
 
-module.exports = { send, pin, mute, bookmark, download, comment, lock };
+// Paperclip, for attaching photos and videos.
+const clip = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 7.5l-7.8 7.8a2 2 0 0 0 2.8 2.8l8.1-8.1a4 4 0 0 0-5.7-5.7l-8.3 8.3a6 6 0 0 0 8.5 8.5l6.4-6.4"/>', 'icon-clip');
+
+// Camera, for taking a photo or video to send.
+const camera = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle fill="none" stroke="currentColor" stroke-width="2" cx="12" cy="13" r="3.5"/>', 'icon-camera');
+
+module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera };

@@ -26,6 +26,8 @@ their own session.
   keys are replaced. Poll results and older batches are
   applied only when no finger is on the screen (`whenNotTouching`).
   Changing the page mid-swipe interrupts scrolling on iOS 6.
+  - A chat header with no second line (Saved Messages) gets `no-sub` on
+    its `h1` (title centered); polls update it with `X-Chat-Status`.
   - Versions come from `nextVersion()` in `src/telegram.js`: a per-process
     prefix plus a counter shared by all clients, so they never repeat.
   - The chat list has one version; each chat has its own messages version,
@@ -231,6 +233,37 @@ their own session.
   - `refreshMedia` (in `afterView`) loads video/GIF previews and puts the
     playing / downloading state back after list refreshes replace rows.
   - `MEDIA_MAX_MB` (200) caps what may be downloaded; `FILES_MAX_MB` is 500.
+- **Sending photos and videos** (0.9.0): a camera button and a paperclip
+  left of the message box, each with a transparent file field over it
+  (`filePicker` in app.js: a tap on it opens iOS's picker; a script can't).
+  The camera one is single-file, so iOS 6 shows its own "Take Photo or
+  Video / Choose Existing" (it can't go straight to the camera: it ignores
+  `capture`, which only works from iOS 10); the paperclip has `multiple`,
+  which goes straight to the library (iOS 6 then leaves out the camera).
+  There's no Retrogram menu in between (the user's choice: one pop-up, not
+  two). A tap on a file field makes iOS 6 scroll the page oddly, so the
+  place is kept on touchstart and put back on focus / blur / change (and
+  older-loading is paused meanwhile). Each file uploads on its
+  own (`POST /chat/:id/upload`, XHR + FormData with progress; multipart,
+  so the global CSRF check skips it and it checks the token itself, which
+  must come first). `media.processUpload` makes an upright JPEG (sharp, at
+  most 2560 px) at once; videos are prepared in the background (status
+  `processing`, `GET /chat/:id/upload/<token>/state` with ffmpeg's
+  `-progress`): like Telegram's apps, a video over 1280 px, over 3 Mbit/s
+  or not plain H.264 is compressed (H.264 High, at most 1280 px, CRF 26,
+  2.5 Mbit/s cap: a 30 MB 1080p clip became 1.3 MB); others are only
+  repackaged (`-c copy`; size read with the rotation, so portrait stays
+  portrait). Then a 320 px thumbnail, plus a 200 px preview,
+  in `<session>/outbox/<token>.*` (kept 24 h: TDLib reads them while it
+  uploads). The page shows previews in `#attach-strip`; sending names the
+  tokens (`media`), the text becomes the caption (1024 at most), and
+  `tg.sendMedia` sends one message or an album (2-10, `sendMessageAlbum`,
+  `inputPhoto` / `inputVideo` with `inputThumbnail`); it refuses videos
+  still being prepared. Photos up to 10 MB, videos up to
+  `SEND_VIDEO_MAX_MB` (2000, Telegram's limit). The servers'
+  `requestTimeout` is an hour, so a big upload isn't cut off (Node's
+  default is 5 minutes). Without JavaScript the paperclip opens
+  `/chat/:id/attach`, a plain multipart form doing both steps.
 - **Chat list previews** for photos and videos (`mediaPreview` in
   `views/content.js`): a small thumbnail (minithumbnail inline, smallest real
   size on top) and the caption, or "Photo", "Video" or "Album".

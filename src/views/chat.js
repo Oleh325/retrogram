@@ -455,6 +455,28 @@ function keyed(key, item) {
 //           ('topic=<id>' / 'thread=<root>&from=<channel>', added to every
 //           link and request of the page), title, subtitle, back: { href,
 //           label }, root: markup of the post atop its comments }
+// Sending photos and videos without JavaScript: a plain multipart form.
+// query: the thread's query ('topic=5'...), error: what went wrong.
+function attachPage(platform, csrf, chat, query, error) {
+  const q = query ? '?' + query : '';
+  return layout({
+    title: 'Send photos',
+    platform: platform,
+    bodyClass: 'settings-page',
+    back: { href: '/chat/' + chat.id + q + '#bottom', label: 'Back' },
+    body: html`
+${error ? html`<p class="group-message error">${error}</p>` : ''}
+<form method="post" action="/chat/${chat.id}/attach${q}" enctype="multipart/form-data">
+  ${csrfField(csrf)}
+  <p class="group-title">Photos and videos (up to 10)</p>
+  <div class="group fields"><input type="file" name="files" accept="image/*,video/*" multiple></div>
+  <p class="group-title">Caption</p>
+  <div class="group fields"><input type="text" name="caption" maxlength="1024" placeholder="Add a caption (optional)"></div>
+  <div class="actions"><button type="submit" class="button">Send</button></div>
+</form>`
+  });
+}
+
 function chatPage(opts) {
   const chat = opts.chat;
   const peers = opts.peers;
@@ -509,8 +531,12 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   <input type="hidden" name="edit" id="compose-edit" value="">
   <input type="hidden" name="fwd_from" id="compose-fwd-from" value="${fwd ? fwd.from : ''}">
   <input type="hidden" name="fwd_ids" id="compose-fwd-ids" value="${fwd ? fwd.ids.join(',') : ''}">
+  <input type="hidden" name="media" id="compose-media" value="">
+  <div class="attach-strip" id="attach-strip" style="display:none"></div>
   <div class="mention-suggest" id="mention-suggest" style="display:none"${showsSenders(chat) ? html` data-group="1"` : ''}></div>
   <div class="row">
+    <span class="attach" id="attach-camera"><a href="/chat/${chat.id}/attach${q}" aria-label="Take a photo or video">${icons.camera}</a></span>
+    <span class="attach" id="attach"><a href="/chat/${chat.id}/attach${q}" aria-label="Send photos or videos from the library">${icons.clip}</a></span>
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>
   </div>
@@ -519,4 +545,4 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   });
 }
 
-module.exports = { chatPage, messageItems, attached, mediaInfo };
+module.exports = { chatPage, attachPage, messageItems, attached, mediaInfo };

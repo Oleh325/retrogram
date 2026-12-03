@@ -18,7 +18,7 @@ const { loginPage } = require('./views/login');
 const { chatsPage, chatListItems, chatRows } = require('./views/chats');
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { topicsPage, topicRows } = require('./views/topics');
-const { chatPage, messageItems, attached, mediaInfo } = require('./views/chat');
+const { chatPage, attachPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { UserError } = require('./telegram');
 const { dayKey } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -143,6 +143,9 @@ app.use(function (req, res, next) {
   // Uploads (multipart) aren't parsed here; their route checks the token
   // itself, from the form's first field, before accepting the file.
   if (req.path === '/settings/photo' && req.is('multipart/form-data')) return next();
+  // Sending photos and videos: these check the token themselves (it's the
+  // form's first field, before any file).
+  if (/^\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
   const t = req.body && req.body._csrf;
   if (typeof t === 'string' && t === req.rgSession.csrf) return next();
   send(res, messagePage(res.locals.platform, 'Expired form',
@@ -1107,19 +1110,24 @@ app.post('/chat/:id/send', async function (req, res) {
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
+  // Attached photos/videos (tokens from /upload); the text is their caption.
+  const tokens = String(req.body.media || '').split(',').filter(Boolean).slice(0, 10);
   // A topic or comments: from the form's action URL (?topic= / ?thread=).
   const thread = await threadOf(req.query, tg, chat);
   const block = postBlockIn(tg, chat, thread);
-  if ((text || fwdIds.length) && block) {
+  if ((text || fwdIds.length || tokens.length) && block) {
     return xhr ? res.status(400).type('text/plain').send(block.text) : renderChat(req, res, tg, chat, { error: block.text, thread: thread }, 400);
   }
-  if (text || fwdIds.length) {
+  if (text || fwdIds.length || tokens.length) {
     try {
-      if (editId) {
+      if (tokens.length && !editId) {
+        const items = readyUploads(tokens.map(function (t) { return media.upload(req.rgSession.dir, t); }));
+        await tg.sendMedia(chat.id, items, text, replyTo, thread);
+      } else if (editId) {
         await tg.editText(chat.id, editId, text);
       } else {
         // The comment goes first, then the forwarded messages (like Telegram).
-        if (text) await tg.sendText(chat.id, text, replyTo, thread);
+        if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread);
         if (fwdIds.length) {
           if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
           await tg.forwardMessages(chat.id, fwdFrom, fwdIds);
@@ -1134,6 +1142,190 @@ app.post('/chat/:id/send', async function (req, res) {
   if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0, thread);
+});
+
+// ---- Sending photos and videos (0.9.0) ------------------------------------
+// The page uploads each picked file on its own (POST /chat/:id/upload, XHR,
+// with progress); the server turns it into what Telegram gets (media.js:
+// an upright JPEG, or an MP4 with a thumbnail) and answers a token and a
+// preview. Sending the message then names the tokens (field `media`), and
+// the typed text becomes the caption. Without JavaScript, /chat/:id/attach
+// is a plain form doing both at once.
+const SEND_PHOTO_MAX = 10 * 1024 * 1024;
+
+// Reads a multipart form: the CSRF token must come first; files are saved
+// into the session's outbox as they arrive. Resolves { csrfOk, fields,
+// files: [{ path, kind, tooBig }] }.
+function receiveUploads(req, maxFiles) {
+  const dir = path.join(req.rgSession.dir, 'outbox');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  media.cleanOutbox(req.rgSession.dir);
+  return new Promise(function (resolve) {
+    let csrfOk = false;
+    const fields = {};
+    const files = [];
+    const saving = [];
+    const bb = Busboy({ headers: req.headers, limits: { files: maxFiles, fields: 10, fieldSize: 8192, fileSize: cfg.sendVideoMaxMb * 1024 * 1024 } });
+    bb.on('field', function (name, value) {
+      if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
+      else fields[name] = value;
+    });
+    bb.on('file', function (name, file, info) {
+      const type = String(info.mimeType || '').toLowerCase();
+      const kind = /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '';
+      if (!csrfOk || !kind) {
+        if (csrfOk && info.filename) files.push({ problem: 'Only photos and videos can be sent.' });
+        file.resume();
+        return;
+      }
+      const item = { path: path.join(dir, 'in-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), kind: kind };
+      files.push(item);
+      const out = fs.createWriteStream(item.path, { mode: 0o600 });
+      let size = 0;
+      file.on('data', function (d) {
+        size += d.length;
+        if (kind === 'photo' && size > SEND_PHOTO_MAX) item.problem = 'That photo is too big (at most 10 MB).';
+      });
+      file.on('limit', function () { item.problem = 'That video is too big (at most ' + cfg.sendVideoMaxMb + ' MB).'; });
+      saving.push(new Promise(function (done) {
+        out.on('finish', done);
+        out.on('error', function () { item.problem = 'The upload failed. Try again.'; done(); });
+      }));
+      file.pipe(out);
+    });
+    bb.on('close', async function () {
+      await Promise.all(saving);
+      resolve({ csrfOk: csrfOk, fields: fields, files: files });
+    });
+    bb.on('error', function () {
+      resolve({ csrfOk: csrfOk, fields: fields, files: [{ problem: 'The upload failed. Try again.' }] });
+    });
+    req.pipe(bb);
+  });
+}
+
+// Prepares received files for Telegram (media.processUpload). Photos are
+// ready at once; videos are prepared in the background (status
+// 'processing'), and that job deletes its raw file; the other raw files are
+// deleted here. Resolves the tokens' metadata, or throws a UserError.
+async function processUploads(req, files) {
+  const done = [];
+  try {
+    for (const f of files) {
+      if (f.problem) throw new UserError(f.problem);
+      try {
+        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path);
+        if (meta.status === 'processing') f.handedOver = true;
+        done.push(meta);
+      } catch (err) {
+        throw new UserError(err.message);
+      }
+    }
+  } finally {
+    files.forEach(function (f) { if (f.path && !f.handedOver) fs.rm(f.path, { force: true }, function () {}); });
+  }
+  return done;
+}
+
+// Waits for background-prepared videos (the no-JS attach form), up to ms.
+async function waitForUploads(req, metas, ms) {
+  const until = Date.now() + ms;
+  let items = metas.map(function (m) { return media.upload(req.rgSession.dir, m.token); });
+  while (items.some(function (u) { return u && u.status === 'processing'; }) && Date.now() < until) {
+    await new Promise(function (r) { setTimeout(r, 1000); });
+    items = metas.map(function (m) { return media.upload(req.rgSession.dir, m.token); });
+  }
+  return items;
+}
+
+// Checks uploads before sending: all there and ready (else a UserError).
+function readyUploads(items) {
+  items.forEach(function (u) {
+    if (!u) throw new UserError('An attached photo or video has expired. Attach it again.');
+    if (u.status === 'processing') throw new UserError('A video is still being prepared. Wait until it\'s ready.');
+    if (u.status === 'error') throw new UserError(u.error || 'A video couldn\'t be prepared for sending.');
+  });
+  return items;
+}
+
+// One photo or video from the page (XHR): JSON { token, kind, duration,
+// preview }, or 400 with a plain-text reason.
+app.post('/chat/:id/upload', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  const got = await receiveUploads(req, 1);
+  if (!got.csrfOk) return res.status(403).type('text/plain').send('This page has expired. Reload it and try again.');
+  if (!got.files.length) return res.status(400).type('text/plain').send('Choose a photo or video.');
+  try {
+    const meta = (await processUploads(req, got.files))[0];
+    res.json({ token: meta.token, kind: meta.kind, status: meta.status || 'ready', duration: meta.duration || 0, preview: '/chat/' + chat.id + '/upload/' + meta.token });
+  } catch (err) {
+    res.status(400).type('text/plain').send(err instanceof UserError ? err.message : 'The upload failed. Try again.');
+  }
+});
+
+// How a video being prepared is doing: JSON { status: processing (progress
+// 0..1) | ready (duration) | error (error) }.
+app.get('/chat/:id/upload/:token/state', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const u = media.upload(req.rgSession.dir, req.params.token);
+  if (!u) return res.status(404).end();
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: u.status, progress: u.progress || 0, duration: u.duration || 0, error: u.error || '' });
+});
+
+// The send bar's preview of an upload.
+app.get('/chat/:id/upload/:token', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const u = media.upload(req.rgSession.dir, req.params.token);
+  if (!u || !fs.existsSync(u.preview)) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.type('image/jpeg').sendFile(u.preview);
+});
+
+// Without JavaScript: a page with a file field and a caption.
+app.get('/chat/:id/attach', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const thread = await threadOf(req.query, tg, chat);
+  send(res, attachPage(res.locals.platform, req.rgSession.csrf, chat, thread ? thread.query : '', ''));
+});
+
+app.post('/chat/:id/attach', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const thread = await threadOf(req.query, tg, chat);
+  const query = thread ? thread.query : '';
+  const got = await receiveUploads(req, 10);
+  if (!got.csrfOk) {
+    got.files.forEach(function (f) { if (f.path) fs.rm(f.path, { force: true }, function () {}); });
+    return send(res, messagePage(res.locals.platform, 'Expired form', 'This form has expired. Go back, reload the page and try again.'), 403);
+  }
+  const block = postBlockIn(tg, chat, thread);
+  try {
+    if (block) throw new UserError(block.text);
+    if (!got.files.length) throw new UserError('Choose a photo or video.');
+    // Without JavaScript the page waits for compressing (a long video may
+    // take longer than this: then it says so).
+    const items = readyUploads(await waitForUploads(req, await processUploads(req, got.files), 5 * 60 * 1000));
+    await tg.sendMedia(chat.id, items, String(got.fields.caption || '').trim(), 0, thread);
+  } catch (err) {
+    got.files.forEach(function (f) { if (f.path) fs.rm(f.path, { force: true }, function () {}); });
+    const msg = err instanceof UserError ? err.message : describeError(err);
+    return send(res, attachPage(res.locals.platform, req.rgSession.csrf, chat, query, msg), 400);
+  }
+  res.redirect(303, '/chat/' + chat.id + (query ? '?' + query : '') + '#bottom');
 });
 
 // Joins a group or channel (the Join button of a read-only chat).
@@ -1535,6 +1727,9 @@ const httpServer = http.createServer(httpApp());
 [httpsServer, httpServer].forEach(function (server) {
   server.keepAliveTimeout = 120 * 1000;
   server.headersTimeout = 125 * 1000; // must be longer than keepAliveTimeout
+  // A whole request may take up to an hour: sending a big video from the
+  // phone (Node's default of 5 minutes cut uploads off).
+  server.requestTimeout = 60 * 60 * 1000;
 });
 
 // Pick up renewed certificates (e.g. certbot) without a restart.
