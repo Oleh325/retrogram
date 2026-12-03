@@ -505,6 +505,21 @@
     tabs.scrollLeft = tabOn.offsetLeft - 40;
   }
 
+  // Back from a chat (0.9.6: /chats?at=<chat>, data-at): the list opens
+  // with that chat about a third of the way down the screen, not at the
+  // top. Again once the page has loaded (pictures change the heights).
+  var listAt = listCount ? live.getAttribute('data-at') : '';
+  if (listAt) {
+    var toListAt = function () {
+      var row = live.querySelector('li[data-key="' + listAt + '"]');
+      if (row) {
+        scrollToQuietly(Math.max(0, pageTopOf(row) - Math.round(window.innerHeight / 3)));
+      }
+    };
+    toListAt();
+    window.addEventListener('load', toListAt, false);
+  }
+
   // The chat list's title scrolls the list to the top (0.9.4), smoothly,
   // like a tap on the status bar. It's a handler of its own, so the tap
   // belongs to the header: without one, iOS 6 sometimes passed it through

@@ -421,6 +421,12 @@ their own session.
   otherwise. An unknown id opens the chat normally.
 - **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
   under the header. Pinning/unpinning reloads the page.
+- **Back to the list at the chat** (0.9.6): "Chats" in a chat (and in a
+  forum's topic list) links to `/chats?<last list>&at=<chat>`. The last
+  list (All, archive or a folder) is a cookie (`rg_list`, set by /chats).
+  The server shows enough rows to include the chat (up to `CHATS_MAX`,
+  loading more from Telegram), and `app.js` opens the list with it a third
+  of the way down the screen (`data-at`).
 - **Chat list paging:** the page shows `CHATS_FIRST` (50) chats
   (`data-count`). Near the bottom, `app.js` fetches `/chats/list?from=<shown>`.
   That returns only the next `CHATS_MORE` (20) rows, which are appended, with

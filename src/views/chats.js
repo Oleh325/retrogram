@@ -182,7 +182,7 @@ function chatsPage(opts) {
 ${inArchive ? '' : searchBar('')}
 ${tabs}
 <ul id="search-results" class="list chats" style="display:none"></ul>
-<ul id="live" class="list chats" data-poll="${poll}" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}" data-csrf="${opts.csrf}"${opts.list && list.query ? html` data-list="${list.query}"` : ''}>${chatListItems(opts.chats, opts.loaded, opts.peers, opts.archive, list.key, opts.archiveHidden)}</ul>
+<ul id="live" class="list chats" data-poll="${poll}" data-version="${opts.version}" data-count="${opts.chats.length}" data-more="${opts.hasMore ? '1' : ''}" data-csrf="${opts.csrf}"${opts.list && list.query ? html` data-list="${list.query}"` : ''}${opts.at ? html` data-at="${opts.at}"` : ''}>${chatListItems(opts.chats, opts.loaded, opts.peers, opts.archive, list.key, opts.archiveHidden)}</ul>
 ${!opts.chats.length && /^folder:/.test(list.key) ? html`<p class="group-note center">This folder is empty. Hold a chat in All to add it, or edit the folder from the menu.</p>` : ''}`,
     after: inArchive ? '' : sidebar(opts.me, opts.csrf, opts.gate)
   });

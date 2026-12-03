@@ -53,7 +53,7 @@ function topicsPage(opts) {
     subtitle: opts.subtitle || '',
     platform: opts.platform,
     bodyClass: 'list-page topics-page',
-    back: { href: '/chats', label: 'Chats' },
+    back: { href: opts.backHref || '/chats', label: 'Chats' },
     titleHref: '/chat/' + chat.id + '/info',
     right: avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: ['/static/viewer.js', '/static/app.js'],

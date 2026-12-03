@@ -23,6 +23,7 @@ const { chatPage, attachPage, scheduledPage, messageItems, attached, mediaInfo }
 const { UserError } = require('./telegram');
 const { dayKey, dayLabel, timeOfDay } = require('./views/time');
 const { messagePage } = require('./views/message');
+const { parseCookies } = require('./cookies');
 const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
 const { emojify, emojiPng, emojiImage } = require('./emoji');
@@ -284,16 +285,46 @@ function chatListOf(fields, tg) {
   return { key: 'chatListMain', query: '' };
 }
 
+// The chat list last opened on this device (0.9.6): its query ('folder=3',
+// 'list=archive' or '' for All), in a cookie, so "Chats" in a chat goes
+// back to that list, scrolled to the chat.
+const LIST_COOKIE = 'rg_list';
+
+function lastListQuery(req) {
+  const v = parseCookies(req)[LIST_COOKIE] || '';
+  return /^(list=archive|folder=\d{1,6})$/.test(v) ? v : '';
+}
+
+// "Chats" in a chat: back to the last list, at this chat.
+function chatsBackHref(req, chat) {
+  const q = lastListQuery(req);
+  return '/chats?' + (q ? q + '&' : '') + 'at=' + chat.id;
+}
+
 app.get('/chats', async function (req, res) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return res.redirect(303, '/tg');
   tg.leaveChat();
   const list = chatListOf(req.query, tg);
-  const hasMore = await tg.ensureChats(CHATS_FIRST, list.key);
+  res.append('Set-Cookie', LIST_COOKIE + '=' + list.query + '; Path=/; HttpOnly; Secure');
+  // ?at=<chat>: back from that chat: show enough chats to include it, and
+  // the page opens scrolled to it (data-at).
+  const at = parseId(String(req.query.at || ''));
+  let count = CHATS_FIRST;
+  if (at) {
+    for (let i = 0; i < 3; i++) {
+      const index = tg.getChats(CHATS_MAX, list.key).findIndex(function (c) { return c.id === at; });
+      if (index === -1 || index + 15 <= count) break;
+      count = Math.min(CHATS_MAX, index + 15);
+      await tg.ensureChats(count, list.key);
+    }
+  }
+  const hasMore = await tg.ensureChats(count, list.key);
   send(res, chatsPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
-    chats: tg.getChats(CHATS_FIRST, list.key),
+    at: at,
+    chats: tg.getChats(count, list.key),
     loaded: tg.areChatsLoaded(),
     version: tg.getVersion(),
     hasMore: hasMore,
@@ -974,6 +1005,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     thread: await threadView(tg, chat, thread),
     mentions: chat.unread_mention_count || 0,
     reactions: chat.unread_reaction_count || 0,
+    backHref: chatsBackHref(req, chat),
     scheduled: thread ? 0 : (await tg.scheduledMessages(chat.id)).length,
     unreadAfter: unreadAfter,
     muted: tg.isMuted(chat),
@@ -1037,6 +1069,7 @@ async function renderTopics(req, res, tg, chat) {
   const topics = await tg.forumTopics(chat.id).catch(function () { return []; });
   send(res, topicsPage({
     platform: res.locals.platform, chat: chat, topics: topics, peers: tg, version: version,
+    backHref: chatsBackHref(req, chat),
     subtitle: tg.chatSubtitle(chat)
   }));
 }
