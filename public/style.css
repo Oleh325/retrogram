@@ -454,6 +454,9 @@ input[type="password"] {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  /* A long link (one long "word") breaks instead of running under the
+     badges; the 2-line clamp then ends it with "..." (1.0.1) */
+  word-wrap: break-word;
   color: #8e8e93;
   font-size: 14px;
   line-height: 18px;

@@ -130,7 +130,10 @@ their own session.
   Telegram's 7 accent colors, from `accent_color_id` 0–6, else derived from
   the id), "Saved Messages" for the chat with yourself (`my_id` option), "You:"
   or the sender's first name in previews, read ticks from
-  `last_read_outbox_message_id`, and a pin for chats pinned in the list shown. The unread badge
+  `last_read_outbox_message_id`, and a pin for chats pinned in the list shown.
+  Previews are clamped to 2 lines with `word-wrap: break-word`, so a long
+  link breaks and ends with "..." instead of running under the badges
+  (1.0.1). The unread badge
   is gray when muted: the chat's own `mute_for`, or its scope default from
   `updateScopeNotificationSettings` (`tg.isMuted`).
 - **Message grouping** (`views/chat.js`) follows Telegram Desktop
