@@ -362,6 +362,8 @@ their own session.
     (`mediaSheet` without Save): Add to / Remove from My GIFs (`gif.saved`
     in `/chat/:id/msg/:mid`; POST `/stickers/gif` with `chat` + `msg`),
     Reply, Delete. `#sticker-peek` has no selection or callout either.
+    My GIFs changes reload the GIF tab (now if it's showing, else on the
+    next open: `gifsStale`, 1.1.2).
   - Tapping a sticker in a chat (`.sticker[data-set]`) opens its pack
     (`openPack`: `/stickers/pack?set=`, `packView`): Add / Remove N
     Stickers (`changeStickerSet`), and a tap on a sticker offers Send

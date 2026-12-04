@@ -1116,6 +1116,8 @@
             '&chat=' + encodeURIComponent(chatUrl.split('/').pop()) + '&msg=' + id + '&on=' + (p.gif.saved ? '0' : '1'), function (xhr) {
             if (xhr.status !== 204) {
               alert(xhr.responseText || 'That didn\'t work. Try again.');
+            } else {
+              gifsStale = true; // the panel's GIF tab reloads when it opens
             }
           });
         } });
@@ -2052,6 +2054,7 @@
   var stickerOpen = byId('sticker-open');
   var openPack = null; // set below: opens a sticker's pack (1.1.1)
   var stickersStale = false; // favorites changed: the Recent tab reloads
+  var gifsStale = false; // My GIFs changed (1.1.2): the GIF tab reloads
   if (stickerOpen && form && input && stick && window.Retro) {
     var panel = null;
     var panelGrid = null;
@@ -2348,10 +2351,17 @@
       var saved = !!item.getAttribute('data-saved');
       Retro.sheet([{ label: saved ? 'Remove from My GIFs' : 'Add to My GIFs', danger: saved, run: function () {
         postSticker('/stickers/gif', { file: file, on: saved ? '0' : '1' }, function () {
-          if (saved && item.parentNode) {
-            item.parentNode.removeChild(item);
+          // The saved GIFs list is reloaded (1.1.2: removing one only from
+          // the grid left it there on iOS until the panel was reopened).
+          if (saved) {
+            item.style.display = 'none';
           } else {
             item.setAttribute('data-saved', '1');
+          }
+          gifsStale = true;
+          if (panel && panel.style.display !== 'none' && panelTab === 'gifs' && !panelSearch.value.replace(/^\s+|\s+$/g, '')) {
+            gifsStale = false;
+            loadTab('gifs');
           }
         });
       } }]);
@@ -2498,6 +2508,9 @@
         } else if (stickersStale && panelTab === 'recent') {
           stickersStale = false;
           loadTab('recent');
+        } else if (gifsStale && panelTab === 'gifs') {
+          gifsStale = false;
+          loadTab('gifs');
         }
         panel.style.display = 'block';
         stickerOpen.classList.add('on');
