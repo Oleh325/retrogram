@@ -55,7 +55,9 @@ file current: tick off what ships and adjust what's next.
 | ✅ 1.1.0 | **Stickers** (show and send) and **sending GIFs**: WebP stickers as PNG, video stickers as GIFs that play while on screen, animated (Lottie) stickers as their still thumbnail; a panel with recent / favorite stickers, your sets, saved GIFs and GIF search | The last web-only feature release for now |
 | ✅ 1.1.1 | **Sticker packs and favorites**: tap a sticker for its pack (add / remove, send, favorite), hold to preview it big, Favorites and Recently used apart with Edit, sticker search by emoji or word, hold a GIF to add to / remove from My GIFs | Requested after 1.1.0 |
 | ✅ 1.1.2 | GIF list updates after My GIFs changes | Bug fix |
-| 1.1.3 | App API (`/api/v1`): login and the chat list, for app 0.0.1 | The app repeats the website's releases in order |
+| ✅ 1.1.3 | App API (`/api/v1`): login and the chat list, for app 0.0.1 | The app repeats the website's releases in order |
+| 1.1.4 | App API: chats (messages, live updates, older messages, sending), for app 0.1.0 | |
+| app, later | **Multi-line messages in the app**: the message box grows with the text, and the keyboard's return key adds a line break instead of sending (the Send button sends) | Requested with app 0.1.0. The website keeps its single-line box (iOS 6 can't label a textarea's key) |
 | after 1.1.0 | **Native iOS 6 app** (sideloaded IPA for jailbroken phones), built from 1.1.0's features. The website then stays at 1.1.x with bug fixes only | Native lists scroll smoothly, and an app can record voice and video messages, compress photos and videos on the phone, and keep uploading in the background |
 
 ## After 1.0

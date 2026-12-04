@@ -20,6 +20,11 @@
     return self;
 }
 
+- (void)dealloc {
+    self.rgField.delegate = nil;
+    self.rgServerField.delegate = nil;
+}
+
 - (NSString *)step {
     NSString *s = self.rgState[@"state"];
     return [s isKindOfClass:[NSString class]] ? s : @"phone";

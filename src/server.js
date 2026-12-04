@@ -37,7 +37,7 @@ const sharp = require('sharp');
 const { newGroupPage, newChannelPage } = require('./views/create');
 const prefs = require('./prefs');
 const Busboy = require('busboy');
-const { previewText, mediaPreview, contentText } = require('./views/content');
+const { previewText, mediaPreview, contentText, serviceText } = require('./views/content');
 const APP_VERSION = require('./version').VERSION;
 
 const cfg = config.load();
@@ -370,6 +370,95 @@ app.get('/api/v1/chats', async function (req, res) {
   if (String(req.query.v) === v) return res.status(204).end();
   tg.ensureChats(n + CHATS_PRELOAD, 'chatListMain').catch(function () {});
   res.json({ version: v, hasMore: !!hasMore, chats: tg.getChats(n, 'chatListMain').map(function (chat) { return apiChat(tg, chat); }) });
+});
+
+// ---- a chat (app 0.1.0) ----
+// GET /api/v1/chat/:id?since=<oldest shown>&v=<version>: the chat's newest
+// CHAT_PAGE messages, or with since all from there on (LIVE_MAX at most,
+// so older batches the app loaded stay). 204 when v is current. Opening it
+// marks the messages read, like the page. Messages are oldest first.
+// GET /api/v1/chat/:id/older?before=<id>: the OLDER_BATCH before it.
+// POST /api/v1/chat/:id/send (text, since): sends, then answers as GET.
+
+async function apiChatFor(req, res) {
+  const tg = await readyClient(req);
+  if (!tg) { res.status(401).json({ error: 'login', message: 'Log in first.' }); return null; }
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) { res.status(404).json({ error: 'chat', message: 'This chat isn\'t available.' }); return null; }
+  res.set('Cache-Control', 'no-store');
+  return { tg: tg, chat: chat };
+}
+
+function apiMessage(tg, chat, m) {
+  const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
+  const text = contentText(m.content);
+  const sending = m.sending_state ? m.sending_state._ : '';
+  return {
+    id: m.id,
+    date: m.date,
+    out: !!m.is_outgoing && !isChannel,
+    sender: tg.senderName(m),
+    senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
+    text: text !== null ? text : '',
+    service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m)).trim() : null,
+    edited: !!m.edit_date,
+    state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
+    read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id
+  };
+}
+
+async function apiChatAnswer(res, tg, chat, since, v) {
+  // Version first, so changes made while fetching bring another refresh.
+  const version = String(tg.getMessagesVersion(chat.id));
+  if (v && v === version) return res.status(204).end();
+  const messages = since
+    ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
+    : await tg.getHistory(chat.id, 0, CHAT_PAGE).catch(function () { return []; });
+  await tg.viewChat(chat.id);
+  tg.markRead(chat.id, readableIds(messages.slice(-CHAT_PAGE)));
+  const block = tg.postBlock(chat);
+  res.json({
+    version: version,
+    title: tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    status: tg.chatSubtitle(chat) || '',
+    group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
+    block: block ? block.text : null,
+    hasOlder: !since && messages.length >= CHAT_PAGE,
+    messages: messages.map(function (m) { return apiMessage(tg, chat, m); })
+  });
+}
+
+app.get('/api/v1/chat/:id', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const since = req.query.since ? parseId(String(req.query.since)) : null;
+  await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '');
+});
+
+app.get('/api/v1/chat/:id/older', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const before = parseId(String(req.query.before || ''));
+  if (!before) return res.status(400).json({ error: 'before', message: 'Which messages?' });
+  const older = await c.tg.getHistory(c.chat.id, before, OLDER_BATCH).catch(function () { return []; });
+  res.json({ hasMore: older.length >= OLDER_BATCH, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m); }) });
+});
+
+app.post('/api/v1/chat/:id/send', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
+  if (!text) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
+  const block = c.tg.postBlock(c.chat);
+  if (block) return res.status(400).json({ error: 'blocked', message: block.text });
+  try {
+    await c.tg.sendText(c.chat.id, text, 0, null, 0);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  const since = req.body.since ? parseId(String(req.body.since)) : null;
+  await apiChatAnswer(res, c.tg, c.chat, since, '');
 });
 
 function apiChat(tg, chat) {

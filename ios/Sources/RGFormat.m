@@ -75,4 +75,48 @@ static NSString *initials(NSString *title) {
     return [image resizableImageWithCapInsets:UIEdgeInsetsMake(10, 10, 10, 10)];
 }
 
++ (NSString *)timeOfDay:(NSTimeInterval)unix {
+    static NSDateFormatter *f;
+    if (!f) {
+        f = [[NSDateFormatter alloc] init];
+        f.timeStyle = NSDateFormatterShortStyle;
+        f.dateStyle = NSDateFormatterNoStyle;
+    }
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+}
+
++ (NSInteger)dayNumber:(NSTimeInterval)unix {
+    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit
+        fromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+    return c.year * 10000 + c.month * 100 + c.day;
+}
+
++ (NSString *)dayLabel:(NSTimeInterval)unix {
+    static NSDateFormatter *thisYear, *otherYear;
+    if (!thisYear) {
+        thisYear = [[NSDateFormatter alloc] init];
+        thisYear.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMM" options:0 locale:[NSLocale currentLocale]];
+        otherYear = [[NSDateFormatter alloc] init];
+        otherYear.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMMyyyy" options:0 locale:[NSLocale currentLocale]];
+    }
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSInteger day = [self dayNumber:unix];
+    if (day == [self dayNumber:now]) return @"Today";
+    if (day == [self dayNumber:now - 86400]) return @"Yesterday";
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:unix];
+    return day / 10000 == [self dayNumber:now] / 10000 ? [thisYear stringFromDate:date] : [otherYear stringFromDate:date];
+}
+
++ (UIImage *)bubbleImageWithColor:(UIColor *)color edge:(UIColor *)edge {
+    CGFloat side = 32, r = 14;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    [edge setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 1, side, side - 1) cornerRadius:r] fill];
+    [color setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side - 1) cornerRadius:r] fill];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(15, 15, 16, 15)];
+}
+
 @end

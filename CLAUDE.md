@@ -818,6 +818,18 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
     `/api/v1/logout` (answers the new session's state).
   - `GET /api/v1/chats?n=&v=`: the main list (`apiChat`), 204 when the
     version didn't change.
+  - `GET /api/v1/chat/:id?since=&v=` (`apiChatAnswer`): title, status,
+    `block`, `hasOlder` and the newest `CHAT_PAGE` messages (`apiMessage`,
+    oldest first), or all from `since` on (`LIVE_MAX`); marks them read
+    like the page. `/older?before=` gives `OLDER_BATCH` more; `POST /send`
+    (`text`, `since`) sends and answers like GET.
+- App screens: `RGChatListViewController`, `RGChatViewController`
+  (bubbles in `RGMessageCell`, rows measured once and cached; polls every
+  2 s, not while scrolling; older messages near the top, keeping the
+  offset; the send bar follows the keyboard, which stays open after
+  sending). Properties use an `rg` prefix: UIKit's view controllers have
+  private methods with plain names (`state`...), and overriding one broke
+  the login screen in 0.0.1.
 - The SDK's stubs lack 32-bit-only functions (`objc_msgSend_stret`,
   compiler-rt's 64-bit math): `ios/tools/patch-sdk.py` adds them back.
   Only use APIs iOS 6 has (no NSURLSession, UIAlertController,

@@ -1,0 +1,160 @@
+#import "RGMessageCell.h"
+#import "RGFormat.h"
+
+static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
+static const CGFloat kPadX = 10;        // text inside the bubble
+static const CGFloat kPadY = 6;
+static const CGFloat kSide = 8;         // bubble to screen edge
+
+static UIFont *textFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:16]; return f; }
+static UIFont *nameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
+static UIFont *timeFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:11]; return f; }
+static UIFont *dayFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
+
+static UIColor *rgb(unsigned c) {
+    return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
+}
+
+UIColor *RGChatBackground(void) { return rgb(0xd5e0e9); }
+
+@interface RGMessageCell ()
+@property (nonatomic, strong) UIImageView *rgBubble;
+@property (nonatomic, strong) UILabel *rgName;
+@property (nonatomic, strong) UILabel *rgText;
+@property (nonatomic, strong) UILabel *rgTime;
+@property (nonatomic, strong) UILabel *rgPill;   // date lines and service messages
+@property (nonatomic, strong) UIImageView *rgPillBack;
+@end
+
+@implementation RGMessageCell
+
+// The time line in a bubble: "14:05", "edited 14:05", plus ticks for ours.
+static NSString *timeText(NSDictionary *m) {
+    NSString *t = [RGFormat timeOfDay:[m[@"date"] doubleValue]];
+    if ([m[@"edited"] boolValue]) t = [@"edited " stringByAppendingString:t];
+    if ([m[@"out"] boolValue]) {
+        NSString *state = m[@"state"];
+        if ([state isEqualToString:@"sending"]) t = [t stringByAppendingString:@" ◷"];
+        else if ([state isEqualToString:@"failed"]) t = [t stringByAppendingString:@" !"];
+        else t = [t stringByAppendingString:[m[@"read"] boolValue] ? @" ✓✓" : @" ✓"];
+    }
+    return t;
+}
+
++ (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width {
+    if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
+    NSString *kind = row[@"kind"];
+    CGFloat height;
+    if ([kind isEqualToString:@"day"] || [kind isEqualToString:@"service"]) {
+        NSString *text = row[@"text"];
+        CGSize s = [text sizeWithFont:dayFont() constrainedToSize:CGSizeMake(width - 60, 200) lineBreakMode:NSLineBreakByWordWrapping];
+        CGFloat w = ceilf(s.width) + 16, h = ceilf(s.height) + 6;
+        row[@"pill"] = [NSValue valueWithCGRect:CGRectMake(floorf((width - w) / 2), 6, w, h)];
+        height = h + 12;
+    } else {
+        NSDictionary *m = row[@"msg"];
+        NSString *text = [m[@"text"] length] ? m[@"text"] : @" ";
+        NSString *time = timeText(m);
+        CGFloat inner = kMaxBubble - 2 * kPadX;
+        CGSize timeSize = [time sizeWithFont:timeFont()];
+        CGSize oneLine = [text sizeWithFont:textFont()];
+        CGSize textSize = [text sizeWithFont:textFont() constrainedToSize:CGSizeMake(inner, 10000) lineBreakMode:NSLineBreakByWordWrapping];
+        BOOL single = oneLine.width <= inner && textSize.height <= oneLine.height + 1 && [text rangeOfString:@"\n"].location == NSNotFound;
+        CGFloat nameH = 0, nameW = 0;
+        if ([row[@"name"] boolValue]) {
+            nameH = 17;
+            nameW = MIN(inner, ceilf([m[@"sender"] sizeWithFont:nameFont()].width));
+        }
+        CGFloat bw, bh, textW = ceilf(textSize.width), textH = ceilf(textSize.height);
+        if (single && oneLine.width + 8 + timeSize.width <= inner) {
+            // The time fits beside the text, on the same line.
+            bw = ceilf(oneLine.width) + 8 + ceilf(timeSize.width);
+            bh = textH;
+        } else {
+            // The time on a line of its own, at the bottom right.
+            bw = MAX(textW, ceilf(timeSize.width));
+            bh = textH + 14;
+        }
+        bw = MAX(bw, nameW) + 2 * kPadX;
+        bh += nameH + 2 * kPadY;
+        BOOL out = [m[@"out"] boolValue];
+        CGFloat x = out ? width - kSide - bw : kSide;
+        CGFloat top = [row[@"first"] boolValue] ? 6 : 2;
+        CGRect bubble = CGRectMake(x, top, bw, bh);
+        row[@"bubble"] = [NSValue valueWithCGRect:bubble];
+        row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY, bw - 2 * kPadX, nameH)];
+        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, textW, textH)];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
+        row[@"time"] = time;
+        height = top + bh + ([row[@"last"] boolValue] ? 4 : 0);
+    }
+    row[@"height"] = @(height);
+    row[@"width"] = @(width);
+    return height;
+}
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.backgroundColor = RGChatBackground();
+        self.contentView.backgroundColor = RGChatBackground();
+        _rgBubble = [[UIImageView alloc] init];
+        _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
+        _rgName = [self label:nameFont()];
+        _rgText = [self label:textFont()];
+        _rgText.numberOfLines = 0;
+        _rgText.lineBreakMode = NSLineBreakByWordWrapping;
+        _rgText.textColor = [UIColor blackColor];
+        _rgTime = [self label:timeFont()];
+        _rgPill = [self label:dayFont()];
+        _rgPill.textColor = [UIColor whiteColor];
+        _rgPill.textAlignment = NSTextAlignmentCenter;
+        _rgPill.numberOfLines = 0;
+        _rgPill.backgroundColor = [UIColor clearColor];
+        for (UIView *v in @[_rgBubble, _rgName, _rgText, _rgTime, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+    }
+    return self;
+}
+
+- (UILabel *)label:(UIFont *)font {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = font;
+    l.backgroundColor = [UIColor clearColor];
+    return l;
+}
+
+- (void)showRow:(NSDictionary *)row {
+    BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
+    self.rgPill.hidden = self.rgPillBack.hidden = !pill;
+    self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
+    if (pill) {
+        CGRect r = [row[@"pill"] CGRectValue];
+        self.rgPillBack.frame = r;
+        self.rgPill.frame = CGRectInset(r, 8, 3);
+        self.rgPill.text = row[@"text"];
+        return;
+    }
+    NSDictionary *m = row[@"msg"];
+    BOOL out = [m[@"out"] boolValue];
+    static UIImage *mine, *theirs;
+    if (!mine) {
+        mine = [RGFormat bubbleImageWithColor:rgb(0xe2f8cd) edge:rgb(0xa8c59b)];
+        theirs = [RGFormat bubbleImageWithColor:rgb(0xffffff) edge:rgb(0xb2c0cc)];
+    }
+    self.rgBubble.image = out ? mine : theirs;
+    self.rgBubble.frame = [row[@"bubble"] CGRectValue];
+    self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
+    self.rgText.frame = [row[@"textFrame"] CGRectValue];
+    self.rgTime.text = row[@"time"];
+    self.rgTime.frame = [row[@"timeFrame"] CGRectValue];
+    self.rgTime.textColor = out ? rgb(0x5aa64b) : rgb(0x95a3b0);
+    if ([m[@"state"] isEqualToString:@"failed"]) self.rgTime.textColor = rgb(0xd9383a);
+    self.rgName.hidden = ![row[@"name"] boolValue];
+    if (!self.rgName.hidden) {
+        self.rgName.text = m[@"sender"];
+        self.rgName.textColor = [RGFormat accentColor:-1 chatId:[m[@"senderId"] longLongValue]];
+        self.rgName.frame = [row[@"nameFrame"] CGRectValue];
+    }
+}
+
+@end

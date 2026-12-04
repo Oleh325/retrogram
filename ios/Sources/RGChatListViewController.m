@@ -2,6 +2,7 @@
 #import "RGChatCell.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
+#import "RGChatViewController.h"
 
 static const NSInteger kFirst = 50;    // chats shown at first
 static const NSInteger kMore = 20;     // more per batch while scrolling
@@ -50,6 +51,8 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    self.tableView.delegate = nil; // (see RGChatViewController's dealloc)
+    self.tableView.dataSource = nil;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -137,8 +140,10 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    // Chats open in app 0.1.0.
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *chat = self.rgChats[indexPath.row];
+    RGChatViewController *vc = [[RGChatViewController alloc] initWithChatId:[chat[@"id"] longLongValue] title:chat[@"title"]];
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 #pragma mark - log out
