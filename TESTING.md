@@ -36,6 +36,8 @@ server that will be released. Tick what works, note what doesn't.
 - [ ] Albums; video (play, hold menu), GIF (loops, opens bigger), video message
 - [ ] Voice messages (next one plays on), music (seek), files (download, open)
 - [ ] Send: camera button, paperclip (several = album, caption), big video (compressing %)
+- [ ] Stickers in chats: regular, video (moves while on screen), animated (still); with a reply / in a group
+- [ ] Smiley: panel opens (keyboard closes), Recent / sets / GIFs tabs, send a sticker (also as a reply), saved GIF, GIF search (more while scrolling), tapping the box closes it
 
 ## Topics, comments, info
 - [ ] Forum group: topic list, topic chat, closed topic; the list's unread count matches the topics; ♥ on topics with new reactions, ♥ / @ buttons in the topic

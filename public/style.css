@@ -3888,3 +3888,331 @@ a.from {
 .row-top .ticks.read:after {
   border-color: #47b04b;
 }
+
+/* ---- 1.1.0: stickers and GIFs ---- */
+
+/* A sticker in a chat: the picture without a bubble; the time on a dark
+   pill over its corner, like a photo's */
+.bubble.sticker-bubble,
+.out .bubble.sticker-bubble,
+.dark .bubble.sticker-bubble,
+.dark .out .bubble.sticker-bubble {
+  max-width: none;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.last .bubble.sticker-bubble:after {
+  display: none;
+}
+
+.sticker {
+  display: block;
+  position: relative;
+}
+
+.sticker img {
+  display: block;
+}
+
+/* The emoji, if the picture can't be shown */
+.sticker-alt {
+  display: none;
+}
+
+.sticker.broken img {
+  display: none;
+}
+
+.sticker.broken .sticker-alt {
+  display: block;
+  padding-top: 30px;
+  font-size: 60px;
+  line-height: 70px;
+  text-align: center;
+}
+
+.bubble.sticker-bubble .meta,
+.out .bubble.sticker-bubble .meta,
+.dark .bubble.sticker-bubble .meta,
+.dark .out .bubble.sticker-bubble .meta {
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 9px;
+}
+
+.out .bubble.sticker-bubble .meta .ticks:before,
+.out .bubble.sticker-bubble .meta .ticks.read:after,
+.dark .out .bubble.sticker-bubble .meta .ticks:before,
+.dark .out .bubble.sticker-bubble .meta .ticks.read:after {
+  border-color: #fff;
+}
+
+/* Sender, "Forwarded from" and a reply above a sticker sit on a small
+   bubble of their own */
+.sticker-bubble .from,
+.sticker-bubble .fwd,
+.sticker-bubble .reply {
+  display: block;
+  margin: 0 0 4px;
+  padding: 4px 9px;
+  background: #fff;
+  border-radius: 12px;
+}
+
+.out .sticker-bubble .from,
+.out .sticker-bubble .fwd,
+.out .sticker-bubble .reply {
+  background: #e3fbcd;
+}
+
+.dark .sticker-bubble .from,
+.dark .sticker-bubble .fwd,
+.dark .sticker-bubble .reply {
+  background: #232c36;
+}
+
+.dark .out .sticker-bubble .from,
+.dark .out .sticker-bubble .fwd,
+.dark .out .sticker-bubble .reply {
+  background: #2c4a33;
+}
+
+.sticker-bubble .reactions {
+  display: block;
+  margin-top: 4px;
+}
+
+/* The smiley next to the message box */
+.compose .sticker-open {
+  display: block;
+  width: 32px;
+  height: 34px;
+  margin: 0 0 0 4px;
+  color: #7d8a97;
+}
+
+.compose .sticker-open.on {
+  color: #3a84cf;
+}
+
+.compose .icon-sticker {
+  display: block;
+  width: 26px;
+  height: 26px;
+  margin: 4px auto 0;
+}
+
+/* The panel under the box: tabs, (GIFs: a search box), a grid that
+   scrolls by itself */
+.sticker-panel {
+  margin: 6px -8px -6px;
+  background: #f2f3f5;
+  border-top: 1px solid #c8cdd2;
+}
+
+.sp-tabs {
+  height: 40px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  -webkit-overflow-scrolling: touch;
+  border-bottom: 1px solid #d4d8dc;
+}
+
+.sp-tab {
+  display: inline-block;
+  width: 40px;
+  height: 36px;
+  margin: 2px 0 0 2px;
+  color: #6d7a85;
+  text-align: center;
+  text-decoration: none;
+  vertical-align: top;
+  border-radius: 6px;
+}
+
+.sp-tab.on {
+  background: #dde2e7;
+}
+
+.sp-tab img {
+  margin-top: 4px;
+}
+
+.sp-tab .icon-clock {
+  width: 20px;
+  height: 20px;
+  margin-top: 8px;
+}
+
+.sp-gif-label {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 0 3px;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+}
+
+.sp-set-letter {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+.sp-search {
+  display: none;
+  padding: 5px 8px 0;
+}
+
+.sticker-panel.gifs .sp-search {
+  display: block;
+}
+
+.sp-search input {
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  font-size: 15px;
+  border: 1px solid #c3c9cf;
+  border-radius: 15px;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+}
+
+.sp-scroll {
+  height: 200px;
+  padding: 2px 4px 4px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sticker-panel.gifs .sp-scroll {
+  height: 165px;
+}
+
+.sp-item,
+.sp-gif {
+  display: inline-block;
+  margin: 0;
+  padding: 0;
+  vertical-align: top;
+  background-color: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+
+/* Four stickers to a row */
+.sp-item {
+  width: 25%;
+  height: 76px;
+  text-align: center;
+}
+
+.sp-item img {
+  vertical-align: middle;
+}
+
+.sp-item:active,
+.sp-item.sending {
+  background-color: #dde2e7;
+}
+
+.sp-emoji {
+  font-size: 40px;
+  line-height: 76px;
+}
+
+/* Three GIF previews to a row */
+.sp-gif {
+  position: relative;
+  width: 32%;
+  height: 86px;
+  margin: 0.6%;
+  background-color: #d4d9de;
+  background-position: center;
+  background-size: cover;
+}
+
+.sp-gif.sending {
+  opacity: 0.5;
+}
+
+.sp-gif-tag {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 14px;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 3px;
+}
+
+.sp-empty {
+  margin: 30px 10px;
+  color: #8e8e93;
+  font-size: 14px;
+  text-align: center;
+}
+
+.dark .sticker-panel {
+  background: #1b2128;
+  border-top-color: #0b0f14;
+}
+
+.dark .sp-tabs {
+  border-bottom-color: #0b0f14;
+}
+
+.dark .sp-tab.on,
+.dark .sp-item:active,
+.dark .sp-item.sending {
+  background-color: #2a333d;
+}
+
+.dark .sp-search input {
+  color: #e8eaed;
+  background: #232c36;
+  border-color: #3a4450;
+}
+
+/* Without JavaScript: the picker as a page */
+.stickers-page .sp-tabs {
+  height: 44px;
+  background: #f2f3f5;
+}
+
+.sp-search-page {
+  padding: 8px;
+}
+
+.sp-search-page input[type=search] {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 15px;
+  border: 1px solid #c3c9cf;
+  border-radius: 16px;
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+}
+
+.sp-grid {
+  padding: 6px 4px;
+}

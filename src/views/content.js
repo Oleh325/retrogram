@@ -20,7 +20,7 @@ function contentText(content) {
     case 'messageAudio': return '[Audio]' + caption(c);
     case 'messageVoiceNote': return '[Voice message]' + caption(c);
     case 'messageVideoNote': return '[Video message]';
-    case 'messageSticker': return '[Sticker] ' + (c.sticker ? c.sticker.emoji : '');
+    case 'messageSticker': return (c.sticker && c.sticker.emoji ? c.sticker.emoji + ' ' : '') + 'Sticker';
     case 'messageContact': return '[Contact] ' + (c.contact ? [c.contact.first_name, c.contact.last_name].filter(Boolean).join(' ') : '');
     case 'messageLocation': return '[Location]';
     case 'messageVenue': return '[Venue] ' + (c.venue ? c.venue.title : '');

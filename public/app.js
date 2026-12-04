@@ -938,6 +938,56 @@
     seenMentions();
     refreshMedia();
     autoLoadMedia();
+    playStickers();
+  }
+
+  // Video stickers (1.1.0) show a still picture and play (a GIF, data-anim)
+  // only while they're on screen, at most STICKERS_PLAYING at a time: iOS 6
+  // keeps every frame of a GIF in memory. The GIF is swapped in once it has
+  // loaded, so there's no blank moment.
+  function playStickers() {
+    var STICKERS_PLAYING = 6; // (here: afterView can run before a var below it is set)
+    var playing = 0;
+    var near = [];
+    Array.prototype.forEach.call(document.querySelectorAll('img[data-anim]'), function (img) {
+      var on = img.getAttribute('data-playing');
+      if (!inViewRange(img, 0.5)) {
+        if (on) {
+          img.src = img.getAttribute('data-still');
+          img.removeAttribute('data-playing');
+        }
+        return;
+      }
+      if (on) {
+        playing++;
+      } else {
+        near.push(img);
+      }
+    });
+    near.forEach(function (img) {
+      if (playing >= STICKERS_PLAYING || img.getAttribute('data-loading')) {
+        return;
+      }
+      playing++;
+      img.setAttribute('data-loading', '1');
+      var gif = new Image();
+      gif.onload = function () {
+        img.removeAttribute('data-loading');
+        if (!inViewRange(img, 0.5)) {
+          return;
+        }
+        if (!img.getAttribute('data-still')) {
+          img.setAttribute('data-still', img.getAttribute('src'));
+        }
+        img.src = gif.src;
+        img.setAttribute('data-playing', '1');
+      };
+      gif.onerror = function () {
+        img.removeAttribute('data-loading');
+        img.removeAttribute('data-anim'); // stays still
+      };
+      gif.src = img.getAttribute('data-anim');
+    });
   }
 
   // Settings > Auto-download media (data-auto on the list: Telegram's limits
@@ -1972,6 +2022,223 @@
       });
       return false;
     };
+  }
+
+  // ---- stickers and GIFs (1.1.0) ----
+  // The smiley next to the box opens a panel under it, inside the send bar
+  // (where the keyboard was): tabs (Recent, GIFs, the installed sets) over
+  // a grid that scrolls by itself. A tap sends the sticker or GIF (as a
+  // reply if one is set up), and the chat updates like after /send. The
+  // GIF tab has a search box (Telegram's GIF bot); more results load near
+  // the end of the grid. Without JavaScript the smiley opens
+  // /chat/:id/stickers.
+  var stickerOpen = byId('sticker-open');
+  if (stickerOpen && form && input && stick && window.Retro) {
+    var panel = null;
+    var panelGrid = null;
+    var panelSearch = null;
+    var panelTab = '';
+    var panelNext = '';
+    var panelLoading = false;
+    var panelSending = false;
+    var searchTimer = null;
+    var lastTab = 'recent';
+    try {
+      lastTab = localStorage.rgStickerTab || 'recent';
+    } catch (e) { /* private browsing */ }
+
+    var listUrl = function (tab, q, offset) {
+      return '/stickers/list?tab=' + encodeURIComponent(tab) + '&chat=' + encodeURIComponent(chatUrl.split('/').pop()) +
+        (q ? '&q=' + encodeURIComponent(q) : '') + (offset ? '&offset=' + encodeURIComponent(offset) : '') + '&t=' + now();
+    };
+
+    var loadTab = function (tab, more) {
+      var q = tab === 'gifs' && panelSearch ? panelSearch.value.replace(/^\s+|\s+$/g, '') : '';
+      if (more && (!panelNext || panelLoading)) {
+        return;
+      }
+      panelTab = tab;
+      panelLoading = true;
+      if (!more) {
+        panelNext = '';
+        panelGrid.innerHTML = '<p class="sp-empty">Loading...</p>';
+        panelGrid.scrollTop = 0;
+        lastTab = tab;
+        try {
+          localStorage.rgStickerTab = tab;
+        } catch (e) { /* private browsing */ }
+      }
+      Array.prototype.forEach.call(panel.querySelectorAll('.sp-tab'), function (t) {
+        if (t.getAttribute('data-tab') === tab) {
+          t.classList.add('on');
+        } else {
+          t.classList.remove('on');
+        }
+      });
+      panel.className = 'sticker-panel' + (tab === 'gifs' ? ' gifs' : '');
+      request('GET', listUrl(tab, q, more ? panelNext : ''), null, function (xhr) {
+        panelLoading = false;
+        if (panelTab !== tab) {
+          return; // another tab was opened meanwhile
+        }
+        if (xhr.status !== 200) {
+          panelGrid.innerHTML = '';
+          var p = document.createElement('p');
+          p.className = 'sp-empty';
+          p.appendChild(document.createTextNode(xhr.responseText || 'Could not load them.'));
+          panelGrid.appendChild(p);
+          return;
+        }
+        panelNext = decodeURIComponent(xhr.getResponseHeader('X-Next') || '');
+        if (more) {
+          var box = document.createElement('div');
+          box.innerHTML = xhr.responseText;
+          while (box.firstChild) {
+            panelGrid.appendChild(box.firstChild);
+          }
+        } else {
+          panelGrid.innerHTML = xhr.responseText;
+        }
+      });
+    };
+
+    var buildPanel = function () {
+      panel = document.createElement('div');
+      panel.className = 'sticker-panel';
+      panel.id = 'sticker-panel';
+      panel.innerHTML = '<div class="sp-tabs-wrap" id="sp-tabs-wrap"><div class="sp-tabs"></div></div>' +
+        '<div class="sp-search"><input type="search" id="sp-q" placeholder="Search GIFs" autocomplete="off" autocorrect="off"></div>' +
+        '<div class="sp-scroll"></div>';
+      panelGrid = panel.lastChild;
+      panelSearch = panel.querySelector('#sp-q');
+      form.appendChild(panel);
+      Retro.contain(panelGrid);
+      request('GET', '/stickers/tabs?t=' + now(), null, function (xhr) {
+        if (xhr.status === 200) {
+          byId('sp-tabs-wrap').innerHTML = xhr.responseText;
+          var on = panel.querySelector('.sp-tab[data-tab="' + lastTab + '"]');
+          if (on && on.offsetLeft > 200) {
+            byId('sp-tabs').scrollLeft = on.offsetLeft - 120;
+          }
+          loadTab(on ? lastTab : 'recent');
+        }
+      });
+      panel.addEventListener('click', function (e) {
+        var t = e.target;
+        while (t && t !== panel && !(t.getAttribute && (t.getAttribute('data-tab') || t.getAttribute('data-sticker') || t.getAttribute('data-gif') || t.getAttribute('data-inline')))) {
+          t = t.parentNode;
+        }
+        if (!t || t === panel) {
+          return;
+        }
+        e.preventDefault();
+        if (t.getAttribute('data-tab')) {
+          if (panelSearch) {
+            panelSearch.value = '';
+          }
+          loadTab(t.getAttribute('data-tab'));
+          return;
+        }
+        var field = t.getAttribute('data-sticker') ? 'sticker' : t.getAttribute('data-gif') ? 'gif' : 'inline';
+        sendPick(field, t.getAttribute('data-' + field), t);
+      }, false);
+      // More GIF results near the end of the grid.
+      panelGrid.addEventListener('scroll', function () {
+        if (panelNext && panelGrid.scrollTop + panelGrid.offsetHeight > panelGrid.scrollHeight - 150) {
+          loadTab(panelTab, true);
+        }
+      }, false);
+      panelSearch.addEventListener('input', function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(function () { loadTab('gifs'); }, 500);
+      }, false);
+      // The keyboard is up while searching: the same layout as typing a
+      // message (nothing fixed, see .typing).
+      panelSearch.addEventListener('focus', function () {
+        typing = true;
+        document.documentElement.className += ' typing';
+        fitTyping();
+      }, false);
+      panelSearch.addEventListener('blur', function () {
+        typing = false;
+        document.documentElement.className = document.documentElement.className.replace(/\s*\btyping\b/g, '');
+        fitTyping();
+      }, false);
+      panelSearch.addEventListener('keydown', function (e) {
+        if (e.keyCode === 13) {
+          e.preventDefault(); // Search on the keyboard: don't submit the message form
+          clearTimeout(searchTimer);
+          loadTab('gifs');
+          panelSearch.blur();
+        }
+      }, false);
+    };
+
+    var sendPick = function (field, value, el) {
+      if (panelSending) {
+        return;
+      }
+      panelSending = true;
+      el.classList.add('sending');
+      var body = '_csrf=' + encodeURIComponent(form.elements._csrf.value) +
+        '&' + field + '=' + encodeURIComponent(value) +
+        '&reply_to=' + encodeURIComponent(byId('compose-reply').value) +
+        (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
+        (unreadAfter ? '&unread=' + unreadAfter : '');
+      request('POST', chatUrl + '/sticker' + (thread ? '?' + thread : ''), body, function (xhr) {
+        panelSending = false;
+        el.classList.remove('sending');
+        if (xhr.status === 200 && around) {
+          window.location.href = pageUrl + '#bottom';
+          return;
+        }
+        if (xhr.status === 200) {
+          if (byId('compose-reply').value) {
+            setMode(null);
+          }
+          showError('');
+          forceBottom = true;
+          applyList(xhr);
+          if (newest) {
+            goLive(xhr.getResponseHeader('X-List-Version'));
+          }
+          schedule();
+        } else {
+          showError(xhr.status === 400 ? xhr.responseText || 'Could not send it.' : 'Could not send it. Check your connection.');
+        }
+      });
+    };
+
+    var showPanel = function (on) {
+      if (on) {
+        if (!panel) {
+          buildPanel();
+        }
+        panel.style.display = 'block';
+        stickerOpen.classList.add('on');
+        input.blur();
+      } else if (panel) {
+        panel.style.display = 'none';
+        stickerOpen.classList.remove('on');
+      }
+      var atBottom = scrollTop() + window.innerHeight >= pageHeight() - 80;
+      barResized();
+      if (atBottom) {
+        toBottom();
+      }
+    };
+
+    stickerOpen.onclick = function () {
+      showPanel(!panel || panel.style.display === 'none');
+      return false;
+    };
+    // Typing in the message box closes the panel (the keyboard takes its
+    // place), like Telegram.
+    input.addEventListener('focus', function () {
+      if (panel && panel.style.display !== 'none') {
+        showPanel(false);
+      }
+    }, false);
   }
 
   // ---- replies, jumping to messages ----

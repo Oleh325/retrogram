@@ -678,6 +678,31 @@ function create(cfg, dir) {
 
   // Resolves when the message with this temporary id was sent or failed,
   // or after SEND_CONFIRM_MS.
+  // ---- stickers and GIFs (1.1.0) ----
+  // What the sticker / GIF picker offered this session: file id -> { kind:
+  // 'sticker' | 'gif', item }. Sending takes only these, so a page can't
+  // send other files of the session as stickers. GIF search results: query
+  // id -> Map(result id -> animation).
+  const offered = new Map();
+  const inlineQueries = new Map();
+  let gifBotId = null;
+
+  function offer(kind, item, file) {
+    if (!file) return;
+    offered.delete(file.id);
+    offered.set(file.id, { kind: kind, item: item });
+    while (offered.size > 3000) offered.delete(offered.keys().next().value);
+  }
+
+  // A message's reply / thread / schedule fields (as sendText).
+  function sendTarget(chatId, replyToId, thread) {
+    const request = { chat_id: chatId };
+    if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+    if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+    if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+    return request;
+  }
+
   function waitForSent(tempId) {
     if (sendResults.has(tempId)) return Promise.resolve();
     return new Promise(function (resolve) {
@@ -1606,6 +1631,124 @@ function create(cfg, dir) {
     // thumb, width, height, duration, thumbWidth, thumbHeight }): one as a
     // message, 2-10 as an album. The caption goes on the first one (Telegram
     // shows an album's caption from it). replyToId / thread as for sendText.
+    // ---- stickers and GIFs (1.1.0) ----
+
+    // Installed sticker sets: [{ id, title, cover (a sticker for the tab) }].
+    async stickerSets() {
+      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
+      return r.sets.map(function (set) {
+        return { id: String(set.id), title: set.title, cover: set.covers && set.covers[0] ? set.covers[0] : null, thumbnail: set.thumbnail || null };
+      });
+    },
+
+    // The stickers of a tab: 'recent' (favorites, then recently used) or a
+    // set's id. Each is remembered as offered.
+    async stickers(source) {
+      let list;
+      if (source === 'recent') {
+        const fav = await client.invoke({ _: 'getFavoriteStickers' }).catch(function () { return { stickers: [] }; });
+        const rec = await client.invoke({ _: 'getRecentStickers', is_attached: false }).catch(function () { return { stickers: [] }; });
+        const seen = new Set();
+        list = fav.stickers.concat(rec.stickers).filter(function (st) {
+          if (seen.has(st.sticker.id)) return false;
+          seen.add(st.sticker.id);
+          return true;
+        });
+      } else {
+        if (!/^\d{1,20}$/.test(String(source))) return [];
+        const set = await client.invoke({ _: 'getStickerSet', set_id: String(source) }).catch(function () { return null; });
+        list = set ? set.stickers : [];
+      }
+      list.forEach(function (st) { offer('sticker', st, st.sticker); });
+      return list;
+    },
+
+    // Saved GIFs (TDLib animations), remembered as offered.
+    async savedGifs() {
+      const r = await client.invoke({ _: 'getSavedAnimations' });
+      r.animations.forEach(function (a) { offer('gif', a, a.animation); });
+      return r.animations;
+    },
+
+    // GIF search through Telegram's GIF bot (@gif, like Telegram's apps):
+    // { queryId, next (offset for more, '' at the end), items: [{ resultId,
+    // animation }] }.
+    async searchGifs(query, offset, chatId) {
+      countAction();
+      if (!gifBotId) {
+        const opt = await client.invoke({ _: 'getOption', name: 'animation_search_bot_username' }).catch(function () { return null; });
+        const name = opt && opt.value ? opt.value : 'gif';
+        const bot = await client.invoke({ _: 'searchPublicChat', username: name });
+        gifBotId = bot.type && bot.type.user_id;
+        if (!gifBotId) throw new UserError('GIF search isn\'t available.');
+      }
+      const r = await client.invoke({
+        _: 'getInlineQueryResults', bot_user_id: gifBotId, chat_id: chatId || 0,
+        query: String(query).slice(0, 64), offset: String(offset || '')
+      });
+      const results = new Map();
+      const items = [];
+      r.results.forEach(function (res) {
+        if (res._ !== 'inlineQueryResultAnimation' || !res.animation) return;
+        results.set(res.id, res.animation);
+        items.push({ resultId: res.id, animation: res.animation });
+      });
+      inlineQueries.set(String(r.inline_query_id), results);
+      while (inlineQueries.size > 20) inlineQueries.delete(inlineQueries.keys().next().value);
+      return { queryId: String(r.inline_query_id), next: r.next_offset || '', items: items };
+    },
+
+    // Sends a sticker or saved GIF the picker offered (by its file id), or
+    // a GIF search result ("<query id>:<result id>").
+    async sendPicked(chatId, pick, replyToId, thread) {
+      let request;
+      let saveGif = null;
+      if (pick.inline) {
+        const m = /^(\d{1,20}):(.{1,64})$/.exec(String(pick.inline));
+        const results = m ? inlineQueries.get(m[1]) : null;
+        const animation = results ? results.get(m[2]) : null;
+        if (!animation) throw new UserError('That GIF isn\'t available any more. Search again.');
+        countSend();
+        const pending = await client.invoke(Object.assign({
+          _: 'sendInlineQueryResultMessage', query_id: m[1], result_id: m[2], hide_via_bot: true
+        }, sendTarget(chatId, replyToId, thread)));
+        await waitForSent(pending.id);
+        client.invoke({ _: 'addSavedAnimation', animation: { _: 'inputFileId', id: animation.animation.id } }).catch(function () {});
+        return;
+      }
+      const o = offered.get(Number(pick.file));
+      if (!o || o.kind !== (pick.gif ? 'gif' : 'sticker')) throw new UserError('That one isn\'t available any more. Open the stickers again.');
+      countSend();
+      if (o.kind === 'sticker') {
+        const st = o.item;
+        request = Object.assign({
+          _: 'sendMessage',
+          input_message_content: {
+            _: 'inputMessageSticker',
+            sticker: { _: 'inputSticker', sticker: { _: 'inputFileId', id: st.sticker.id }, width: st.width, height: st.height },
+            emoji: st.emoji || ''
+          }
+        }, sendTarget(chatId, replyToId, thread));
+      } else {
+        const a = o.item;
+        saveGif = a.animation.id;
+        request = Object.assign({
+          _: 'sendMessage',
+          input_message_content: {
+            _: 'inputMessageAnimation',
+            animation: { _: 'inputAnimation', animation: { _: 'inputFileId', id: a.animation.id }, duration: a.duration, width: a.width, height: a.height }
+          }
+        }, sendTarget(chatId, replyToId, thread));
+      }
+      const pending = await client.invoke(request);
+      await waitForSent(pending.id);
+      if (o.kind === 'sticker') {
+        client.invoke({ _: 'addRecentSticker', is_attached: false, sticker: { _: 'inputFileId', id: o.item.sticker.id } }).catch(function () {});
+      } else if (saveGif) {
+        client.invoke({ _: 'addSavedAnimation', animation: { _: 'inputFileId', id: saveGif } }).catch(function () {});
+      }
+    },
+
     async sendMedia(chatId, items, caption, replyToId, thread, sendAt) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');

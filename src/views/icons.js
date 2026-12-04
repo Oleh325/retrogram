@@ -21,6 +21,9 @@ const mute = svg('0 0 16 16', '<path fill="currentColor" d="M2 5.5h2.6L8 2.5v11L
 // Download arrow, for photos that aren't loaded yet (in a dark circle).
 const download = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v12M6.5 11l5.5 5.5 5.5-5.5M6 20h12"/>', 'icon-download');
 
+// Smiling face with a peeled corner, for the sticker / GIF button (1.1.0).
+const sticker = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M21 12.5A8.5 8.5 0 1 1 11.5 3.5c.4 0 .5 0 .5.5 0 4.5 3.5 8 8 8 .5 0 1 0 1 .5z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M8.3 14.6c1.8 1.9 5.2 1.9 7 0"/><circle fill="currentColor" cx="9" cy="10.3" r="1.2"/>', 'icon-sticker');
+
 // Bookmark, the avatar of Saved Messages.
 const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M6 3h12v18l-6-4.5L6 21z"/>', 'icon-bookmark');
 
@@ -45,4 +48,4 @@ const clock = svg('0 0 16 16', '<circle fill="none" stroke="currentColor" stroke
 // Heart, for unread reactions (white in the badge, red on the button).
 const heart = svg('0 0 16 16', '<path fill="currentColor" d="M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7 13.5 10.6 8 14 8 14z"/>', 'icon-heart');
 
-module.exports = { send, pin, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };
+module.exports = { sticker, send, pin, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };

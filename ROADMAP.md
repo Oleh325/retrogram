@@ -52,7 +52,7 @@ file current: tick off what ships and adjust what's next.
 
 | Version | What | Notes |
 |---|---|---|
-| **1.1.0** (next) | **Stickers** (show and send) and **sending GIFs** | WebP and animated stickers need converting on the server (still images first) |
+| ✅ 1.1.0 | **Stickers** (show and send) and **sending GIFs**: WebP stickers as PNG, video stickers as GIFs that play while on screen, animated (Lottie) stickers as their still thumbnail; a panel with recent / favorite stickers, your sets, saved GIFs and GIF search | The last web-only feature release for now |
 | after 1.1.0 | **Native iOS 6 app** (sideloaded IPA for jailbroken phones), built from 1.1.0's features. The website then stays at 1.1.x with bug fixes only | Native lists scroll smoothly, and an app can record voice and video messages, compress photos and videos on the phone, and keep uploading in the background |
 
 ## After 1.0
@@ -69,8 +69,8 @@ file current: tick off what ships and adjust what's next.
 | Editing photos before sending (crop, draw), and sending photos / videos as files (uncompressed) | Requested after 1.0.0. Drawing is easier in the app |
 | Sending in the background: leave the chat while photos, videos or files upload | Requested after 1.0.0. A page can't upload once it's left, so this mostly needs the app |
 | Quote replies (show the quoted part of a message, then reply with a quote) | Telegram's quote is a highlighted piece of the original; showing it comes first |
+| Animated (Lottie) stickers that move: rendering them needs a Lottie renderer on the server (e.g. rlottie); 1.1.0 shows their still thumbnail | Easier in the app, which can render them on the phone |
 | Custom emoji (show, then send) | Each is an animated/WebP sticker that needs converting; sending needs Telegram Premium. Builds on 0.9.2's emoji images |
 | Reactions with custom emoji | Needs custom emoji |
-| Stickers (picker, sending; animated ones as still images first) | Needs the conversion pipeline and a picker |
 | Recording voice / video messages | No microphone in Safari 6: only by recording a video with the camera and converting it on the server. Experimental |
 | Sending music and files | The iOS 6 file picker can't open them (only with a jailbreak tweak) |

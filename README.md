@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.0.2**
+**Current version: 1.1.0**
 
 ## Features
 
@@ -38,6 +38,10 @@ light server-rendered HTML that works in Safari 6.
 - Unread reactions to your messages: a ♥ badge and a button that jumps to them
 - Scheduled messages: hold Send to send later; see, send now or delete them
 - Drafts: unsent text stays in the box (and syncs with your other devices)
+- Stickers: shown in chats (video stickers move while they're on screen;
+  animated ones show a still picture), and sent from the smiley next to the
+  message box: recent and favorite stickers and your sticker sets
+- GIFs: send your saved GIFs, or search for one (Telegram's GIF search)
 - Chat info: tap a chat's name or picture (or a sender's in a group) for its profile (phone, username,
   bio or description, link, members), notifications, contact editing,
   sharing, blocking, and its shared photos, voice messages, files and links
@@ -330,6 +334,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.1.0 | Stickers and GIFs: stickers show in chats (WebP as pictures, video stickers animated while on screen, animated stickers as a still), and the smiley next to the message box opens a panel to send stickers (recent, favorites, your sets) and GIFs (saved ones, or search) |
 | 1.0.2 | Times and dates in your phone's time zone (daylight saving included), not the server's |
 | 1.0.1 | Long links in chat list previews end with "..." instead of running under the unread badge |
 | 1.0.0 | First public release (https://retrogram.duckdns.org/). Fixes from the full pass on the 4S: the send button schedules while "Choose a time" is open (no separate Schedule button); forum groups' unread count comes from their topics (Telegram's own count stayed up after the topics were read); holding Send no longer selects the bar for Copy; Send always sends (also with a reply open) and never closes the keyboard; a photo seen in the viewer shows in the chat without its download button; Choose a new photo opens the picker without Safari's file control; read ticks are green again in the light theme; topics show their own unread reactions and mentions (♥ in the topic list, ♥ and @ buttons in the topic), and a forum's ♥ and @ in the chat list come from its topics |

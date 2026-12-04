@@ -502,7 +502,101 @@ function createMedia(cfg) {
     });
   }
 
-  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox };
+  // ---- Stickers (1.1.0) ----
+  // Safari 6 can't show WebP or WebM, so a sticker becomes:
+  //   still  a PNG (WebP stickers; the first frame of a video sticker)
+  //   anim   a looping GIF with transparency (video stickers only), which
+  //          app.js shows only while the sticker is on screen: iOS 6 keeps
+  //          every frame of a GIF in memory
+  // side: the longest side in px (chat stickers 300, picker 128, GIFs
+  // 200). Animated (Lottie, .tgs) stickers can't be drawn here: they use
+  // their still thumbnail. Converted once, in converted/.
+  const STICKER_GIF_SIDE = 200;
+  const STICKER_FPS = 15;
+
+  // What a downloaded sticker file is, from its first bytes.
+  function stickerFormat(input) {
+    let head;
+    try {
+      const fd = fs.openSync(input, 'r');
+      head = Buffer.alloc(12);
+      fs.readSync(fd, head, 0, 12, 0);
+      fs.closeSync(fd);
+    } catch (err) {
+      return null;
+    }
+    if (head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+    if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return 'webm';
+    if (head[0] === 0x89 && head.toString('ascii', 1, 4) === 'PNG') return 'png';
+    if (head[0] === 0xff && head[1] === 0xd8) return 'jpeg';
+    return null; // .tgs (gzip) and anything else
+  }
+
+  // Runs a conversion once (the same output is never made twice at a time).
+  function once(output, make) {
+    if (fs.existsSync(output) && !jobs.has(output)) return Promise.resolve(true);
+    if (!jobs.has(output)) {
+      const tmp = output.replace(/(\.\w+)$/, '.part$1');
+      const job = (async function () {
+        try {
+          fs.mkdirSync(path.dirname(output), { recursive: true });
+          await make(tmp);
+          fs.renameSync(tmp, output);
+          return true;
+        } catch (err) {
+          console.error('[media] sticker conversion failed:', err.message);
+          fs.rmSync(tmp, { force: true });
+          return false;
+        }
+      })();
+      jobs.set(output, job);
+      job.then(function () { jobs.delete(output); });
+    }
+    return jobs.get(output);
+  }
+
+  // The picture to send for a downloaded sticker: { path, type } or null.
+  // mode: 'still' or 'anim'.
+  async function stickerImage(sessionDir, uniqueId, input, mode, side) {
+    const format = stickerFormat(input);
+    if (!format) return null;
+    if (mode === 'anim' && format !== 'webm') mode = 'still';
+    const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+    const base = path.join(sessionDir, 'converted', safe + '.sticker' + (mode === 'anim' ? STICKER_GIF_SIDE : side));
+    if (format === 'png' || format === 'jpeg') {
+      // (Thumbnails: already something Safari shows.)
+      return { path: input, type: format === 'png' ? 'image/png' : 'image/jpeg' };
+    }
+    if (format === 'webp') {
+      const out = base + '.png';
+      const ok = await once(out, function (tmp) {
+        return sharp(input).resize(side, side, { fit: 'inside', withoutEnlargement: true }).png().toFile(tmp);
+      });
+      return ok ? { path: out, type: 'image/png' } : null;
+    }
+    // webm (video stickers, VP9 with transparency: decoded with libvpx to
+    // keep it)
+    if (!(await hasFfmpeg())) return null;
+    const out = base + (mode === 'anim' ? '.gif' : '.png');
+    const fit = 'scale=' + (mode === 'anim' ? STICKER_GIF_SIDE : side) + ':' + (mode === 'anim' ? STICKER_GIF_SIDE : side) +
+      ':force_original_aspect_ratio=decrease:flags=lanczos';
+    const args = mode === 'anim'
+      ? ['-y', '-c:v', 'libvpx-vp9', '-i', input, '-an', '-t', '3', '-vf',
+        'fps=' + STICKER_FPS + ',' + fit + ',split[a][b];[a]palettegen=reserve_transparent=1:max_colors=255:stats_mode=diff[p];' +
+        '[b][p]paletteuse=alpha_threshold=128:diff_mode=rectangle', '-gifflags', '-offsetting', '-loop', '0', '-f', 'gif']
+      : ['-y', '-c:v', 'libvpx-vp9', '-i', input, '-an', '-frames:v', '1', '-vf', fit, '-f', 'image2', '-c:v', 'png'];
+    const ok = await once(out, async function (tmp) {
+      await slot();
+      try {
+        await exec(ffmpeg, args.concat([tmp]), 60000);
+      } finally {
+        release();
+      }
+    });
+    return ok ? { path: out, type: mode === 'anim' ? 'image/gif' : 'image/png' } : null;
+  }
+
+  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat };
 }
 
 module.exports = { createMedia };

@@ -19,6 +19,7 @@ const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require(
 const icons = require('./icons');
 const { formatText } = require('./entities');
 const { mediaBlock } = require('./media');
+const { stickerBlock } = require('./stickers');
 const { emojiImage } = require('../emoji');
 
 const crypto = require('node:crypto');
@@ -319,6 +320,10 @@ function bubble(unit, chat, peers, pos) {
     const withCaption = unit.msgs.find(function (x) { return x.content.caption && x.content.caption.text; });
     formatted = withCaption ? withCaption.content.caption : null;
     text = formatted ? formatted.text : '';
+  } else if (m.content._ === 'messageSticker') {
+    // A sticker (1.1.0): the picture without a bubble.
+    media = stickerBlock(m);
+    text = '';
   } else if (m.content._ === 'messagePhoto') {
     media = photoBlock(m);
     formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
@@ -353,7 +358,7 @@ function bubble(unit, chat, peers, pos) {
   const mediaEdges = media && !media.round
     ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments || reactions ? ' media-above' : '')
     : '';
-  const bubbleClass = 'bubble' + (media ? ' media' + (text || reactions ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
+  const bubbleClass = media && media.sticker ? 'bubble sticker-bubble' + (reactions ? ' has-reactions' : '') + (fromLine || head.forward_info || quote ? ' with-head' : '') : 'bubble' + (media ? ' media' + (text || reactions ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
     (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '');
   const sign = signature(m);
   // Exactly as wide as the photo (the bubble's 3 px padding comes on top),
@@ -661,6 +666,7 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
     <span class="attach" id="attach-camera"><a href="/chat/${chat.id}/attach${q}" aria-label="Take a photo or video">${icons.camera}</a></span>
     <span class="attach" id="attach"><a href="/chat/${chat.id}/attach${q}" aria-label="Send photos or videos from the library">${icons.clip}</a></span>
     <input type="text" name="text" id="compose-text" class="text-input" maxlength="4096" autocomplete="off" placeholder="Message" value="${opts.draft || ''}">
+    <a href="/chat/${chat.id}/stickers${q}" class="sticker-open" id="sticker-open" aria-label="Stickers and GIFs">${icons.sticker}</a>
     <button type="submit" class="send" id="send" title="Send" aria-label="Send">${icons.send}</button>
   </div>
 </form>`}

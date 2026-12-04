@@ -11,6 +11,7 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
+const { pickerTabs, stickerGrid, gifGrid, stickersPage } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -1270,12 +1271,12 @@ app.post('/chat/:id/send', async function (req, res) {
   // Scheduled for later (0.9.5): a unix time, at least a minute ahead and
   // at most a year (Telegram's limit is 365 days).
   const sendAt = parseInt(req.body.schedule, 10) || 0;
+  // A topic or comments: from the form's action URL (?topic= / ?thread=).
+  const thread = await threadOf(req.query, tg, chat);
   if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
     const msg = 'Choose a time at least a minute from now (and within a year).';
     return xhr ? res.status(400).type('text/plain').send(msg) : renderChat(req, res, tg, chat, { error: msg, draft: text, thread: thread }, 400);
   }
-  // A topic or comments: from the form's action URL (?topic= / ?thread=).
-  const thread = await threadOf(req.query, tg, chat);
   const block = postBlockIn(tg, chat, thread);
   if ((text || fwdIds.length || tokens.length) && block) {
     return xhr ? res.status(400).type('text/plain').send(block.text) : renderChat(req, res, tg, chat, { error: block.text, thread: thread }, 400);
@@ -1301,6 +1302,138 @@ app.post('/chat/:id/send', async function (req, res) {
       if (xhr) return res.status(400).type('text/plain').send(msg);
       return renderChat(req, res, tg, chat, { error: msg, draft: text, thread: thread }, 400);
     }
+  }
+  if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
+  const since = req.body.since ? parseId(String(req.body.since)) : null;
+  await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0, thread);
+});
+
+// ---- Stickers and GIFs (1.1.0) ---------------------------------------------
+// The picker: /stickers/tabs (the tab bar: Recent, GIFs, the installed
+// sets) and /stickers/list?tab=recent|gifs|<set id>[&q=<search>][&offset=]
+// (the grid of a tab: HTML fragments, X-Next = the offset of more GIF
+// search results). Sending: POST /chat/:id/sticker (sticker=<file id> |
+// gif=<file id> | inline=<query id>:<result id>), answered like /send.
+// Without JavaScript: the /chat/:id/stickers page.
+
+// A tab's grid: { markup, next }.
+async function stickerTab(tg, tab, search, offset, chatId) {
+  if (tab === 'gifs') {
+    if (search) {
+      const r = await tg.searchGifs(search, offset, chatId);
+      const items = r.items.map(function (it) { return { resultId: it.resultId, queryId: r.queryId, animation: it.animation }; });
+      return { markup: gifGrid(items, offset ? '' : 'No GIFs found.'), next: r.next };
+    }
+    const saved = await tg.savedGifs();
+    return { markup: gifGrid(saved.map(function (a) { return { animation: a }; }), 'No saved GIFs yet. Search for one above.'), next: '' };
+  }
+  const list = await tg.stickers(tab === 'recent' ? 'recent' : tab);
+  return { markup: stickerGrid(list, tab === 'recent' ? 'No recent stickers yet. Pick a set below the clock.' : 'This set is empty.'), next: '' };
+}
+
+function stickerTabOf(value) {
+  const tab = String(value || 'recent');
+  return tab === 'recent' || tab === 'gifs' || /^\d{1,20}$/.test(tab) ? tab : 'recent';
+}
+
+app.get('/stickers/tabs', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const sets = await tg.stickerSets().catch(function () { return []; });
+  res.set('Cache-Control', 'no-store');
+  send(res, pickerTabs(sets, '', function () { return '#'; }).__raw);
+});
+
+app.get('/stickers/list', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const chatId = parseId(String(req.query.chat || '')) || 0;
+  try {
+    const r = await stickerTab(tg, stickerTabOf(req.query.tab), String(req.query.q || '').trim().slice(0, 64),
+      String(req.query.offset || '').slice(0, 64), chatId && tg.getChat(chatId) ? chatId : 0);
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Next', encodeURIComponent(r.next));
+    send(res, r.markup.__raw);
+  } catch (err) {
+    res.status(400).type('text/plain').send(err instanceof UserError ? err.message : describeError(err));
+  }
+});
+
+// A sticker's picture, converted for Safari 6 (media.stickerImage):
+// ?m=still|anim, ?s=128|300 (px). Like /file: only this session's files.
+app.get('/sticker/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  if (!id || id <= 0) return res.status(404).end();
+  const file = await tg.downloadFile(id);
+  if (!file) return res.status(404).end();
+  const input = path.resolve(file.local.path);
+  if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
+  const side = req.query.s === '128' ? 128 : 300;
+  const img = await media.stickerImage(req.rgSession.dir, file.remote.unique_id, input, req.query.m === 'anim' ? 'anim' : 'still', side);
+  if (!img) return res.status(415).end();
+  const stable = typeof req.query.u === 'string' && req.query.u === file.remote.unique_id;
+  res.set('Cache-Control', stable ? 'private, max-age=31536000' : 'no-store');
+  res.type(img.type).sendFile(img.path);
+});
+
+// Without JavaScript: the picker as a page.
+app.get('/chat/:id/stickers', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return chatNotFound(res);
+  const thread = await threadOf(req.query, tg, chat);
+  const tab = stickerTabOf(req.query.tab);
+  const search = String(req.query.q || '').trim().slice(0, 64);
+  const sets = await tg.stickerSets().catch(function () { return []; });
+  let items = [];
+  let error = '';
+  try {
+    if (tab === 'gifs') {
+      if (search) {
+        const r = await tg.searchGifs(search, '', chat.id);
+        items = r.items.map(function (it) { return { resultId: it.resultId, queryId: r.queryId, animation: it.animation }; });
+      } else {
+        items = (await tg.savedGifs()).map(function (a) { return { animation: a }; });
+      }
+    } else {
+      items = await tg.stickers(tab);
+    }
+  } catch (err) {
+    error = err instanceof UserError ? err.message : describeError(err);
+  }
+  send(res, stickersPage({
+    platform: res.locals.platform, csrf: req.rgSession.csrf, chat: chat, sets: sets, tab: tab, items: items,
+    search: search, error: error, query: thread ? thread.query : '', replyTo: parseId(String(req.query.reply_to || '')) || 0
+  }));
+});
+
+app.post('/chat/:id/sticker', async function (req, res) {
+  const xhr = isXhr(req);
+  const tg = await readyClient(req);
+  if (!tg) return xhr ? res.status(409).end() : res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return xhr ? res.status(404).end() : chatNotFound(res);
+  const thread = await threadOf(req.query, tg, chat);
+  const replyTo = parseId(String(req.body.reply_to || '')) || 0;
+  const pick = {
+    file: parseId(String(req.body.sticker || req.body.gif || '')) || 0,
+    gif: !!req.body.gif,
+    inline: req.body.inline ? String(req.body.inline) : ''
+  };
+  try {
+    const block = postBlockIn(tg, chat, thread);
+    if (block) throw new UserError(block.text);
+    if (!pick.file && !pick.inline) throw new UserError('Pick a sticker or GIF.');
+    await tg.sendPicked(chat.id, pick, replyTo, thread);
+  } catch (err) {
+    const msg = err instanceof UserError ? err.message : describeError(err);
+    if (xhr) return res.status(400).type('text/plain').send(msg);
+    return send(res, messagePage(res.locals.platform, 'Not sent', msg, '/chat/' + chat.id + '/stickers' + (thread ? '?' + thread.query : ''), 'Back'), 400);
   }
   if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;

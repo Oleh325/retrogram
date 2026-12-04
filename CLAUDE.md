@@ -309,6 +309,41 @@ their own session.
   (escaping never touches emoji, so it's safe on escaped HTML). A trie
   over the emoji list finds the longest match. Text set by scripts
   (`textContent`) isn't converted.
+- **Stickers and GIFs** (1.1.0, `views/stickers.js`):
+  - In a chat a sticker is a picture without a bubble (`stickerBlock`,
+    `.sticker-bubble`, fit in 150 x 150; sender / forward / reply on small
+    bubbles of their own; the time on a dark pill like a photo's).
+  - `/sticker/<file id>?u=&m=still|anim&s=128|300` (server.js) downloads
+    through the session's TDLib like `/file` and converts
+    (`media.stickerImage`, cached in `converted/`): WebP -> PNG (sharp), a
+    video sticker (WebM VP9 with transparency, decoded with `libvpx-vp9`)
+    -> its first frame as PNG (`still`) or a looping GIF (`anim`: 200 px,
+    15 fps, at most 3 s, transparency kept with `reserve_transparent` /
+    `-gifflags -offsetting`, no trails). Formats are sniffed from the
+    file's first bytes. Animated (Lottie, .tgs) stickers can't be drawn
+    here: they use their still thumbnail, else their emoji.
+  - Video stickers carry `data-anim`; `playStickers()` (in `afterView`)
+    swaps in the GIF once loaded while the sticker is within half a screen
+    of view, at most 6 at a time, and back to the still far away (iOS 6
+    keeps every GIF frame in memory).
+  - Sending: the smiley (`#sticker-open`, an `<a>` to `/chat/:id/stickers`
+    without JS) opens `#sticker-panel` inside the send bar (the keyboard
+    closes; focusing the box closes the panel). Tabs from `/stickers/tabs`
+    (Recent = favorites then recent, GIFs, installed sets), grids from
+    `/stickers/list?tab=&q=&offset=` (fragments; `X-Next` for more GIF
+    search results, loaded near the grid's end). The grid scrolls by
+    itself (`Retro.contain`). The GIF search box gets the `.typing` layout
+    while focused. A tap POSTs `/chat/:id/sticker` (`sticker` / `gif` =
+    file id, `inline` = `<query id>:<result id>`, plus reply_to / since /
+    unread / thread), answered like `/send`.
+  - `tg.sendPicked` only sends what the picker offered this session
+    (`offered`: file id -> sticker / animation; `inlineQueries` for GIF
+    search results), so a page can't send other session files as
+    stickers. GIF search is Telegram's GIF bot (`animation_search_bot_username`,
+    `getInlineQueryResults`, sent with `sendInlineQueryResultMessage`
+    `hide_via_bot`); it counts as an action. Sent stickers go to recent
+    (`addRecentSticker`), sent GIFs to saved (`addSavedAnimation`).
+  - The last tab is remembered per device (`localStorage.rgStickerTab`).
 - **Reactions** (0.9.2): pills at the bottom of the bubble
   (`reactionsRow`; pills wrap only when they don't fit, and a
   `.meta-space` after the last one makes room for the time, as after text;
