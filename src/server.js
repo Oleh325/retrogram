@@ -372,6 +372,19 @@ app.get('/api/v1/chats', async function (req, res) {
   res.json({ version: v, hasMore: !!hasMore, chats: tg.getChats(n, 'chatListMain').map(function (chat) { return apiChat(tg, chat); }) });
 });
 
+// A crash report from the app (app 0.1.1), sent when the user agrees:
+// the app version and the call stack (code addresses), printed to the log
+// to debug the app. One a minute per session, 8 KB at most.
+const crashReports = new Map(); // session key -> last time
+app.post('/api/v1/crash', function (req, res) {
+  const last = crashReports.get(req.rgSession.key) || 0;
+  if (Date.now() - last < 60000) return res.status(429).json({ error: 'later', message: 'Try again in a minute.' });
+  crashReports.set(req.rgSession.key, Date.now());
+  const text = String(req.body.report || '').slice(0, 8192).replace(/[^\x20-\x7e\n]/g, '?');
+  console.log('[app crash report]\n' + text + '\n[end of report]');
+  res.json({ ok: true });
+});
+
 // ---- a chat (app 0.1.0) ----
 // GET /api/v1/chat/:id?since=<oldest shown>&v=<version>: the chat's newest
 // CHAT_PAGE messages, or with since all from there on (LIVE_MAX at most,

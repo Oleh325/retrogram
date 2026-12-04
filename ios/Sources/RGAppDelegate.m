@@ -2,15 +2,32 @@
 #import "RGAPI.h"
 #import "RGLoginViewController.h"
 #import "RGChatListViewController.h"
+#import "RGCrash.h"
+
+@interface RGAppDelegate () <UIAlertViewDelegate>
+@end
 
 @implementation RGAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    [RGCrash install];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
     [self showStart];
     [self.window makeKeyAndVisible];
+    if ([RGCrash lastReport]) {
+        [[[UIAlertView alloc] initWithTitle:@"Retrogram closed unexpectedly"
+            message:@"Send the crash report to the server? It says where the app stopped, not what was on screen."
+            delegate:self cancelButtonTitle:@"Don't Send" otherButtonTitles:@"Send", nil] show];
+    }
     return YES;
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)index {
+    NSString *report = [RGCrash lastReport];
+    [RGCrash forgetReport];
+    if (index == alertView.cancelButtonIndex || !report) return;
+    [[RGAPI shared] post:@"/api/v1/crash" fields:@{ @"report": report } done:^(NSInteger status, id json, NSString *error) {}];
 }
 
 // While asking the server where we are: a plain screen with a spinner.

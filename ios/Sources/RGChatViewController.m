@@ -33,6 +33,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @property (nonatomic, assign) NSTimeInterval rgLastOlder;
 @property (nonatomic, assign) CGFloat rgKeyboard;       // keyboard height over the view
 @property (nonatomic, strong) NSTimer *rgTimer;
+@property (nonatomic, strong) UIButton *rgJump;         // round ↓: back to the latest
 @end
 
 @implementation RGChatViewController
@@ -126,6 +127,16 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [view addSubview:bar];
     self.rgBar = bar;
 
+    // The round ↓ button (0.1.1): shown when not at the bottom.
+    UIButton *jump = [UIButton buttonWithType:UIButtonTypeCustom];
+    jump.frame = CGRectMake(b.size.width - 50, bar.frame.origin.y - 50, 42, 42);
+    jump.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    [jump setImage:[self jumpImage] forState:UIControlStateNormal];
+    [jump addTarget:self action:@selector(jumpTapped) forControlEvents:UIControlEventTouchUpInside];
+    jump.hidden = YES;
+    [view addSubview:jump];
+    self.rgJump = jump;
+
     // Title and the status line ("online", "12 members") in the nav bar.
     UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 44)];
     titleView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -171,7 +182,40 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     UIRectFill(CGRectMake(0, 0, 1, 1));
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
+    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0]; // (no tiling: see RGFormat.h)
+}
+
+// A white circle with a thin edge and a gray ↓ chevron.
+- (UIImage *)jumpImage {
+    CGFloat side = 42;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    [[UIColor colorWithRed:0.62 green:0.68 blue:0.74 alpha:1] setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(1, 2, side - 2, side - 2));
+    [[UIColor whiteColor] setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(1, 1, side - 2, side - 2));
+    UIBezierPath *chevron = [UIBezierPath bezierPath];
+    [chevron moveToPoint:CGPointMake(13, 17)];
+    [chevron addLineToPoint:CGPointMake(21, 25)];
+    [chevron addLineToPoint:CGPointMake(29, 17)];
+    chevron.lineWidth = 2.5;
+    chevron.lineCapStyle = kCGLineCapRound;
+    chevron.lineJoinStyle = kCGLineJoinRound;
+    [[UIColor colorWithRed:0.47 green:0.53 blue:0.60 alpha:1] setStroke];
+    [chevron stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)jumpTapped {
+    [self scrollToBottom:YES];
+}
+
+// Shows the ↓ button when the latest messages are out of view.
+- (void)updateJump {
+    BOOL show = self.rgLoaded && ![self isAtBottom];
+    if (show == !self.rgJump.hidden) return;
+    self.rgJump.hidden = !show;
 }
 
 - (UIImage *)sendImage {
@@ -192,7 +236,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.5, 0.5, size.width - 1, size.height - 1) cornerRadius:6] stroke];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(8, 8, 8, 8)];
+    return [image stretchableImageWithLeftCapWidth:9 topCapHeight:14];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -234,6 +278,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 - (void)layoutForKeyboard {
     CGRect b = self.view.bounds;
     self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - kBarHeight, b.size.width, kBarHeight);
+    self.rgJump.frame = CGRectMake(b.size.width - 50, self.rgBar.frame.origin.y - 50, 42, 42);
     self.rgTable.frame = CGRectMake(0, 0, b.size.width, b.size.height - self.rgKeyboard - kBarHeight);
 }
 
@@ -302,6 +347,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     NSArray *messages = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
     [self showMessages:messages];
     if (atBottom) [self scrollToBottom:NO];
+    [self updateJump];
 }
 
 - (void)showMessages:(NSArray *)messages {
@@ -344,6 +390,15 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     return rows;
 }
 
+// Our sender id, from our last message here (so a pending message joins
+// the group of ours before it), else 0.
+- (NSNumber *)mySenderId {
+    for (NSDictionary *m in [self.rgMessages reverseObjectEnumerator]) {
+        if ([m[@"out"] boolValue] && [m[@"senderId"] isKindOfClass:[NSNumber class]]) return m[@"senderId"];
+    }
+    return @0;
+}
+
 - (BOOL)isAtBottom {
     UITableView *t = self.rgTable;
     CGFloat bottom = t.contentOffset.y + t.bounds.size.height - t.contentInset.bottom;
@@ -359,6 +414,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 #pragma mark - older messages
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self updateJump];
     // Near the top while the user scrolls: the next older batch.
     if (!self.rgLoaded || !self.rgHasOlder || self.rgLoadingOlder || (!scrollView.isDragging && !scrollView.isDecelerating)) return;
     if (scrollView.contentOffset.y > 600) return;
@@ -399,13 +455,22 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     if (!text.length || self.rgSending) return;
     self.rgSending = YES;
     self.rgInput.text = @"";
+    // Shown at once with a clock (0.1.1); the answer brings the real one.
+    NSArray *before = self.rgMessages;
+    NSDictionary *pending = @{ @"id": @0, @"date": @([[NSDate date] timeIntervalSince1970]), @"out": @YES,
+        @"sender": @"", @"senderId": [self mySenderId], @"text": text, @"service": [NSNull null], @"edited": @NO,
+        @"state": @"sending", @"read": @NO };
+    [self showMessages:[before arrayByAddingObject:pending]];
+    [self scrollToBottom:YES];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
     NSString *since = [self sinceQuery];
     if (since.length) fields[@"since"] = [since substringFromIndex:6];
     [[RGAPI shared] post:[self path:@"/send"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         self.rgSending = NO;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            // Put the text back (unless something new was typed meanwhile).
+            // Take the pending one away again and put the text back
+            // (unless something new was typed meanwhile).
+            [self showMessages:before];
             if (!self.rgInput.text.length) self.rgInput.text = text;
             [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;

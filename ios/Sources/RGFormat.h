@@ -9,6 +9,12 @@
 + (NSString *)timeOfDay:(NSTimeInterval)unix;  // 14:05 (or 2:05 PM, as the phone is set)
 + (NSString *)dayLabel:(NSTimeInterval)unix;   // Today, Yesterday, 3 December (2024)
 + (NSInteger)dayNumber:(NSTimeInterval)unix;   // the local day, to compare days
+// Stretchable pictures use stretchableImageWithLeftCapWidth:, never
+// resizableImageWithCapInsets: (which tiles): iOS 6 over-releases its
+// pre-tiled image cache (_UIImageViewPretiledImageCacheKey) when image
+// views are resized, which crashed the chat in 0.1.0/0.1.1.
 // A chat bubble's stretchable picture: rounded, with a 1 px darker bottom edge.
 + (UIImage *)bubbleImageWithColor:(UIColor *)color edge:(UIColor *)edge;
+// Read ticks drawn like the website's (one or two, 11 / 15 x 10 pt).
++ (UIImage *)ticksImage:(BOOL)read color:(UIColor *)color;
 @end

@@ -22,13 +22,15 @@ UIColor *RGChatBackground(void) { return rgb(0xd5e0e9); }
 @property (nonatomic, strong) UILabel *rgName;
 @property (nonatomic, strong) UILabel *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
+@property (nonatomic, strong) UIImageView *rgTicks;
 @property (nonatomic, strong) UILabel *rgPill;   // date lines and service messages
 @property (nonatomic, strong) UIImageView *rgPillBack;
 @end
 
 @implementation RGMessageCell
 
-// The time line in a bubble: "14:05", "edited 14:05", plus ticks for ours.
+// The time line in a bubble: "14:05", "edited 14:05", plus the clock or
+// "!" for ours while sending / failed (sent ones get drawn ticks).
 static NSString *timeText(NSDictionary *m) {
     NSString *t = [RGFormat timeOfDay:[m[@"date"] doubleValue]];
     if ([m[@"edited"] boolValue]) t = [@"edited " stringByAppendingString:t];
@@ -36,7 +38,6 @@ static NSString *timeText(NSDictionary *m) {
         NSString *state = m[@"state"];
         if ([state isEqualToString:@"sending"]) t = [t stringByAppendingString:@" ◷"];
         else if ([state isEqualToString:@"failed"]) t = [t stringByAppendingString:@" !"];
-        else t = [t stringByAppendingString:[m[@"read"] boolValue] ? @" ✓✓" : @" ✓"];
     }
     return t;
 }
@@ -56,7 +57,11 @@ static NSString *timeText(NSDictionary *m) {
         NSString *text = [m[@"text"] length] ? m[@"text"] : @" ";
         NSString *time = timeText(m);
         CGFloat inner = kMaxBubble - 2 * kPadX;
-        CGSize timeSize = [time sizeWithFont:timeFont()];
+        // Sent messages of ours: ticks after the time (11 or 15 pt + 3).
+        NSInteger ticks = [m[@"out"] boolValue] && [m[@"state"] isEqualToString:@"sent"] ? ([m[@"read"] boolValue] ? 2 : 1) : 0;
+        CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
+        CGSize timeSize = CGSizeMake(ceilf([time sizeWithFont:timeFont()].width) + ticksW, 13);
+        row[@"ticks"] = @(ticks);
         CGSize oneLine = [text sizeWithFont:textFont()];
         CGSize textSize = [text sizeWithFont:textFont() constrainedToSize:CGSizeMake(inner, 10000) lineBreakMode:NSLineBreakByWordWrapping];
         BOOL single = oneLine.width <= inner && textSize.height <= oneLine.height + 1 && [text rangeOfString:@"\n"].location == NSNotFound;
@@ -106,12 +111,13 @@ static NSString *timeText(NSDictionary *m) {
         _rgText.lineBreakMode = NSLineBreakByWordWrapping;
         _rgText.textColor = [UIColor blackColor];
         _rgTime = [self label:timeFont()];
+        _rgTicks = [[UIImageView alloc] init];
         _rgPill = [self label:dayFont()];
         _rgPill.textColor = [UIColor whiteColor];
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgBubble, _rgName, _rgText, _rgTime, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgBubble, _rgName, _rgText, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -127,6 +133,7 @@ static NSString *timeText(NSDictionary *m) {
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgPill.hidden = self.rgPillBack.hidden = !pill;
     self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
+    self.rgTicks.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
         self.rgPillBack.frame = r;
@@ -145,10 +152,25 @@ static NSString *timeText(NSDictionary *m) {
     self.rgBubble.frame = [row[@"bubble"] CGRectValue];
     self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
     self.rgText.frame = [row[@"textFrame"] CGRectValue];
+    UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : out ? rgb(0x5aa64b) : rgb(0x95a3b0);
     self.rgTime.text = row[@"time"];
-    self.rgTime.frame = [row[@"timeFrame"] CGRectValue];
-    self.rgTime.textColor = out ? rgb(0x5aa64b) : rgb(0x95a3b0);
-    if ([m[@"state"] isEqualToString:@"failed"]) self.rgTime.textColor = rgb(0xd9383a);
+    self.rgTime.textColor = timeColor;
+    CGRect tf = [row[@"timeFrame"] CGRectValue];
+    NSInteger ticks = [row[@"ticks"] integerValue];
+    if (ticks) {
+        CGFloat tw = ticks == 2 ? 15 : 11;
+        self.rgTime.frame = CGRectMake(tf.origin.x, tf.origin.y, tf.size.width - tw - 3, tf.size.height);
+        static UIImage *one, *two;
+        if (!one) {
+            one = [RGFormat ticksImage:NO color:rgb(0x5fa958)];
+            two = [RGFormat ticksImage:YES color:rgb(0x5fa958)];
+        }
+        self.rgTicks.image = ticks == 2 ? two : one;
+        self.rgTicks.frame = CGRectMake(CGRectGetMaxX(tf) - tw, tf.origin.y + 2, tw, 10);
+        self.rgTicks.hidden = NO;
+    } else {
+        self.rgTime.frame = tf;
+    }
     self.rgName.hidden = ![row[@"name"] boolValue];
     if (!self.rgName.hidden) {
         self.rgName.text = m[@"sender"];

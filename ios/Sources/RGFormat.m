@@ -72,7 +72,7 @@ static NSString *initials(NSString *title) {
     CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, side, side));
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(10, 10, 10, 10)];
+    return [image stretchableImageWithLeftCapWidth:10 topCapHeight:10]; // (no tiling: see RGFormat.h)
 }
 
 + (NSString *)timeOfDay:(NSTimeInterval)unix {
@@ -116,7 +116,42 @@ static NSString *initials(NSString *title) {
     [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side - 1) cornerRadius:r] fill];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(15, 15, 16, 15)];
+    return [image stretchableImageWithLeftCapWidth:15 topCapHeight:15];
+}
+
+// Read ticks like the website's (and Telegram's): each an "L" of 1.5 pt
+// lines, 3 x 7 inside, turned 45°; the second 4 pt right of the first.
+// 11 x 10 pt for one, 15 x 10 for two (the CSS .ticks box).
++ (UIImage *)ticksImage:(BOOL)read color:(UIColor *)color {
+    static NSMutableDictionary *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%d%@", read, color];
+    if (cache[key]) return cache[key];
+    CGSize size = CGSizeMake(read ? 15 : 11, 10);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [color setStroke];
+    CGFloat lefts[2] = { 3, 7 };
+    for (int i = 0; i < (read ? 2 : 1); i++) {
+        // The CSS box: 3 x 7 plus the 1.5 borders, turned about its center.
+        CGFloat w = 4.5f, h = 8.5f, lw = 1.5f;
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, lefts[i] + w / 2, h / 2);
+        CGContextRotateCTM(c, (CGFloat)M_PI_4);
+        CGContextTranslateCTM(c, -w / 2, -h / 2);
+        CGContextSetLineWidth(c, lw);
+        CGContextSetLineJoin(c, kCGLineJoinMiter);
+        CGContextSetLineCap(c, kCGLineCapButt);
+        CGContextMoveToPoint(c, 0, h - lw / 2);
+        CGContextAddLineToPoint(c, w - lw / 2, h - lw / 2);
+        CGContextAddLineToPoint(c, w - lw / 2, 0);
+        CGContextStrokePath(c);
+        CGContextRestoreGState(c);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    cache[key] = image;
+    return image;
 }
 
 @end

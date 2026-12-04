@@ -827,9 +827,21 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   (bubbles in `RGMessageCell`, rows measured once and cached; polls every
   2 s, not while scrolling; older messages near the top, keeping the
   offset; the send bar follows the keyboard, which stays open after
-  sending). Properties use an `rg` prefix: UIKit's view controllers have
+  sending; 0.1.1: a sent message shows at once with a clock, and a round
+  ↓ button shows when not at the bottom). Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
+- **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`
+  only, never `resizableImageWithCapInsets:`** (it tiles, and iOS 6
+  over-releases its pre-tiled cache, `_UIImageViewPretiledImageCacheKey`,
+  when image views are resized: that crashed the chat after sending and
+  while loading older messages in app 0.1.0/0.1.1).
+- Crash reports (`RGCrash`, app 0.1.1): a crash writes the call stack to
+  `Library/Caches/crash.txt`; the next launch offers to send it
+  (`POST /api/v1/crash`, printed in the server log). Decode the
+  `Retrogram + <offset>` frames with `llvm-symbolizer` on the build's
+  dSYM at `0x4000 + offset`. Building with `-DRG_ZOMBIES` (test builds
+  only) turns on zombies and puts their message in the report.
 - The SDK's stubs lack 32-bit-only functions (`objc_msgSend_stret`,
   compiler-rt's 64-bit math): `ios/tools/patch-sdk.py` adds them back.
   Only use APIs iOS 6 has (no NSURLSession, UIAlertController,

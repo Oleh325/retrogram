@@ -6,7 +6,7 @@
 @property (nonatomic, strong) UIView *rgOnlineDot;
 @property (nonatomic, strong) UILabel *rgTitle;
 @property (nonatomic, strong) UILabel *rgTime;
-@property (nonatomic, strong) UILabel *rgTicks;
+@property (nonatomic, strong) UIImageView *rgTicks;
 @property (nonatomic, strong) UILabel *rgPreview;
 @property (nonatomic, strong) UIButton *rgBadge;
 @property (nonatomic, strong) UIButton *rgMention;
@@ -28,8 +28,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
         _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:[UIColor blackColor]];
         _rgTime = [self label:[UIFont systemFontOfSize:14] color:gray(0.55)];
         _rgTime.textAlignment = NSTextAlignmentRight;
-        _rgTicks = [self label:[UIFont boldSystemFontOfSize:13] color:[UIColor colorWithRed:0.25 green:0.69 blue:0.31 alpha:1]];
-        _rgTicks.textAlignment = NSTextAlignmentRight;
+        _rgTicks = [[UIImageView alloc] init];
         _rgPreview = [self label:[UIFont systemFontOfSize:14] color:gray(0.5)];
         _rgPreview.numberOfLines = 2;
         _rgBadge = [self pill];
@@ -70,7 +69,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
 
 - (void)clearLabels:(BOOL)on {
     UIColor *bg = on ? [UIColor clearColor] : [UIColor whiteColor];
-    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgTicks, self.rgPreview]) l.backgroundColor = bg;
+    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = bg;
 }
 
 - (void)showChat:(NSDictionary *)chat {
@@ -83,7 +82,13 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
 
     self.rgTitle.text = title;
     self.rgTime.text = [RGFormat listTime:[chat[@"date"] doubleValue]];
-    self.rgTicks.text = [chat[@"out"] boolValue] ? ([chat[@"read"] boolValue] ? @"✓✓" : @"✓") : @"";
+    static UIImage *one, *two;
+    if (!one) {
+        UIColor *green = [UIColor colorWithRed:0x47 / 255.0 green:0xb0 / 255.0 blue:0x4b / 255.0 alpha:1];
+        one = [RGFormat ticksImage:NO color:green];
+        two = [RGFormat ticksImage:YES color:green];
+    }
+    self.rgTicks.image = [chat[@"out"] boolValue] ? ([chat[@"read"] boolValue] ? two : one) : nil;
 
     // Preview: "Draft: ..." in red, else "Who: text".
     NSString *draft = [chat[@"draft"] isKindOfClass:[NSString class]] ? chat[@"draft"] : nil;
@@ -125,8 +130,8 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     CGFloat left = 72;
     CGSize timeSize = [self.rgTime.text sizeWithFont:self.rgTime.font];
     self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9, timeSize.width, 18);
-    CGSize tickSize = self.rgTicks.text.length ? [self.rgTicks.text sizeWithFont:self.rgTicks.font] : CGSizeZero;
-    self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - 3, 9, tickSize.width, 18);
+    CGSize tickSize = self.rgTicks.image ? self.rgTicks.image.size : CGSizeZero;
+    self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - (tickSize.width ? 4 : 0), 13, tickSize.width, tickSize.height);
     CGFloat titleRight = CGRectGetMinX(self.rgTicks.frame) - 6;
     self.rgTitle.frame = CGRectMake(left, 8, titleRight - left, 20);
 
