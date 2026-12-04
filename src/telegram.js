@@ -751,6 +751,22 @@ function create(cfg, dir) {
       return authState._ === 'authorizationStateReady';
     },
 
+    // Resolves once the login state changes from `from` (an auth update
+    // after a login step: TDLib answers the step first, the new state comes
+    // a moment later), or after ms.
+    waitForAuthChange(from, ms) {
+      if (authState !== from) return Promise.resolve();
+      return new Promise(function (resolve) {
+        const done = function () {
+          clearTimeout(timer);
+          events.removeListener('auth', done);
+          resolve();
+        };
+        const timer = setTimeout(done, ms);
+        events.on('auth', done);
+      });
+    },
+
     submitPhone(phone) {
       return authStep({ _: 'setAuthenticationPhoneNumber', phone_number: phone });
     },

@@ -1,0 +1,78 @@
+#import "RGFormat.h"
+
+@implementation RGFormat
+
++ (UIColor *)accentColor:(NSInteger)colorId chatId:(long long)chatId {
+    static const unsigned colors[7] = { 0xe17076, 0xfaa774, 0xa695e7, 0x7bc862, 0x6ec9cb, 0x65aadd, 0xee7aae };
+    NSInteger i = colorId >= 0 && colorId < 7 ? colorId : (NSInteger)(llabs(chatId) % 7);
+    unsigned c = colors[i];
+    return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
+}
+
+static NSString *initials(NSString *title) {
+    NSArray *words = [[title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+        componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSMutableString *out = [NSMutableString string];
+    for (NSString *w in words) {
+        if (!w.length) continue;
+        NSRange r = [w rangeOfComposedCharacterSequenceAtIndex:0];
+        [out appendString:[[w substringWithRange:r] uppercaseString]];
+        if (out.length >= 2 || [words indexOfObject:w] > 0) break;
+    }
+    return out.length ? out : @"?";
+}
+
++ (UIImage *)avatarForTitle:(NSString *)title colorId:(NSInteger)colorId chatId:(long long)chatId saved:(BOOL)saved side:(CGFloat)side {
+    static NSCache *cache = nil;
+    if (!cache) cache = [[NSCache alloc] init];
+    NSString *key = [NSString stringWithFormat:@"%lld|%ld|%d|%@|%.0f", chatId, (long)colorId, saved, title, side];
+    UIImage *cached = [cache objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    UIColor *color = saved ? [UIColor colorWithRed:0.40 green:0.67 blue:0.87 alpha:1] : [self accentColor:colorId chatId:chatId];
+    [color setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, side, side));
+    NSString *text = saved ? @"★" : initials(title);
+    UIFont *font = [UIFont boldSystemFontOfSize:side * 0.38];
+    CGSize size = [text sizeWithFont:font];
+    [[UIColor whiteColor] set];
+    [text drawAtPoint:CGPointMake((side - size.width) / 2, (side - size.height) / 2) withFont:font];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [cache setObject:image forKey:key];
+    return image;
+}
+
++ (NSString *)listTime:(NSTimeInterval)unix {
+    if (unix <= 0) return @"";
+    static NSDateFormatter *timeF, *dayF, *dateF;
+    if (!timeF) {
+        timeF = [[NSDateFormatter alloc] init];
+        timeF.timeStyle = NSDateFormatterShortStyle;
+        timeF.dateStyle = NSDateFormatterNoStyle;
+        dayF = [[NSDateFormatter alloc] init];
+        dayF.dateFormat = @"EEE";
+        dateF = [[NSDateFormatter alloc] init];
+        dateF.dateFormat = @"dd.MM.yy";
+    }
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:unix];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = nil;
+    [cal rangeOfUnit:NSDayCalendarUnit startDate:&today interval:NULL forDate:[NSDate date]];
+    NSTimeInterval ago = [today timeIntervalSinceDate:date];
+    if (ago <= 0) return [timeF stringFromDate:date];
+    if (ago < 6 * 86400) return [dayF stringFromDate:date];
+    return [dateF stringFromDate:date];
+}
+
++ (UIImage *)badgeImageWithColor:(UIColor *)color {
+    CGFloat side = 20;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    [color setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, side, side));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(10, 10, 10, 10)];
+}
+
+@end

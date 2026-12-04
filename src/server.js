@@ -17,7 +17,7 @@ const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
 const { unlockPage } = require('./views/unlock');
 const { loginPage } = require('./views/login');
-const { chatsPage, chatListItems, chatRows } = require('./views/chats');
+const { chatsPage, chatListItems, chatRows, previewAuthor } = require('./views/chats');
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { topicsPage, topicRows } = require('./views/topics');
 const profileViews = require('./views/profile');
@@ -37,7 +37,8 @@ const sharp = require('sharp');
 const { newGroupPage, newChannelPage } = require('./views/create');
 const prefs = require('./prefs');
 const Busboy = require('busboy');
-const { previewText, mediaPreview } = require('./views/content');
+const { previewText, mediaPreview, contentText } = require('./views/content');
+const APP_VERSION = require('./version').VERSION;
 
 const cfg = config.load();
 const media = createMedia(cfg);
@@ -164,6 +165,7 @@ app.use(function (req, res, next) {
   if (/^\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
   const t = req.body && req.body._csrf;
   if (typeof t === 'string' && t === req.rgSession.csrf) return next();
+  if (req.path.indexOf('/api/') === 0) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
   send(res, messagePage(res.locals.platform, 'Expired form',
     'This form has expired. Go back, reload the page and try again.'), 403);
 });
@@ -274,6 +276,133 @@ function describeError(err) {
     if (msg.indexOf(key) !== -1) return FRIENDLY_ERRORS[key];
   }
   return 'Telegram error: ' + msg;
+}
+
+// ---- JSON API for the native app (app 0.0.1) -----------------------------
+// The app uses the same visitor session (the rg_sid cookie) and CSRF token
+// (_csrf in each POST's form body, from /api/v1/state) as the website.
+// Answers are JSON; errors are { error, message } with a 4xx status.
+
+const API_STATES = {
+  authorizationStateWaitPhoneNumber: 'phone',
+  authorizationStateWaitCode: 'code',
+  authorizationStateWaitPassword: 'password',
+  authorizationStateReady: 'ready'
+};
+
+function apiState(req, tg) {
+  const state = tg ? tg.getAuthState() : WAIT_PHONE;
+  const out = {
+    state: API_STATES[state._] || 'wait',
+    csrf: req.rgSession.csrf,
+    server: APP_VERSION
+  };
+  if (state._ === 'authorizationStateWaitCode' && state.code_info) {
+    out.phone = state.code_info.phone_number || '';
+    const t = state.code_info.type ? state.code_info.type._ : '';
+    out.codeVia = /TelegramMessage/.test(t) ? 'telegram' : /Sms/.test(t) ? 'sms' : /Call/.test(t) ? 'call' : 'other';
+    out.codeLength = (state.code_info.type && state.code_info.type.length) || 0;
+    out.canResend = !!state.code_info.next_type;
+  }
+  if (state._ === 'authorizationStateWaitPassword') out.hint = state.password_hint || '';
+  if (out.state === 'ready') {
+    const me = tg.me();
+    out.me = me ? { id: me.id, name: me.name, username: me.username || '', phone: me.phone || '' } : null;
+  }
+  return out;
+}
+
+app.get('/api/v1/state', async function (req, res) {
+  res.set('Cache-Control', 'no-store');
+  res.json(apiState(req, await currentClient(req)));
+});
+
+// Login steps: like the form ones (loginStep), answering the new state.
+function apiLoginStep(expectedState, method) {
+  const isPhone = expectedState === WAIT_PHONE._;
+  return async function (req, res) {
+    res.set('Cache-Control', 'no-store');
+    const value = String(req.body.value || '').trim();
+    let tg = await currentClient(req);
+    const state = tg ? tg.getAuthState() : WAIT_PHONE;
+    if ((!tg && !isPhone) || state._ !== expectedState) {
+      return res.status(409).json(Object.assign(apiState(req, tg), { error: 'state', message: 'The login moved on. Try again.' }));
+    }
+    if (method !== 'resendCode' && !value) return res.status(400).json(Object.assign(apiState(req, tg), { error: 'empty', message: 'This field is required.' }));
+    try {
+      if (!tg) tg = await sessions.getClient(req.rgSession, { create: true, ip: req.ip });
+      const before = tg.getAuthState();
+      await tg[method](value);
+      // The new state (e.g. waiting for the code) arrives as an update just
+      // after the step itself: wait for it, so the answer has it.
+      await tg.waitForAuthChange(before, 5000);
+    } catch (err) {
+      const status = err && err.status === 503 ? 503 : 400;
+      return res.status(status).json(Object.assign(apiState(req, tg), { error: 'telegram', message: describeError(err) }));
+    }
+    res.json(apiState(req, tg));
+  };
+}
+
+app.post('/api/v1/login/phone', apiLoginStep(WAIT_PHONE._, 'submitPhone'));
+app.post('/api/v1/login/code', apiLoginStep('authorizationStateWaitCode', 'submitCode'));
+app.post('/api/v1/login/password', apiLoginStep('authorizationStateWaitPassword', 'submitPassword'));
+app.post('/api/v1/login/resend', apiLoginStep('authorizationStateWaitCode', 'resendCode'));
+
+// Log out / start over: the new, empty session's state (new csrf).
+app.post('/api/v1/logout', async function (req, res) {
+  await sessions.end(req.rgSession);
+  sessions.newSession(req, res);
+  res.set('Cache-Control', 'no-store');
+  res.json(apiState(req, null));
+});
+
+// The chat list: ?n=<how many> (50 at first, more while scrolling),
+// ?v=<version> answers 204 when nothing changed. Dates are unix seconds:
+// the app formats them in the phone's own time zone.
+app.get('/api/v1/chats', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const n = Math.min(Math.max(parseInt(req.query.n, 10) || CHATS_FIRST, 1), CHATS_MAX);
+  const hasMore = await tg.ensureChats(n, 'chatListMain');
+  const v = String(tg.getVersion());
+  if (String(req.query.v) === v) return res.status(204).end();
+  tg.ensureChats(n + CHATS_PRELOAD, 'chatListMain').catch(function () {});
+  res.json({ version: v, hasMore: !!hasMore, chats: tg.getChats(n, 'chatListMain').map(function (chat) { return apiChat(tg, chat); }) });
+});
+
+function apiChat(tg, chat) {
+  const msg = chat.last_message;
+  const saved = tg.isSavedMessages(chat);
+  const counts = tg.listCounts(chat);
+  const draft = tg.draftOf ? tg.draftOf(chat) : null;
+  let preview = '';
+  if (msg) {
+    const media = mediaPreview(msg);
+    const service = contentText(msg.content) === null;
+    preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '');
+  } else if (tg.chatSubtitle) {
+    preview = tg.chatSubtitle(chat);
+  }
+  return {
+    id: chat.id,
+    title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    saved: saved,
+    who: msg ? previewAuthor(chat, msg, tg, saved) : '',
+    preview: String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    draft: draft ? String(draft.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) : null,
+    date: msg ? msg.date : 0,
+    out: !!(msg && msg.is_outgoing && !saved),
+    read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),
+    unread: counts.unread || 0,
+    mentions: counts.mentions || 0,
+    reactions: counts.reactions || 0,
+    muted: !!tg.isMuted(chat),
+    pinned: !!tg.isPinnedIn(chat, 'chatListMain'),
+    online: !saved && !!tg.isOnline(chat),
+    color: chat.accent_color_id
+  };
 }
 
 // ---- Chats ----------------------------------------------------------------

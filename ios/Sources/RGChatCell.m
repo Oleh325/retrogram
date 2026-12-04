@@ -1,0 +1,151 @@
+#import "RGChatCell.h"
+#import "RGFormat.h"
+
+@interface RGChatCell ()
+@property (nonatomic, strong) UIImageView *rgAvatar;
+@property (nonatomic, strong) UIView *rgOnlineDot;
+@property (nonatomic, strong) UILabel *rgTitle;
+@property (nonatomic, strong) UILabel *rgTime;
+@property (nonatomic, strong) UILabel *rgTicks;
+@property (nonatomic, strong) UILabel *rgPreview;
+@property (nonatomic, strong) UIButton *rgBadge;
+@property (nonatomic, strong) UIButton *rgMention;
+@end
+
+static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
+
+@implementation RGChatCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        UIView *c = self.contentView;
+        _rgAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(8, 9, 54, 54)];
+        _rgOnlineDot = [[UIView alloc] initWithFrame:CGRectMake(48, 48, 14, 14)];
+        _rgOnlineDot.backgroundColor = [UIColor colorWithRed:0.30 green:0.62 blue:0.95 alpha:1];
+        _rgOnlineDot.layer.cornerRadius = 7;
+        _rgOnlineDot.layer.borderWidth = 2;
+        _rgOnlineDot.layer.borderColor = [UIColor whiteColor].CGColor;
+        _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:[UIColor blackColor]];
+        _rgTime = [self label:[UIFont systemFontOfSize:14] color:gray(0.55)];
+        _rgTime.textAlignment = NSTextAlignmentRight;
+        _rgTicks = [self label:[UIFont boldSystemFontOfSize:13] color:[UIColor colorWithRed:0.25 green:0.69 blue:0.31 alpha:1]];
+        _rgTicks.textAlignment = NSTextAlignmentRight;
+        _rgPreview = [self label:[UIFont systemFontOfSize:14] color:gray(0.5)];
+        _rgPreview.numberOfLines = 2;
+        _rgBadge = [self pill];
+        _rgMention = [self pill];
+        [_rgMention setTitle:@"@" forState:UIControlStateNormal];
+        [_rgMention setBackgroundImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]] forState:UIControlStateNormal];
+        for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgBadge, _rgMention]) [c addSubview:v];
+    }
+    return self;
+}
+
+- (UILabel *)label:(UIFont *)font color:(UIColor *)color {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectZero];
+    l.font = font;
+    l.textColor = color;
+    l.backgroundColor = [UIColor whiteColor]; // opaque: cheaper to scroll
+    l.highlightedTextColor = [UIColor whiteColor];
+    return l;
+}
+
+- (UIButton *)pill {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.userInteractionEnabled = NO;
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 1, 6);
+    return b;
+}
+
+- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
+    [super setHighlighted:highlighted animated:animated];
+    [self clearLabels:highlighted];
+}
+
+- (void)setSelected:(BOOL)selected animated:(BOOL)animated {
+    [super setSelected:selected animated:animated];
+    [self clearLabels:selected];
+}
+
+- (void)clearLabels:(BOOL)on {
+    UIColor *bg = on ? [UIColor clearColor] : [UIColor whiteColor];
+    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgTicks, self.rgPreview]) l.backgroundColor = bg;
+}
+
+- (void)showChat:(NSDictionary *)chat {
+    long long chatId = [chat[@"id"] longLongValue];
+    NSString *title = chat[@"title"];
+    if (![title isKindOfClass:[NSString class]]) title = @"";
+    NSInteger colorId = [chat[@"color"] isKindOfClass:[NSNumber class]] ? [chat[@"color"] integerValue] : -1;
+    self.rgAvatar.image = [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
+    self.rgOnlineDot.hidden = ![chat[@"online"] boolValue];
+
+    self.rgTitle.text = title;
+    self.rgTime.text = [RGFormat listTime:[chat[@"date"] doubleValue]];
+    self.rgTicks.text = [chat[@"out"] boolValue] ? ([chat[@"read"] boolValue] ? @"✓✓" : @"✓") : @"";
+
+    // Preview: "Draft: ..." in red, else "Who: text".
+    NSString *draft = [chat[@"draft"] isKindOfClass:[NSString class]] ? chat[@"draft"] : nil;
+    NSString *who = [chat[@"who"] isKindOfClass:[NSString class]] ? chat[@"who"] : @"";
+    NSString *text = [chat[@"preview"] isKindOfClass:[NSString class]] ? chat[@"preview"] : @"";
+    if (draft) {
+        self.rgPreview.text = [@"Draft: " stringByAppendingString:draft];
+    } else {
+        self.rgPreview.text = who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text;
+    }
+    self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : gray(0.5);
+
+    NSInteger unread = [chat[@"unread"] integerValue];
+    BOOL muted = [chat[@"muted"] boolValue];
+    self.rgBadge.hidden = NO;
+    if (unread > 0) {
+        [self.rgBadge setTitle:unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread] forState:UIControlStateNormal];
+        [self.rgBadge setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        static UIImage *blue, *grayPill;
+        if (!blue) {
+            blue = [RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]];
+            grayPill = [RGFormat badgeImageWithColor:gray(0.72)];
+        }
+        [self.rgBadge setBackgroundImage:muted ? grayPill : blue forState:UIControlStateNormal];
+    } else if ([chat[@"pinned"] boolValue]) {
+        [self.rgBadge setTitle:@"•" forState:UIControlStateNormal]; // a pin mark
+        [self.rgBadge setTitleColor:gray(0.65) forState:UIControlStateNormal];
+        [self.rgBadge setBackgroundImage:nil forState:UIControlStateNormal];
+    } else {
+        self.rgBadge.hidden = YES;
+    }
+    self.rgMention.hidden = [chat[@"mentions"] integerValue] <= 0;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.contentView.bounds.size.width;
+    CGFloat left = 72;
+    CGSize timeSize = [self.rgTime.text sizeWithFont:self.rgTime.font];
+    self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9, timeSize.width, 18);
+    CGSize tickSize = self.rgTicks.text.length ? [self.rgTicks.text sizeWithFont:self.rgTicks.font] : CGSizeZero;
+    self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - 3, 9, tickSize.width, 18);
+    CGFloat titleRight = CGRectGetMinX(self.rgTicks.frame) - 6;
+    self.rgTitle.frame = CGRectMake(left, 8, titleRight - left, 20);
+
+    // Badges on the right of the preview's lines.
+    CGFloat right = w - 8;
+    if (!self.rgBadge.hidden) {
+        CGSize s = [self.rgBadge sizeThatFits:CGSizeMake(80, 20)];
+        CGFloat bw = MAX(20, s.width);
+        self.rgBadge.frame = CGRectMake(right - bw, 38, bw, 20);
+        right -= bw + 4;
+    }
+    if (!self.rgMention.hidden) {
+        self.rgMention.frame = CGRectMake(right - 20, 38, 20, 20);
+        right -= 24;
+    }
+    // (Top-aligned: a UILabel centers its text vertically.)
+    CGFloat pw = right - left - 4;
+    CGSize ps = [self.rgPreview.text sizeWithFont:self.rgPreview.font constrainedToSize:CGSizeMake(pw, 36) lineBreakMode:NSLineBreakByTruncatingTail];
+    self.rgPreview.frame = CGRectMake(left, 29, pw, MIN(36, ceilf(ps.height)));
+}
+
+@end

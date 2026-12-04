@@ -1,0 +1,53 @@
+# Builds the iOS 6 app and publishes a GitHub release with the IPA (and the
+# .deb) when a tag app-vX.Y.Z is pushed: git tag app-v0.1.0 && git push --tags
+name: App release
+
+on:
+  push:
+    tags: ['app-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      THEOS: ${{ github.workspace }}/theos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Theos, toolchain and the iOS 10.3 SDK
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fakeroot zip libtinfo6 >/dev/null
+          git clone --quiet --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          curl -sL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJf - -C "$THEOS/toolchain/"
+          git clone --quiet --filter=blob:none --no-checkout --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          git -C /tmp/sdks sparse-checkout set iPhoneOS10.3.sdk
+          git -C /tmp/sdks checkout --quiet
+          mv /tmp/sdks/iPhoneOS10.3.sdk "$THEOS/sdks/"
+          python3 ios/tools/patch-sdk.py "$THEOS/sdks/iPhoneOS10.3.sdk"
+
+      - name: Check the version matches the tag
+        run: |
+          v="${GITHUB_REF_NAME#app-v}"
+          grep -q "<string>$v</string>" ios/Resources/Info.plist || { echo "Info.plist version isn't $v"; exit 1; }
+          grep -q "^Version: $v$" ios/control || { echo "control version isn't $v"; exit 1; }
+
+      - name: Build
+        working-directory: ios
+        run: |
+          make ipa FINALPACKAGE=1
+          make package FINALPACKAGE=1
+          mv packages/Retrogram.ipa "packages/Retrogram-${GITHUB_REF_NAME#app-v}.ipa"
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Retrogram app ${{ github.ref_name }}
+          files: |
+            ios/packages/*.ipa
+            ios/packages/*.deb
+          body: |
+            Retrogram for iOS 6 (armv7), for jailbroken phones.
+            Install the IPA with AppSync (or the .deb with Filza / dpkg).

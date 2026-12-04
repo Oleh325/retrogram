@@ -797,6 +797,32 @@ their own session.
 - **Optional instance password:** if `APP_PASSWORD` is set, the whole instance
   is invite-only (`src/appAuth.js`); if it's empty, it's open to everyone.
 
+## Native app (`ios/`)
+
+A native UIKit app for iOS 6 (armv7, Objective-C with ARC, Theos on
+Linux/WSL; setup in `ios/README.md`). It goes through the website's
+releases again, in order (app 0.0.1 = login and the chat list), up to
+1.1.x; after that the website only gets fixes. App versions are separate
+(`ios/Resources/Info.plist` and `ios/control`); a tag `app-vX.Y.Z` makes
+GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
+
+- **API** (`/api/v1/...` in server.js): JSON for the app, on the same
+  visitor sessions (the `rg_sid` cookie, kept by iOS's cookie storage) and
+  CSRF token (`_csrf` in each POST's form body; `/api/v1/state` gives it)
+  as the website. Errors are `{ error, message }` with a 4xx status
+  (a bad token: 403 JSON, not the HTML page). Dates are unix seconds: the
+  app formats them in the phone's own time zone.
+  - `GET /api/v1/state`: `state` (phone / code / password / ready / wait),
+    `csrf`, code details (`codeVia`, `canResend`), `hint`, `me`.
+  - `POST /api/v1/login/phone|code|password|resend` (`value`), and
+    `/api/v1/logout` (answers the new session's state).
+  - `GET /api/v1/chats?n=&v=`: the main list (`apiChat`), 204 when the
+    version didn't change.
+- The SDK's stubs lack 32-bit-only functions (`objc_msgSend_stret`,
+  compiler-rt's 64-bit math): `ios/tools/patch-sdk.py` adds them back.
+  Only use APIs iOS 6 has (no NSURLSession, UIAlertController,
+  `containsString:`...).
+
 ## Target devices
 
 **iOS 6 (iPhone 4S, Safari 6) is the target.** Make everything work and look
