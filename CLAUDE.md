@@ -112,6 +112,20 @@ their own session.
     keeps everything in page flow, with a "Latest" header button.)
   - **Limits:** message length (4096) and send rate (20/min per session) are
     checked on the server.
+- **Time zone** (1.0.2): dates and times are rendered on the server in
+  the phone's time zone, daylight saving included. Safari 6 has no `Intl`
+  zone names, but `getTimezoneOffset()` is right for any moment, so an
+  inline script in `layout()` (`TZ_SCRIPT`, html.js) finds the phone's
+  offset at the start of 2013 (no Telegram message is older) and every
+  change up to a year ahead (week by week, then to the second), and
+  writes the `rg_tz` cookie: `<unix>.<minutes east>` entries joined by
+  `_` (a plain number = a fixed offset). Once a day (`localStorage`
+  `rgTzDay`), about 1,500 lookups. `time.middleware` (views/time.js)
+  parses it (`parseZone`, validated) and keeps it for the request with
+  `AsyncLocalStorage`; `offsetAt` picks the offset for each time, so
+  `shortLabel` / `timeOfDay` / `dayLabel` / `dayKey` / `lastSeenLabel`
+  are right without being passed anything. No cookie: the server's zone.
+  Format dates only through time.js, never with `getHours()` etc.
 - **Online dot** (0.9.3): a blue dot on the bottom-right of a private
   chat's picture in the list while the person is online (`tg.isOnline`;
   `updateUserStatus` bumps the list only when being online changes).

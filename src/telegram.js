@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
+const { lastSeenLabel } = require('./views/time');
 const { getTdjson } = require('prebuilt-tdlib');
 const { VERSION } = require('./version');
 
@@ -572,10 +573,6 @@ function create(cfg, dir) {
     }
   }
 
-  function pad2(n) {
-    return n < 10 ? '0' + n : String(n);
-  }
-
   // A user's status as Telegram apps show it ("online", "last seen ...").
   function statusText(status) {
     if (!status) return '';
@@ -589,12 +586,8 @@ function create(cfg, dir) {
         const mins = Math.floor((Date.now() - when.getTime()) / 60000);
         if (mins < 1) return 'last seen just now';
         if (mins < 60) return 'last seen ' + plural(mins, 'minute') + ' ago';
-        const today = new Date();
-        const yesterday = new Date(today.getTime() - 86400000);
-        const time = pad2(when.getHours()) + ':' + pad2(when.getMinutes());
-        if (when.toDateString() === today.toDateString()) return 'last seen today at ' + time;
-        if (when.toDateString() === yesterday.toDateString()) return 'last seen yesterday at ' + time;
-        return 'last seen ' + pad2(when.getDate()) + '.' + pad2(when.getMonth() + 1) + '.' + String(when.getFullYear()).slice(2);
+        // (In the visitor's time zone: views/time.js.)
+        return lastSeenLabel(status.was_online);
       }
       default: return 'last seen a long time ago';
     }

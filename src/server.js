@@ -10,6 +10,7 @@ const express = require('express');
 
 const config = require('./config');
 const appAuthLib = require('./appAuth');
+const timeZone = require('./views/time');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -103,6 +104,8 @@ app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '3
 app.get('/ca.crt', sendCaCert);
 app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(platform.middleware);
+// The visitor's time zone for dates and times (rg_tz cookie, 1.0.2).
+app.use(timeZone.middleware);
 app.use(prefs.middleware);
 app.use(function (req, res, next) {
   res.set('Cache-Control', 'no-store');

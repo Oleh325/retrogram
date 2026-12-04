@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.0.1**
+**Current version: 1.0.2**
 
 ## Features
 
@@ -330,6 +330,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.0.2 | Times and dates in your phone's time zone (daylight saving included), not the server's |
 | 1.0.1 | Long links in chat list previews end with "..." instead of running under the unread badge |
 | 1.0.0 | First public release (https://retrogram.duckdns.org/). Fixes from the full pass on the 4S: the send button schedules while "Choose a time" is open (no separate Schedule button); forum groups' unread count comes from their topics (Telegram's own count stayed up after the topics were read); holding Send no longer selects the bar for Copy; Send always sends (also with a reply open) and never closes the keyboard; a photo seen in the viewer shows in the chat without its download button; Choose a new photo opens the picker without Safari's file control; read ticks are green again in the light theme; topics show their own unread reactions and mentions (♥ in the topic list, ♥ and @ buttons in the topic), and a forum's ♥ and @ in the chat list come from its topics |
 | 0.9.8 | Release preparation: security review (security headers, action limits, upload quota, safer ffmpeg input), VPS deployment kit (`deploy/`: install script, systemd service, certificate renewal while running), no more HTTP landing page (plain HTTP redirects to HTTPS) |

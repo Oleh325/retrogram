@@ -46,6 +46,7 @@ file current: tick off what ships and adjust what's next.
 | ✅ 0.9.8 | **Release preparation**: security review and fixes, VPS deployment kit, the HTTP landing page removed | Toward 1.0.0 |
 | ✅ 1.0.0 | **Stabilisation**: full pass on the 4S, security review (the server holds other people's Telegram sessions), deployment to a server, setup docs. Fixes from the pass: the send button schedules while "Choose a time" is open (no separate Schedule button); forum groups' unread count comes from their topics; holding Send no longer selects the bar; Send always sends and never closes the keyboard; photos seen in the viewer show in the chat; the profile photo picker has no Safari file control; ticks are green in the light theme; topics show their unread reactions and mentions, and a forum's badges in the list come from its topics | No new features |
 | ✅ 1.0.1 | Long links in chat list previews end with "..." instead of running under the badges | Found after 1.0.0 |
+| ✅ 1.0.2 | Times and dates in the phone's time zone, daylight saving included (the server runs on UTC) | Found after 1.0.1 |
 
 ## Next
 
