@@ -64,6 +64,18 @@ their own session.
     The answer is 200 with the updated live list, or 400 with a plain-text error.
     `sendText` waits up to 3 s for Telegram's confirmation, so the reply
     already shows the message as sent.
+  - **The send button** (1.0.0) acts on touchend and stops touchstart's
+    default: the box keeps its focus, so sending never closes the
+    keyboard, and a hold doesn't make iOS select the bar ("Copy / Copy
+    All"). A tap that took the focus unfixed the bar (`.typing` went)
+    under the finger, so the tap missed, mostly with a reply strip open.
+    A finger that slides off doesn't send; a hold schedules.
+    The box is emptied in `onsubmit` itself (what's typed while sending
+    isn't wiped; the text comes back only if sending fails). The next
+    message starts lowercase: iOS re-checks Shift only when the box gets
+    the focus. Blurring and focusing it again fixed that, but the page
+    twitched, and from the Go key the keyboard closed (scripts may focus
+    only during a touch), so it was dropped at the user's choice (1.0.0).
   - **Message box:** a single-line `<input type="text">` in the form, so the
     keyboard's return key shows "Go" and submits. iOS 3–6 can't label it
     "Send" (that's `enterkeyhint`, iOS 13+), so no textarea.
@@ -152,6 +164,9 @@ their own session.
   used to float, which put it against the bubble's edge whenever it wrapped.
 - **Icons** are small inline SVGs (`views/icons.js`, our own shapes, colored
   with `currentColor`); ticks and the sending clock are drawn with CSS.
+  Tick colors are set per place (`border-color` on `.ticks:before` /
+  `.ticks.read:after`): Safari 6 drew `currentColor` ticks white in the
+  light theme (1.0.0).
   Bubble tails are SVG data URIs in the bubble color (`.last .bubble:after`).
   Don't shape them with a piece in the page background color: it covers
   whatever is next to the bubble (it covered group avatars in 0.2.1).
@@ -196,6 +211,9 @@ their own session.
   (`mediaSheet` in app.js, shared with the photo viewer's menu); a video
   tile on the info page's grid adds Go to message (`mediaMenu` in info.js).
   The tap that ends a hold doesn't play it.
+  A photo shown in the viewer (also one swiped to) shows in its chat tile
+  too (`onShow` of `Retro.viewer`, 1.0.0), so no download button stays on
+  a photo already seen.
   The viewer shows who sent the photo and when under "N of total" (0.9.4:
   `info` in /chat/:id/media items).
   Holding a photo in the viewer (0.8.1, `photoHold` in app.js) opens a
@@ -484,7 +502,9 @@ their own session.
     `public/profile.js`) sends the square in preview pixels; the server
     scales it to the full photo, crops, resizes to 640×640 and calls
     `setProfilePhoto`. Upload names are server-made (`photo-<time>`, checked
-    by `UPLOAD_NAME`).
+    by `UPLOAD_NAME`). The file field is a transparent layer over "Choose
+    a new photo" (`.photo-pick input`), so Safari's own "Choose File"
+    control never shows (1.0.0).
   - **Profile photo gallery:** tapping your photo on Edit profile opens all
     of them (`tg.myProfilePhotos`, newest first) in the shared viewer;
     holding one offers Download (opens it, for Safari's Save Image) and
@@ -587,6 +607,14 @@ their own session.
   version, which `updateForumTopic(Info)` bump). A topic opens as a normal
   chat page with `?topic=<forum_topic_id>`. `?at=` in a forum redirects to
   the message's topic.
+  - A forum's unread count, @ and ♥ in the list are the sums of its
+    topics' (`tg.listCounts(chat)`, 1.0.0): Telegram doesn't lower the
+    chat's own counts when topics are read. The sum is cached per chat
+    (`forumUnread`), first fetched in the background (the chat's count
+    meanwhile), and refreshed (`getForumTopics`, at most every 2 s) on
+    `updateForumTopic` / `updateChatReadInbox` / the mention and reaction
+    count updates, and whenever the topic list loads. Use `tg.listCounts`,
+    not the chat's own fields, for list badges.
 - **Channel posts** are all on the left, also our own, without read ticks
   (`pos.channel` in `bubble`), with the author's signature
   (`author_signature`) before the time.
@@ -621,11 +649,17 @@ their own session.
   in the chat (above @ when both show; `X-Reactions`), which steps through
   them (`/chat/:id/reaction`, `searchMessagesFilterUnreadReaction`,
   `readAllChatReactions` clears a stale count; `unreadOf` in telegram.js is
-  shared with mentions). Messages with `unread_reactions` aren't marked
+  shared with mentions). In a topic (1.0.0) both buttons show the topic's
+  own counts (`unreadCounts` in server.js, from `getForumTopic`), search
+  with `topic_id` and clear stale counts with `readAllForumTopic...`;
+  `/seen` and the jumps carry `?topic=`; topic rows show the ♥ too.
+  Comments have neither button. Messages with `unread_reactions` aren't marked
   read on load (`readableIds`) but once on screen (`data-mention`).
 - **Scheduled messages** (0.9.5): holding Send (with something to send)
   opens In 1 hour / Tonight at 20:00 (before 19:00) / Tomorrow at 9:00 /
-  Choose a time... (a `datetime-local` row: iOS's picker); the time goes in
+  Choose a time... (a "Send at" `datetime-local` row: iOS's picker; while
+  it's open the send button / Go key schedules for it, there's no separate
+  Schedule button, since 1.0.0); the time goes in
   the form's `schedule` field (unix seconds, a minute to a year ahead) and
   `sendText` / `sendMedia` send with `messageSchedulingStateSendAtDate`.
   Forwards can't be scheduled. "N scheduled messages" above the box

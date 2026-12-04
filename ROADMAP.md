@@ -44,12 +44,28 @@ file current: tick off what ships and adjust what's next.
 | ✅ 0.9.6 | **Back to the chat list keeps your place**: "Chats" from a chat opens the list scrolled to that chat, not to the top | Requested after 0.9.4 |
 | ✅ 0.9.7 | **Message drafts**: what you typed but didn't send stays in the box when you leave a chat and come back (kept by Telegram, so other devices see it too), with "Draft:" in the chat list | Requested after 0.9.5 |
 | ✅ 0.9.8 | **Release preparation**: security review and fixes, VPS deployment kit, the HTTP landing page removed | Toward 1.0.0 |
-| **1.0.0** (next) | **Stabilisation**: full pass on the 4S, security review (the server holds other people's Telegram sessions), deployment to a server, setup docs | No new features |
+| ✅ 1.0.0 | **Stabilisation**: full pass on the 4S, security review (the server holds other people's Telegram sessions), deployment to a server, setup docs. Fixes from the pass: the send button schedules while "Choose a time" is open (no separate Schedule button); forum groups' unread count comes from their topics; holding Send no longer selects the bar; Send always sends and never closes the keyboard; photos seen in the viewer show in the chat; the profile photo picker has no Safari file control; ticks are green in the light theme; topics show their unread reactions and mentions, and a forum's badges in the list come from its topics | No new features |
+
+## Next
+
+| Version | What | Notes |
+|---|---|---|
+| **1.1.0** (next) | **Stickers** (show and send) and **sending GIFs** | WebP and animated stickers need converting on the server (still images first) |
+| after 1.1.0 | **Native iOS 6 app** (sideloaded IPA for jailbroken phones), built from 1.1.0's features. The website then stays at 1.1.x with bug fixes only | Native lists scroll smoothly, and an app can record voice and video messages, compress photos and videos on the phone, and keep uploading in the background |
 
 ## After 1.0
 
 | Feature | Why later |
 |---|---|
+| Unread chats first (Telegram Desktop's experimental sort): pinned chats, then unread chats that aren't muted (or have a mention), then the rest; a read chat goes back to its place | Requested after 1.0.0 |
+| Unread counter on the ↓ button: how many messages below are still unread, counting down while reading, so a chat can be left half-read; jumping down reads them all | Requested after 1.0.0 |
+| Leave group / channel (in the chat's info and the chat list's hold menu) | Requested after 1.0.0 |
+| Languages: Retrogram's own text (buttons, menus, labels) in other languages, picked in Settings | Requested after 1.0.0. Every view's text goes through one translation table first |
+| Who reacted: a message's reactions list who chose each one, where Telegram shows them (small groups, private chats, comments) | Requested after 1.0.0. `getMessageAddedReactions`; not in channels or big groups, where Telegram hides them |
+| Preview a photo before sending it (tap it in the strip above the box) | Requested after 1.0.0 |
+| Selecting messages to forward or delete several at once, also single photos of an album | Requested after 1.0.0 |
+| Editing photos before sending (crop, draw), and sending photos / videos as files (uncompressed) | Requested after 1.0.0. Drawing is easier in the app |
+| Sending in the background: leave the chat while photos, videos or files upload | Requested after 1.0.0. A page can't upload once it's left, so this mostly needs the app |
 | Quote replies (show the quoted part of a message, then reply with a quote) | Telegram's quote is a highlighted piece of the original; showing it comes first |
 | Custom emoji (show, then send) | Each is an animated/WebP sticker that needs converting; sending needs Telegram Premium. Builds on 0.9.2's emoji images |
 | Reactions with custom emoji | Needs custom emoji |

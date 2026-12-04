@@ -1879,16 +1879,28 @@ body.settings-page {
 }
 
 .photo-pick {
+  position: relative;
   display: block;
   margin: 0 0 10px;
+  padding: 6px 0;
   color: #2a74c4;
   font-weight: bold;
+  overflow: hidden;
 }
 
+/* The file field is an invisible layer over "Choose a new photo" (1.0.0):
+   a tap opens iOS's picker without Safari's own "Choose File" control. */
 .photo-pick input {
-  display: block;
-  margin: 8px auto 0;
-  font-size: 14px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-size: 100px;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .group.fields input {
@@ -3697,15 +3709,25 @@ a.from {
   vertical-align: -2px;
 }
 
-/* Picking a time: iOS's date and time picker, Schedule, cancel */
+/* Picking a time: "Send at", iOS's date and time picker, cancel (the send
+   button schedules while it's open) */
 .schedule-row {
   position: relative;
   margin: 0 0 6px;
   padding: 0 30px 0 0;
 }
 
+.schedule-row .schedule-label {
+  display: inline-block;
+  width: 64px;
+  font-size: 15px;
+  color: #6d7a85;
+  vertical-align: middle;
+}
+
 .schedule-row input {
-  width: 58%;
+  width: -webkit-calc(100% - 70px);
+  width: calc(100% - 70px);
   height: 32px;
   margin: 0 6px 0 0;
   padding: 0 8px;
@@ -3715,14 +3737,6 @@ a.from {
   border-radius: 8px;
   -webkit-box-sizing: border-box;
   box-sizing: border-box;
-}
-
-.schedule-row .schedule-go {
-  display: inline-block;
-  width: auto;
-  padding: 6px 12px;
-  font-size: 15px;
-  vertical-align: middle;
 }
 
 .schedule-row .compose-cancel {
@@ -3838,4 +3852,36 @@ a.from {
 
 .dark .row-bottom .draft {
   color: #ff7b7b;
+}
+
+/* 1.0.0: the send button works on touch (app.js); a hold schedules, and
+   must not select the bar for Copy */
+.compose .send {
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 1.0.0: tick colors set where they're used, not through currentColor:
+   Safari 6 drew the light theme's ticks white (currentColor on the ticks'
+   rotated :before / :after isn't reliable there). */
+.out .bubble .meta .ticks:before,
+.out .bubble .meta .ticks.read:after {
+  border-color: #5fa958;
+}
+
+.dark .out .bubble .meta .ticks:before,
+.dark .out .bubble .meta .ticks.read:after {
+  border-color: #8fc58a;
+}
+
+.out .bubble.media-only .meta .ticks:before,
+.out .bubble.media-only .meta .ticks.read:after,
+.dark .out .bubble.media-only .meta .ticks:before,
+.dark .out .bubble.media-only .meta .ticks.read:after {
+  border-color: #fff;
+}
+
+.row-top .ticks:before,
+.row-top .ticks.read:after {
+  border-color: #47b04b;
 }

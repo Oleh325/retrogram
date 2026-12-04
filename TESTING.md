@@ -4,7 +4,7 @@ The full pass before a release: go through it on the 4S against the
 server that will be released. Tick what works, note what doesn't.
 
 ## Setup and login
-- [ ] `http://<domain>/` shows the setup page; its links work; HTTPS opens without warnings
+- [ ] `http://<domain>/` redirects to HTTPS, which opens without warnings
 - [ ] Log in with phone, code (and 2FA password if set); wrong code shows an error
 - [ ] Log out deletes the session; logging in again works
 
@@ -20,8 +20,8 @@ server that will be released. Tick what works, note what doesn't.
 ## Chat
 - [ ] Opens at the unread line or the bottom; older messages load scrolling up
 - [ ] Opened at an older message: newer load scrolling down, then it goes live
-- [ ] Send text (Go key); reply (sheet, swipe left); edit; delete; forward; pin
-- [ ] Hold Send: schedule (quick times, time picker); scheduled list: send now / delete
+- [ ] Send text (Go key and the send button, also with a reply open; the keyboard stays open); ticks green in the light theme; reply (sheet, swipe left); edit; delete; forward; pin
+- [ ] Hold Send (no Copy menu): schedule (quick times; Choose a time, then the send button); scheduled list: send now / delete
 - [ ] Draft stays after leaving and coming back
 - [ ] @ suggestions in a group; @ and ♥ buttons jump through mentions / reactions
 - [ ] ↓ goes back along followed replies, then to the latest
@@ -31,20 +31,20 @@ server that will be released. Tick what works, note what doesn't.
 - [ ] Read-only channel: Mute / Unmute; Join where offered
 
 ## Media
-- [ ] Photos: tap to load, auto-download setting, viewer (zoom, swipe, "N of total", sender and time)
+- [ ] Photos: tap to load, auto-download setting, viewer (zoom, swipe, "N of total", sender and time); photos swiped to show in the chat after closing
 - [ ] Viewer hold: Save image, Go to message, Reply, Delete
 - [ ] Albums; video (play, hold menu), GIF (loops, opens bigger), video message
 - [ ] Voice messages (next one plays on), music (seek), files (download, open)
 - [ ] Send: camera button, paperclip (several = album, caption), big video (compressing %)
 
 ## Topics, comments, info
-- [ ] Forum group: topic list, topic chat, closed topic
+- [ ] Forum group: topic list, topic chat, closed topic; the list's unread count matches the topics; ♥ on topics with new reactions, ♥ / @ buttons in the topic
 - [ ] Channel post comments: opens at the first comment, write a comment, back
 - [ ] Chat info for a person, group and channel; shared media lists; edit contact; block; share
 - [ ] Sender name / picture in a group opens their info; Back returns to the chat
 
 ## Settings
-- [ ] Dark theme; auto-download media; edit name, bio, username; profile photo (crop, gallery)
+- [ ] Dark theme; auto-download media; edit name, bio, username; profile photo (Choose a new photo opens the picker directly; crop, gallery)
 
 ## Server (after deploying)
 - [ ] `systemctl status retrogram` is active; `journalctl -u retrogram` has no errors

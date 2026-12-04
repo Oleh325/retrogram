@@ -896,6 +896,16 @@ async function threadOf(fields, tg, chat) {
   return null;
 }
 
+// Unread mentions of us and reactions to our messages for the @ and ♥
+// buttons: in a topic, the topic's own (1.0.0); in comments, none.
+function unreadCounts(chat, thread) {
+  if (thread && thread.topic) {
+    return { mentions: thread.info.unread_mention_count || 0, reactions: thread.info.unread_reaction_count || 0 };
+  }
+  if (thread) return { mentions: 0, reactions: 0 };
+  return { mentions: chat.unread_mention_count || 0, reactions: chat.unread_reaction_count || 0 };
+}
+
 // A chat page's link back to itself (thread included).
 function chatHref(chat, thread) {
   return '/chat/' + chat.id + (thread ? '?' + thread.query : '');
@@ -907,7 +917,7 @@ async function threadView(tg, chat, thread) {
   if (thread.topic) {
     return {
       query: thread.query, title: thread.info.info.name, subtitle: chat.title || '',
-      back: { href: '/chat/' + chat.id, label: 'Topics' }, root: null
+      back: { href: '/chat/' + chat.id, label: 'Topics' }, root: null, topic: thread.topic
     };
   }
   const channel = thread.from ? tg.getChat(thread.from) : null;
@@ -1011,8 +1021,8 @@ async function renderChat(req, res, tg, chat, opts, status) {
     autoLimits: res.locals.prefs.autoPhotos ? await tg.autoDownloadLimits() : null,
     subtitle: tg.chatSubtitle(chat),
     thread: await threadView(tg, chat, thread),
-    mentions: chat.unread_mention_count || 0,
-    reactions: chat.unread_reaction_count || 0,
+    mentions: unreadCounts(chat, thread).mentions,
+    reactions: unreadCounts(chat, thread).reactions,
     backHref: chatsBackHref(req, chat),
     scheduled: thread ? 0 : (await tg.scheduledMessages(chat.id)).length,
     unreadAfter: unreadAfter,
@@ -1139,8 +1149,9 @@ async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   const replies = await tg.replyTargets(chat.id, messages);
   res.set('X-List-Version', String(version));
   res.set('X-Chat-Status', encodeURIComponent(tg.chatSubtitle(chat)));
-  res.set('X-Mentions', String(chat.unread_mention_count || 0));
-  res.set('X-Reactions', String(chat.unread_reaction_count || 0));
+  const counts = unreadCounts(chat, thread);
+  res.set('X-Mentions', String(counts.mentions));
+  res.set('X-Reactions', String(counts.reactions));
   // How many messages are scheduled here (0.9.5: the "N scheduled" link).
   res.set('X-Scheduled', String(thread ? 0 : (await tg.scheduledMessages(chat.id)).length));
   send(res, messageItems(chat, messages, tg, {
@@ -1856,11 +1867,14 @@ app.get(['/chat/:id/mention', '/chat/:id/reaction'], async function (req, res) {
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
   const after = parseId(String(req.query.after || '')) || 0;
-  const ids = /\/reaction$/.test(req.path) ? await tg.unreadReactions(chat.id) : await tg.unreadMentions(chat.id);
+  // In a topic (?topic=, 1.0.0): only the topic's.
+  const thread = await threadOf(req.query, tg, chat);
+  const topic = thread && thread.topic ? thread.topic : 0;
+  const ids = /\/reaction$/.test(req.path) ? await tg.unreadReactions(chat.id, topic) : await tg.unreadMentions(chat.id, topic);
   const next = ids.filter(function (m) { return m > after; });
   const mid = next.length ? next[0] : ids[0];
   if (!mid) return res.status(204).end();
-  tg.markRead(chat.id, [mid]);
+  tg.markRead(chat.id, [mid], thread);
   res.json({ id: mid, left: (next.length || ids.length) - 1 });
 });
 
@@ -1875,7 +1889,8 @@ app.post('/chat/:id/seen', async function (req, res) {
   const ids = String(req.body.ids || '').split(',').slice(0, 100)
     .map(function (v) { return parseId(v); })
     .filter(function (v) { return v !== null && v > 0; });
-  await tg.markRead(chat.id, ids);
+  // (In a topic or comments: read there, ?topic= / ?thread=.)
+  await tg.markRead(chat.id, ids, await threadOf(req.query, tg, chat));
   res.status(204).end();
 });
 

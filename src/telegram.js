@@ -196,6 +196,49 @@ function create(cfg, dir) {
     messageVersions.set(chatId, nextVersion());
   }
 
+  // A forum's unread count, unread mentions and unread reactions, summed
+  // from its topics. Telegram doesn't lower a forum's own counts when its
+  // topics are read (in Retrogram or elsewhere), so the list showed e.g.
+  // 20 unread or a ♥ with every topic read (1.0.0).
+  // chatId -> { unread, mentions, reactions }; refreshed (getForumTopics,
+  // at most every 2 s) when a topic or the chat's read state changes.
+  const forumUnread = new Map();
+  const forumTimers = new Map();
+
+  function isForumChat(chatId) {
+    const c = chats.get(chatId);
+    const t = c && c.type;
+    const sg = t && t._ === 'chatTypeSupergroup' && !t.is_channel ? supergroups.get(t.supergroup_id) : null;
+    return !!(sg && sg.isForum);
+  }
+
+  function setForumUnread(chatId, topics) {
+    const sum = function (field) {
+      return topics.reduce(function (n, t) { return n + (t[field] || 0); }, 0);
+    };
+    const next = { unread: sum('unread_count'), mentions: sum('unread_mention_count'), reactions: sum('unread_reaction_count') };
+    const old = forumUnread.get(chatId);
+    if (!old || old.unread !== next.unread || old.mentions !== next.mentions || old.reactions !== next.reactions) {
+      forumUnread.set(chatId, next);
+      bump();
+    }
+  }
+
+  function refreshForumUnread(chatId) {
+    if (forumTimers.has(chatId) || closed) return;
+    forumTimers.set(chatId, setTimeout(function () {
+      client.invoke({
+        _: 'getForumTopics', chat_id: chatId, query: '', offset_date: 0, offset_message_id: 0,
+        offset_forum_topic_id: 0, limit: 100
+      }).then(function (r) {
+        forumTimers.delete(chatId);
+        setForumUnread(chatId, r.topics);
+      }, function () {
+        forumTimers.delete(chatId);
+      });
+    }, 2000));
+  }
+
   function onUpdate(u) {
     switch (u._) {
       case 'updateAuthorizationState':
@@ -272,6 +315,7 @@ function create(cfg, dir) {
 
       case 'updateForumTopic':
         bumpMessages(u.chat_id);
+        if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
         break;
 
       case 'updateBasicGroup':
@@ -357,6 +401,7 @@ function create(cfg, dir) {
       case 'updateMessageMentionRead':
         patch(u.chat_id, function (c) { c.unread_mention_count = u.unread_mention_count; });
         bumpMessages(u.chat_id);
+        if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
         break;
 
       // Scheduled messages came or went (0.9.5): the chat shows how many.
@@ -370,6 +415,7 @@ function create(cfg, dir) {
       case 'updateMessageUnreadReactions':
         patch(u.chat_id, function (c) { c.unread_reaction_count = u.unread_reaction_count; });
         bumpMessages(u.chat_id);
+        if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
         break;
 
       case 'updateChatAction': {
@@ -405,6 +451,7 @@ function create(cfg, dir) {
           c.unread_count = u.unread_count;
           c.last_read_inbox_message_id = u.last_read_inbox_message_id;
         });
+        if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
         break;
 
       default:
@@ -575,20 +622,32 @@ function create(cfg, dir) {
   // Unread mentions or reactions of a chat: message ids, oldest first (at
   // most 100). If Telegram finds none while the chat still counts some, the
   // count is stale: it's cleared (readAll), so the button goes away.
-  async function unreadOf(chatId, filter, countField, readAll) {
+  // topic (1.0.0): a forum topic's id, to search only there; a stale count
+  // is then cleared with the topic's own call (readAllForumTopic...).
+  async function unreadOf(chatId, filter, countField, readAll, topic) {
     let ids = [];
     try {
-      const r = await client.invoke({
+      const q = {
         _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: 0, offset: 0, limit: 100,
         filter: { _: filter }
-      });
+      };
+      if (topic) q.topic_id = { _: 'messageTopicForum', forum_topic_id: topic };
+      const r = await client.invoke(q);
       ids = r.messages.map(function (m) { return m.id; }).sort(function (a, b) { return a - b; });
     } catch (err) {
       console.error('[tdl] ' + filter + ' search failed:', err.message || err);
       return [];
     }
+    if (ids.length) return ids;
+    if (topic) {
+      const t = await client.invoke({ _: 'getForumTopic', chat_id: chatId, forum_topic_id: topic }).catch(function () { return null; });
+      if (t && t[countField] > 0) {
+        await client.invoke({ _: readAll.replace('readAllChat', 'readAllForumTopic'), chat_id: chatId, forum_topic_id: topic }).catch(function () {});
+      }
+      return ids;
+    }
     const chat = chats.get(chatId);
-    if (!ids.length && chat && chat[countField] > 0) {
+    if (chat && chat[countField] > 0) {
       await client.invoke({ _: readAll, chat_id: chatId }).catch(function () {});
     }
     return ids;
@@ -1255,7 +1314,26 @@ function create(cfg, dir) {
         _: 'getForumTopics', chat_id: chatId, query: '', offset_date: 0, offset_message_id: 0,
         offset_forum_topic_id: 0, limit: 100
       });
+      setForumUnread(chatId, r.topics);
       return r.topics;
+    },
+
+    // The counts a chat's row shows: { unread, mentions, reactions }. A
+    // forum's come from its topics (fetched in the background the first
+    // time; the chat's own counts meanwhile).
+    listCounts(chat) {
+      const own = { unread: chat.unread_count || 0, mentions: chat.unread_mention_count || 0, reactions: chat.unread_reaction_count || 0 };
+      if (!forumUnread.has(chat.id) && !own.unread && !own.mentions && !own.reactions) return own;
+      if (!isForumChat(chat.id)) return own;
+      if (!forumUnread.has(chat.id)) {
+        refreshForumUnread(chat.id);
+        return own;
+      }
+      return forumUnread.get(chat.id);
+    },
+
+    unreadCount(chat) {
+      return this.listCounts(chat).unread;
     },
 
     async forumTopic(chatId, topicId) {
@@ -1820,7 +1898,7 @@ function create(cfg, dir) {
       const list = this.getChats(1000, 'chatListArchive');
       return {
         count: list.length,
-        unread: list.reduce(function (n, c) { return n + (c.unread_count > 0 ? 1 : 0); }, 0),
+        unread: list.reduce((n, c) => n + (this.unreadCount(c) > 0 ? 1 : 0), 0),
         names: list.slice(0, 3).map(function (c) { return c.title; })
       };
     },
@@ -1870,13 +1948,13 @@ function create(cfg, dir) {
     // Unread mentions of us in a chat: message ids, oldest first (at most
     // 100). If Telegram finds none while the chat still counts some, the
     // count is stale: it's cleared, so the @ button goes away.
-    async unreadMentions(chatId) {
-      return unreadOf(chatId, 'searchMessagesFilterUnreadMention', 'unread_mention_count', 'readAllChatMentions');
+    async unreadMentions(chatId, topic) {
+      return unreadOf(chatId, 'searchMessagesFilterUnreadMention', 'unread_mention_count', 'readAllChatMentions', topic);
     },
 
     // The same for unread reactions to our messages (0.9.5).
-    async unreadReactions(chatId) {
-      return unreadOf(chatId, 'searchMessagesFilterUnreadReaction', 'unread_reaction_count', 'readAllChatReactions');
+    async unreadReactions(chatId, topic) {
+      return unreadOf(chatId, 'searchMessagesFilterUnreadReaction', 'unread_reaction_count', 'readAllChatReactions', topic);
     },
 
     // Group members matching what was typed after "@", for suggestions:

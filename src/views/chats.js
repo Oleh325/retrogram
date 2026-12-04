@@ -99,11 +99,15 @@ function chatRow(chat, peers, key) {
   const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
   const muted = peers.isMuted(chat);
   const who = previewAuthor(chat, msg, peers, saved);
-  const count = chat.unread_count > 999 ? '999+' : chat.unread_count;
+  // (A forum's counts come from its topics: peers.listCounts.)
+  const counts = peers.listCounts ? peers.listCounts(chat)
+    : { unread: chat.unread_count, mentions: chat.unread_mention_count, reactions: chat.unread_reaction_count };
+  const unread = counts.unread;
+  const count = unread > 999 ? '999+' : unread;
   // A draft (0.9.7) replaces the preview, like Telegram ("Draft: ...").
   const draft = peers.draftOf ? peers.draftOf(chat) : null;
-  const badges = badgeGroup(chat.unread_count > 0 ? count : '', muted, chat.unread_mention_count > 0,
-    chat.unread_reaction_count > 0, peers.isPinnedIn(chat, key || 'chatListMain'));
+  const badges = badgeGroup(unread > 0 ? count : '', muted, counts.mentions > 0,
+    counts.reactions > 0, peers.isPinnedIn(chat, key || 'chatListMain'));
   const inner = html`<a href="/chat/${chat.id}#bottom">
 ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.id, '', chatPhoto(chat))}${!saved && peers.isOnline(chat) ? html`<span class="online-dot"></span>` : ''}
 <span class="row-body">

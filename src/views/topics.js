@@ -26,7 +26,7 @@ function topicRow(chat, topic, peers) {
   const who = previewAuthor(chat, msg, peers, false);
   const count = topic.unread_count > 999 ? '999+' : topic.unread_count;
   const muted = peers.isMuted(chat);
-  const badges = badgeGroup(topic.unread_count > 0 ? count : '', muted, topic.unread_mention_count > 0, false, topic.is_pinned);
+  const badges = badgeGroup(topic.unread_count > 0 ? count : '', muted, topic.unread_mention_count > 0, topic.unread_reaction_count > 0, topic.is_pinned);
   const inner = html`<a href="/chat/${chat.id}?topic=${info.forum_topic_id}#bottom">
 ${topicIcon(info)}
 <span class="row-body">

@@ -77,6 +77,9 @@ echo "node $(node -v), $(ffmpeg -version | head -1)"
 echo "== User and code"
 id retrogram >/dev/null 2>&1 || useradd --system --home-dir "$DIR" --shell /usr/sbin/nologin retrogram
 if [ -d "$DIR/.git" ]; then
+  # The code belongs to the retrogram user; root pulls it (git refuses a
+  # repository owned by someone else unless it's marked safe).
+  git config --global --get-all safe.directory | grep -qx "$DIR" || git config --global --add safe.directory "$DIR"
   git -C "$DIR" pull --ff-only
 else
   git clone "$REPO" "$DIR"

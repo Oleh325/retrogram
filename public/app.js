@@ -927,7 +927,7 @@
       }
     });
     if (ids.length) {
-      request('POST', chatUrl + '/seen', '_csrf=' + encodeURIComponent(form.value) +
+      request('POST', chatUrl + '/seen' + (thread ? '?' + thread : ''), '_csrf=' + encodeURIComponent(form.value) +
         '&ids=' + encodeURIComponent(ids.join(',')), function () {});
     }
   }
@@ -1020,6 +1020,11 @@
       src: src,
       currentId: msgId ? Number(msgId) : 0,
       hold: msgId ? photoHold : null,
+      // A photo seen in the viewer (also by swiping to it) is downloaded:
+      // its tile in the chat shows it instead of the download button.
+      onShow: function (id) {
+        Array.prototype.forEach.call(document.querySelectorAll('.photo[data-msg="' + id + '"]'), showPhoto);
+      },
       fetchAround: mediaUrl ? function (id, done) {
         request('GET', mediaUrl + '?at=' + encodeURIComponent(id) + '&t=' + now(), null, function (xhr) {
           var data = null;
@@ -1591,13 +1596,37 @@
     Retro.sheet(buttons);
   }
 
-  if (scheduleField && scheduleRow && sendButton && window.Retro) {
+  // The time picker's value ("2026-12-04T09:30", local time; iOS's picker
+  // fills it in) as a unix time in ms, or 0.
+  function pickedTime() {
+    var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(byId('schedule-at').value || '');
+    return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : 0;
+  }
+
+  function schedulePicking() {
+    return !!(scheduleRow && scheduleRow.style.display !== 'none');
+  }
+
+  // The send button (1.0.0) works on touchend, with touchstart's default
+  // stopped: the message box keeps its focus, so sending never closes the
+  // keyboard. (A tap that took the focus away unfixed the send bar while
+  // the finger was on it: the bar jumped and the tap missed, mostly with a
+  // reply strip.) It also keeps iOS from selecting the bar on a hold
+  // ("Copy / Copy All"). Holding it (with something to send) schedules.
+  if (form && input && sendButton) {
     var sendTimer = null;
     var sendHeld = false;
-    sendButton.addEventListener('touchstart', function () {
+    var sendMoved = false;
+    var sendX = 0;
+    var sendY = 0;
+    sendButton.addEventListener('touchstart', function (e) {
+      e.preventDefault();
       sendHeld = false;
+      sendMoved = false;
+      sendX = e.touches[0].clientX;
+      sendY = e.touches[0].clientY;
       clearTimeout(sendTimer);
-      if (!/\S/.test(input.value) && !attachTokens()) {
+      if (!scheduleField || !scheduleRow || !window.Retro || (!/\S/.test(input.value) && !attachTokens())) {
         return; // nothing to schedule
       }
       sendTimer = setTimeout(function () {
@@ -1605,26 +1634,26 @@
         scheduleSheet();
       }, 600);
     }, false);
-    sendButton.addEventListener('touchmove', function () {
-      clearTimeout(sendTimer);
+    sendButton.addEventListener('touchmove', function (e) {
+      var t = e.touches[0];
+      if (Math.abs(t.clientX - sendX) > 10 || Math.abs(t.clientY - sendY) > 10) {
+        sendMoved = true;
+        clearTimeout(sendTimer);
+      }
     }, false);
     sendButton.addEventListener('touchend', function (e) {
+      e.preventDefault(); // no click afterwards, no focus change
       clearTimeout(sendTimer);
-      if (sendHeld) {
-        e.preventDefault(); // the hold isn't a tap: don't send now
+      if (sendHeld || sendMoved) {
         sendHeld = false;
+        return;
+      }
+      if (form.onsubmit) {
+        form.onsubmit();
       }
     }, false);
-    byId('schedule-go').onclick = function () {
-      // "2026-12-04T09:30" as local time (iOS's picker fills it in).
-      var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(byId('schedule-at').value || '');
-      if (!m) {
-        showError('Choose a date and time.');
-        return false;
-      }
-      scheduleFor(new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime());
-      return false;
-    };
+  }
+  if (scheduleRow) {
     byId('schedule-cancel').onclick = function () {
       scheduleRow.style.display = 'none';
       scheduleField.value = '';
@@ -1867,6 +1896,15 @@
       if (sending || (!/\S/.test(text) && !forwarding && !attachedMedia)) {
         return false;
       }
+      // "Choose a time..." is open: the send button schedules for it.
+      if (schedulePicking()) {
+        var at = pickedTime();
+        if (!at) {
+          showError('Choose a date and time.');
+          return false;
+        }
+        scheduleField.value = String(Math.floor(at / 1000));
+      }
       sending = true;
       sendButton.disabled = true;
       var body = '_csrf=' + encodeURIComponent(form.elements._csrf.value) +
@@ -1879,6 +1917,17 @@
         '&schedule=' + encodeURIComponent(scheduleField ? scheduleField.value : '') +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
         (unreadAfter ? '&unread=' + unreadAfter : '');
+      // Empty the box now (1.0.0), so what's typed while it sends isn't
+      // wiped by the answer; the text comes back if sending fails. (iOS's
+      // keyboard stays lowercase after a script empties the box: giving
+      // the box the focus again fixed that, but made the page twitch and
+      // closed the keyboard from the Go key, so it was dropped.)
+      input.value = '';
+      var restoreText = function () {
+        if (!input.value) {
+          input.value = text;
+        }
+      };
       request('POST', form.action, body, function (xhr) {
         sending = false;
         sendButton.disabled = false;
@@ -1889,13 +1938,16 @@
         }
         if (xhr.status === 200) {
           var wasScheduled = scheduleField && scheduleField.value;
-          input.value = '';
           setMode(null);
           clearAttachments();
           showError('');
           if (wasScheduled) {
             showNote('Scheduled for ' + whenLabel(Number(wasScheduled)) + '.');
             scheduleField.value = '';
+            if (schedulePicking()) {
+              scheduleRow.style.display = 'none';
+              barResized();
+            }
           }
           forceBottom = true;
           applyList(xhr);
@@ -1905,13 +1957,16 @@
           }
           schedule();
         } else if (xhr.status === 400) {
+          restoreText();
           if (scheduleField) {
             scheduleField.value = '';
           }
           showError(xhr.responseText || 'Could not send the message.');
         } else if (xhr.status === 0) {
+          restoreText();
           showError('Could not reach the server. Check your connection.');
         } else {
+          restoreText();
           showError('Could not send the message. Reload the page and try again.');
         }
       });
@@ -2256,7 +2311,7 @@
     var last = 0;
     var base = button.className.replace(/ show\b/, '');
     button.onclick = function () {
-      request('GET', chatUrl + '/' + kind + '?after=' + last + '&t=' + now(), null, function (xhr) {
+      request('GET', chatUrl + '/' + kind + '?after=' + last + (thread ? '&' + thread : '') + '&t=' + now(), null, function (xhr) {
         var data = null;
         try {
           data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;

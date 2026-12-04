@@ -629,8 +629,8 @@ ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?
 ${opts.isLatest ? '' : html`<p class="more" id="latest-wrap"><a href="${latestHref}">Latest messages</a></p>`}
 <div class="compose-spacer"></div>
 ${opts.isLatest ? html`<a href="#bottom" id="jump" class="jump" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
-${opts.isLatest && !thread ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
-${opts.isLatest && !thread ? html`<a href="#" id="reaction-jump" class="reaction-jump${opts.reactions ? ' show' : ''}${opts.mentions ? ' above' : ''}" aria-label="Jump to a new reaction">${icons.heart}</a>` : ''}
+${opts.isLatest && (!thread || thread.topic) ? html`<a href="#" id="mention-jump" class="mention-jump${opts.mentions ? ' show' : ''}" aria-label="Jump to a mention of you">@</a>` : ''}
+${opts.isLatest && (!thread || thread.topic) ? html`<a href="#" id="reaction-jump" class="reaction-jump${opts.reactions ? ' show' : ''}${opts.mentions ? ' above' : ''}" aria-label="Jump to a new reaction">${icons.heart}</a>` : ''}
 ${opts.aroundId || opts.fromStart ? html`<a href="${latestHref}" id="jump" class="jump show" aria-label="Jump to the latest message"><span class="chevron"></span></a>` : ''}
 ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/${chat.id}/mute" class="compose readonly" id="compose">
   ${csrfField(opts.csrf)}
@@ -652,8 +652,7 @@ ${opts.readOnly && opts.readOnly.mute ? html`<form method="post" action="/chat/$
   <input type="hidden" name="schedule" id="compose-schedule" value="">
   <a href="/chat/${chat.id}/scheduled" class="scheduled-link" id="scheduled-link"${opts.scheduled ? '' : html` style="display:none"`}>${icons.clock}<span id="scheduled-count">${scheduledLabel(opts.scheduled)}</span></a>
   <div class="schedule-row" id="schedule-row" style="display:none">
-    <input type="datetime-local" id="schedule-at">
-    <button type="button" class="button schedule-go" id="schedule-go">Schedule</button>
+    <span class="schedule-label">Send at</span><input type="datetime-local" id="schedule-at">
     <a href="#" class="compose-cancel" id="schedule-cancel" aria-label="Cancel">&#215;</a>
   </div>
   <div class="attach-strip" id="attach-strip" style="display:none"></div>

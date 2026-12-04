@@ -377,8 +377,13 @@
 
     function show(photoSrc) {
       el.classList.remove('ready');
+      var shownId = currentId;
       img.onload = function () {
         el.classList.add('ready');
+        // (The chat then shows this photo's tile too: opts.onShow, 1.0.0.)
+        if (opts.onShow && shownId) {
+          opts.onShow(shownId);
+        }
       };
       img.src = photoSrc;
     }
