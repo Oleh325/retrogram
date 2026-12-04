@@ -1663,6 +1663,91 @@ function create(cfg, dir) {
       return list;
     },
 
+    // The first tab (1.1.1): { favorites, recent } (recent without the
+    // favorites), all remembered as offered.
+    async recentStickers() {
+      const fav = await client.invoke({ _: 'getFavoriteStickers' }).catch(function () { return { stickers: [] }; });
+      const rec = await client.invoke({ _: 'getRecentStickers', is_attached: false }).catch(function () { return { stickers: [] }; });
+      const favIds = new Set(fav.stickers.map(function (st) { return st.sticker.id; }));
+      const all = fav.stickers.concat(rec.stickers);
+      all.forEach(function (st) { offer('sticker', st, st.sticker); });
+      return { favorites: fav.stickers, recent: rec.stickers.filter(function (st) { return !favIds.has(st.sticker.id); }) };
+    },
+
+    // File ids of the favorite stickers (to mark them in a pack).
+    async favoriteStickerIds() {
+      const fav = await client.invoke({ _: 'getFavoriteStickers' }).catch(function () { return { stickers: [] }; });
+      return new Set(fav.stickers.map(function (st) { return st.sticker.id; }));
+    },
+
+    // Stickers for an emoji or a keyword (1.1.1): an emoji asks for the
+    // stickers Telegram has for it, words search by keyword.
+    async searchStickers(query) {
+      query = String(query).trim().slice(0, 64);
+      if (!query) return [];
+      const isEmoji = !/[A-Za-z0-9Ѐ-ӿ]/.test(query);
+      const r = isEmoji
+        ? await client.invoke({ _: 'getStickers', sticker_type: { _: 'stickerTypeRegular' }, query: query, limit: 60, chat_id: 0 })
+        : await client.invoke({ _: 'searchStickers', sticker_type: { _: 'stickerTypeRegular' }, emojis: '', query: query,
+          input_language_codes: ['en'], offset: 0, limit: 60 });
+      r.stickers.forEach(function (st) { offer('sticker', st, st.sticker); });
+      return r.stickers;
+    },
+
+    // A sticker pack (1.1.1): { id, title, installed, stickers }, or null.
+    async stickerPack(setId) {
+      if (!/^\d{1,20}$/.test(String(setId)) || String(setId) === '0') return null;
+      const set = await client.invoke({ _: 'getStickerSet', set_id: String(setId) }).catch(function () { return null; });
+      if (!set) return null;
+      set.stickers.forEach(function (st) { offer('sticker', st, st.sticker); });
+      return { id: String(set.id), title: set.title, installed: !!set.is_installed && !set.is_archived, stickers: set.stickers };
+    },
+
+    async setPackInstalled(setId, on) {
+      if (!/^\d{1,20}$/.test(String(setId))) throw new UserError('Unknown sticker pack.');
+      countAction();
+      await client.invoke({ _: 'changeStickerSet', set_id: String(setId), is_installed: !!on, is_archived: false });
+    },
+
+    // The sticker of a message in a chat, or null (for Add to Favorites
+    // from the message menu).
+    async messageSticker(chatId, messageId) {
+      const m = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId }).catch(function () { return null; });
+      const st = m && m.content._ === 'messageSticker' ? m.content.sticker : null;
+      if (st) offer('sticker', st, st.sticker);
+      return st;
+    },
+
+    // The GIF of a message (offered, for Add to My GIFs), or null.
+    async messageAnimation(chatId, messageId) {
+      const m = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId }).catch(function () { return null; });
+      const a = m && m.content._ === 'messageAnimation' ? m.content.animation : null;
+      if (a) offer('gif', a, a.animation);
+      return a;
+    },
+
+    // File ids of the saved GIFs.
+    async savedGifIds() {
+      const r = await client.invoke({ _: 'getSavedAnimations' }).catch(function () { return { animations: [] }; });
+      return new Set(r.animations.map(function (a) { return a.animation.id; }));
+    },
+
+    // Favorites and saved GIFs (1.1.1): only stickers / GIFs this session
+    // was shown (offered), like sending.
+    async setFavorite(fileId, on) {
+      const o = offered.get(Number(fileId));
+      if (!o || o.kind !== 'sticker') throw new UserError('That sticker isn\'t available any more.');
+      countAction();
+      await client.invoke({ _: on ? 'addFavoriteSticker' : 'removeFavoriteSticker', sticker: { _: 'inputFileId', id: Number(fileId) } });
+    },
+
+    async setGifSaved(fileId, on) {
+      const o = offered.get(Number(fileId));
+      if (!o || o.kind !== 'gif') throw new UserError('That GIF isn\'t available any more.');
+      countAction();
+      await client.invoke({ _: on ? 'addSavedAnimation' : 'removeSavedAnimation', animation: { _: 'inputFileId', id: Number(fileId) } });
+    },
+
     // Saved GIFs (TDLib animations), remembered as offered.
     async savedGifs() {
       const r = await client.invoke({ _: 'getSavedAnimations' });
@@ -1691,6 +1776,7 @@ function create(cfg, dir) {
       r.results.forEach(function (res) {
         if (res._ !== 'inlineQueryResultAnimation' || !res.animation) return;
         results.set(res.id, res.animation);
+        offer('gif', res.animation, res.animation.animation);
         items.push({ resultId: res.id, animation: res.animation });
       });
       inlineQueries.set(String(r.inline_query_id), results);

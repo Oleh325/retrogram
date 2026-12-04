@@ -344,6 +344,32 @@ their own session.
     `hide_via_bot`); it counts as an action. Sent stickers go to recent
     (`addRecentSticker`), sent GIFs to saved (`addSavedAnimation`).
   - The last tab is remembered per device (`localStorage.rgStickerTab`).
+  - 1.1.1: the Recent tab is `recentGrid` (Favorites with an Edit link:
+    `.editing`, a tap on a `data-fav` item removes it; Recently used). The
+    search box is always there: GIF search on the GIF tab, else
+    `tab=search` (`tg.searchStickers`: `getStickers` for an emoji,
+    `searchStickers` for words). Holding (`holdable` in app.js, 450 ms)
+    a sticker shows `#sticker-peek` (its `data-big` / `data-big-anim`,
+    as big as the screen, page grayed) until the finger lifts; holding a
+    GIF opens Add to / Remove from My GIFs. A click within 500 ms of a
+    hold is ignored (`held()`), so a hold never sends.
+    Picker and pack items have `-webkit-touch-callout: none` and
+    `-webkit-user-select: none`: otherwise iOS's "Save Image / Copy" menu
+    takes the long press and cancels the hold. Favorite changes reload the
+    Recent tab (now if it's showing, else on the next open:
+    `stickersStale`).
+    Holding a GIF in a chat (or in the viewer it opens) opens its menu
+    (`mediaSheet` without Save): Add to / Remove from My GIFs (`gif.saved`
+    in `/chat/:id/msg/:mid`; POST `/stickers/gif` with `chat` + `msg`),
+    Reply, Delete. `#sticker-peek` has no selection or callout either.
+  - Tapping a sticker in a chat (`.sticker[data-set]`) opens its pack
+    (`openPack`: `/stickers/pack?set=`, `packView`): Add / Remove N
+    Stickers (`changeStickerSet`), and a tap on a sticker offers Send
+    Sticker / Add to (Remove from) Favorites. Beside the sticker the
+    message menu opens, with the favorite toggle (`sticker.fav` in
+    `/chat/:id/msg/:mid`). POST `/stickers/pack|favorite|gif` (`on=1|0`,
+    204) take only offered items; a favorite from a chat names the
+    message (`chat`, `msg`), and the server takes its sticker.
 - **Reactions** (0.9.2): pills at the bottom of the bubble
   (`reactionsRow`; pills wrap only when they don't fit, and a
   `.meta-space` after the last one makes room for the time, as after text;

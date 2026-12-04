@@ -65,7 +65,7 @@ function stickerBlock(m) {
   const size = fit(st, CHAT_SIDE);
   const src = stickerSources(st, true);
   const markup = src.still
-    ? html`<span class="sticker" style="width:${size.w}px;height:${size.h}px"><img src="${src.still}" width="${size.w}" height="${size.h}" alt="${st.emoji || ''}"${src.anim ? html` data-anim="${src.anim}"` : ''} onerror="this.parentNode.className+=' broken'"><span class="sticker-alt">${st.emoji || 'Sticker'}</span></span>`
+    ? html`<span class="sticker"${st.set_id && String(st.set_id) !== '0' ? html` data-set="${st.set_id}"` : ''} style="width:${size.w}px;height:${size.h}px"><img src="${src.still}" width="${size.w}" height="${size.h}" alt="${st.emoji || ''}"${src.anim ? html` data-anim="${src.anim}"` : ''} onerror="this.parentNode.className+=' broken'"><span class="sticker-alt">${st.emoji || 'Sticker'}</span></span>`
     : html`<span class="sticker broken" style="width:${size.w}px;height:${size.h}px"><span class="sticker-alt">${st.emoji || 'Sticker'}</span></span>`;
   return { markup: markup, width: size.w, sticker: true, visual: true };
 }
@@ -85,12 +85,15 @@ function pickerTabs(sets, current, hrefOf) {
 
 // A grid of stickers: buttons with the sticker's file id (data-sticker
 // for app.js; name="sticker" in the no-JS form).
-function stickerGrid(stickers, emptyText) {
+// favs (1.1.1): a Set of favorite file ids (data-fav). Each item also
+// carries its big picture (data-big, data-big-anim) for the hold preview.
+function stickerGrid(stickers, emptyText, favs) {
   if (!stickers.length) return html`<p class="sp-empty">${emptyText}</p>`;
   return html`${stickers.map(function (st) {
     const src = stickerSources(st, false).still;
+    const big = stickerSources(st, true);
     const size = fit(st, PICK_SIDE);
-    return html`<button type="submit" name="sticker" value="${st.sticker.id}" class="sp-item" data-sticker="${st.sticker.id}">${src
+    return html`<button type="submit" name="sticker" value="${st.sticker.id}" class="sp-item" data-sticker="${st.sticker.id}"${big.still ? html` data-big="${big.still}"` : ''}${big.anim ? html` data-big-anim="${big.anim}"` : ''} data-emoji="${st.emoji || ''}"${favs && favs.has(st.sticker.id) ? html` data-fav="1"` : ''}>${src
       ? html`<img src="${src}" width="${size.w}" height="${size.h}" alt="${st.emoji || ''}">`
       : html`<span class="sp-emoji">${st.emoji || '?'}</span>`}</button>`;
   })}`;
@@ -112,7 +115,7 @@ function gifGrid(items, emptyText) {
     const a = it.animation;
     const field = it.resultId ? 'inline' : 'gif';
     const value = it.resultId ? it.queryId + ':' + it.resultId : String(a.animation.id);
-    return html`<button type="submit" name="${field}" value="${value}" class="sp-gif" data-${field}="${value}" style="${gifPreview(a)}"><span class="sp-gif-tag">GIF</span></button>`;
+    return html`<button type="submit" name="${field}" value="${value}" class="sp-gif" data-${field}="${value}" data-file="${a.animation.id}"${it.resultId ? '' : html` data-saved="1"`} style="${gifPreview(a)}"><span class="sp-gif-tag">GIF</span></button>`;
   })}`;
 }
 
@@ -148,4 +151,19 @@ ${opts.error ? html`<p class="group-message error">${opts.error}</p>` : ''}
   });
 }
 
-module.exports = { stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };
+// The first tab (1.1.1): Favorites (with Edit: a tap then removes one)
+// and Recently used.
+function recentGrid(r) {
+  if (!r.favorites.length && !r.recent.length) return html`<p class="sp-empty">No recent stickers yet. Pick a set above, or search.</p>`;
+  const favs = new Set(r.favorites.map(function (st) { return st.sticker.id; }));
+  return html`${r.favorites.length ? html`<p class="sp-section">Favorites <a href="#" class="sp-edit" data-edit="1">Edit</a></p>${stickerGrid(r.favorites, '', favs)}` : ''}${r.recent.length ? html`<p class="sp-section">Recently used</p>${stickerGrid(r.recent, '', favs)}` : ''}`;
+}
+
+// A sticker pack (tapping a sticker in a chat, 1.1.1): title, grid, and
+// Add / Remove.
+function packView(pack, favs) {
+  const n = pack.stickers.length;
+  return html`<div class="pack-head"><a href="#" class="pack-close" aria-label="Close">&#215;</a><span class="pack-title">${pack.title}</span></div><div class="pack-grid sp-scroll">${stickerGrid(pack.stickers, 'This pack is empty.', favs)}</div><a href="#" class="pack-toggle${pack.installed ? ' remove' : ''}" data-pack="${pack.id}" data-on="${pack.installed ? '0' : '1'}">${pack.installed ? 'Remove ' + n + ' Stickers' : 'Add ' + n + ' Stickers'}</a>`;
+}
+
+module.exports = { recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };

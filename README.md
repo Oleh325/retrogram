@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.1.0**
+**Current version: 1.1.1**
 
 ## Features
 
@@ -40,8 +40,12 @@ light server-rendered HTML that works in Safari 6.
 - Drafts: unsent text stays in the box (and syncs with your other devices)
 - Stickers: shown in chats (video stickers move while they're on screen;
   animated ones show a still picture), and sent from the smiley next to the
-  message box: recent and favorite stickers and your sticker sets
-- GIFs: send your saved GIFs, or search for one (Telegram's GIF search)
+  message box: favorites, recently used and your sticker sets, or search
+  by emoji or word. Hold a sticker to see it big; tap one in a chat to see
+  its pack (add or remove it, send from it, add to favorites)
+- GIFs: send your saved GIFs, or search for one (Telegram's GIF search);
+  hold one (in the picker, in a chat or opened big) to add it to or remove
+  it from My GIFs
 - Chat info: tap a chat's name or picture (or a sender's in a group) for its profile (phone, username,
   bio or description, link, members), notifications, contact editing,
   sharing, blocking, and its shared photos, voice messages, files and links
@@ -334,6 +338,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.1.1 | Sticker packs (tap a sticker in a chat: add / remove the pack, send from it), hold a sticker to see it big, Favorites and Recently used apart (Edit removes favorites; the message menu adds them), sticker search by emoji or word, hold a GIF to add to / remove from My GIFs; the smiley is centered; chat search no longer fails on chats without messages |
 | 1.1.0 | Stickers and GIFs: stickers show in chats (WebP as pictures, video stickers animated while on screen, animated stickers as a still), and the smiley next to the message box opens a panel to send stickers (recent, favorites, your sets) and GIFs (saved ones, or search) |
 | 1.0.2 | Times and dates in your phone's time zone (daylight saving included), not the server's |
 | 1.0.1 | Long links in chat list previews end with "..." instead of running under the unread badge |

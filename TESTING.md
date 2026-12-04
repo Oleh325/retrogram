@@ -38,6 +38,7 @@ server that will be released. Tick what works, note what doesn't.
 - [ ] Send: camera button, paperclip (several = album, caption), big video (compressing %)
 - [ ] Stickers in chats: regular, video (moves while on screen), animated (still); with a reply / in a group
 - [ ] Smiley: panel opens (keyboard closes), Recent / sets / GIFs tabs, send a sticker (also as a reply), saved GIF, GIF search (more while scrolling), tapping the box closes it
+- [ ] Stickers: Favorites / Recently used (Edit removes), search by emoji and word, hold to preview (closes on release, doesn't send), tap a sticker in a chat: pack (add / remove, send, favorite); message menu: Add to Favorites; hold a GIF (picker, chat, viewer): My GIFs add / remove; no blue selection box over the preview
 
 ## Topics, comments, info
 - [ ] Forum group: topic list, topic chat, closed topic; the list's unread count matches the topics; ♥ on topics with new reactions, ♥ / @ buttons in the topic

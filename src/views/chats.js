@@ -27,7 +27,7 @@ function isGroup(chat) {
 }
 
 function isService(msg) {
-  return !!msg.content && contentText(msg.content) === null;
+  return !!(msg && msg.content) && contentText(msg.content) === null;
 }
 
 // Ticks for our own message: one when sent, two when read. None in Saved
@@ -114,7 +114,10 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 ${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${draft
     ? html`<span class="draft">Draft: </span>${shorten(draft.text)}`
-    : html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}`}</span></span>
+    : msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}`
+      // No last message (1.1.1: e.g. a public group found by search that
+      // we haven't joined): its header line instead (members, last seen).
+      : peers.chatSubtitle ? peers.chatSubtitle(chat) : ''}</span></span>
 </span>
 </a>`;
   // data-sig: a short fingerprint of the row, so app.js can tell whether a

@@ -1105,9 +1105,21 @@
       try {
         p = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
       } catch (e) { /* ignore */ }
-      var buttons = [{ label: save.label, run: function () {
+      var buttons = save ? [{ label: save.label, run: function () {
         window.open(save.url);
-      } }];
+      } }] : [];
+      // A GIF (1.1.1): Add to / Remove from My GIFs.
+      if (p && p.gif) {
+        buttons.push({ label: p.gif.saved ? 'Remove from My GIFs' : 'Add to My GIFs', danger: p.gif.saved, run: function () {
+          var csrfInput = document.querySelector('input[name=_csrf]');
+          request('POST', '/stickers/gif', '_csrf=' + encodeURIComponent(csrfInput ? csrfInput.value : '') +
+            '&chat=' + encodeURIComponent(chatUrl.split('/').pop()) + '&msg=' + id + '&on=' + (p.gif.saved ? '0' : '1'), function (xhr) {
+            if (xhr.status !== 204) {
+              alert(xhr.responseText || 'That didn\'t work. Try again.');
+            }
+          });
+        } });
+      }
       if (goTo) {
         buttons.push({ label: 'Go to message', run: function () {
           close();
@@ -1160,14 +1172,15 @@
       vidHeld = false;
       var el = e.touches.length === 1 ? findMedia(e.target) : null;
       var kind = el ? el.getAttribute('data-kind') : '';
-      if (kind !== 'video' && kind !== 'note') {
+      if (kind !== 'video' && kind !== 'note' && kind !== 'gif') {
         return;
       }
       vidStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       vidTimer = setTimeout(function () {
         vidHeld = true;
         var url = el.getAttribute('data-media');
-        mediaSheet(url.split('/').pop(), function () {}, { label: 'Save video', url: url + '?page=1' }, false);
+        // A GIF (1.1.1): My GIFs, Reply, Delete (no Save: it's a GIF).
+        mediaSheet(url.split('/').pop(), function () {}, kind === 'gif' ? null : { label: 'Save video', url: url + '?page=1' }, false);
       }, 600);
     }, false);
     document.addEventListener('touchmove', function (e) {
@@ -1510,7 +1523,11 @@
         if (playingGifs[url]) {
           // Playing: open it bigger, like a photo (just this GIF, no
           // swiping to others). It keeps playing in the chat.
-          Retro.viewer({ src: url + '?wait=1' });
+          // Holding it there: the GIF's menu (My GIFs, Reply, Delete).
+          Retro.viewer({ src: url + '?wait=1', hold: function (item, close) {
+            mediaSheet(url.split('/').pop(), close, null, false);
+            return null;
+          } });
         } else {
           // Also when it's downloaded: it may still need converting.
           prepareMedia(url, function () {
@@ -2033,6 +2050,8 @@
   // the end of the grid. Without JavaScript the smiley opens
   // /chat/:id/stickers.
   var stickerOpen = byId('sticker-open');
+  var openPack = null; // set below: opens a sticker's pack (1.1.1)
+  var stickersStale = false; // favorites changed: the Recent tab reloads
   if (stickerOpen && form && input && stick && window.Retro) {
     var panel = null;
     var panelGrid = null;
@@ -2053,7 +2072,7 @@
     };
 
     var loadTab = function (tab, more) {
-      var q = tab === 'gifs' && panelSearch ? panelSearch.value.replace(/^\s+|\s+$/g, '') : '';
+      var q = (tab === 'gifs' || tab === 'search') && panelSearch ? panelSearch.value.replace(/^\s+|\s+$/g, '') : '';
       if (more && (!panelNext || panelLoading)) {
         return;
       }
@@ -2063,10 +2082,12 @@
         panelNext = '';
         panelGrid.innerHTML = '<p class="sp-empty">Loading...</p>';
         panelGrid.scrollTop = 0;
-        lastTab = tab;
-        try {
-          localStorage.rgStickerTab = tab;
-        } catch (e) { /* private browsing */ }
+        if (tab !== 'search') {
+          lastTab = tab;
+          try {
+            localStorage.rgStickerTab = tab;
+          } catch (e) { /* private browsing */ }
+        }
       }
       Array.prototype.forEach.call(panel.querySelectorAll('.sp-tab'), function (t) {
         if (t.getAttribute('data-tab') === tab) {
@@ -2076,6 +2097,7 @@
         }
       });
       panel.className = 'sticker-panel' + (tab === 'gifs' ? ' gifs' : '');
+      panelSearch.placeholder = tab === 'gifs' ? 'Search GIFs' : 'Search stickers (emoji or word)';
       request('GET', listUrl(tab, q, more ? panelNext : ''), null, function (xhr) {
         panelLoading = false;
         if (panelTab !== tab) {
@@ -2113,6 +2135,7 @@
       panelSearch = panel.querySelector('#sp-q');
       form.appendChild(panel);
       Retro.contain(panelGrid);
+      holdable(panelGrid);
       request('GET', '/stickers/tabs?t=' + now(), null, function (xhr) {
         if (xhr.status === 200) {
           byId('sp-tabs-wrap').innerHTML = xhr.responseText;
@@ -2128,10 +2151,26 @@
         while (t && t !== panel && !(t.getAttribute && (t.getAttribute('data-tab') || t.getAttribute('data-sticker') || t.getAttribute('data-gif') || t.getAttribute('data-inline')))) {
           t = t.parentNode;
         }
+        if (e.target.getAttribute && e.target.getAttribute('data-edit')) {
+          // Favorites' Edit: a tap on a favorite then removes it.
+          e.preventDefault();
+          panelGrid.classList.toggle('editing');
+          e.target.textContent = panelGrid.classList.contains('editing') ? 'Done' : 'Edit';
+          return;
+        }
         if (!t || t === panel) {
           return;
         }
         e.preventDefault();
+        if (held()) {
+          return; // the end of a hold (preview / menu), not a tap
+        }
+        if (panelGrid.classList.contains('editing') && t.getAttribute('data-fav')) {
+          setFavorite(t.getAttribute('data-sticker'), false, function () {
+            t.parentNode.removeChild(t);
+          });
+          return;
+        }
         if (t.getAttribute('data-tab')) {
           if (panelSearch) {
             panelSearch.value = '';
@@ -2148,9 +2187,21 @@
           loadTab(panelTab, true);
         }
       }, false);
+      // Searching: GIFs on the GIF tab, stickers (by emoji or keyword,
+      // 1.1.1) on the others; an empty box goes back to the last tab.
+      var searchNow = function () {
+        var q = panelSearch.value.replace(/^\s+|\s+$/g, '');
+        if (panelTab === 'gifs') {
+          loadTab('gifs');
+        } else if (q) {
+          loadTab('search');
+        } else if (panelTab === 'search') {
+          loadTab(lastTab);
+        }
+      };
       panelSearch.addEventListener('input', function () {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(function () { loadTab('gifs'); }, 500);
+        searchTimer = setTimeout(searchNow, 500);
       }, false);
       // The keyboard is up while searching: the same layout as typing a
       // message (nothing fixed, see .typing).
@@ -2168,13 +2219,13 @@
         if (e.keyCode === 13) {
           e.preventDefault(); // Search on the keyboard: don't submit the message form
           clearTimeout(searchTimer);
-          loadTab('gifs');
+          searchNow();
           panelSearch.blur();
         }
       }, false);
     };
 
-    var sendPick = function (field, value, el) {
+    var sendPick = function (field, value, el, done) {
       if (panelSending) {
         return;
       }
@@ -2203,16 +2254,250 @@
             goLive(xhr.getResponseHeader('X-List-Version'));
           }
           schedule();
+          if (done) {
+            done();
+          }
         } else {
           showError(xhr.status === 400 ? xhr.responseText || 'Could not send it.' : 'Could not send it. Check your connection.');
         }
       });
     };
 
+    // ---- holding (1.1.1): a sticker shows big over a grayed page until
+    // the finger lifts; a GIF opens Add to / Remove from My GIFs ----
+    var heldAt = 0;
+    var held = function () {
+      return now() - heldAt < 500;
+    };
+    var csrfValue = function () {
+      return encodeURIComponent(form.elements._csrf.value);
+    };
+    var postSticker = function (path, fields, done) {
+      var body = '_csrf=' + csrfValue();
+      Object.keys(fields).forEach(function (k) {
+        body += '&' + k + '=' + encodeURIComponent(fields[k]);
+      });
+      request('POST', path, body, function (xhr) {
+        if (xhr.status === 204) {
+          if (done) {
+            done();
+          }
+        } else {
+          alert(xhr.responseText || 'That didn\'t work. Try again.');
+        }
+      });
+    };
+    var setFavorite = function (file, on, done) {
+      postSticker('/stickers/favorite', { file: file, on: on ? '1' : '0' }, function () {
+        if (done) {
+          done();
+        }
+        favoritesChanged();
+      });
+    };
+    // The Recent tab shows favorites: reload it now if it's open (not while
+    // editing it there), else when the panel opens next.
+    var favoritesChanged = function () {
+      stickersStale = true;
+      if (panel && panel.style.display !== 'none' && panelTab === 'recent' && !panelGrid.classList.contains('editing')) {
+        stickersStale = false;
+        loadTab('recent');
+      }
+    };
+    var peek = null;
+    var showPeek = function (item) {
+      var src = item.getAttribute('data-big');
+      if (!src) {
+        return false;
+      }
+      peek = document.createElement('div');
+      peek.id = 'sticker-peek';
+      var side = Math.min(window.innerWidth, window.innerHeight) - 40;
+      peek.innerHTML = '<img alt=""><span class="peek-emoji"></span>';
+      var img = peek.firstChild;
+      img.style.width = side + 'px';
+      img.style.height = side + 'px';
+      img.style.marginTop = Math.max(10, (window.innerHeight - side) / 2 - 20) + 'px';
+      img.src = src;
+      var anim = item.getAttribute('data-big-anim');
+      if (anim) {
+        var gif = new Image();
+        gif.onload = function () {
+          if (peek && peek.firstChild === img) {
+            img.src = anim;
+          }
+        };
+        gif.src = anim;
+      }
+      peek.lastChild.appendChild(document.createTextNode(item.getAttribute('data-emoji') || ''));
+      document.body.appendChild(peek);
+      // (It appears under the finger mid-hold: no iOS selection on it.)
+      if (window.getSelection) {
+        window.getSelection().removeAllRanges();
+      }
+      return true;
+    };
+    var closePeek = function () {
+      if (peek && peek.parentNode) {
+        peek.parentNode.removeChild(peek);
+      }
+      peek = null;
+    };
+    var gifMenu = function (item) {
+      var file = item.getAttribute('data-file');
+      var saved = !!item.getAttribute('data-saved');
+      Retro.sheet([{ label: saved ? 'Remove from My GIFs' : 'Add to My GIFs', danger: saved, run: function () {
+        postSticker('/stickers/gif', { file: file, on: saved ? '0' : '1' }, function () {
+          if (saved && item.parentNode) {
+            item.parentNode.removeChild(item);
+          } else {
+            item.setAttribute('data-saved', '1');
+          }
+        });
+      } }]);
+    };
+    // Holding in a grid (the panel's or a pack's).
+    var holdable = function (box) {
+      var timer = null;
+      var startX = 0;
+      var startY = 0;
+      var itemOf = function (n) {
+        while (n && n !== box) {
+          if (n.classList && (n.classList.contains('sp-item') || n.classList.contains('sp-gif'))) {
+            return n;
+          }
+          n = n.parentNode;
+        }
+        return null;
+      };
+      box.addEventListener('touchstart', function (e) {
+        var item = itemOf(e.target);
+        clearTimeout(timer);
+        if (!item || e.touches.length > 1) {
+          return;
+        }
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        timer = setTimeout(function () {
+          heldAt = now();
+          if (item.classList.contains('sp-gif')) {
+            gifMenu(item);
+          } else {
+            showPeek(item);
+          }
+        }, 450);
+      }, false);
+      box.addEventListener('touchmove', function (e) {
+        if (peek) {
+          e.preventDefault(); // the page stays put under the preview
+          return;
+        }
+        var t = e.touches[0];
+        if (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10) {
+          clearTimeout(timer);
+        }
+      }, false);
+      var end = function () {
+        clearTimeout(timer);
+        if (peek) {
+          heldAt = now();
+          closePeek();
+        }
+      };
+      box.addEventListener('touchend', end, false);
+      box.addEventListener('touchcancel', end, false);
+    };
+
+    // ---- a sticker's pack (tapping a sticker in the chat, 1.1.1) ----
+    var packBox = null;
+    var closePack = function () {
+      if (packBox && packBox.parentNode) {
+        packBox.parentNode.removeChild(packBox);
+      }
+      packBox = null;
+    };
+    openPack = function (setId) {
+      closePack();
+      packBox = document.createElement('div');
+      packBox.id = 'pack-view';
+      packBox.innerHTML = '<div class="pack-backdrop"></div><div class="pack-box"><p class="sp-empty">Loading...</p></div>';
+      document.body.appendChild(packBox);
+      var box = packBox.lastChild;
+      packBox.firstChild.onclick = function () {
+        closePack();
+        return false;
+      };
+      request('GET', '/stickers/pack?set=' + encodeURIComponent(setId) + '&t=' + now(), null, function (xhr) {
+        if (!packBox || packBox.lastChild !== box) {
+          return;
+        }
+        if (xhr.status !== 200) {
+          box.innerHTML = '<p class="sp-empty">This pack isn\'t available.</p>';
+          return;
+        }
+        box.innerHTML = xhr.responseText;
+        var grid = box.querySelector('.pack-grid');
+        grid.style.maxHeight = Math.round(window.innerHeight * 0.6) + 'px';
+        Retro.contain(grid);
+        holdable(grid);
+      });
+      box.addEventListener('click', function (e) {
+        var t = e.target;
+        while (t && t !== box && !(t.classList && (t.classList.contains('sp-item') || t.classList.contains('pack-close') || t.classList.contains('pack-toggle')))) {
+          t = t.parentNode;
+        }
+        if (!t || t === box) {
+          return;
+        }
+        e.preventDefault();
+        if (held()) {
+          return;
+        }
+        if (t.classList.contains('pack-close')) {
+          closePack();
+        } else if (t.classList.contains('pack-toggle')) {
+          var on = t.getAttribute('data-on') === '1';
+          postSticker('/stickers/pack', { set: t.getAttribute('data-pack'), on: on ? '1' : '0' }, function () {
+            var n = box.querySelectorAll('.sp-item').length;
+            t.setAttribute('data-on', on ? '0' : '1');
+            t.className = 'pack-toggle' + (on ? ' remove' : '');
+            t.textContent = (on ? 'Remove ' : 'Add ') + n + ' Stickers';
+            if (panel) {
+              panel.parentNode.removeChild(panel); // the tabs changed: rebuilt next time
+              panel = null;
+              stickerOpen.classList.remove('on');
+              barResized();
+            }
+          });
+        } else {
+          // A sticker: Send, or (un)favorite it.
+          var fav = !!t.getAttribute('data-fav');
+          var file = t.getAttribute('data-sticker');
+          Retro.sheet([
+            { label: 'Send Sticker', run: function () {
+              sendPick('sticker', file, t, closePack);
+            } },
+            { label: fav ? 'Remove from Favorites' : 'Add to Favorites', run: function () {
+              setFavorite(file, !fav, function () {
+                if (fav) {
+                  t.removeAttribute('data-fav');
+                } else {
+                  t.setAttribute('data-fav', '1');
+                }
+              });
+            } }
+          ]);
+        }
+      }, false);
+    };
+
     var showPanel = function (on) {
       if (on) {
         if (!panel) {
           buildPanel();
+        } else if (stickersStale && panelTab === 'recent') {
+          stickersStale = false;
+          loadTab('recent');
         }
         panel.style.display = 'block';
         stickerOpen.classList.add('on');
@@ -2486,6 +2771,20 @@
     buttons.push({ label: 'React...', run: function () {
       reactSheet(id);
     } });
+    if (p.sticker) {
+      // (1.1.1) Add the sticker to / remove it from the favorites.
+      buttons.push({ label: p.sticker.fav ? 'Remove from Favorites' : 'Add to Favorites', run: function () {
+        var csrfInput = document.querySelector('input[name=_csrf]');
+        request('POST', '/stickers/favorite', '_csrf=' + encodeURIComponent(csrfInput ? csrfInput.value : '') +
+          '&chat=' + encodeURIComponent(chatUrl.split('/').pop()) + '&msg=' + id + '&on=' + (p.sticker.fav ? '0' : '1'), function (xhr) {
+          if (xhr.status !== 204) {
+            alert(xhr.responseText || 'That didn\'t work. Try again.');
+          } else {
+            stickersStale = true; // the panel's Recent tab reloads when it opens
+          }
+        });
+      } });
+    }
     if (p.reply && input) {
       buttons.push({ label: 'Reply', run: function () {
         setMode({ kind: 'reply', id: id, title: 'Reply to ' + p.name, text: p.preview });
@@ -3063,6 +3362,12 @@
         }
         if (n.getAttribute && n.getAttribute('data-reply')) {
           openReply(n, e);
+          return;
+        }
+        // A sticker opens its pack (1.1.1); beside it, the message menu.
+        if (n.getAttribute && n.getAttribute('data-set') && openPack) {
+          e.preventDefault();
+          openPack(n.getAttribute('data-set'));
           return;
         }
         if (n.classList && (n.classList.contains('photo') || n.classList.contains('media-item') || n.nodeName === 'A' || n.id === 'sheet')) {

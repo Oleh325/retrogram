@@ -3990,6 +3990,7 @@ a.from {
 /* The smiley next to the message box */
 .compose .sticker-open {
   display: block;
+  position: relative;
   width: 32px;
   height: 34px;
   margin: 0 0 0 4px;
@@ -4000,11 +4001,15 @@ a.from {
   color: #3a84cf;
 }
 
+/* Centered in its button (1.1.1: margins left it high on the 4S) */
 .compose .icon-sticker {
   display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 26px;
   height: 26px;
-  margin: 4px auto 0;
+  margin: -13px 0 0 -13px;
 }
 
 /* The panel under the box: tabs, (GIFs: a search box), a grid that
@@ -4069,12 +4074,7 @@ a.from {
 }
 
 .sp-search {
-  display: none;
   padding: 5px 8px 0;
-}
-
-.sticker-panel.gifs .sp-search {
-  display: block;
 }
 
 .sp-search input {
@@ -4091,14 +4091,10 @@ a.from {
 }
 
 .sp-scroll {
-  height: 200px;
+  height: 165px;
   padding: 2px 4px 4px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-}
-
-.sticker-panel.gifs .sp-scroll {
-  height: 165px;
 }
 
 .sp-item,
@@ -4215,4 +4211,160 @@ a.from {
 
 .sp-grid {
   padding: 6px 4px;
+}
+
+/* ---- 1.1.1: sections, editing favorites, the hold preview, packs ---- */
+.sp-section {
+  margin: 6px 4px 2px;
+  color: #6d7a85;
+  font-size: 12px;
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
+.sp-edit {
+  float: right;
+  color: #3a84cf;
+  font-size: 12px;
+  text-decoration: none;
+  text-transform: none;
+}
+
+/* Editing: favorites get a remove mark, the others fade */
+.editing .sp-item {
+  opacity: 0.35;
+}
+
+.editing .sp-item[data-fav] {
+  position: relative;
+  opacity: 1;
+}
+
+.editing .sp-item[data-fav]:after {
+  content: '\2212';
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 17px;
+  text-align: center;
+  background: #e0393e;
+  border-radius: 50%;
+}
+
+/* Holding a sticker: it big, over a grayed-out page */
+#sticker-peek {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  text-align: center;
+  background: rgba(120, 128, 136, 0.82);
+}
+
+#sticker-peek img {
+  display: block;
+  margin: 0 auto;
+}
+
+.peek-emoji {
+  display: block;
+  margin-top: 6px;
+  font-size: 34px;
+}
+
+/* A sticker's pack: a box from the bottom over a dimmed page */
+#pack-view {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+}
+
+.pack-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.pack-box {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  background: #f2f3f5;
+  border-radius: 10px;
+}
+
+.pack-head {
+  position: relative;
+  padding: 10px 40px;
+  font-size: 16px;
+  font-weight: bold;
+  text-align: center;
+  border-bottom: 1px solid #d4d8dc;
+}
+
+.pack-close {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  color: #7d8a97;
+  font-size: 26px;
+  text-decoration: none;
+}
+
+.pack-grid.sp-scroll {
+  height: auto;
+}
+
+.pack-toggle {
+  display: block;
+  padding: 12px;
+  color: #3a84cf;
+  font-size: 16px;
+  font-weight: bold;
+  text-align: center;
+  text-decoration: none;
+  border-top: 1px solid #d4d8dc;
+}
+
+.pack-toggle.remove {
+  color: #e0393e;
+}
+
+.dark .pack-box {
+  color: #e8eaed;
+  background: #1b2128;
+}
+
+.dark .pack-head,
+.dark .pack-toggle {
+  border-color: #0b0f14;
+}
+
+/* Holding a sticker or GIF is ours (preview / menu): no iOS "Save Image /
+   Copy" menu or selection, which would cancel the hold (1.1.1) */
+.sticker-panel,
+#pack-view,
+#sticker-peek,
+#sticker-peek img,
+#sticker-peek span,
+.sp-item,
+.sp-item img,
+.sp-gif,
+.sp-gif span {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
 }

@@ -53,6 +53,7 @@ file current: tick off what ships and adjust what's next.
 | Version | What | Notes |
 |---|---|---|
 | ✅ 1.1.0 | **Stickers** (show and send) and **sending GIFs**: WebP stickers as PNG, video stickers as GIFs that play while on screen, animated (Lottie) stickers as their still thumbnail; a panel with recent / favorite stickers, your sets, saved GIFs and GIF search | The last web-only feature release for now |
+| ✅ 1.1.1 | **Sticker packs and favorites**: tap a sticker for its pack (add / remove, send, favorite), hold to preview it big, Favorites and Recently used apart with Edit, sticker search by emoji or word, hold a GIF to add to / remove from My GIFs | Requested after 1.1.0 |
 | after 1.1.0 | **Native iOS 6 app** (sideloaded IPA for jailbroken phones), built from 1.1.0's features. The website then stays at 1.1.x with bug fixes only | Native lists scroll smoothly, and an app can record voice and video messages, compress photos and videos on the phone, and keep uploading in the background |
 
 ## After 1.0

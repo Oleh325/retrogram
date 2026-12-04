@@ -11,7 +11,7 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
-const { pickerTabs, stickerGrid, gifGrid, stickersPage } = require('./views/stickers');
+const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -1327,13 +1327,17 @@ async function stickerTab(tg, tab, search, offset, chatId) {
     const saved = await tg.savedGifs();
     return { markup: gifGrid(saved.map(function (a) { return { animation: a }; }), 'No saved GIFs yet. Search for one above.'), next: '' };
   }
-  const list = await tg.stickers(tab === 'recent' ? 'recent' : tab);
-  return { markup: stickerGrid(list, tab === 'recent' ? 'No recent stickers yet. Pick a set below the clock.' : 'This set is empty.'), next: '' };
+  if (tab === 'search') {
+    return { markup: stickerGrid(await tg.searchStickers(search), 'No stickers found.', await tg.favoriteStickerIds()), next: '' };
+  }
+  if (tab === 'recent') return { markup: recentGrid(await tg.recentStickers()), next: '' };
+  const list = await tg.stickers(tab);
+  return { markup: stickerGrid(list, 'This set is empty.', await tg.favoriteStickerIds()), next: '' };
 }
 
 function stickerTabOf(value) {
   const tab = String(value || 'recent');
-  return tab === 'recent' || tab === 'gifs' || /^\d{1,20}$/.test(tab) ? tab : 'recent';
+  return tab === 'recent' || tab === 'gifs' || tab === 'search' || /^\d{1,20}$/.test(tab) ? tab : 'recent';
 }
 
 app.get('/stickers/tabs', async function (req, res) {
@@ -1357,6 +1361,53 @@ app.get('/stickers/list', async function (req, res) {
   } catch (err) {
     res.status(400).type('text/plain').send(err instanceof UserError ? err.message : describeError(err));
   }
+});
+
+// A sticker pack (1.1.1): the fragment for app.js's pack view.
+app.get('/stickers/pack', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const pack = await tg.stickerPack(String(req.query.set || ''));
+  if (!pack) return res.status(404).end();
+  res.set('Cache-Control', 'no-store');
+  send(res, packView(pack, await tg.favoriteStickerIds()).__raw);
+});
+
+// Add / remove a pack, a favorite, a saved GIF (1.1.1; XHR, 204).
+//   /stickers/pack     set=<id>, on=1|0
+//   /stickers/favorite file=<file id> (or chat=&msg= for a sticker in a
+//                      chat), on=1|0
+//   /stickers/gif      file=<file id> (or chat=&msg=), on=1|0
+app.post(['/stickers/pack', '/stickers/favorite', '/stickers/gif'], async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const on = req.body.on === '1';
+  try {
+    if (/pack$/.test(req.path)) {
+      await tg.setPackInstalled(String(req.body.set || ''), on);
+    } else if (/favorite$/.test(req.path)) {
+      let file = parseId(String(req.body.file || '')) || 0;
+      const chatId = parseId(String(req.body.chat || ''));
+      const msgId = parseId(String(req.body.msg || ''));
+      if (!file && chatId !== null && msgId && tg.getChat(chatId)) {
+        const st = await tg.messageSticker(chatId, msgId);
+        file = st ? st.sticker.id : 0;
+      }
+      await tg.setFavorite(file, on);
+    } else {
+      let file = parseId(String(req.body.file || '')) || 0;
+      const chatId = parseId(String(req.body.chat || ''));
+      const msgId = parseId(String(req.body.msg || ''));
+      if (!file && chatId !== null && msgId && tg.getChat(chatId)) {
+        const a = await tg.messageAnimation(chatId, msgId);
+        file = a ? a.animation.id : 0;
+      }
+      await tg.setGifSaved(file, on);
+    }
+  } catch (err) {
+    return res.status(400).type('text/plain').send(err instanceof UserError ? err.message : describeError(err));
+  }
+  res.status(204).end();
 });
 
 // A sticker's picture, converted for Safari 6 (media.stickerImage):
@@ -1982,7 +2033,15 @@ app.get('/chat/:id/msg/:mid', async function (req, res) {
     deleteForAll: !!p.can_be_deleted_for_all_users,
     name: c.tg.senderName(m),
     preview: quoteLine(m),
-    text: m.content._ === 'messageText' ? m.content.text.text : ''
+    text: m.content._ === 'messageText' ? m.content.text.text : '',
+    // A sticker (1.1.1): whether it's a favorite, for the menu's toggle.
+    sticker: m.content._ === 'messageSticker' && m.content.sticker
+      ? { fav: (await c.tg.favoriteStickerIds()).has(m.content.sticker.sticker.id) }
+      : null,
+    // A GIF (1.1.1): whether it's in My GIFs, for the hold menu.
+    gif: m.content._ === 'messageAnimation' && m.content.animation
+      ? { saved: (await c.tg.savedGifIds()).has(m.content.animation.animation.id) }
+      : null
   });
 });
 
