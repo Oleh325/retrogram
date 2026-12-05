@@ -838,7 +838,10 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   in memory and on disk (`Library/Caches/images`, only `?u=` links);
   `RGPhotoViewer` is the full-screen viewer; 0.3.1: albums, `album` in
   the API, merged into one row by `mergeAlbums`, laid out by `albumGrid`
-  (the website's `albumBlock`), each tile an `RGPhotoTile`). Properties use an `rg` prefix: UIKit's view controllers have
+  (the website's `albumBlock`), each tile an `RGPhotoTile`; 0.3.3:
+  `RGPhotoViewer` pages (`RGZoomPage`) through `/api/v1/chat/:id/media`,
+  the website's JSON, keeping only the shown photo's neighbours, and full
+  pictures in their own small cache; list rows get `thumb`). Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`

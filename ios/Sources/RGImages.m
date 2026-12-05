@@ -2,6 +2,7 @@
 #import "RGAPI.h"
 
 static NSCache *drawn;                 // finished pictures, by key
+static NSCache *fulls;                 // full-size pictures (big: only a few)
 static NSMutableDictionary *waiting;   // url -> blocks waiting for its data
 static NSMutableArray *queue;          // urls not started yet
 static NSInteger active;
@@ -14,6 +15,8 @@ static const NSInteger kMaxActive = 3;
     if (self != [RGImages class]) return;
     drawn = [[NSCache alloc] init];
     drawn.countLimit = 300;
+    fulls = [[NSCache alloc] init];
+    fulls.countLimit = 4;
     waiting = [NSMutableDictionary dictionary];
     queue = [NSMutableArray array];
     drawing = dispatch_queue_create("retrogram.images", DISPATCH_QUEUE_SERIAL);
@@ -40,7 +43,7 @@ static const NSInteger kMaxActive = 3;
 
 + (BOOL)haveFile:(NSString *)url {
     if (!url.length) return NO;
-    if ([drawn objectForKey:[@"full|" stringByAppendingString:url]]) return YES;
+    if ([fulls objectForKey:url]) return YES;
     NSString *path = [self diskPath:url];
     return path && [[NSFileManager defaultManager] fileExistsAtPath:path];
 }
@@ -161,10 +164,18 @@ static UIImage *render(UIImage *image, CGSize size, BOOL circle, UIEdgeInsets co
 }
 
 + (void)full:(NSString *)url done:(RGImageDone)done {
-    [self drawn:url key:[@"full|" stringByAppendingString:url] make:^UIImage *(UIImage *image) {
+    if (!url.length) { done(nil); return; }
+    UIImage *have = [fulls objectForKey:url];
+    if (have) { done(have); return; }
+    [self data:url done:^(NSData *data) {
         // Decode now (UIImage decodes lazily, on the main thread, when drawn).
-        return render(image, image.size, NO, UIEdgeInsetsZero);
-    } done:done];
+        UIImage *image = [UIImage imageWithData:data];
+        image = image ? render(image, image.size, NO, UIEdgeInsetsZero) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (image) [fulls setObject:image forKey:url];
+            done(image);
+        });
+    }];
 }
 
 // Fetches, makes the picture on the drawing queue, caches it, and calls

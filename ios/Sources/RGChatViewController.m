@@ -554,7 +554,9 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
     [self.rgInput resignFirstResponder];
     NSString *full = [photo[@"full"] length] ? photo[@"full"] : photo[@"src"];
-    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithURL:full placeholder:image];
+    // Photos swipe through the chat's photos; a video's preview stands alone.
+    long long msgId = [photo[@"video"] boolValue] ? 0 : [photo[@"msg"] longLongValue];
+    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithChat:self.rgChatId msg:msgId full:full placeholder:image];
     [self presentViewController:viewer animated:YES completion:nil];
 }
 

@@ -10,6 +10,8 @@
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
 @property (nonatomic, strong) UILabel *rgPreview;
+@property (nonatomic, strong) UIImageView *rgThumb;   // a photo / video's picture before the preview (0.3.3)
+@property (nonatomic, copy) NSString *rgThumbURL;
 @property (nonatomic, strong) UIButton *rgBadge;
 @property (nonatomic, strong) UIButton *rgMention;
 @property (nonatomic, strong) UIImageView *rgMute;   // after the name of a muted chat
@@ -43,7 +45,8 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
         _rgPin = [[UIImageView alloc] initWithImage:[RGFormat icon:@"pin" side:16 color:gray(0.62)]];
         [c addSubview:_rgMute];
         [c addSubview:_rgPin];
-        for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgBadge, _rgMention]) [c addSubview:v];
+        _rgThumb = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+        for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgThumb, _rgBadge, _rgMention]) [c addSubview:v];
     }
     return self;
 }
@@ -113,10 +116,35 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     NSString *draft = [chat[@"draft"] isKindOfClass:[NSString class]] ? chat[@"draft"] : nil;
     NSString *who = [chat[@"who"] isKindOfClass:[NSString class]] ? chat[@"who"] : @"";
     NSString *text = [chat[@"preview"] isKindOfClass:[NSString class]] ? chat[@"preview"] : @"";
+    // A photo or video: its 18 pt picture first (the minithumbnail, then
+    // the smallest size), and the text starts after it (spaces as wide as
+    // the picture: highlighted rows keep working, unlike attributed text).
+    NSDictionary *thumb = !draft && [chat[@"thumb"] isKindOfClass:[NSDictionary class]] ? chat[@"thumb"] : nil;
+    self.rgThumb.hidden = !thumb;
+    self.rgThumbURL = nil;
+    NSString *room = @"";
+    if (thumb) {
+        UIEdgeInsets corners = UIEdgeInsetsMake(3, 3, 3, 3);
+        CGSize size = CGSizeMake(18, 18);
+        NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] ? thumb[@"src"] : @"";
+        UIImage *pic = [RGImages cachedPhoto:src size:size corners:corners];
+        self.rgThumb.image = pic ?: [RGImages mini:thumb[@"mini"] size:size corners:corners];
+        if (!pic && src.length) {
+            self.rgThumbURL = src;
+            __weak RGChatCell *weakSelf = self;
+            [RGImages photo:src size:size corners:corners done:^(UIImage *image) {
+                RGChatCell *me = weakSelf;
+                if (image && me && [me.rgThumbURL isEqualToString:src]) me.rgThumb.image = image;
+            }];
+        }
+        CGFloat space = [@" " sizeWithFont:self.rgPreview.font].width;
+        NSUInteger n = (NSUInteger)ceilf(22 / MAX(space, 1.0f));
+        room = [@"" stringByPaddingToLength:n withString:@" " startingAtIndex:0];
+    }
     if (draft) {
         self.rgPreview.text = [@"Draft: " stringByAppendingString:draft];
     } else {
-        self.rgPreview.text = who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text;
+        self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
     }
     self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : gray(0.5);
 
@@ -176,6 +204,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     CGFloat pw = right - left - 4;
     CGSize ps = [self.rgPreview.text sizeWithFont:self.rgPreview.font constrainedToSize:CGSizeMake(pw, 36) lineBreakMode:NSLineBreakByTruncatingTail];
     self.rgPreview.frame = CGRectMake(left, 29, pw, MIN(36, ceilf(ps.height)));
+    self.rgThumb.frame = CGRectMake(left, 29, 18, 18);
 }
 
 @end

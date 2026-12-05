@@ -4,7 +4,7 @@ A native UIKit app for iOS 6 (armv7, iPhone 3GS to 5), sideloaded on
 jailbroken phones. It talks to a Retrogram server, which does the Telegram
 work as it does for the website.
 
-Status: 0.3.1, profile photos, photos and albums in chats (tap to load, full-screen viewer).
+Status: 0.3.3, profile photos, photos and albums in chats (tap to load), a viewer that zooms and swipes through the chat's photos.
 
 ## Building (Linux / WSL)
 

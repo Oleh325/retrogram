@@ -3,6 +3,20 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.3.3
+
+Includes 0.3.2.
+
+- The photo viewer zooms like the website's: pinch up to 4x, double tap
+  for 2.5x and back, moving around within the photo's edges
+- "N of total" at the top, with who sent the photo and when
+- Swipe left and right through all of the chat's photos (more load as you
+  go; only the ones next to the shown photo stay in memory)
+- Photos and videos show a small picture before their preview in the chat
+  list
+
+(Needs server 1.1.9.)
+
 ## 0.3.1
 
 - Albums show as one message with a photo grid, like Telegram's, with the

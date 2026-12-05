@@ -431,7 +431,8 @@ function apiMessage(tg, chat, m) {
     src: info.src,
     full: info.full,
     cached: !!info.cached,
-    video: !!info.video
+    video: !!info.video,
+    msg: m.id
   } : null;
   return {
     id: m.id,
@@ -513,8 +514,13 @@ function apiChat(tg, chat) {
   const counts = tg.listCounts(chat);
   const draft = tg.draftOf ? tg.draftOf(chat) : null;
   let preview = '';
+  let thumb = null;
   if (msg) {
     const media = mediaPreview(msg);
+    // A photo / video's small picture before the preview (app 0.3.3).
+    if (media && (media.mini || media.file)) {
+      thumb = { mini: media.mini && media.mini.data ? media.mini.data : '', src: apiFileUrl(media.file) };
+    }
     const service = contentText(msg.content) === null;
     preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '');
   } else if (tg.chatSubtitle) {
@@ -526,6 +532,7 @@ function apiChat(tg, chat) {
     saved: saved,
     who: msg ? previewAuthor(chat, msg, tg, saved) : '',
     preview: String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    thumb: draft ? null : thumb,
     draft: draft ? String(draft.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) : null,
     date: msg ? msg.date : 0,
     out: !!(msg && msg.is_outgoing && !saved),
@@ -1490,7 +1497,8 @@ app.get('/chat/:id/messages', async function (req, res) {
 // if Telegram doesn't know the position.
 const MEDIA_AROUND = 10;
 
-app.get('/chat/:id/media', async function (req, res) {
+// Also /api/v1/chat/:id/media for the app's viewer (0.3.3): the same JSON.
+app.get(['/chat/:id/media', '/api/v1/chat/:id/media'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
