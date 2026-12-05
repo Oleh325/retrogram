@@ -830,7 +830,13 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   sending; 0.1.1: a sent message shows at once with a clock, and a round
   ↓ button shows when not at the bottom; 0.2.0: the website's iOS 6 look,
   drawn in code in `RGFormat`; 0.2.1: letter circles for senders in groups
-  and in the header, from `senderColor` / `color` / `saved` in the API). Properties use an `rg` prefix: UIKit's view controllers have
+  and in the header, from `senderColor` / `color` / `saved` in the API;
+  0.3.0: profile photos and photos via `/file` links in the API (`photo`,
+  `senderPhoto`, a message's `photo` = { w, h, mini, src, full, cached }),
+  fetched by `RGImages`: at most 3 at a time, drawn off the main thread at
+  their shown size and already clipped (no `masksToBounds` on rows), kept
+  in memory and on disk (`Library/Caches/images`, only `?u=` links);
+  `RGPhotoViewer` is the full-screen viewer). Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`

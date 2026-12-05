@@ -6,7 +6,19 @@
 //   first / last: first or last bubble of a group (name on the first, a
 //   bigger gap after the last); name: show the sender's name.
 // +prepare:width: measures a row once and keeps the frames in it.
+@class RGMessageCell;
+
+@protocol RGMessageCellDelegate <NSObject>
+// A tap on a loaded photo (open the viewer); image: what the bubble shows.
+- (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image;
+@end
+
+// Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown
+// within 230 x 300 at their aspect ratio, Telegram's minithumbnail until
+// loaded; tap to load (the download button), tap again for the viewer.
+// Photos loaded once (or downloaded on the server) show right away.
 @interface RGMessageCell : UITableViewCell
+@property (nonatomic, weak) id<RGMessageCellDelegate> rgDelegate;
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width;
 - (void)showRow:(NSDictionary *)row;
 @end

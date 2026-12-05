@@ -1,8 +1,10 @@
 #import "RGChatCell.h"
 #import "RGFormat.h"
+#import "RGImages.h"
 
 @interface RGChatCell ()
 @property (nonatomic, strong) UIImageView *rgAvatar;
+@property (nonatomic, copy) NSString *rgAvatarURL;
 @property (nonatomic, strong) UIView *rgOnlineDot;
 @property (nonatomic, strong) UILabel *rgTitle;
 @property (nonatomic, strong) UILabel *rgTime;
@@ -83,7 +85,18 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     NSString *title = chat[@"title"];
     if (![title isKindOfClass:[NSString class]]) title = @"";
     NSInteger colorId = [chat[@"color"] isKindOfClass:[NSNumber class]] ? [chat[@"color"] integerValue] : -1;
-    self.rgAvatar.image = [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
+    // Letters, then the chat's photo over them once it's here (0.3.0).
+    NSString *url = [chat[@"photo"] isKindOfClass:[NSString class]] ? chat[@"photo"] : nil;
+    self.rgAvatarURL = url;
+    UIImage *pic = [RGImages cachedCircle:url side:54];
+    self.rgAvatar.image = pic ?: [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
+    if (url.length && !pic) {
+        __weak RGChatCell *weakSelf = self;
+        [RGImages circle:url side:54 done:^(UIImage *image) {
+            RGChatCell *me = weakSelf;
+            if (image && me && [me.rgAvatarURL isEqualToString:url]) me.rgAvatar.image = image;
+        }];
+    }
     self.rgOnlineDot.hidden = ![chat[@"online"] boolValue];
 
     self.rgTitle.text = title;

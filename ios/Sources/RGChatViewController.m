@@ -1,6 +1,8 @@
 #import "RGChatViewController.h"
 #import "RGMessageCell.h"
 #import "RGFormat.h"
+#import "RGImages.h"
+#import "RGPhotoViewer.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 
@@ -15,6 +17,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @property (nonatomic, copy) NSString *rgTitleText;
 @property (nonatomic, assign) NSInteger rgColor;           // the chat's accent (its circle)
 @property (nonatomic, assign) BOOL rgSaved;
+@property (nonatomic, copy) NSString *rgPhotoURL;           // the chat's photo (0.3.0)
 @property (nonatomic, strong) UIImageView *rgHeaderAvatar; // right of the header (0.2.1)
 @property (nonatomic, strong) UITableView *rgTable;
 @property (nonatomic, strong) UIView *rgBar;
@@ -47,6 +50,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         _rgTitleText = [chat[@"title"] copy];
         _rgColor = chat[@"color"] && chat[@"color"] != [NSNull null] ? [chat[@"color"] integerValue] : -1;
         _rgSaved = [chat[@"saved"] boolValue];
+        _rgPhotoURL = [chat[@"photo"] isKindOfClass:[NSString class]] ? [chat[@"photo"] copy] : nil;
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         self.hidesBottomBarWhenPushed = YES;
@@ -163,8 +167,17 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 }
 
 - (void)showHeaderAvatar {
-    self.rgHeaderAvatar.image = [RGFormat avatarForTitle:self.rgTitleLabel.text ?: self.rgTitleText colorId:self.rgColor
+    NSString *url = self.rgPhotoURL;
+    UIImage *pic = [RGImages cachedCircle:url side:32];
+    self.rgHeaderAvatar.image = pic ?: [RGFormat avatarForTitle:self.rgTitleLabel.text ?: self.rgTitleText colorId:self.rgColor
         chatId:self.rgChatId saved:self.rgSaved side:32];
+    if (url.length && !pic) {
+        __weak RGChatViewController *weakSelf = self;
+        [RGImages circle:url side:32 done:^(UIImage *image) {
+            RGChatViewController *me = weakSelf;
+            if (image && me && [me.rgPhotoURL isEqualToString:url]) me.rgHeaderAvatar.image = image;
+        }];
+    }
 }
 
 - (UILabel *)navLabel:(UIFont *)font frame:(CGRect)frame {
@@ -332,6 +345,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
     if (json[@"saved"]) self.rgSaved = [json[@"saved"] boolValue];
     if ([json[@"color"] isKindOfClass:[NSNumber class]]) self.rgColor = [json[@"color"] integerValue];
+    if ([json[@"photo"] isKindOfClass:[NSString class]]) self.rgPhotoURL = json[@"photo"];
     [self showHeaderAvatar];
     self.rgStatusLabel.text = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
     [self layoutTitle];
@@ -493,10 +507,18 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"];
     if (!cell) cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
+    cell.rgDelegate = self;
     NSMutableDictionary *row = self.rgRows[indexPath.row];
     [RGMessageCell prepare:row width:tableView.bounds.size.width];
     [cell showRow:row];
     return cell;
+}
+
+- (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
+    [self.rgInput resignFirstResponder];
+    NSString *full = [photo[@"full"] length] ? photo[@"full"] : photo[@"src"];
+    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithURL:full placeholder:image];
+    [self presentViewController:viewer animated:YES completion:nil];
 }
 
 @end

@@ -303,6 +303,16 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         CGContextMoveToPoint(c, 10.5, 6); CGContextAddLineToPoint(c, 14.5, 10);
         CGContextMoveToPoint(c, 14.5, 6); CGContextAddLineToPoint(c, 10.5, 10);
         CGContextStrokePath(c);
+    } else if ([name isEqualToString:@"download"]) {
+        // viewBox 24, stroke 2.4, round: M12 4.5v12 M6.5 11l5.5 5.5 5.5-5.5 M6 20h12
+        CGContextScaleCTM(c, side / 24, side / 24);
+        CGContextSetLineWidth(c, 2.4);
+        CGContextSetLineCap(c, kCGLineCapRound);
+        CGContextSetLineJoin(c, kCGLineJoinRound);
+        CGContextMoveToPoint(c, 12, 4.5); CGContextAddLineToPoint(c, 12, 16.5);
+        CGContextMoveToPoint(c, 6.5, 11); CGContextAddLineToPoint(c, 12, 16.5); CGContextAddLineToPoint(c, 17.5, 11);
+        CGContextMoveToPoint(c, 6, 20); CGContextAddLineToPoint(c, 18, 20);
+        CGContextStrokePath(c);
     } else if ([name isEqualToString:@"bookmark"]) {
         CGContextScaleCTM(c, side / 24, side / 24);
         CGContextMoveToPoint(c, 6, 3); CGContextAddLineToPoint(c, 18, 3); CGContextAddLineToPoint(c, 18, 21);
@@ -319,6 +329,18 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         CGContextFillPath(c);
     }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (UIImage *)downloadButtonImage {
+    static UIImage *image;
+    if (image) return image;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
+    [[UIColor colorWithWhite:0 alpha:0.45] setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, 40, 40));
+    [[self icon:@"download" side:22 color:[UIColor whiteColor]] drawAtPoint:CGPointMake(9, 9)];
+    image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return image;
 }

@@ -4,8 +4,7 @@ A native UIKit app for iOS 6 (armv7, iPhone 3GS to 5), sideloaded on
 jailbroken phones. It talks to a Retrogram server, which does the Telegram
 work as it does for the website.
 
-Status: 0.2.1, the website's iOS 6 look (glossy bars, bubble tails, paper-plane send, mute and pin icons, letter circles).
-The app goes through the website's releases in order, up to 1.1.x.
+Status: 0.3.0, profile photos and photos in chats (tap to load, full-screen viewer).
 
 ## Building (Linux / WSL)
 

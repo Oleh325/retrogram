@@ -22,6 +22,7 @@ const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folde
 const { topicsPage, topicRows } = require('./views/topics');
 const profileViews = require('./views/profile');
 const { chatPage, attachPage, scheduledPage, messageItems, attached, mediaInfo } = require('./views/chat');
+const apiFileUrl = require('./views/avatar').fileUrl;
 const { UserError } = require('./telegram');
 const { dayKey, dayLabel, timeOfDay } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -407,6 +408,19 @@ function apiMessage(tg, chat, m) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
   const sending = m.sending_state ? m.sending_state._ : '';
+  // Photos (app 0.3.0): their size, Telegram's tiny inline preview (base64
+  // JPEG), the shown size (>= 460 px wide) and the largest, as /file links.
+  const info = m.content._ === 'messagePhoto' ? mediaInfo(m.content) : null;
+  const sizes = info ? m.content.photo.sizes.filter(function (z) { return z.photo && z.width > 0 && z.height > 0; }) : [];
+  const big = sizes.reduce(function (a, z) { return !a || z.width > a.width ? z : a; }, null);
+  const photo = info && big ? {
+    w: big.width,
+    h: big.height,
+    mini: info.mini && info.mini.data ? info.mini.data : '',
+    src: info.src,
+    full: info.full,
+    cached: !!info.cached
+  } : null;
   return {
     id: m.id,
     date: m.date,
@@ -414,7 +428,9 @@ function apiMessage(tg, chat, m) {
     sender: tg.senderName(m),
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
-    text: text !== null ? text : '',
+    text: photo ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
+    senderPhoto: apiFileUrl(tg.senderPhoto(m)),
+    photo: photo,
     service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m)).trim() : null,
     edited: !!m.edit_date,
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
@@ -437,6 +453,7 @@ async function apiChatAnswer(res, tg, chat, since, v) {
     title: tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account'),
     saved: tg.isSavedMessages(chat),
     color: chat.accent_color_id,
+    photo: tg.isSavedMessages(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
     status: tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,
@@ -506,7 +523,8 @@ function apiChat(tg, chat) {
     muted: !!tg.isMuted(chat),
     pinned: !!tg.isPinnedIn(chat, 'chatListMain'),
     online: !saved && !!tg.isOnline(chat),
-    color: chat.accent_color_id
+    color: chat.accent_color_id,
+    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null)
   };
 }
 

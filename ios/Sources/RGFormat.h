@@ -25,6 +25,8 @@
 + (UIImage *)tailImageOut:(BOOL)out;   // 7 x 12, the website's SVG
 + (UIImage *)navBarImage;               // the glossy blue header
 + (UIImage *)sendButtonImage;           // round blue button with the paper plane
-// The website's icons (views/icons.js): @"send", @"mute", @"pin", @"bookmark".
+// The website's icons (views/icons.js): @"send", @"mute", @"pin", @"bookmark", @"download".
 + (UIImage *)icon:(NSString *)name side:(CGFloat)side color:(UIColor *)color;
+// The photo's download button: a 40 pt dark circle with the arrow.
++ (UIImage *)downloadButtonImage;
 @end

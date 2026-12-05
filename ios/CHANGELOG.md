@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.3.0
+
+- Profile photos in the chat list, beside group messages and in the chat
+  header (letters until they arrive)
+- Photos in chats, with their caption: a blurry preview first, tap to load
+  (the download button), tap again to open it full screen
+- The full-screen viewer: pinch or double tap to zoom, tap to close
+- Photos and profile photos are kept on the phone, so they show at once
+  next time
+
+(Needs server 1.1.7.)
+
 ## 0.2.1
 
 - Letter circles beside others' messages in groups, in each sender's color
