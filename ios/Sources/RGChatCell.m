@@ -10,6 +10,8 @@
 @property (nonatomic, strong) UILabel *rgPreview;
 @property (nonatomic, strong) UIButton *rgBadge;
 @property (nonatomic, strong) UIButton *rgMention;
+@property (nonatomic, strong) UIImageView *rgMute;   // after the name of a muted chat
+@property (nonatomic, strong) UIImageView *rgPin;    // pinned, nothing unread
 @end
 
 static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
@@ -35,6 +37,10 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
         _rgMention = [self pill];
         [_rgMention setTitle:@"@" forState:UIControlStateNormal];
         [_rgMention setBackgroundImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]] forState:UIControlStateNormal];
+        _rgMute = [[UIImageView alloc] initWithImage:[RGFormat icon:@"mute" side:14 color:gray(0.62)]];
+        _rgPin = [[UIImageView alloc] initWithImage:[RGFormat icon:@"pin" side:16 color:gray(0.62)]];
+        [c addSubview:_rgMute];
+        [c addSubview:_rgPin];
         for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgBadge, _rgMention]) [c addSubview:v];
     }
     return self;
@@ -113,14 +119,12 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
             grayPill = [RGFormat badgeImageWithColor:gray(0.72)];
         }
         [self.rgBadge setBackgroundImage:muted ? grayPill : blue forState:UIControlStateNormal];
-    } else if ([chat[@"pinned"] boolValue]) {
-        [self.rgBadge setTitle:@"•" forState:UIControlStateNormal]; // a pin mark
-        [self.rgBadge setTitleColor:gray(0.65) forState:UIControlStateNormal];
-        [self.rgBadge setBackgroundImage:nil forState:UIControlStateNormal];
     } else {
         self.rgBadge.hidden = YES;
     }
     self.rgMention.hidden = [chat[@"mentions"] integerValue] <= 0;
+    self.rgPin.hidden = !(unread <= 0 && [chat[@"pinned"] boolValue]);
+    self.rgMute.hidden = !muted;
     [self setNeedsLayout];
 }
 
@@ -133,7 +137,11 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     CGSize tickSize = self.rgTicks.image ? self.rgTicks.image.size : CGSizeZero;
     self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - (tickSize.width ? 4 : 0), 13, tickSize.width, tickSize.height);
     CGFloat titleRight = CGRectGetMinX(self.rgTicks.frame) - 6;
-    self.rgTitle.frame = CGRectMake(left, 8, titleRight - left, 20);
+    // The name, then the mute icon right after it when muted.
+    CGFloat titleW = titleRight - left - (self.rgMute.hidden ? 0 : 18);
+    titleW = MIN(titleW, ceilf([self.rgTitle.text sizeWithFont:self.rgTitle.font].width));
+    self.rgTitle.frame = CGRectMake(left, 8, titleW, 20);
+    self.rgMute.frame = CGRectMake(CGRectGetMaxX(self.rgTitle.frame) + 4, 11, 14, 14);
 
     // Badges on the right of the preview's lines.
     CGFloat right = w - 8;
@@ -142,6 +150,10 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
         CGFloat bw = MAX(20, s.width);
         self.rgBadge.frame = CGRectMake(right - bw, 38, bw, 20);
         right -= bw + 4;
+    }
+    if (!self.rgPin.hidden) {
+        self.rgPin.frame = CGRectMake(right - 18, 40, 16, 16);
+        right -= 22;
     }
     if (!self.rgMention.hidden) {
         self.rgMention.frame = CGRectMake(right - 20, 38, 20, 20);

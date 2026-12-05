@@ -41,6 +41,16 @@ jobs:
           make package FINALPACKAGE=1
           mv packages/Retrogram.ipa "packages/Retrogram-${GITHUB_REF_NAME#app-v}.ipa"
 
+      - name: Release notes (this version's part of ios/CHANGELOG.md)
+        run: |
+          v="${GITHUB_REF_NAME#app-v}"
+          {
+            awk -v v="$v" '/^## /{p=($2==v)} p && !/^## /' ios/CHANGELOG.md
+            echo
+            echo "Retrogram for iOS 6 (armv7), for jailbroken phones. Install the IPA with AppSync (or the .deb with Filza / dpkg)."
+          } > notes.md
+          grep -q '[^[:space:]]' <(head -n -1 notes.md) || { echo "No section for $v in ios/CHANGELOG.md"; exit 1; }
+
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
@@ -48,6 +58,4 @@ jobs:
           files: |
             ios/packages/*.ipa
             ios/packages/*.deb
-          body: |
-            Retrogram for iOS 6 (armv7), for jailbroken phones.
-            Install the IPA with AppSync (or the .deb with Filza / dpkg).
+          body_path: notes.md

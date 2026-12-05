@@ -4,7 +4,7 @@
 static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
 static const CGFloat kPadY = 6;
-static const CGFloat kSide = 8;         // bubble to screen edge
+static const CGFloat kSide = 12;        // bubble to screen edge (room for the 7 pt tail)
 
 static UIFont *textFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:16]; return f; }
 static UIFont *nameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
@@ -15,10 +15,11 @@ static UIColor *rgb(unsigned c) {
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
 }
 
-UIColor *RGChatBackground(void) { return rgb(0xd5e0e9); }
+UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat page
 
 @interface RGMessageCell ()
 @property (nonatomic, strong) UIImageView *rgBubble;
+@property (nonatomic, strong) UIImageView *rgTail;    // on the last bubble of a group
 @property (nonatomic, strong) UILabel *rgName;
 @property (nonatomic, strong) UILabel *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
@@ -104,6 +105,7 @@ static NSString *timeText(NSDictionary *m) {
         self.backgroundColor = RGChatBackground();
         self.contentView.backgroundColor = RGChatBackground();
         _rgBubble = [[UIImageView alloc] init];
+        _rgTail = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 7, 12)];
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
         _rgText = [self label:textFont()];
@@ -117,7 +119,7 @@ static NSString *timeText(NSDictionary *m) {
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgBubble, _rgName, _rgText, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgBubble, _rgTail, _rgName, _rgText, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -134,6 +136,7 @@ static NSString *timeText(NSDictionary *m) {
     self.rgPill.hidden = self.rgPillBack.hidden = !pill;
     self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
     self.rgTicks.hidden = YES;
+    self.rgTail.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
         self.rgPillBack.frame = r;
@@ -143,13 +146,16 @@ static NSString *timeText(NSDictionary *m) {
     }
     NSDictionary *m = row[@"msg"];
     BOOL out = [m[@"out"] boolValue];
-    static UIImage *mine, *theirs;
-    if (!mine) {
-        mine = [RGFormat bubbleImageWithColor:rgb(0xe2f8cd) edge:rgb(0xa8c59b)];
-        theirs = [RGFormat bubbleImageWithColor:rgb(0xffffff) edge:rgb(0xb2c0cc)];
+    BOOL first = [row[@"first"] boolValue], last = [row[@"last"] boolValue];
+    CGRect bubble = [row[@"bubble"] CGRectValue];
+    self.rgBubble.image = [RGFormat bubbleImageOut:out first:first last:last];
+    self.rgBubble.frame = bubble;
+    if (last) {
+        // The tail at the bubble's square bottom corner (above its 1 px edge).
+        self.rgTail.image = [RGFormat tailImageOut:out];
+        self.rgTail.frame = CGRectMake(out ? CGRectGetMaxX(bubble) : bubble.origin.x - 7, CGRectGetMaxY(bubble) - 13, 7, 12);
+        self.rgTail.hidden = NO;
     }
-    self.rgBubble.image = out ? mine : theirs;
-    self.rgBubble.frame = [row[@"bubble"] CGRectValue];
     self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
     self.rgText.frame = [row[@"textFrame"] CGRectValue];
     UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : out ? rgb(0x5aa64b) : rgb(0x95a3b0);

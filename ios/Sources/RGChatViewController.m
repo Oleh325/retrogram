@@ -89,7 +89,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     barBack.image = [self barImage];
     [bar addSubview:barBack];
 
-    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(6, 7, b.size.width - 80, 30)];
+    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(6, 7, b.size.width - 6 - 8 - 34 - 6, 30)];
     input.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     input.borderStyle = UITextBorderStyleRoundedRect;
     input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
@@ -101,14 +101,14 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [bar addSubview:input];
     self.rgInput = input;
 
+    // The round blue button with the paper plane (0.2.0, like the website).
     UIButton *send = [UIButton buttonWithType:UIButtonTypeCustom];
-    send.frame = CGRectMake(b.size.width - 68, 7, 62, 30);
+    send.frame = CGRectMake(b.size.width - 6 - 34, 5, 34, 34);
     send.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [send setTitle:@"Send" forState:UIControlStateNormal];
-    send.titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    send.titleLabel.shadowOffset = CGSizeMake(0, -1);
-    [send setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.35] forState:UIControlStateNormal];
-    [send setBackgroundImage:[self sendImage] forState:UIControlStateNormal];
+    send.accessibilityLabel = @"Send";
+    [send setImage:[RGFormat sendButtonImage] forState:UIControlStateNormal];
+    send.showsTouchWhenHighlighted = NO;
+    send.adjustsImageWhenHighlighted = YES;
     [send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:send];
     self.rgSend = send;
@@ -173,7 +173,8 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, kBarHeight), YES, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[] = { 0.96, 0.97, 0.98, 1, 0.84, 0.86, 0.89, 1 };
+    // The website's compose bar: #f7f7f8 -> #dfe2e6.
+    CGFloat comps[] = { 0xf7 / 255.0, 0xf7 / 255.0, 0xf8 / 255.0, 1, 0xdf / 255.0, 0xe2 / 255.0, 0xe6 / 255.0, 1 };
     CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
     CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, kBarHeight), 0);
     CGGradientRelease(g);
@@ -216,27 +217,6 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     BOOL show = self.rgLoaded && ![self isAtBottom];
     if (show == !self.rgJump.hidden) return;
     self.rgJump.hidden = !show;
-}
-
-- (UIImage *)sendImage {
-    CGSize size = CGSizeMake(20, 30);
-    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
-    UIBezierPath *shape = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:6];
-    CGContextRef c = UIGraphicsGetCurrentContext();
-    CGContextSaveGState(c);
-    [shape addClip];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[] = { 0.40, 0.62, 0.90, 1, 0.16, 0.42, 0.78, 1 };
-    CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-    CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, size.height), 0);
-    CGGradientRelease(g);
-    CGColorSpaceRelease(space);
-    CGContextRestoreGState(c);
-    [[UIColor colorWithRed:0.12 green:0.30 blue:0.58 alpha:1] setStroke];
-    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.5, 0.5, size.width - 1, size.height - 1) cornerRadius:6] stroke];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return [image stretchableImageWithLeftCapWidth:9 topCapHeight:14];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

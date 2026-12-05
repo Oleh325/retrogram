@@ -17,4 +17,14 @@
 + (UIImage *)bubbleImageWithColor:(UIColor *)color edge:(UIColor *)edge;
 // Read ticks drawn like the website's (one or two, 11 / 15 x 10 pt).
 + (UIImage *)ticksImage:(BOOL)read color:(UIColor *)color;
+// ---- the iOS 6 look (0.2.0), from the website's CSS ----
++ (UIColor *)hex:(unsigned)rgb;
+// A bubble with Telegram's corners: 16 pt, 6 pt beside the bubbles of its
+// group, square at the tail (on the last of a group).
++ (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last;
++ (UIImage *)tailImageOut:(BOOL)out;   // 7 x 12, the website's SVG
++ (UIImage *)navBarImage;               // the glossy blue header
++ (UIImage *)sendButtonImage;           // round blue button with the paper plane
+// The website's icons (views/icons.js): @"send", @"mute", @"pin".
++ (UIImage *)icon:(NSString *)name side:(CGFloat)side color:(UIColor *)color;
 @end

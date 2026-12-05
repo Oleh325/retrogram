@@ -4,7 +4,7 @@ A native UIKit app for iOS 6 (armv7, iPhone 3GS to 5), sideloaded on
 jailbroken phones. It talks to a Retrogram server, which does the Telegram
 work as it does for the website.
 
-Status: 0.1.1, chats with sending (shown at once) and live updates, a ↓ button to the latest.
+Status: 0.2.0, the website's iOS 6 look (glossy bars, bubble tails, paper-plane send, mute and pin icons).
 The app goes through the website's releases in order, up to 1.1.x.
 
 ## Building (Linux / WSL)
@@ -27,7 +27,8 @@ The code uses ARC (iOS 5+ has it natively) and only APIs iOS 6 has.
 `.github/workflows/app-release.yml` builds the app on GitHub and publishes
 a release with `Retrogram-X.Y.Z.ipa` and the .deb when a tag `app-vX.Y.Z`
 is pushed. The version in `Resources/Info.plist` (both keys) and `control`
-must match the tag, or the build stops. App versions are separate from the
+must match the tag, or the build stops. The release text is that
+version's section of `CHANGELOG.md` (add it before tagging). App versions are separate from the
 server's.
 
 ## Server

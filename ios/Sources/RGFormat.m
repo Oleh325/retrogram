@@ -154,4 +154,161 @@ static NSString *initials(NSString *title) {
     return image;
 }
 
+#pragma mark - the iOS 6 look (0.2.0)
+
++ (UIColor *)hex:(unsigned)c {
+    return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
+}
+
+// A rounded rect with its own radius per corner.
+static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CGFloat bl) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    CGFloat x0 = CGRectGetMinX(r), y0 = CGRectGetMinY(r), x1 = CGRectGetMaxX(r), y1 = CGRectGetMaxY(r);
+    [p moveToPoint:CGPointMake(x0 + tl, y0)];
+    [p addLineToPoint:CGPointMake(x1 - tr, y0)];
+    if (tr) [p addArcWithCenter:CGPointMake(x1 - tr, y0 + tr) radius:tr startAngle:-M_PI_2 endAngle:0 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x1, y1 - br)];
+    if (br) [p addArcWithCenter:CGPointMake(x1 - br, y1 - br) radius:br startAngle:0 endAngle:M_PI_2 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x0 + bl, y1)];
+    if (bl) [p addArcWithCenter:CGPointMake(x0 + bl, y1 - bl) radius:bl startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
+    [p addLineToPoint:CGPointMake(x0, y0 + tl)];
+    if (tl) [p addArcWithCenter:CGPointMake(x0 + tl, y0 + tl) radius:tl startAngle:M_PI endAngle:3 * M_PI_2 clockwise:YES];
+    [p closePath];
+    return p;
+}
+
++ (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last {
+    static NSMutableDictionary *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d", out, first, last];
+    if (cache[key]) return cache[key];
+    CGFloat w = 40, h = 33;
+    CGFloat near = 6, far = 16;
+    CGFloat top = first ? far : near, bottom = last ? 0 : near;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
+    CGRect body = CGRectMake(0, 0, w, h - 1);
+    UIBezierPath *edge = out ? cornerPath(CGRectOffset(body, 0, 1), far, top, bottom, far) : cornerPath(CGRectOffset(body, 0, 1), top, far, far, bottom);
+    UIBezierPath *fill = out ? cornerPath(body, far, top, bottom, far) : cornerPath(body, top, far, far, bottom);
+    // The website's 1 px bottom border: rgba(0, 0, 0, 0.14) (out: a green one).
+    [[UIColor colorWithWhite:0 alpha:out ? 0.12 : 0.14] setFill];
+    [edge fill];
+    [(out ? [self hex:0xe3fbcd] : [UIColor whiteColor]) setFill];
+    [fill fill];
+    UIImage *image = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:17 topCapHeight:16];
+    UIGraphicsEndImageContext();
+    cache[key] = image;
+    return image;
+}
+
++ (UIImage *)tailImageOut:(BOOL)out {
+    static UIImage *inTail, *outTail;
+    UIImage *have = out ? outTail : inTail;
+    if (have) return have;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(7, 12), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    if (out) { // M0 0V12H7C4 11.4 1 9 0 3Z
+        [p moveToPoint:CGPointMake(0, 0)]; [p addLineToPoint:CGPointMake(0, 12)]; [p addLineToPoint:CGPointMake(7, 12)];
+        [p addCurveToPoint:CGPointMake(0, 3) controlPoint1:CGPointMake(4, 11.4) controlPoint2:CGPointMake(1, 9)];
+    } else {   // M7 0V12H0C3 11.4 6 9 7 3Z
+        [p moveToPoint:CGPointMake(7, 0)]; [p addLineToPoint:CGPointMake(7, 12)]; [p addLineToPoint:CGPointMake(0, 12)];
+        [p addCurveToPoint:CGPointMake(7, 3) controlPoint1:CGPointMake(3, 11.4) controlPoint2:CGPointMake(6, 9)];
+    }
+    [p closePath];
+    [(out ? [self hex:0xe3fbcd] : [UIColor whiteColor]) setFill];
+    [p fill];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (out) outTail = image; else inTail = image;
+    return image;
+}
+
+static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloat *stops) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSMutableArray *cg = [NSMutableArray array];
+    for (UIColor *color in colors) [cg addObject:(__bridge id)color.CGColor];
+    CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)cg, stops);
+    CGContextDrawLinearGradient(c, g, CGPointMake(0, CGRectGetMinY(r)), CGPointMake(0, CGRectGetMaxY(r)), 0);
+    CGGradientRelease(g);
+    CGColorSpaceRelease(space);
+}
+
++ (UIImage *)navBarImage {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, 44), YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    const CGFloat stops[] = { 0, 0.5, 0.51, 1 };
+    drawGradient(c, CGRectMake(0, 0, 1, 43), @[[self hex:0x6a9dd6], [self hex:0x4a7fbb], [self hex:0x3f72ad], [self hex:0x3a6aa3]], stops);
+    [[UIColor colorWithWhite:1 alpha:0.35] setFill];
+    UIRectFillUsingBlendMode(CGRectMake(0, 0, 1, 1), kCGBlendModeNormal);
+    [[self hex:0x2a5384] setFill];
+    UIRectFill(CGRectMake(0, 43, 1, 1));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
+}
+
++ (UIImage *)sendButtonImage {
+    CGFloat side = 34;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectMake(0, 0, side, side);
+    CGContextSaveGState(c);
+    CGContextAddEllipseInRect(c, r);
+    CGContextClip(c);
+    const CGFloat stops[] = { 0, 1 };
+    drawGradient(c, r, @[[self hex:0x64a8ea], [self hex:0x3a84cf]], stops);
+    // inset 0 1px 0 rgba(255,255,255,0.3)
+    [[UIColor colorWithWhite:1 alpha:0.3] setStroke];
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokeEllipseInRect(c, CGRectMake(0.5, 1.5, side - 1, side - 1));
+    CGContextRestoreGState(c);
+    [[self hex:0x2f6fae] setStroke];
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokeEllipseInRect(c, CGRectInset(r, 0.5, 0.5));
+    // The plane, 18 pt, a little right of center (it points right).
+    UIImage *plane = [self icon:@"send" side:18 color:[UIColor whiteColor]];
+    [plane drawAtPoint:CGPointMake((side - 18) / 2 + 1, (side - 18) / 2)];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (UIImage *)icon:(NSString *)name side:(CGFloat)side color:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [color setFill];
+    [color setStroke];
+    if ([name isEqualToString:@"send"]) {
+        // viewBox 24: M2.5 20.6 22 12 2.5 3.4 2.5 10.2 15.5 12 2.5 13.8z
+        CGContextScaleCTM(c, side / 24, side / 24);
+        CGFloat pts[] = { 2.5, 20.6, 22, 12, 2.5, 3.4, 2.5, 10.2, 15.5, 12, 2.5, 13.8 };
+        CGContextMoveToPoint(c, pts[0], pts[1]);
+        for (int i = 2; i < 12; i += 2) CGContextAddLineToPoint(c, pts[i], pts[i + 1]);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+    } else if ([name isEqualToString:@"mute"]) {
+        // viewBox 16: M2 5.5h2.6L8 2.5v11L4.6 10.5H2z, and an X (stroke 1.5)
+        CGContextScaleCTM(c, side / 16, side / 16);
+        CGContextMoveToPoint(c, 2, 5.5); CGContextAddLineToPoint(c, 4.6, 5.5); CGContextAddLineToPoint(c, 8, 2.5);
+        CGContextAddLineToPoint(c, 8, 13.5); CGContextAddLineToPoint(c, 4.6, 10.5); CGContextAddLineToPoint(c, 2, 10.5);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+        CGContextSetLineWidth(c, 1.5);
+        CGContextSetLineCap(c, kCGLineCapRound);
+        CGContextMoveToPoint(c, 10.5, 6); CGContextAddLineToPoint(c, 14.5, 10);
+        CGContextMoveToPoint(c, 14.5, 6); CGContextAddLineToPoint(c, 10.5, 10);
+        CGContextStrokePath(c);
+    } else if ([name isEqualToString:@"pin"]) {
+        CGContextScaleCTM(c, side / 16, side / 16);
+        CGFloat pts[] = { 10.6, 1.4, 14.6, 5.4, 13.2, 6.1, 10.9, 8.4, 11.3, 11.6, 10.3, 12.6, 7.5, 9.8, 3.2, 14.1,
+            1.9, 14.1, 1.9, 12.8, 6.2, 8.5, 3.4, 5.7, 4.4, 4.7, 7.6, 5.1, 9.9, 2.8 };
+        CGContextMoveToPoint(c, pts[0], pts[1]);
+        for (int i = 2; i < 30; i += 2) CGContextAddLineToPoint(c, pts[i], pts[i + 1]);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 @end

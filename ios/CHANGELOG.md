@@ -1,0 +1,37 @@
+# Retrogram app changelog
+
+Each version's section becomes its GitHub release notes
+(`.github/workflows/app-release.yml`). Newest first.
+
+## 0.2.0
+
+- The iOS 6 look of the website: glossy blue bars, bubbles with
+  Telegram's corners and tails, the chat background
+- A round blue send button with a paper plane
+- Mute and pin icons in the chat list
+
+## 0.1.1
+
+- A sent message shows at once, with a clock until Telegram confirms it
+- A round ↓ button above the message box goes back to the latest messages
+- Read ticks look like Telegram's
+- The message box's text is centered
+- Fixed crashes after sending a message and while loading older messages
+- If the app crashes, it offers to send a crash report to the server on the
+  next launch (only where the app stopped, no messages)
+
+## 0.1.0
+
+- Chats: messages in bubbles, grouped like Telegram, with date lines,
+  sender names in groups and service messages
+- The chat's status under its name (online, last seen, members)
+- Live updates while a chat is open; older messages load while scrolling up
+- Sending messages (the keyboard stays open); the reason shown where you
+  can't post
+
+## 0.0.1
+
+- Log in with your Telegram account (phone, code, two-step password) through
+  a Retrogram server
+- The chat list: live, with unread counts, ticks, drafts and online dots
+- Its own iOS 6 style icon

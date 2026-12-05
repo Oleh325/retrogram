@@ -3,6 +3,7 @@
 #import "RGLoginViewController.h"
 #import "RGChatListViewController.h"
 #import "RGCrash.h"
+#import "RGFormat.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -11,6 +12,13 @@
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RGCrash install];
+    // The website's glossy blue header on every navigation bar (0.2.0).
+    UINavigationBar *bar = [UINavigationBar appearance];
+    [bar setBackgroundImage:[RGFormat navBarImage] forBarMetrics:UIBarMetricsDefault];
+    [bar setTitleTextAttributes:@{ UITextAttributeTextColor: [UIColor whiteColor],
+        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.4],
+        UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)] }];
+    [[UIBarButtonItem appearance] setTintColor:[RGFormat hex:0x3a6aa3]];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
     [self showStart];
