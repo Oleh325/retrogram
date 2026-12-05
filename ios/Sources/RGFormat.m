@@ -345,4 +345,22 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
     return image;
 }
 
+// A video tile's mark (the website's): a 34 pt dark circle with a white
+// triangle, 13 x 16.
++ (UIImage *)videoMarkImage {
+    static UIImage *image;
+    if (image) return image;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(34, 34), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [[UIColor colorWithWhite:0 alpha:0.45] setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(0, 0, 34, 34));
+    [[UIColor whiteColor] setFill];
+    CGContextMoveToPoint(c, 13, 9); CGContextAddLineToPoint(c, 26, 17); CGContextAddLineToPoint(c, 13, 25);
+    CGContextClosePath(c);
+    CGContextFillPath(c);
+    image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 @end

@@ -410,16 +410,28 @@ function apiMessage(tg, chat, m) {
   const sending = m.sending_state ? m.sending_state._ : '';
   // Photos (app 0.3.0): their size, Telegram's tiny inline preview (base64
   // JPEG), the shown size (>= 460 px wide) and the largest, as /file links.
-  const info = m.content._ === 'messagePhoto' ? mediaInfo(m.content) : null;
-  const sizes = info ? m.content.photo.sizes.filter(function (z) { return z.photo && z.width > 0 && z.height > 0; }) : [];
-  const big = sizes.reduce(function (a, z) { return !a || z.width > a.width ? z : a; }, null);
-  const photo = info && big ? {
-    w: big.width,
-    h: big.height,
+  // Albums (app 0.3.1): items share `album`. Videos (in albums or not) are
+  // preview tiles (the video's JPEG thumbnail) until the app plays them.
+  const album = m.media_album_id && m.media_album_id !== '0' ? String(m.media_album_id) : '';
+  const isPhoto = m.content._ === 'messagePhoto';
+  const isVideoTile = m.content._ === 'messageVideo';
+  const info = isPhoto || isVideoTile ? mediaInfo(m.content) : null;
+  let w = 0, h = 0;
+  if (info && isPhoto) {
+    const big = m.content.photo.sizes.filter(function (z) { return z.photo && z.width > 0 && z.height > 0; })
+      .reduce(function (a, z) { return !a || z.width > a.width ? z : a; }, null);
+    if (big) { w = big.width; h = big.height; }
+  } else if (info) {
+    w = Math.round(1000 * info.ratio); h = 1000;
+  }
+  const photo = info && w && h ? {
+    w: w,
+    h: h,
     mini: info.mini && info.mini.data ? info.mini.data : '',
     src: info.src,
     full: info.full,
-    cached: !!info.cached
+    cached: !!info.cached,
+    video: !!info.video
   } : null;
   return {
     id: m.id,
@@ -431,6 +443,7 @@ function apiMessage(tg, chat, m) {
     text: photo ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     senderPhoto: apiFileUrl(tg.senderPhoto(m)),
     photo: photo,
+    album: photo ? album : '',
     service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m)).trim() : null,
     edited: !!m.edit_date,
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',

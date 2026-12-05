@@ -29,4 +29,5 @@
 + (UIImage *)icon:(NSString *)name side:(CGFloat)side color:(UIColor *)color;
 // The photo's download button: a 40 pt dark circle with the arrow.
 + (UIImage *)downloadButtonImage;
++ (UIImage *)videoMarkImage;      // play mark on a video tile
 @end

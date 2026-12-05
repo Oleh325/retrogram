@@ -1,6 +1,7 @@
 #import "RGMessageCell.h"
 #import "RGFormat.h"
 #import "RGImages.h"
+#import "RGPhotoTile.h"
 
 static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
@@ -25,14 +26,8 @@ UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat 
 @property (nonatomic, strong) UIImageView *rgTail;    // on the last bubble of a group
 @property (nonatomic, strong) UIImageView *rgAvatar;  // the sender's circle (groups)
 @property (nonatomic, copy) NSString *rgAvatarURL;
-@property (nonatomic, strong) UIImageView *rgPhoto;
+@property (nonatomic, strong) NSMutableArray *rgTiles;       // RGPhotoTile, reused
 @property (nonatomic, strong) UIImageView *rgPhotoPill;   // behind the time on a photo
-@property (nonatomic, strong) UIImageView *rgDownload;
-@property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
-@property (nonatomic, strong) NSDictionary *rgPhotoInfo;
-@property (nonatomic, assign) CGSize rgPhotoSize;
-@property (nonatomic, assign) UIEdgeInsets rgCorners;
-@property (nonatomic, assign) BOOL rgPhotoShown;           // the real picture is up
 @property (nonatomic, strong) UILabel *rgName;
 @property (nonatomic, strong) UILabel *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
@@ -61,6 +56,52 @@ static NSInteger tickCount(NSDictionary *m) {
     return [m[@"out"] boolValue] && [m[@"state"] isEqualToString:@"sent"] ? ([m[@"read"] boolValue] ? 2 : 1) : 0;
 }
 
+// An album's grid (the website's albumBlock): rows of 1-3 tiles, each row
+// as tall as it needs to be to fill the width with its tiles' aspect
+// ratios (each kept within 1:2 and 2:1), 70-230 pt, 2 pt gaps. Adds
+// { photo, frame } to tiles; returns the grid's height.
+static CGFloat clampRatio(NSDictionary *p);
+static CGFloat albumGrid(NSArray *items, CGFloat width, NSMutableArray *tiles) {
+    static const int patterns[11][4] = { {0}, {1}, {2}, {1, 2}, {2, 2}, {2, 3}, {3, 3}, {2, 2, 3}, {2, 3, 3}, {3, 3, 3}, {2, 2, 3, 3} };
+    NSUInteger n = items.count;
+    NSMutableArray *rows = [NSMutableArray array];
+    NSUInteger at = 0;
+    const int *pattern = patterns[MIN(n, (NSUInteger)10)];
+    for (int r = 0; r < 4 && pattern[r] && at < n; r++) {
+        NSUInteger count = MIN((NSUInteger)pattern[r], n - at);
+        [rows addObject:[items subarrayWithRange:NSMakeRange(at, count)]];
+        at += count;
+    }
+    while (at < n) {   // more than 10: rows of 3
+        NSUInteger count = MIN((NSUInteger)3, n - at);
+        [rows addObject:[items subarrayWithRange:NSMakeRange(at, count)]];
+        at += count;
+    }
+    const CGFloat gap = 2;
+    CGFloat y = 0;
+    for (NSArray *row in rows) {
+        CGFloat free = width - gap * (row.count - 1);
+        CGFloat ratios = 0;
+        for (NSDictionary *p in row) ratios += clampRatio(p);
+        CGFloat h = roundf(MIN(230, MAX(70, free / ratios)));
+        CGFloat left = free, x = 0;
+        for (NSUInteger k = 0; k < row.count; k++) {
+            NSDictionary *p = row[k];
+            CGFloat w = k == row.count - 1 ? left : roundf(free * clampRatio(p) / ratios);
+            left -= w;
+            [tiles addObject:@{ @"photo": p, @"frame": [NSValue valueWithCGRect:CGRectMake(x, y, w, h)] }];
+            x += w + gap;
+        }
+        y += h + gap;
+    }
+    return y - gap;
+}
+
+static CGFloat clampRatio(NSDictionary *p) {
+    CGFloat r = [p[@"w"] floatValue] / MAX(1.0f, [p[@"h"] floatValue]);
+    return MIN(MAX(r, 0.5f), 2);
+}
+
 // A photo bubble: [name] photo [caption + time], the bubble 3 pt around the
 // photo. Without a caption the time sits on a dark pill on the photo.
 // Photo corners follow the bubble's (minus its 3 pt), and are small (5) where
@@ -69,13 +110,22 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     NSDictionary *photo = m[@"photo"];
     BOOL out = [m[@"out"] boolValue];
     BOOL first = [row[@"first"] boolValue], last = [row[@"last"] boolValue];
-    CGFloat ratio = MAX(0.2f, [photo[@"w"] floatValue] / MAX(1.0f, [photo[@"h"] floatValue]));
-    CGFloat pw = kPhotoW, ph = roundf(pw / ratio);
-    if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(kPhotoMinW, roundf(ph * ratio)); }
     BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
     CGFloat maxW = width - 2 * kSide - (withAvatar ? kAvatar + 6 : 0) - 2 * kPhotoPad;
-    if (pw > maxW) { ph = roundf(ph * maxW / pw); pw = maxW; }
-
+    NSArray *items = [m[@"albumItems"] isKindOfClass:[NSArray class]] ? m[@"albumItems"] : @[photo];
+    // Tiles: frames inside the photo area (0, 0, pw, ph).
+    NSMutableArray *tiles = [NSMutableArray array];
+    CGFloat pw, ph;
+    if (items.count == 1) {
+        CGFloat ratio = MAX(0.2f, [photo[@"w"] floatValue] / MAX(1.0f, [photo[@"h"] floatValue]));
+        pw = kPhotoW; ph = roundf(pw / ratio);
+        if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(kPhotoMinW, roundf(ph * ratio)); }
+        if (pw > maxW) { ph = roundf(ph * maxW / pw); pw = maxW; }
+        [tiles addObject:@{ @"photo": photo, @"frame": [NSValue valueWithCGRect:CGRectMake(0, 0, pw, ph)] }];
+    } else {
+        pw = MIN(kPhotoW, maxW);
+        ph = albumGrid(items, pw, tiles);
+    }
     NSString *caption = m[@"text"];
     BOOL hasCaption = caption.length > 0;
     NSString *time = timeText(m);
@@ -117,7 +167,6 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     }
     CGRect bubble = CGRectMake(x, top, bw, y - top);
     row[@"bubble"] = [NSValue valueWithCGRect:bubble];
-    row[@"photoFrame"] = [NSValue valueWithCGRect:photoFrame];
 
     // Corners (the bubble's: 16 outside, 6 beside its group, 0 at the tail).
     CGFloat in0 = 16 - kPhotoPad, near = 6 - kPhotoPad;
@@ -127,7 +176,17 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (name) tl = tr = 5;
     if (hasCaption) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
-    row[@"corners"] = [NSValue valueWithUIEdgeInsets:UIEdgeInsetsMake(tl, tr, br, bl)];
+    // Each tile gets the area's corners where it touches them (else square).
+    NSMutableArray *placed = [NSMutableArray array];
+    for (NSDictionary *t in tiles) {
+        CGRect f = [t[@"frame"] CGRectValue];
+        BOOL left = f.origin.x < 1, right = CGRectGetMaxX(f) > pw - 1, topEdge = f.origin.y < 1, bottom = CGRectGetMaxY(f) > ph - 1;
+        UIEdgeInsets k = UIEdgeInsetsMake(topEdge && left ? tl : 0, topEdge && right ? tr : 0, bottom && right ? br : 0, bottom && left ? bl : 0);
+        [placed addObject:@{ @"photo": t[@"photo"],
+            @"frame": [NSValue valueWithCGRect:CGRectOffset(f, photoFrame.origin.x, photoFrame.origin.y)],
+            @"corners": [NSValue valueWithUIEdgeInsets:k] }];
+    }
+    row[@"tiles"] = placed;
 
     CGFloat height = CGRectGetMaxY(bubble) + (last ? 4 : 0);
     if (withAvatar && last)
@@ -211,16 +270,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgBubble = [[UIImageView alloc] init];
         _rgTail = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 7, 12)];
         _rgAvatar = [[UIImageView alloc] init];
-        _rgPhoto = [[UIImageView alloc] init];
-        _rgPhoto.userInteractionEnabled = YES;
-        [_rgPhoto addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(photoTapped)]];
+        _rgTiles = [NSMutableArray array];
         _rgPhotoPill = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithWhite:0 alpha:0.4]]];
-        _rgDownload = [[UIImageView alloc] initWithImage:[RGFormat downloadButtonImage]];
-        _rgSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
-        _rgSpinner.hidesWhenStopped = YES;
-        [_rgDownload addSubview:_rgSpinner];
-        _rgSpinner.center = CGPointMake(20, 20);
-        [_rgPhoto addSubview:_rgDownload];
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
         _rgText = [self label:textFont()];
@@ -234,7 +285,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgAvatar, _rgBubble, _rgTail, _rgPhoto, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgAvatar, _rgBubble, _rgTail, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -253,8 +304,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     self.rgTicks.hidden = YES;
     self.rgTail.hidden = YES;
     self.rgAvatar.hidden = YES;
-    self.rgPhoto.hidden = self.rgPhotoPill.hidden = YES;
-    self.rgPhotoInfo = nil;
+    self.rgPhotoPill.hidden = YES;
+    for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
         self.rgPillBack.frame = r;
@@ -291,7 +342,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             }];
         }
     }
-    if (row[@"photoFrame"]) [self showPhoto:m[@"photo"] row:row];
+    if (row[@"tiles"]) [self showTiles:row[@"tiles"]];
     self.rgText.hidden = !row[@"textFrame"];
     self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
     self.rgText.frame = row[@"textFrame"] ? [row[@"textFrame"] CGRectValue] : CGRectZero;
@@ -331,78 +382,23 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
 
 #pragma mark - photos
 
-// Photos the user loaded in this run (or that were already on the phone).
-static NSMutableSet *loadedPhotos(void) {
-    static NSMutableSet *set;
-    if (!set) set = [NSMutableSet set];
-    return set;
-}
-
-- (void)showPhoto:(NSDictionary *)photo row:(NSDictionary *)row {
-    CGRect f = [row[@"photoFrame"] CGRectValue];
-    UIEdgeInsets corners = [row[@"corners"] UIEdgeInsetsValue];
-    self.rgPhotoInfo = photo;
-    self.rgPhotoSize = f.size;
-    self.rgCorners = corners;
-    self.rgPhoto.frame = f;
-    self.rgPhoto.hidden = NO;
-    self.rgDownload.center = CGPointMake(f.size.width / 2, f.size.height / 2);
-    [self.rgSpinner stopAnimating];
-    NSString *src = photo[@"src"];
-    UIImage *have = [RGImages cachedPhoto:src size:f.size corners:corners];
-    self.rgPhotoShown = have != nil;
-    if (have) {
-        self.rgPhoto.image = have;
-        self.rgDownload.hidden = YES;
-        return;
+- (void)showTiles:(NSArray *)tiles {
+    while (self.rgTiles.count < tiles.count) {
+        RGPhotoTile *tile = [[RGPhotoTile alloc] initWithFrame:CGRectZero];
+        __weak RGMessageCell *weakSelf = self;
+        tile.onOpen = ^(RGPhotoTile *t) {
+            RGMessageCell *me = weakSelf;
+            if (me) [me.rgDelegate messageCell:me openPhoto:t.photo image:t.image];
+        };
+        // Above the bubble, under the time and its pill.
+        [self.contentView insertSubview:tile aboveSubview:self.rgTail];
+        [self.rgTiles addObject:tile];
     }
-    self.rgPhoto.image = [RGImages mini:photo[@"mini"] size:f.size corners:corners] ?: [self blankPhoto:f.size corners:corners];
-    BOOL known = [loadedPhotos() containsObject:src] || [photo[@"cached"] boolValue] || [RGImages haveFile:src];
-    self.rgDownload.hidden = known;
-    if (known) [self loadPhoto];
-}
-
-// A gray rounded box while there's nothing to show.
-- (UIImage *)blankPhoto:(CGSize)size corners:(UIEdgeInsets)k {
-    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
-    [rgb(0xb9c6d2) setFill];
-    UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:MAX(k.top, k.left)];
-    [p fill];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
-- (void)loadPhoto {
-    NSDictionary *photo = self.rgPhotoInfo;
-    NSString *src = photo[@"src"];
-    if (!src.length) return;
-    [loadedPhotos() addObject:src];
-    if (!self.rgDownload.hidden) [self.rgSpinner startAnimating];
-    __weak RGMessageCell *weakSelf = self;
-    [RGImages photo:src size:self.rgPhotoSize corners:self.rgCorners done:^(UIImage *image) {
-        RGMessageCell *me = weakSelf;
-        if (!me || me.rgPhotoInfo != photo) return;   // the cell shows another row now
-        [me.rgSpinner stopAnimating];
-        if (!image) {
-            // Failed: the button again, for another try.
-            [loadedPhotos() removeObject:src];
-            me.rgDownload.hidden = NO;
-            return;
-        }
-        me.rgPhoto.image = image;
-        me.rgDownload.hidden = YES;
-        me.rgPhotoShown = YES;
-    }];
-}
-
-- (void)photoTapped {
-    if (!self.rgPhotoInfo) return;
-    if (self.rgPhotoShown) {
-        [self.rgDelegate messageCell:self openPhoto:self.rgPhotoInfo image:self.rgPhoto.image];
-    } else if (![self.rgSpinner isAnimating]) {
-        self.rgDownload.hidden = NO;
-        [self loadPhoto];
+    for (NSUInteger i = 0; i < tiles.count; i++) {
+        NSDictionary *t = tiles[i];
+        RGPhotoTile *tile = self.rgTiles[i];
+        tile.hidden = NO;
+        [tile showPhoto:t[@"photo"] frame:[t[@"frame"] CGRectValue] corners:[t[@"corners"] UIEdgeInsetsValue]];
     }
 }
 

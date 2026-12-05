@@ -372,7 +372,44 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 
 // Messages to rows: a date line where the day changes, groups (same sender,
 // both normal messages, same day, < 15 min apart), names in groups.
+// Albums (0.3.1): consecutive messages with the same `album` become one
+// message for the rows: the first's sender, the last's time / ticks /
+// state, the caption of whichever item has one, and albumItems = the
+// items' photos (each with its message id, for later releases).
+- (NSArray *)mergeAlbums:(NSArray *)messages {
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:messages.count];
+    NSUInteger i = 0;
+    while (i < messages.count) {
+        NSDictionary *m = messages[i];
+        NSString *album = [m[@"album"] isKindOfClass:[NSString class]] ? m[@"album"] : @"";
+        NSUInteger j = i + 1;
+        if (album.length) {
+            while (j < messages.count && [messages[j][@"album"] isEqual:album]) j++;
+        }
+        if (j - i < 2) { [out addObject:m]; i = j; continue; }
+        NSArray *items = [messages subarrayWithRange:NSMakeRange(i, j - i)];
+        NSMutableDictionary *merged = [[items lastObject] mutableCopy];
+        merged[@"sender"] = m[@"sender"] ?: @"";
+        merged[@"senderId"] = m[@"senderId"] ?: @0;
+        if (m[@"senderColor"]) merged[@"senderColor"] = m[@"senderColor"];
+        if (m[@"senderPhoto"]) merged[@"senderPhoto"] = m[@"senderPhoto"];
+        merged[@"photo"] = m[@"photo"];
+        NSString *caption = @"";
+        NSMutableArray *photos = [NSMutableArray array];
+        for (NSDictionary *item in items) {
+            if (!caption.length && [item[@"text"] length]) caption = item[@"text"];
+            if ([item[@"photo"] isKindOfClass:[NSDictionary class]]) [photos addObject:item[@"photo"]];
+        }
+        merged[@"text"] = caption;
+        merged[@"albumItems"] = photos;
+        [out addObject:merged];
+        i = j;
+    }
+    return out;
+}
+
 - (NSMutableArray *)rowsFor:(NSArray *)messages {
+    messages = [self mergeAlbums:messages];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:messages.count + 8];
     NSDictionary *prev = nil;
     NSMutableDictionary *prevRow = nil;

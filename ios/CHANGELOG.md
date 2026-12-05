@@ -3,6 +3,16 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.3.1
+
+- Albums show as one message with a photo grid, like Telegram's, with the
+  caption under it
+- Videos show their preview picture with a play mark (in albums too);
+  playing them comes later
+- Each photo of an album loads on its own (tap its download button)
+
+(Needs server 1.1.8.)
+
 ## 0.3.0
 
 - Profile photos in the chat list, beside group messages and in the chat

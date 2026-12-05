@@ -2709,13 +2709,22 @@ body.crop-page {
 }
 
 .media-item.note {
+  /* Not the form hint .note's margin (0 15px 15px): it pushed video
+     messages off the right edge and left room under them (fixed in 1.1.8). */
+  margin: 0;
   border-radius: 50%;
 }
 
-/* A video message has no bubble around it, like Telegram. */
-.bubble.round {
+/* A video message has no bubble around it, like Telegram. Every theme and
+   side is listed: .dark .out .bubble is more specific than .bubble.round
+   and painted a bubble around our own video messages (fixed in 1.1.8). */
+.bubble.round,
+.out .bubble.round,
+.dark .bubble.round,
+.dark .out .bubble.round {
+  max-width: none;
   padding: 0;
-  background: none;
+  background: transparent;
   border: 0;
 }
 

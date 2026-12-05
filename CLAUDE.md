@@ -836,7 +836,9 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   fetched by `RGImages`: at most 3 at a time, drawn off the main thread at
   their shown size and already clipped (no `masksToBounds` on rows), kept
   in memory and on disk (`Library/Caches/images`, only `?u=` links);
-  `RGPhotoViewer` is the full-screen viewer). Properties use an `rg` prefix: UIKit's view controllers have
+  `RGPhotoViewer` is the full-screen viewer; 0.3.1: albums, `album` in
+  the API, merged into one row by `mergeAlbums`, laid out by `albumGrid`
+  (the website's `albumBlock`), each tile an `RGPhotoTile`). Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`
