@@ -5,6 +5,7 @@ static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
 static const CGFloat kPadY = 6;
 static const CGFloat kSide = 12;        // bubble to screen edge (room for the 7 pt tail)
+static const CGFloat kAvatar = 32;      // a sender's circle in groups (the website's .avatar.small)
 
 static UIFont *textFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:16]; return f; }
 static UIFont *nameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
@@ -20,6 +21,7 @@ UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat 
 @interface RGMessageCell ()
 @property (nonatomic, strong) UIImageView *rgBubble;
 @property (nonatomic, strong) UIImageView *rgTail;    // on the last bubble of a group
+@property (nonatomic, strong) UIImageView *rgAvatar;  // the sender's circle (groups)
 @property (nonatomic, strong) UILabel *rgName;
 @property (nonatomic, strong) UILabel *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
@@ -84,7 +86,11 @@ static NSString *timeText(NSDictionary *m) {
         bw = MAX(bw, nameW) + 2 * kPadX;
         bh += nameH + 2 * kPadY;
         BOOL out = [m[@"out"] boolValue];
-        CGFloat x = out ? width - kSide - bw : kSide;
+        // Groups: others' bubbles move right of the sender's circle, which
+        // sits beside the last bubble of a group (like the website's 40 px).
+        BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
+        CGFloat x = out ? width - kSide - bw : kSide + (withAvatar ? kAvatar + 6 : 0);
+        if (withAvatar) bw = MIN(bw, width - x - kSide - 30);
         CGFloat top = [row[@"first"] boolValue] ? 6 : 2;
         CGRect bubble = CGRectMake(x, top, bw, bh);
         row[@"bubble"] = [NSValue valueWithCGRect:bubble];
@@ -93,6 +99,8 @@ static NSString *timeText(NSDictionary *m) {
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
         height = top + bh + ([row[@"last"] boolValue] ? 4 : 0);
+        if (withAvatar && [row[@"last"] boolValue])
+            row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, top + bh - kAvatar, kAvatar, kAvatar)];
     }
     row[@"height"] = @(height);
     row[@"width"] = @(width);
@@ -106,6 +114,7 @@ static NSString *timeText(NSDictionary *m) {
         self.contentView.backgroundColor = RGChatBackground();
         _rgBubble = [[UIImageView alloc] init];
         _rgTail = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 7, 12)];
+        _rgAvatar = [[UIImageView alloc] init];
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
         _rgText = [self label:textFont()];
@@ -119,7 +128,7 @@ static NSString *timeText(NSDictionary *m) {
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgBubble, _rgTail, _rgName, _rgText, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgAvatar, _rgBubble, _rgTail, _rgName, _rgText, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -137,6 +146,7 @@ static NSString *timeText(NSDictionary *m) {
     self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
     self.rgTicks.hidden = YES;
     self.rgTail.hidden = YES;
+    self.rgAvatar.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
         self.rgPillBack.frame = r;
@@ -155,6 +165,12 @@ static NSString *timeText(NSDictionary *m) {
         self.rgTail.image = [RGFormat tailImageOut:out];
         self.rgTail.frame = CGRectMake(out ? CGRectGetMaxX(bubble) : bubble.origin.x - 7, CGRectGetMaxY(bubble) - 13, 7, 12);
         self.rgTail.hidden = NO;
+    }
+    if (row[@"avatarFrame"]) {
+        self.rgAvatar.image = [RGFormat avatarForTitle:m[@"sender"] colorId:(m[@"senderColor"] ? [m[@"senderColor"] integerValue] : -1)
+            chatId:[m[@"senderId"] longLongValue] saved:NO side:kAvatar];
+        self.rgAvatar.frame = [row[@"avatarFrame"] CGRectValue];
+        self.rgAvatar.hidden = NO;
     }
     self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
     self.rgText.frame = [row[@"textFrame"] CGRectValue];
@@ -180,7 +196,7 @@ static NSString *timeText(NSDictionary *m) {
     self.rgName.hidden = ![row[@"name"] boolValue];
     if (!self.rgName.hidden) {
         self.rgName.text = m[@"sender"];
-        self.rgName.textColor = [RGFormat accentColor:-1 chatId:[m[@"senderId"] longLongValue]];
+        self.rgName.textColor = [RGFormat accentColor:(m[@"senderColor"] ? [m[@"senderColor"] integerValue] : -1) chatId:[m[@"senderId"] longLongValue]];
         self.rgName.frame = [row[@"nameFrame"] CGRectValue];
     }
 }

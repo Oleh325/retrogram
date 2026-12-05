@@ -828,7 +828,9 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   2 s, not while scrolling; older messages near the top, keeping the
   offset; the send bar follows the keyboard, which stays open after
   sending; 0.1.1: a sent message shows at once with a clock, and a round
-  ↓ button shows when not at the bottom). Properties use an `rg` prefix: UIKit's view controllers have
+  ↓ button shows when not at the bottom; 0.2.0: the website's iOS 6 look,
+  drawn in code in `RGFormat`; 0.2.1: letter circles for senders in groups
+  and in the header, from `senderColor` / `color` / `saved` in the API). Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`

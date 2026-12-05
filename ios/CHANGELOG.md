@@ -3,6 +3,14 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.2.1
+
+- Letter circles beside others' messages in groups, in each sender's color
+- The chat's circle on the right of the chat header
+- Saved Messages shows a bookmark instead of a star
+
+(Needs server 1.1.6 for the senders' own colors.)
+
 ## 0.2.0
 
 - The iOS 6 look of the website: glossy blue bars, bubbles with

@@ -58,7 +58,8 @@ file current: tick off what ships and adjust what's next.
 | ✅ 1.1.3 | App API (`/api/v1`): login and the chat list, for app 0.0.1 | The app repeats the website's releases in order |
 | ✅ 1.1.4 | App API: chats (messages, live updates, older messages, sending), for app 0.1.0 | |
 | ✅ 1.1.5 | App crash reports (`POST /api/v1/crash`), for app 0.1.1 | |
-| app 0.2.0 | The website's iOS 6 look in the app: glossy bars, bubble corners and tails, paper-plane send button, mute and pin icons | No server change |
+| ✅ app 0.2.0 | The website's iOS 6 look in the app: glossy bars, bubble corners and tails, paper-plane send button, mute and pin icons | No server change |
+| ✅ 1.1.6 / app 0.2.1 | Letter circles in the app: senders in groups, the chat header, a bookmark for Saved Messages. The website's 0.2.1 / 0.2.2 (list scrolling, paging, style fixes) are already in the app's 0.1.x | Pictures come with the website's photo releases |
 | app, later | **Multi-line messages in the app**: the message box grows with the text, and the keyboard's return key adds a line break instead of sending (the Send button sends) | Requested with app 0.1.0. The website keeps its single-line box (iOS 6 can't label a textarea's key) |
 | after 1.1.0 | **Native iOS 6 app** (sideloaded IPA for jailbroken phones), built from 1.1.0's features. The website then stays at 1.1.x with bug fixes only | Native lists scroll smoothly, and an app can record voice and video messages, compress photos and videos on the phone, and keep uploading in the background |
 

@@ -32,11 +32,17 @@ static NSString *initials(NSString *title) {
     UIColor *color = saved ? [UIColor colorWithRed:0.40 green:0.67 blue:0.87 alpha:1] : [self accentColor:colorId chatId:chatId];
     [color setFill];
     CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, side, side));
-    NSString *text = saved ? @"★" : initials(title);
-    UIFont *font = [UIFont boldSystemFontOfSize:side * 0.38];
-    CGSize size = [text sizeWithFont:font];
-    [[UIColor whiteColor] set];
-    [text drawAtPoint:CGPointMake((side - size.width) / 2, (side - size.height) / 2) withFont:font];
+    if (saved) {
+        // The website's bookmark (viewBox 24: M6 3h12v18l-6-4.5L6 21z), half the circle.
+        UIImage *mark = [self icon:@"bookmark" side:roundf(side / 2) color:[UIColor whiteColor]];
+        [mark drawAtPoint:CGPointMake(roundf(side / 4), roundf(side / 4) - 1)];
+    } else {
+        NSString *text = initials(title);
+        UIFont *font = [UIFont boldSystemFontOfSize:side * 0.38];
+        CGSize size = [text sizeWithFont:font];
+        [[UIColor whiteColor] set];
+        [text drawAtPoint:CGPointMake((side - size.width) / 2, (side - size.height) / 2) withFont:font];
+    }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     [cache setObject:image forKey:key];
@@ -297,6 +303,12 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         CGContextMoveToPoint(c, 10.5, 6); CGContextAddLineToPoint(c, 14.5, 10);
         CGContextMoveToPoint(c, 14.5, 6); CGContextAddLineToPoint(c, 10.5, 10);
         CGContextStrokePath(c);
+    } else if ([name isEqualToString:@"bookmark"]) {
+        CGContextScaleCTM(c, side / 24, side / 24);
+        CGContextMoveToPoint(c, 6, 3); CGContextAddLineToPoint(c, 18, 3); CGContextAddLineToPoint(c, 18, 21);
+        CGContextAddLineToPoint(c, 12, 16.5); CGContextAddLineToPoint(c, 6, 21);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
     } else if ([name isEqualToString:@"pin"]) {
         CGContextScaleCTM(c, side / 16, side / 16);
         CGFloat pts[] = { 10.6, 1.4, 14.6, 5.4, 13.2, 6.1, 10.9, 8.4, 11.3, 11.6, 10.3, 12.6, 7.5, 9.8, 3.2, 14.1,

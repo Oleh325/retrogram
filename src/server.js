@@ -413,6 +413,7 @@ function apiMessage(tg, chat, m) {
     out: !!m.is_outgoing && !isChannel,
     sender: tg.senderName(m),
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
+    senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
     text: text !== null ? text : '',
     service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m)).trim() : null,
     edited: !!m.edit_date,
@@ -434,6 +435,8 @@ async function apiChatAnswer(res, tg, chat, since, v) {
   res.json({
     version: version,
     title: tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    saved: tg.isSavedMessages(chat),
+    color: chat.accent_color_id,
     status: tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,

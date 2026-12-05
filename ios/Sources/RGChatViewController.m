@@ -13,6 +13,9 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @interface RGChatViewController ()
 @property (nonatomic, assign) long long rgChatId;
 @property (nonatomic, copy) NSString *rgTitleText;
+@property (nonatomic, assign) NSInteger rgColor;           // the chat's accent (its circle)
+@property (nonatomic, assign) BOOL rgSaved;
+@property (nonatomic, strong) UIImageView *rgHeaderAvatar; // right of the header (0.2.1)
 @property (nonatomic, strong) UITableView *rgTable;
 @property (nonatomic, strong) UIView *rgBar;
 @property (nonatomic, strong) UITextField *rgInput;
@@ -38,10 +41,12 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 
 @implementation RGChatViewController
 
-- (id)initWithChatId:(long long)chatId title:(NSString *)title {
+- (id)initWithChat:(NSDictionary *)chat {
     if ((self = [super init])) {
-        _rgChatId = chatId;
-        _rgTitleText = [title copy];
+        _rgChatId = [chat[@"id"] longLongValue];
+        _rgTitleText = [chat[@"title"] copy];
+        _rgColor = chat[@"color"] && chat[@"color"] != [NSNull null] ? [chat[@"color"] integerValue] : -1;
+        _rgSaved = [chat[@"saved"] boolValue];
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         self.hidesBottomBarWhenPushed = YES;
@@ -148,6 +153,18 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [titleView addSubview:self.rgStatusLabel];
     self.navigationItem.titleView = titleView;
     [self layoutTitle];
+
+    // The chat's circle on the right of the header, like the website's
+    // (letters for now; pictures come in a later release).
+    UIImageView *avatar = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    self.rgHeaderAvatar = avatar;
+    [self showHeaderAvatar];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:avatar];
+}
+
+- (void)showHeaderAvatar {
+    self.rgHeaderAvatar.image = [RGFormat avatarForTitle:self.rgTitleLabel.text ?: self.rgTitleText colorId:self.rgColor
+        chatId:self.rgChatId saved:self.rgSaved side:32];
 }
 
 - (UILabel *)navLabel:(UIFont *)font frame:(CGRect)frame {
@@ -313,6 +330,9 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgLoaded = YES;
     self.rgVersion = [json[@"version"] description];
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
+    if (json[@"saved"]) self.rgSaved = [json[@"saved"] boolValue];
+    if ([json[@"color"] isKindOfClass:[NSNumber class]]) self.rgColor = [json[@"color"] integerValue];
+    [self showHeaderAvatar];
     self.rgStatusLabel.text = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
     [self layoutTitle];
     self.rgGroup = [json[@"group"] boolValue];
@@ -361,7 +381,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
             date - [prev[@"date"] doubleValue] < kGroupGap;
         if (!attached && prevRow) prevRow[@"last"] = @YES;
         NSMutableDictionary *row = [@{ @"kind": @"msg", @"msg": m, @"first": @(!attached), @"last": @NO,
-            @"name": @(!attached && self.rgGroup && ![m[@"out"] boolValue]) } mutableCopy];
+            @"name": @(!attached && self.rgGroup && ![m[@"out"] boolValue]), @"avatar": @(self.rgGroup) } mutableCopy];
         [rows addObject:row];
         prev = m;
         prevRow = row;

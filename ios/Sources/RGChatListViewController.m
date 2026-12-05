@@ -142,7 +142,7 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *chat = self.rgChats[indexPath.row];
-    RGChatViewController *vc = [[RGChatViewController alloc] initWithChatId:[chat[@"id"] longLongValue] title:chat[@"title"]];
+    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat];
     [self.navigationController pushViewController:vc animated:YES];
 }
 

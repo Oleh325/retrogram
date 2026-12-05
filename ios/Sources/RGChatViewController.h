@@ -4,5 +4,6 @@
 // open; the server answers 204 when nothing changed), older ones while
 // scrolling up, and a send bar that rides on the keyboard.
 @interface RGChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
-- (id)initWithChatId:(long long)chatId title:(NSString *)title;
+// A chat row of /api/v1/chats (id, title, color, saved).
+- (id)initWithChat:(NSDictionary *)chat;
 @end
