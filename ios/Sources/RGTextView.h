@@ -1,0 +1,36 @@
+#import <UIKit/UIKit.h>
+
+// Formatted message text (app 0.5.5), drawn with CoreText: iOS 6's labels
+// can't say which character a tap hit (NSLayoutManager came with iOS 7),
+// and links and spoilers need that. Measuring uses CoreText too, so the
+// size always matches the drawing.
+//
+// Entities are the API's { t, o, l, u?, user? } (UTF-16 offsets, as
+// NSString): bold, italic, underline, strike, code, pre, spoiler, quote,
+// url, email, phone, mention, mentionName, tag. Links are blue; a spoiler
+// is a gray block until tapped; a quote gets a bar on its left.
+
+@class RGTextView;
+
+@protocol RGTextViewDelegate <NSObject>
+// kind: @"url" (value: the URL), @"email", @"phone", @"mention" (the
+// username without @) or @"user" (an id).
+- (void)textView:(RGTextView *)view openLink:(NSString *)kind value:(NSString *)value;
+@end
+
+@interface RGTextView : UIView
+@property (nonatomic, weak) id<RGTextViewDelegate> delegate;
+@property (nonatomic, strong, readonly) NSAttributedString *text;
+// Spoilers revealed (by their offset), kept by the row across redraws.
+@property (nonatomic, strong) NSMutableSet *revealed;
+
+// The text with its entities, in the bubble's font and color.
++ (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities font:(UIFont *)font color:(UIColor *)color;
+// Its layout within width, made once and kept with the row: size (CGSize,
+// whole points), single (one line's width, else -1), lastW (the last
+// line's width), decor, and frame (CoreText's, which the view draws).
++ (NSDictionary *)layout:(NSAttributedString *)text width:(CGFloat)width;
+- (void)setText:(NSAttributedString *)text layout:(NSDictionary *)layout;
+// Is there a link or a hidden spoiler at this point (so a tap is ours)?
+- (BOOL)isActiveAt:(CGPoint)point;
+@end

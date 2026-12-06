@@ -3,6 +3,49 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.5.7
+
+Includes 0.5.0 to 0.5.6.
+
+- Search at the top of the chat list: chats by name, then messages in all
+  your chats (more load as you scroll); a message opens its chat there
+- The menu (☰, top left) slides in from the left like the website's: your
+  profile photo, name, @username and phone, Log out, and the versions
+- A chat with nothing kept yet opens on its background with a loader in
+  the middle, and a loader shows above the first message while older
+  ones exist (scrolling into the top shows it while they come)
+- The chat list and the chats you open are kept on the phone: the app
+  opens on them at once, also without internet, then brings them up to
+  date (the newest 100 messages of the last 60 chats)
+- The newest messages of the chats on screen, the top 15 and the pinned
+  ones load before you open them, so they open at once; a channel opens
+  with its Mute bar
+- Chats load 100 messages at a time, the next 100 when 25 are left above
+- Smooth scrolling: answers are read and messages measured in the
+  background, only the rows that changed are replaced, once the list has
+  really stopped; scrolling into the top with older messages ready stops
+  there and shows them at once
+- Jumping to an old message (the pinned one, a reply) works however far
+  back it is (up to 3,000 messages)
+- One loader for media: the website's dark circle with an arrow, then a
+  turning ring with a ✕ that stops the download; in chats and in the
+  photo viewer, which shows a blurry preview while the photo loads.
+  Offline, the loader keeps turning and the download starts once the
+  phone is back online
+- Fixes: the sender's picture on the last message of each day, photos
+  without a caption have no tail and round corners, the time goes at the
+  end of a long message's last line when it fits,
+  no white boxes on a tapped chat row, a dark bar behind the photo
+  viewer's counter
+- Formatted text: bold, italic, underline, strikethrough, code, quotes and
+  spoilers (tap to reveal)
+- Links open in Safari; t.me links, @mentions and mentions open the chat in
+  the app (a t.me post link opens it at that post)
+- Groups and channels you're not in show a Join button; channels you only
+  read show Mute / Unmute instead of the message box
+
+(Needs server 1.1.12.)
+
 ## 0.4.1
 
 Includes 0.4.0.

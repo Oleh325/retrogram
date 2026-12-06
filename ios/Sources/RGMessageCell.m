@@ -2,6 +2,7 @@
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGPhotoTile.h"
+#import "RGTextView.h"
 
 static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
@@ -10,13 +11,14 @@ static const CGFloat kSide = 12;        // bubble to screen edge (room for the 7
 static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 120, kPhotoPad = 3; // the website's
 static const CGFloat kAvatar = 32;      // a sender's circle in groups (the website's .avatar.small)
 
-static UIFont *textFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:16]; return f; }
-static UIFont *nameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
-static UIFont *timeFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:11]; return f; }
-static UIFont *quoteFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:13]; return f; }
-static UIFont *quoteNameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
+// (dispatch_once: rows are also measured in the background, 0.5.6)
+static UIFont *textFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:16]; }); return f; }
+static UIFont *nameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
+static UIFont *timeFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:11]; }); return f; }
+static UIFont *quoteFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
+static UIFont *quoteNameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 static const CGFloat kQuoteH = 34, kQuoteGap = 4;   // a reply's quote (0.4.1)
-static UIFont *dayFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
+static UIFont *dayFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 
 static UIColor *rgb(unsigned c) {
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
@@ -37,7 +39,7 @@ UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat 
 @property (nonatomic, strong) UILabel *rgQuoteName, *rgQuoteText;
 @property (nonatomic, assign) long long rgQuoteId;
 @property (nonatomic, strong) UIView *rgFlash;        // the highlight after a jump
-@property (nonatomic, strong) UILabel *rgText;
+@property (nonatomic, strong) RGTextView *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
 @property (nonatomic, strong) UILabel *rgPill;   // date lines and service messages
@@ -57,6 +59,24 @@ static NSString *timeText(NSDictionary *m) {
         else if ([state isEqualToString:@"failed"]) t = [t stringByAppendingString:@" !"];
     }
     return t;
+}
+
+// The message's text with its formatting and its layout (0.5.5), made
+// once per row (rows are kept across refreshes while the message is the
+// same: CoreText measuring is the costly part).
+static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDictionary *m, CGFloat width) {
+    NSDictionary *have = row[@"layout"];
+    if (have && [row[@"layoutWidth"] floatValue] == width) return have;
+    NSAttributedString *rich = row[@"rich"];
+    if (!rich) {
+        NSArray *entities = [m[@"entities"] isKindOfClass:[NSArray class]] ? m[@"entities"] : @[];
+        rich = [RGTextView text:text entities:entities font:textFont() color:[UIColor blackColor]];
+        row[@"rich"] = rich;
+    }
+    NSDictionary *layout = [RGTextView layout:rich width:width];
+    row[@"layout"] = layout;
+    row[@"layoutWidth"] = @(width);
+    return layout;
 }
 
 // A reply's quote: the wider of its two lines plus the bar, within inner.
@@ -130,6 +150,11 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     NSDictionary *photo = m[@"photo"];
     BOOL out = [m[@"out"] boolValue];
     BOOL first = [row[@"first"] boolValue], last = [row[@"last"] boolValue];
+    // Only a photo (no caption): no tail, so its corner is round like the
+    // others (showRow draws such a bubble as a group's middle one).
+    BOOL noTail = [m[@"text"] length] == 0;
+    row[@"noTail"] = @(noTail);
+    BOOL tailCorner = last && !noTail;
     BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
     CGFloat maxW = width - 2 * kSide - (withAvatar ? kAvatar + 6 : 0) - 2 * kPhotoPad;
     NSArray *items = [m[@"albumItems"] isKindOfClass:[NSArray class]] ? m[@"albumItems"] : @[photo];
@@ -141,6 +166,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         pw = kPhotoW; ph = roundf(pw / ratio);
         if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(kPhotoMinW, roundf(ph * ratio)); }
         if (pw > maxW) { ph = roundf(ph * maxW / pw); pw = maxW; }
+        // Very wide: at least 100 tall (cropped to fill), so the download
+        // button fits inside the photo.
+        ph = MAX(ph, 100);
         [tiles addObject:@{ @"photo": photo, @"frame": [NSValue valueWithCGRect:CGRectMake(0, 0, pw, ph)] }];
     } else {
         pw = MIN(kPhotoW, maxW);
@@ -175,12 +203,15 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     y += ph;
     if (hasCaption) {
         CGFloat inner = bw - 2 * kPadX;
-        CGSize textSize = [caption sizeWithFont:textFont() constrainedToSize:CGSizeMake(inner, 10000) lineBreakMode:NSLineBreakByWordWrapping];
-        CGSize oneLine = [caption sizeWithFont:textFont()];
-        BOOL single = oneLine.width <= inner && [caption rangeOfString:@"\n"].location == NSNotFound;
+        NSDictionary *layout = textLayout(row, caption, m, inner);
+        CGSize textSize = [layout[@"size"] CGSizeValue];
+        CGFloat lineW = [layout[@"single"] floatValue];
+        CGSize oneLine = CGSizeMake(lineW, 0);
+        BOOL single = lineW >= 0;
         CGFloat textH = ceilf(textSize.height);
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, ceilf(textSize.width), textH)];
-        BOOL beside = single && oneLine.width + 8 + timeW <= inner;
+        CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
+        BOOL beside = (single && oneLine.width + 8 + timeW <= inner) || (lastW >= 0 && lastW + 8 + timeW <= inner);
         y += kPadY + textH + (beside ? 0 : 14) + kPadY;
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13, timeW, 13)];
     } else {
@@ -196,8 +227,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     // Corners (the bubble's: 16 outside, 6 beside its group, 0 at the tail).
     CGFloat in0 = 16 - kPhotoPad, near = 6 - kPhotoPad;
     CGFloat tl, tr, br, bl;
-    if (out) { tl = in0; tr = first ? in0 : near; br = last ? 0 : near; bl = in0; }
-    else     { tl = first ? in0 : near; tr = in0; br = in0; bl = last ? 0 : near; }
+    if (out) { tl = in0; tr = first ? in0 : near; br = tailCorner ? 0 : (last ? in0 : near); bl = in0; }
+    else     { tl = first ? in0 : near; tr = in0; br = in0; bl = tailCorner ? 0 : (last ? in0 : near); }
     if (name || reply) tl = tr = 5;
     if (hasCaption) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
@@ -239,15 +270,22 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         }
         NSString *text = [m[@"text"] length] ? m[@"text"] : @" ";
         NSString *time = timeText(m);
-        CGFloat inner = kMaxBubble - 2 * kPadX;
+        // Beside a sender's picture (groups) the bubble has less room: the
+        // text is measured for that width, or its opaque box stuck out of
+        // the bubble on the right (0.5.7).
+        BOOL besidePicture = [row[@"avatar"] boolValue] && ![m[@"out"] boolValue];
+        CGFloat maxBubble = besidePicture ? MIN(kMaxBubble, width - (kSide + kAvatar + 6) - kSide - 30) : kMaxBubble;
+        CGFloat inner = maxBubble - 2 * kPadX;
         // Sent messages of ours: ticks after the time (11 or 15 pt + 3).
         NSInteger ticks = [m[@"out"] boolValue] && [m[@"state"] isEqualToString:@"sent"] ? ([m[@"read"] boolValue] ? 2 : 1) : 0;
         CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
         CGSize timeSize = CGSizeMake(ceilf([time sizeWithFont:timeFont()].width) + ticksW, 13);
         row[@"ticks"] = @(ticks);
-        CGSize oneLine = [text sizeWithFont:textFont()];
-        CGSize textSize = [text sizeWithFont:textFont() constrainedToSize:CGSizeMake(inner, 10000) lineBreakMode:NSLineBreakByWordWrapping];
-        BOOL single = oneLine.width <= inner && textSize.height <= oneLine.height + 1 && [text rangeOfString:@"\n"].location == NSNotFound;
+        NSDictionary *layout = textLayout(row, text, m, inner);
+        CGSize textSize = [layout[@"size"] CGSizeValue];
+        CGFloat lineW = [layout[@"single"] floatValue];
+        CGSize oneLine = CGSizeMake(lineW, 0);
+        BOOL single = lineW >= 0;
         CGFloat nameH = 0, nameW = 0;
         if ([row[@"name"] boolValue]) {
             nameH = 17;
@@ -257,9 +295,15 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         CGFloat quoteH = reply ? kQuoteH + kQuoteGap : 0;
         if (reply) nameW = MAX(nameW, quoteWidth(reply, inner));
         CGFloat bw, bh, textW = ceilf(textSize.width), textH = ceilf(textSize.height);
+        CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
         if (single && oneLine.width + 8 + timeSize.width <= inner) {
             // The time fits beside the text, on the same line.
             bw = ceilf(oneLine.width) + 8 + ceilf(timeSize.width);
+            bh = textH;
+        } else if (lastW >= 0 && lastW + 8 + timeSize.width <= inner) {
+            // Several lines, and the last one has room for the time (like
+            // the website's .meta-space): no line of its own.
+            bw = MAX(textW, ceilf(lastW) + 8 + ceilf(timeSize.width));
             bh = textH;
         } else {
             // The time on a line of its own, at the bottom right.
@@ -273,7 +317,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         // sits beside the last bubble of a group (like the website's 40 px).
         BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
         CGFloat x = out ? width - kSide - bw : kSide + (withAvatar ? kAvatar + 6 : 0);
-        if (withAvatar) bw = MIN(bw, width - x - kSide - 30);
+        if (withAvatar) bw = MIN(bw, width - x - kSide - 30);   // (already so: inner)
+        // The text's box never wider than the bubble's inside.
+        textW = MIN(textW, bw - 2 * kPadX);
         CGFloat top = [row[@"first"] boolValue] ? 6 : 2;
         CGRect bubble = CGRectMake(x, top, bw, bh);
         row[@"bubble"] = [NSValue valueWithCGRect:bubble];
@@ -317,10 +363,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgPhotoPill = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithWhite:0 alpha:0.4]]];
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
-        _rgText = [self label:textFont()];
-        _rgText.numberOfLines = 0;
-        _rgText.lineBreakMode = NSLineBreakByWordWrapping;
-        _rgText.textColor = [UIColor blackColor];
+        _rgText = [[RGTextView alloc] initWithFrame:CGRectZero];
+        _rgText.delegate = self;
         _rgTime = [self label:timeFont()];
         _rgTicks = [[UIImageView alloc] init];
         _rgPill = [self label:dayFont()];
@@ -365,9 +409,13 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     BOOL out = [m[@"out"] boolValue];
     BOOL first = [row[@"first"] boolValue], last = [row[@"last"] boolValue];
     CGRect bubble = [row[@"bubble"] CGRectValue];
-    self.rgBubble.image = [RGFormat bubbleImageOut:out first:first last:last];
+    BOOL noTail = [row[@"noTail"] boolValue];
+    // A photo without a caption has no tail: the group's last bubble then
+    // gets a round corner where the tail would be.
+    self.rgBubble.image = noTail && last ? [RGFormat bubbleImageOut:out first:first last:NO round:YES]
+                                         : [RGFormat bubbleImageOut:out first:first last:last];
     self.rgBubble.frame = bubble;
-    if (last) {
+    if (last && !noTail) {
         // The tail at the bubble's square bottom corner (above its 1 px edge).
         self.rgTail.image = [RGFormat tailImageOut:out];
         self.rgTail.frame = CGRectMake(out ? CGRectGetMaxX(bubble) : bubble.origin.x - 7, CGRectGetMaxY(bubble) - 13, 7, 12);
@@ -411,8 +459,20 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         self.rgQuoteId = deleted ? 0 : [reply[@"id"] longLongValue];
     }
     self.rgText.hidden = !row[@"textFrame"];
-    self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
-    self.rgText.frame = row[@"textFrame"] ? [row[@"textFrame"] CGRectValue] : CGRectZero;
+    if (row[@"textFrame"]) {
+        // Revealed spoilers are kept in the row, so they stay revealed.
+        NSMutableSet *revealed = row[@"revealed"];
+        if (!revealed) { revealed = [NSMutableSet set]; ((NSMutableDictionary *)row)[@"revealed"] = revealed; }
+        self.rgText.revealed = revealed;
+        self.rgText.frame = [row[@"textFrame"] CGRectValue];
+        // Only when it changes: setting a drawn view's color redraws it,
+        // which redrew every visible message's text on every update.
+        static UIColor *outColor, *inColor;
+        if (!outColor) { outColor = rgb(0xe3fbcd); inColor = [UIColor whiteColor]; }
+        UIColor *back = [m[@"out"] boolValue] ? outColor : inColor;
+        if (self.rgText.backgroundColor != back) self.rgText.backgroundColor = back;
+        [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
+    }
     BOOL onPhoto = row[@"pillFrame"] != nil;
     UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : onPhoto ? [UIColor whiteColor] : out ? rgb(0x5aa64b) : rgb(0x95a3b0);
     if (onPhoto) {
@@ -483,5 +543,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
 }
 
 - (UIView *)rgBubbleView { return self.rgBubble; }
+
+- (void)textView:(RGTextView *)view openLink:(NSString *)kind value:(NSString *)value {
+    [self.rgDelegate messageCell:self openLink:kind value:value];
+}
 
 @end

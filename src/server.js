@@ -308,7 +308,8 @@ function apiState(req, tg) {
   if (state._ === 'authorizationStateWaitPassword') out.hint = state.password_hint || '';
   if (out.state === 'ready') {
     const me = tg.me();
-    out.me = me ? { id: me.id, name: me.name, username: me.username || '', phone: me.phone || '' } : null;
+    out.me = me ? { id: me.id, name: me.name, username: me.username || '', phone: me.phone || '',
+      photo: apiFileUrl(me.photo), color: me.accent } : null;
   }
   return out;
 }
@@ -377,6 +378,116 @@ app.get('/api/v1/chats', async function (req, res) {
 // the app version and the call stack (code addresses), printed to the log
 // to debug the app. One a minute per session, 8 KB at most.
 const crashReports = new Map(); // session key -> last time
+// ---- app 0.5.5: search, links, join, mute ----
+// GET /api/v1/search?q=[&offset=]: chats by name (first page only) and
+// JSON answers never carry half an emoji (a lone UTF-16 surrogate, left by
+// cutting text at a length): JSON.stringify writes it as \udXXX, which is
+// valid for browsers but iOS's NSJSONSerialization refuses the whole answer
+// (app 0.5.5's search failed on it). It becomes U+FFFD, the same length,
+// so entity offsets stay right.
+function wellFormed(text) {
+  // Whole pairs stay; any surrogate left alone is replaced.
+  return text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (c) {
+    return c.length === 2 ? c : '\ufffd';
+  });
+}
+app.set('json replacer', function (key, value) {
+  return typeof value === 'string' ? wellFormed(value) : value;
+});
+
+// messages in all chats (30 a page; next = the offset of more).
+app.get('/api/v1/search', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const query = String(req.query.q || '').replace(/^\s+|\s+$/g, '').slice(0, 100);
+  const offset = String(req.query.offset || '');
+  if (!query) return res.json({ chats: [], messages: [], next: '' });
+  // Both at once (searchChatsOnServer and searchMessages can each take a
+  // while). A failed message search is an error, not "no results".
+  let failed = false;
+  const both = await Promise.all([
+    tg.searchMessages(query, offset, SEARCH_MESSAGES).catch(function (err) {
+      console.error('[search] searchMessages failed:', err.message || err);
+      failed = true;
+      return { messages: [], nextOffset: '' };
+    }),
+    offset ? Promise.resolve([]) : tg.searchChats(query, SEARCH_CHATS)
+  ]);
+  const found = both[0], chats = both[1];
+  if (failed && !chats.length) return res.status(502).json({ error: 'search', message: 'Search failed. Try again.' });
+  const messages = found.messages.map(function (m) {
+    const chat = tg.getChat(m.chat_id);
+    if (!chat) return null;
+    const row = apiChat(tg, chat);
+    const showWho = m.is_outgoing || (chat.type && chat.type._ !== 'chatTypePrivate');
+    // A chat row showing this message (the list's look), plus msg: its id.
+    row.msg = m.id;
+    row.date = m.date;
+    row.who = showWho ? (m.is_outgoing ? 'You' : tg.senderName(m).split(' ')[0]) : '';
+    row.preview = searchSnippet(m, query);
+    row.thumb = null;
+    row.draft = null;
+    row.unread = row.mentions = row.reactions = 0;
+    row.out = false;
+    row.pinned = false;
+    return row;
+  }).filter(Boolean);
+  res.json({ chats: chats.map(function (c) { return apiChat(tg, c); }), messages: messages, next: found.nextOffset || '' });
+});
+
+// The message's text around the first match (like the website's snippet),
+// on one line, with "..." where it's cut.
+function searchSnippet(m, query) {
+  const media = mediaPreview(m);
+  const text = String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim();
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  let start = at > 30 ? at - 30 : 0;
+  let end = Math.min(text.length, start + 120);
+  // Not inside an emoji (a surrogate pair).
+  if (/[\udc00-\udfff]/.test(text.charAt(start))) start++;
+  if (/[\ud800-\udbff]/.test(text.charAt(end - 1))) end--;
+  const part = text.slice(start, end);
+  return (start > 0 ? '...' : '') + part + (end < text.length ? '...' : '');
+}
+
+// A @username or t.me link (/api/v1/resolve/<name>[?post=]): the chat as a
+// list row, plus msg (TDLib's id for the post: post x 2^20).
+app.get('/api/v1/resolve/:username', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const username = String(req.params.username || '');
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) return res.status(404).json({ error: 'name', message: 'That isn\'t a username.' });
+  const chat = await tg.resolveUsername(username);
+  if (!chat) return res.status(404).json({ error: 'missing', message: '@' + username + ' doesn\'t exist.' });
+  const post = parseInt(req.query.post, 10);
+  const row = apiChat(tg, chat);
+  if (post > 0) row.msg = post * 1048576;
+  res.json(row);
+});
+
+// A mention by id (/api/v1/user/<id>): the private chat with them.
+app.get('/api/v1/user/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const id = parseId(req.params.id);
+  const chat = id ? await tg.privateChat(id) : null;
+  if (!chat) return res.status(404).json({ error: 'missing', message: 'This person isn\'t available.' });
+  res.json(apiChat(tg, chat));
+});
+
+// Join a group or channel, then the chat as GET /api/v1/chat/:id answers.
+app.post('/api/v1/chat/:id/join', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  try {
+    await c.tg.joinChat(c.chat.id);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  await apiChatAnswer(res, c.tg, c.chat, null, '');
+});
+
 // Chats a forward can go to (app 0.4.1): the main list's, only those we
 // can post in (tg.canPostTo), as /api/v1/chats rows.
 app.get('/api/v1/forward-targets', async function (req, res) {
@@ -435,6 +546,33 @@ function apiReply(tg, chat, m, replies) {
   };
 }
 
+// Formatted text for the app (0.5.5): the website's entities (views/
+// entities.js) as { t, o, l } (UTF-16 offsets, like NSString), plus u (a
+// link's URL) or user (a mention by id). Unknown kinds are left out.
+const ENTITY_KINDS = {
+  textEntityTypeBold: 'bold', textEntityTypeItalic: 'italic', textEntityTypeUnderline: 'underline',
+  textEntityTypeStrikethrough: 'strike', textEntityTypeCode: 'code', textEntityTypePre: 'pre',
+  textEntityTypePreCode: 'pre', textEntityTypeSpoiler: 'spoiler', textEntityTypeBlockQuote: 'quote',
+  textEntityTypeExpandableBlockQuote: 'quote', textEntityTypeUrl: 'url', textEntityTypeTextUrl: 'url',
+  textEntityTypeEmailAddress: 'email', textEntityTypePhoneNumber: 'phone', textEntityTypeMention: 'mention',
+  textEntityTypeMentionName: 'mentionName', textEntityTypeHashtag: 'tag', textEntityTypeCashtag: 'tag',
+  textEntityTypeBotCommand: 'tag'
+};
+
+function apiEntities(ft) {
+  if (!ft || !ft.entities || !ft.entities.length) return [];
+  const len = (ft.text || '').length;
+  return ft.entities.filter(function (e) {
+    return ENTITY_KINDS[e.type._] && e.length > 0 && e.offset >= 0 && e.offset + e.length <= len;
+  }).map(function (e) {
+    const out = { t: ENTITY_KINDS[e.type._], o: e.offset, l: e.length };
+    if (e.type._ === 'textEntityTypeUrl') out.u = ft.text.substr(e.offset, e.length);
+    if (e.type._ === 'textEntityTypeTextUrl') out.u = String(e.type.url || '');
+    if (e.type._ === 'textEntityTypeMentionName') out.user = e.type.user_id;
+    return out;
+  });
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -480,23 +618,33 @@ function apiMessage(tg, chat, m, replies) {
     edited: !!m.edit_date,
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
     read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id,
-    reply: apiReply(tg, chat, m, replies)
+    reply: apiReply(tg, chat, m, replies),
+    entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption)
   };
 }
 
-async function apiChatAnswer(res, tg, chat, since, v) {
+async function apiChatAnswer(res, tg, chat, since, v, limit) {
   // Version first, so changes made while fetching bring another refresh.
   const version = String(tg.getMessagesVersion(chat.id));
   if (v && v === version) return res.status(204).end();
+  res.json(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version));
+}
+
+// The chat's answer: header, bar, pinned and messages (newest `limit`, or
+// all from `since`). peek (app 0.5.6's preload): nothing is marked read and
+// the chat isn't opened.
+async function apiChatData(tg, chat, since, limit, peek, version) {
   const messages = since
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
-    : await tg.getHistory(chat.id, 0, CHAT_PAGE).catch(function () { return []; });
-  await tg.viewChat(chat.id);
-  tg.markRead(chat.id, readableIds(messages.slice(-CHAT_PAGE)));
+    : await tg.getHistory(chat.id, 0, limit).catch(function () { return []; });
+  if (!peek) {
+    await tg.viewChat(chat.id);
+    tg.markRead(chat.id, readableIds(messages.slice(-limit)));
+  }
   const block = tg.postBlock(chat);
   const replies = await tg.replyTargets(chat.id, messages);
   const pinned = await tg.pinnedMessage(chat.id);
-  res.json({
+  return {
     version: version,
     // The pinned banner (app 0.4.1): the newest pinned message.
     pinned: pinned ? { id: pinned.id, name: tg.senderName(pinned), text: quoteLine(pinned) } : null,
@@ -507,16 +655,46 @@ async function apiChatAnswer(res, tg, chat, since, v) {
     status: tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,
-    hasOlder: !since && messages.length >= CHAT_PAGE,
+    // app 0.5.5: a Join button, or Mute / Unmute in a channel you only read.
+    join: !!(block && block.join),
+    mute: !!(block && block.mute),
+    muted: !!tg.isMuted(chat),
+    hasOlder: !since && messages.length >= limit,
     messages: messages.map(function (m) { return apiMessage(tg, chat, m, replies); })
-  });
+  };
+}
+
+// How many messages the app asks for (?n=), within 1..max.
+function apiCount(req, def, max) {
+  const n = parseInt(req.query.n, 10);
+  return n > 0 ? Math.min(n, max) : def;
 }
 
 app.get('/api/v1/chat/:id', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const since = req.query.since ? parseId(String(req.query.since)) : null;
-  await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '');
+  await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '', apiCount(req, CHAT_PAGE, 150));
+});
+
+// app 0.5.6: a few newest messages of several chats (?ids=1,2,3, at most
+// 15, 30 messages each), so they open at once. Nothing is marked read.
+app.get('/api/v1/preload', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const ids = String(req.query.ids || '').split(',').map(function (x) { return parseId(x); }).filter(Boolean).slice(0, 15);
+  const out = {};
+  for (const id of ids) {
+    const chat = tg.getChat(id);
+    if (!chat) continue;
+    try {
+      out[id] = await apiChatData(tg, chat, null, 30, true, String(tg.getMessagesVersion(id)));
+    } catch (err) {
+      console.error('[preload] failed:', err.message || err);
+    }
+  }
+  res.json({ chats: out });
 });
 
 app.get('/api/v1/chat/:id/older', async function (req, res) {
@@ -524,9 +702,10 @@ app.get('/api/v1/chat/:id/older', async function (req, res) {
   if (!c) return;
   const before = parseId(String(req.query.before || ''));
   if (!before) return res.status(400).json({ error: 'before', message: 'Which messages?' });
-  const older = await c.tg.getHistory(c.chat.id, before, OLDER_BATCH).catch(function () { return []; });
+  const count = apiCount(req, OLDER_BATCH, 100);
+  const older = await c.tg.getHistory(c.chat.id, before, count).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, older);
-  res.json({ hasMore: older.length >= OLDER_BATCH, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
+  res.json({ hasMore: older.length >= count, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });
 
 app.post('/api/v1/chat/:id/send', async function (req, res) {
@@ -564,6 +743,7 @@ function apiChat(tg, chat) {
   const saved = tg.isSavedMessages(chat);
   const counts = tg.listCounts(chat);
   const draft = tg.draftOf ? tg.draftOf(chat) : null;
+  const block = tg.postBlock(chat);
   let preview = '';
   let thumb = null;
   if (msg) {
@@ -595,7 +775,13 @@ function apiChat(tg, chat) {
     pinned: !!tg.isPinnedIn(chat, 'chatListMain'),
     online: !saved && !!tg.isOnline(chat),
     color: chat.accent_color_id,
-    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null)
+    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
+    // app 0.5.6: the chat opens with the right bar (Mute / Join / why not)
+    // before its first answer, and knows if its kept messages are current.
+    block: block ? block.text : null,
+    join: !!(block && block.join),
+    mute: !!(block && block.mute),
+    lastId: msg ? msg.id : 0
   };
 }
 
@@ -1566,7 +1752,11 @@ app.get(['/chat/:id/media', '/api/v1/chat/:id/media'], async function (req, res)
   // info (0.9.4): who sent it and when, under "N of total" in the viewer.
   const items = found.messages.slice().reverse().map(function (m) {
     const info = mediaInfo(m.content);
-    return info && !info.video ? { id: m.id, full: info.full, info: tg.senderName(m) + ' · ' + dayLabel(m.date) + ', ' + timeOfDay(m.date) } : null;
+    // mini / src (app 0.5.6): a blurry preview, then the chat's size, while
+    // the full picture loads.
+    return info && !info.video ? { id: m.id, full: info.full, src: info.src,
+      mini: info.mini && info.mini.data ? info.mini.data : '',
+      info: tg.senderName(m) + ' · ' + dayLabel(m.date) + ', ' + timeOfDay(m.date) } : null;
   }).filter(Boolean);
   const atIndex = items.findIndex(function (i) { return i.id === at; });
   const atPos = fromNewest && atIndex >= 0 ? found.total - fromNewest + 1 : null;
@@ -2092,7 +2282,7 @@ app.post('/chat/:id/join', async function (req, res) {
 
 // Mutes (mute=1) or unmutes (mute=0) a chat: the Mute button of a channel
 // you only read. XHR: 204; without JavaScript: back to the chat.
-app.post('/chat/:id/mute', async function (req, res) {
+app.post(['/chat/:id/mute', '/api/v1/chat/:id/mute'], async function (req, res) {
   const xhr = isXhr(req);
   const tg = await readyClient(req);
   if (!tg) return xhr ? res.status(409).end() : res.redirect(303, '/tg');

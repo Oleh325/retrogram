@@ -6,8 +6,50 @@ static NSCache *fulls;                 // full-size pictures (big: only a few)
 static NSMutableDictionary *waiting;   // url -> blocks waiting for its data
 static NSMutableArray *queue;          // urls not started yet
 static NSInteger active;
+static NSMutableDictionary *running;   // url -> its RGImageFetch (0.5.6: can be cancelled)
 static dispatch_queue_t drawing;
 static const NSInteger kMaxActive = 3;
+
+// One download that can be stopped (sendAsynchronousRequest can't be).
+@interface RGImageFetch : NSObject <NSURLConnectionDataDelegate>
+@property (nonatomic, strong) NSURLConnection *connection;
+@property (nonatomic, strong) NSMutableData *data;
+@property (nonatomic, assign) NSInteger status;
+@property (nonatomic, assign) BOOL offline;   // failed for want of a connection (0.5.7)
+@property (nonatomic, copy) void (^done)(NSData *data);   // nil data: failed
+@end
+
+@implementation RGImageFetch
+- (void)start:(NSURLRequest *)req {
+    self.data = [NSMutableData data];
+    self.connection = [[NSURLConnection alloc] initWithRequest:req delegate:self startImmediately:YES];
+}
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)response {
+    self.status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+}
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)data { [self.data appendData:data]; }
+- (void)connectionDidFinishLoading:(NSURLConnection *)c { [self finish:self.status == 200 && self.data.length ? self.data : nil]; }
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)error {
+    // No network, or the server out of reach: worth trying again later.
+    NSInteger code = error.code;
+    self.offline = [error.domain isEqualToString:NSURLErrorDomain] &&
+        (code == NSURLErrorNotConnectedToInternet || code == NSURLErrorNetworkConnectionLost ||
+         code == NSURLErrorTimedOut || code == NSURLErrorCannotFindHost || code == NSURLErrorCannotConnectToHost ||
+         code == NSURLErrorDNSLookupFailed || code == NSURLErrorInternationalRoamingOff || code == NSURLErrorDataNotAllowed);
+    [self finish:nil];
+}
+- (void)cancel {
+    [self.connection cancel];
+    self.offline = NO;
+    [self finish:nil];
+}
+- (void)finish:(NSData *)data {
+    void (^done)(NSData *) = self.done;
+    self.done = nil;
+    self.connection = nil;
+    if (done) done(data);
+}
+@end
 
 @implementation RGImages
 
@@ -19,6 +61,7 @@ static const NSInteger kMaxActive = 3;
     fulls.countLimit = 4;
     waiting = [NSMutableDictionary dictionary];
     queue = [NSMutableArray array];
+    running = [NSMutableDictionary dictionary];
     drawing = dispatch_queue_create("retrogram.images", DISPATCH_QUEUE_SERIAL);
     [[NSFileManager defaultManager] createDirectoryAtPath:[self folder] withIntermediateDirectories:YES attributes:nil error:NULL];
 }
@@ -82,11 +125,24 @@ static const NSInteger kMaxActive = 3;
         NSURL *u = [NSURL URLWithString:[[RGAPI shared].server stringByAppendingString:url]];
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
         req.timeoutInterval = 60;
-        [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue]
-                               completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+        RGImageFetch *fetch = [[RGImageFetch alloc] init];
+        running[url] = fetch;
+        __weak RGImageFetch *weakFetch = fetch;
+        fetch.done = ^(NSData *ok) {
             active--;
-            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
-            NSData *ok = !error && status == 200 && data.length ? data : nil;
+            [running removeObjectForKey:url];
+            if (!ok && weakFetch.offline) {
+                // Offline (0.5.7): the loader keeps turning, and it's asked
+                // again every 3 s until the phone is back online (or the ✕).
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    if (waiting[url] && !running[url] && ![queue containsObject:url]) {
+                        [queue addObject:url];
+                        [self next];
+                    }
+                });
+                [self next];
+                return;
+            }
             NSArray *blocks = waiting[url];
             [waiting removeObjectForKey:url];
             NSString *path = [self diskPath:url];
@@ -95,8 +151,28 @@ static const NSInteger kMaxActive = 3;
                 for (void (^b)(NSData *) in blocks) b(ok);
             });
             [self next];
-        }];
+        };
+        [fetch start:req];
     }
+}
+
++ (BOOL)isLoading:(NSString *)url {
+    return url.length && waiting[url] != nil;
+}
+
+// Stops a download (the loader's ✕): not started yet, it's dropped; running,
+// the connection is cancelled. Everyone waiting for it gets nil (failed),
+// which puts their download arrow back.
++ (void)cancel:(NSString *)url {
+    if (!url.length || !waiting[url]) return;
+    RGImageFetch *fetch = running[url];
+    if (fetch) { [fetch cancel]; return; }
+    [queue removeObject:url];
+    NSArray *blocks = waiting[url];
+    [waiting removeObjectForKey:url];
+    dispatch_async(drawing, ^{
+        for (void (^b)(NSData *) in blocks) b(nil);
+    });
 }
 
 #pragma mark - drawing
@@ -202,6 +278,12 @@ static UIImage *render(UIImage *image, CGSize size, BOOL circle, UIEdgeInsets co
     UIImage *image = render([UIImage imageWithData:data], size, NO, corners);
     if (image) [drawn setObject:image forKey:key];
     return image;
+}
+
++ (CGSize)miniSize:(NSString *)base64 {
+    if (!base64.length) return CGSizeZero;
+    UIImage *image = [UIImage imageWithData:[self decodeBase64:base64]];
+    return image ? image.size : CGSizeZero;
 }
 
 // NSData's base64 methods came with iOS 7.

@@ -65,16 +65,27 @@ static NSString *formEscape(NSString *s) {
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
-    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue]
+    // Answers arrive and are parsed in the background (0.5.6: parsing a
+    // big one froze the screen); the rest goes on on the main thread.
+    static NSOperationQueue *background;
+    if (!background) { background = [[NSOperationQueue alloc] init]; background.maxConcurrentOperationCount = 2; }
+    [NSURLConnection sendAsynchronousRequest:req queue:background
                            completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+        id parsed = data.length && !error ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self finish:response data:data error:error json:parsed done:done];
+        });
+    }];
+}
+
+- (void)finish:(NSURLResponse *)response data:(NSData *)data error:(NSError *)error json:(id)json done:(RGAPIDone)done {
+    {
         if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
             done(0, nil, error.localizedDescription ?: @"Couldn't reach the server.");
             return;
         }
         NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
         [self saveCookies];
-        id json = nil;
-        if (data.length) json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if (status < 300 && status != 204 && ![json isKindOfClass:[NSDictionary class]]) {
             // Not JSON (a page instead?): say what came, to find out why.
             NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
@@ -93,7 +104,7 @@ static NSString *formEscape(NSString *s) {
                 : [NSString stringWithFormat:@"The server answered %ld.", (long)status];
         }
         done(status, json, status >= 400 ? message : nil);
-    }];
+    }
 }
 
 - (NSURL *)urlFor:(NSString *)path {

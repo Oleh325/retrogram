@@ -22,6 +22,7 @@
 // A bubble with Telegram's corners: 16 pt, 6 pt beside the bubbles of its
 // group, square at the tail (on the last of a group).
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last;
++ (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round;
 + (UIImage *)tailImageOut:(BOOL)out;   // 7 x 12, the website's SVG
 + (UIImage *)navBarImage;               // the glossy blue header
 + (UIImage *)sendButtonImage;           // round blue button with the paper plane

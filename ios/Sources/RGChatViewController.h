@@ -8,5 +8,9 @@
 // A chat row of /api/v1/chats (id, title, color, saved).
 - (id)initWithChat:(NSDictionary *)chat;
 // Opens with a "Forward message" strip (0.4.1): sending forwards these.
+// Forgets the chats kept in memory (at log out).
++ (void)clearCache;
+// Opens at this message once loaded (0.5.5: search results, t.me posts).
+- (void)openAt:(long long)messageId;
 - (void)startForwardFrom:(long long)chatId ids:(NSString *)ids line:(NSString *)line;
 @end

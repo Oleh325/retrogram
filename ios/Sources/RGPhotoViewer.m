@@ -1,4 +1,5 @@
 #import "RGPhotoViewer.h"
+#import "RGLoader.h"
 #import "RGImages.h"
 #import "RGAPI.h"
 
@@ -8,11 +9,13 @@ static const CGFloat kGap = 20;   // between pages while swiping
 
 @interface RGZoomPage : UIScrollView <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImageView *rgImage;
-@property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
+@property (nonatomic, strong) RGLoader *rgSpinner;   // the shared loader (0.5.6), over the page
 @property (nonatomic, strong) UITapGestureRecognizer *rgDoubleTap;
 @property (nonatomic, copy) NSString *rgURL;
+@property (nonatomic, strong) NSDictionary *rgItem;
+@property (nonatomic, assign) BOOL rgFull;   // the full picture is up
 - (void)setPicture:(UIImage *)image;
-- (void)load:(NSString *)url;
+- (void)load:(NSString *)url item:(NSDictionary *)item;
 @end
 
 @implementation RGZoomPage
@@ -26,8 +29,20 @@ static const CGFloat kGap = 20;   // between pages while swiping
         self.backgroundColor = [UIColor clearColor];
         _rgImage = [[UIImageView alloc] init];
         [self addSubview:_rgImage];
-        _rgSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
-        _rgSpinner.hidesWhenStopped = YES;
+        _rgSpinner = [[RGLoader alloc] initWithSide:54];
+        _rgSpinner.rgState = RGLoaderHidden;
+        __weak RGZoomPage *weakSelf = self;
+        _rgSpinner.onCancel = ^{
+            RGZoomPage *me = weakSelf;
+            me.rgSpinner.rgState = RGLoaderDownload;
+            [RGImages cancel:me.rgURL];
+        };
+        _rgSpinner.onStart = ^{
+            RGZoomPage *me = weakSelf;
+            NSString *url = me.rgURL;
+            me.rgURL = nil;
+            [me load:url item:me.rgItem];
+        };
         _rgDoubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTap:)];
         _rgDoubleTap.numberOfTapsRequired = 2;
         [self addGestureRecognizer:_rgDoubleTap];
@@ -35,18 +50,44 @@ static const CGFloat kGap = 20;   // between pages while swiping
     return self;
 }
 
-- (void)load:(NSString *)url {
-    if ([self.rgURL isEqualToString:url] && self.rgImage.image && ![self.rgSpinner isAnimating]) return;
+// While the full picture loads: the blurry minithumbnail at once, the
+// chat's size if it's on the phone (sharper), and the loader with its ✕.
+- (void)load:(NSString *)url item:(NSDictionary *)item {
+    if ([self.rgURL isEqualToString:url]) return;   // (already shown or on its way)
     self.rgURL = url;
+    self.rgItem = item;
     if (!self.rgSpinner.superview) [self.superview addSubview:self.rgSpinner];
     self.rgSpinner.center = self.center;
-    [self.rgSpinner startAnimating];
+    if (!self.rgImage.image) {
+        NSString *mini = [item[@"mini"] isKindOfClass:[NSString class]] ? item[@"mini"] : nil;
+        CGSize m = [RGImages miniSize:mini];
+        if (m.width > 0 && m.height > 0) {
+            CGSize b = self.bounds.size;
+            CGFloat k = MIN(b.width / m.width, b.height / m.height);
+            UIImage *blur = [RGImages mini:mini size:CGSizeMake(roundf(m.width * k), roundf(m.height * k)) corners:UIEdgeInsetsZero];
+            if (blur) [self setPicture:blur];
+        }
+    }
+    NSString *src = [item[@"src"] isKindOfClass:[NSString class]] ? item[@"src"] : nil;
     __weak RGZoomPage *weakSelf = self;
+    if (src.length && ![src isEqualToString:url] && [RGImages haveFile:src]) {
+        [RGImages full:src done:^(UIImage *image) {
+            RGZoomPage *me = weakSelf;
+            if (image && [me.rgURL isEqualToString:url] && !me.rgFull) [me setPicture:image];
+        }];
+    }
+    self.rgFull = NO;
+    self.rgSpinner.rgState = [RGImages haveFile:url] ? RGLoaderHidden : RGLoaderLoading;
     [RGImages full:url done:^(UIImage *image) {
         RGZoomPage *me = weakSelf;
         if (!me || ![me.rgURL isEqualToString:url]) return;
-        [me.rgSpinner stopAnimating];
-        if (image) [me setPicture:image];
+        if (!image) {   // failed or stopped: the arrow, for another try
+            me.rgSpinner.rgState = RGLoaderDownload;
+            return;
+        }
+        me.rgSpinner.rgState = RGLoaderHidden;
+        me.rgFull = YES;
+        [me setPicture:image];
     }];
 }
 
@@ -61,7 +102,8 @@ static const CGFloat kGap = 20;   // between pages while swiping
 - (void)unload {
     self.rgImage.image = nil;
     self.rgURL = nil;
-    [self.rgSpinner stopAnimating];
+    self.rgFull = NO;
+    self.rgSpinner.rgState = RGLoaderHidden;
 }
 
 - (void)removeFromSuperview {
@@ -119,6 +161,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 @property (nonatomic, assign) BOOL rgFetching, rgOlderDone, rgNewerDone;
 @property (nonatomic, strong) UIScrollView *rgScroll;
 @property (nonatomic, strong) UILabel *rgCounter, *rgInfo;
+@property (nonatomic, strong) UIView *rgTopBar;   // dark, behind the counter and info
 @property (nonatomic, strong) UITapGestureRecognizer *rgSingleTap;
 @property (nonatomic, assign) BOOL rgStatusWasHidden;
 @end
@@ -158,6 +201,14 @@ static const CGFloat kGap = 20;   // between pages while swiping
     [scroll addGestureRecognizer:one];
     self.rgSingleTap = one;
 
+    // A semi-transparent bar, so the text reads over light photos.
+    UIView *topBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, view.bounds.size.width, 60)];
+    topBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    topBar.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+    topBar.userInteractionEnabled = NO;
+    topBar.hidden = YES;
+    [view addSubview:topBar];
+    self.rgTopBar = topBar;
     self.rgCounter = [self label:[UIFont boldSystemFontOfSize:17] y:12];
     self.rgInfo = [self label:[UIFont systemFontOfSize:13] y:34];
     self.rgInfo.textColor = [UIColor colorWithWhite:0.8 alpha:1];
@@ -238,7 +289,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
             self.rgPages[item[@"id"]] = page;
             if ([item[@"id"] longLongValue] == self.rgFirstId && self.rgPlaceholder) [page setPicture:self.rgPlaceholder];
         }
-        [page load:item[@"full"]];
+        [page load:item[@"full"] item:item];
     }
     [self showCounter];
     // More near the ends.
@@ -253,6 +304,12 @@ static const CGFloat kGap = 20;   // between pages while swiping
     NSNumber *pos = [item[@"pos"] isKindOfClass:[NSNumber class]] ? item[@"pos"] : nil;
     self.rgCounter.text = pos && self.rgTotal ? [NSString stringWithFormat:@"%@ of %ld", pos, (long)self.rgTotal] : @"";
     self.rgInfo.text = [item[@"info"] isKindOfClass:[NSString class]] ? item[@"info"] : @"";
+    BOOL counter = self.rgCounter.text.length > 0, info = self.rgInfo.text.length > 0;
+    self.rgTopBar.hidden = !counter && !info;
+    // Only the counter: a shorter bar.
+    CGRect tb = self.rgTopBar.frame;
+    tb.size.height = info ? 60 : 42;
+    self.rgTopBar.frame = tb;
 }
 
 - (void)fetchAround:(long long)msgId {

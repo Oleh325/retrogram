@@ -1,4 +1,7 @@
 #import "RGChatViewController.h"
+#import "RGCache.h"
+#import "RGLoader.h"
+#import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
 #import "RGFormat.h"
 #import "RGImages.h"
@@ -65,12 +68,83 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @property (nonatomic, strong) RGMessageCell *rgSwipeCell;
 @property (nonatomic, strong) NSDictionary *rgSwipeMsg;
 @property (nonatomic, strong) UIImageView *rgSwipeArrow;
+// read-only chats (0.5.5): Join, or Mute / Unmute in a channel you read
+@property (nonatomic, strong) UIButton *rgBarButton;
+@property (nonatomic, assign) BOOL rgJoin, rgMuteBar, rgMuted;
+@property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
+@property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
+@property (nonatomic, assign) NSTimeInterval rgSavedAt;
+@property (nonatomic, strong) NSDictionary *rgChatRow;      // the list's row: the bar before the first answer
+@property (nonatomic, assign) NSInteger rgPrepSeq;          // newest rows being measured
+@property (nonatomic, strong) NSMutableArray *rgSettled;    // row changes waiting for the list to settle
+@property (nonatomic, assign) BOOL rgScrolling;             // moved within the last 150 ms
+// placeholder bubbles until the first answer (0.5.5)
+@property (nonatomic, strong) UIView *rgSkeleton;
+// open at this message once loaded (search results, t.me post links)
+@property (nonatomic, assign) long long rgOpenAt;
 // jumping to a message that isn't loaded yet: older batches until it is
 @property (nonatomic, assign) long long rgJumpTarget;
 @property (nonatomic, assign) NSInteger rgJumpTries;
 @end
 
 @implementation RGChatViewController
+
+
+// Chats seen before (0.5.5): their last answer (newest messages) is kept on
+// disk (RGCache), so a chat opens on it at once, also offline, and then
+// refreshes. The last few chats also keep their measured rows in memory,
+// so reopening one needs no measuring at all. Memory goes on a memory
+// warning; both go at log out.
+static NSMutableDictionary *rowsCache;   // chat id -> rows
+static NSMutableArray *rowsCacheOrder;
+static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
+
++ (void)clearMemory {
+    [rowsCache removeAllObjects];
+    [rowsCacheOrder removeAllObjects];
+}
+
++ (void)clearCache {
+    [self clearMemory];
+    [RGCache clear];
+}
+
++ (void)initialize {
+    if (self != [RGChatViewController class]) return;
+    rowsCache = [NSMutableDictionary dictionary];
+    rowsCacheOrder = [NSMutableArray array];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clearMemory)
+        name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+}
+
+// The answer as it stands now (newest kCachedMessages, nothing unsent).
+- (NSDictionary *)answerToKeep {
+    if (!self.rgLastAnswer || !self.rgMessages.count) return nil;
+    NSMutableArray *keep = [NSMutableArray array];
+    for (NSDictionary *m in self.rgMessages) if (![m[@"state"] isEqual:@"sending"]) [keep addObject:m];
+    BOOL cut = keep.count > kCachedMessages;
+    if (cut) [keep removeObjectsInRange:NSMakeRange(0, keep.count - kCachedMessages)];
+    NSMutableDictionary *answer = [self.rgLastAnswer mutableCopy];
+    answer[@"messages"] = keep;
+    if (cut || self.rgOlderLoaded) answer[@"hasOlder"] = @YES;
+    [answer removeObjectForKey:@"version"];   // (the next load is a full one)
+    return answer;
+}
+
+- (void)saveToCache {
+    NSDictionary *answer = [self answerToKeep];
+    if (!answer) return;
+    [RGCache saveChat:self.rgChatId answer:answer];
+    self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
+    NSNumber *key = @(self.rgChatId);
+    rowsCache[key] = self.rgRows;
+    [rowsCacheOrder removeObject:key];
+    [rowsCacheOrder addObject:key];
+    while (rowsCacheOrder.count > kMemoryChats) {
+        [rowsCache removeObjectForKey:rowsCacheOrder[0]];
+        [rowsCacheOrder removeObjectAtIndex:0];
+    }
+}
 
 - (id)initWithChat:(NSDictionary *)chat {
     if ((self = [super init])) {
@@ -79,6 +153,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         _rgColor = chat[@"color"] && chat[@"color"] != [NSNull null] ? [chat[@"color"] integerValue] : -1;
         _rgSaved = [chat[@"saved"] boolValue];
         _rgPhotoURL = [chat[@"photo"] isKindOfClass:[NSString class]] ? [chat[@"photo"] copy] : nil;
+        _rgChatRow = chat;
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         self.hidesBottomBarWhenPushed = YES;
@@ -117,6 +192,14 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     t.contentInset = UIEdgeInsetsMake(4, 0, 6, 0);
     [view addSubview:t];
     self.rgTable = t;
+
+    // Seen before: its kept answer (and rows) instead of the loader.
+    self.rgCachedAnswer = [RGCache chat:self.rgChatId];
+    if (!self.rgCachedAnswer) {
+        UIView *skeleton = [self loadingView:t.frame];
+        [view addSubview:skeleton];
+        self.rgSkeleton = skeleton;
+    }
 
     // The send bar: a field and a Send button, iOS 6 style.
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, b.size.height - kBarHeight, b.size.width, kBarHeight)];
@@ -196,6 +279,18 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     block.hidden = YES;
     [bar addSubview:block];
     self.rgBlock = block;
+
+    // Join / Mute / Unmute (0.5.5): a full-width button instead of the box.
+    UIButton *barButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    barButton.frame = CGRectMake(0, 0, b.size.width, kBarHeight);
+    barButton.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    barButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [barButton setTitleColor:[RGFormat hex:0x3a84cf] forState:UIControlStateNormal];
+    [barButton setTitleColor:[RGFormat hex:0x1d5c99] forState:UIControlStateHighlighted];
+    [barButton addTarget:self action:@selector(barButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    barButton.hidden = YES;
+    [bar addSubview:barButton];
+    self.rgBarButton = barButton;
 
     [view addSubview:bar];
     self.rgBar = bar;
@@ -361,6 +456,33 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillShowNotification object:nil];
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:self selector:@selector(refresh) name:UIApplicationWillEnterForegroundNotification object:nil];
+    // Seen recently: show it as it was at once (no loader); the load
+    // below then brings it up to date.
+    [nc addObserver:self selector:@selector(saveToCache) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    if (!self.rgLoaded && self.rgChatRow) [self showBar:self.rgChatRow];
+    NSDictionary *cached = self.rgLoaded ? nil : self.rgCachedAnswer;
+    self.rgCachedAnswer = nil;
+    if (cached) {
+        [self.view layoutIfNeeded];
+        NSArray *rows = rowsCache[@(self.rgChatId)];
+        NSArray *kept = [cached[@"messages"] isKindOfClass:[NSArray class]] ? cached[@"messages"] : @[];
+        if (rows) {
+            self.rgRows = [rows mutableCopy];   // (reused: nothing to measure)
+            [self.rgTable reloadData];
+        } else if (kept.count > 20) {
+            // Only on disk: the newest 20 at once (little to measure), the
+            // rest in the background right after.
+            self.rgGroup = [cached[@"group"] boolValue];
+            NSArray *last = [kept subarrayWithRange:NSMakeRange(kept.count - 20, 20)];
+            NSMutableArray *quick = [self rowsFor:last];
+            for (NSMutableDictionary *r in quick) [RGMessageCell prepare:r width:self.rgTable.bounds.size.width];
+            self.rgMessages = last;
+            self.rgRows = quick;
+            [self.rgTable reloadData];
+            [self scrollToBottom:NO];
+        }
+        [self apply:cached];
+    }
     [self load:YES];
     self.rgTimer = [NSTimer scheduledTimerWithTimeInterval:kPoll target:self selector:@selector(poll) userInfo:nil repeats:YES];
 }
@@ -368,9 +490,11 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
     [self.rgTimer invalidate];
     self.rgTimer = nil;
     [self.rgInput resignFirstResponder];
+    [self saveToCache];
 }
 
 #pragma mark - keyboard
@@ -419,8 +543,14 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 - (NSString *)sinceQuery {
     // Once older messages are loaded, ask for everything from the oldest
     // shown, so a refresh keeps them.
-    if (!self.rgOlderLoaded || !self.rgMessages.count) return @"";
-    return [NSString stringWithFormat:@"since=%@", self.rgMessages[0][@"id"]];
+    // 0.5.6: only the newest kWindow; older ones stay as loaded (merge:).
+    static const NSUInteger kWindow = 100;
+    NSArray *ms = self.rgMessages;
+    if (ms.count <= kWindow) return @"";
+    for (NSUInteger i = ms.count - kWindow; i < ms.count; i++) {
+        if ([ms[i][@"id"] longLongValue]) return [NSString stringWithFormat:@"since=%@", ms[i][@"id"]];
+    }
+    return @"";
 }
 
 - (void)load:(BOOL)force {
@@ -428,7 +558,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgFetching = YES;
     NSMutableArray *query = [NSMutableArray array];
     NSString *since = [self sinceQuery];
-    if (since.length) [query addObject:since];
+    if (since.length) [query addObject:since]; else [query addObject:@"n=100"];
     if (!force && self.rgVersion) [query addObject:[@"v=" stringByAppendingString:self.rgVersion]];
     NSString *path = [self path:query.count ? [@"?" stringByAppendingString:[query componentsJoinedByString:@"&"]] : @""];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
@@ -449,10 +579,59 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 }
 
 // A full answer (chat + messages): replaces the list.
+// The send bar, or why there's none: a Join / Mute / Unmute button or a
+// line of text. From an answer, or the list's row (0.5.6: so a channel
+// opens with its Mute bar, not a box that changes).
+- (void)showBar:(NSDictionary *)json {
+    NSString *block = [json[@"block"] isKindOfClass:[NSString class]] ? json[@"block"] : nil;
+    self.rgJoin = block && [json[@"join"] boolValue];
+    self.rgMuteBar = block && [json[@"mute"] boolValue];
+    self.rgMuted = [json[@"muted"] boolValue];
+    BOOL button = self.rgJoin || self.rgMuteBar;
+    self.rgBlock.text = block;
+    self.rgBlock.hidden = !block || button;
+    self.rgBarButton.hidden = !button;
+    if (button) [self.rgBarButton setTitle:self.rgJoin ? @"Join" : (self.rgMuted ? @"Unmute" : @"Mute") forState:UIControlStateNormal];
+    self.rgInput.hidden = self.rgSend.hidden = !!block;
+    if (block) [self.rgInput resignFirstResponder];
+}
+
+// An answer's messages over what's loaded: from the answer's oldest message
+// on, the answer is right (new, edited, deleted); older loaded messages
+// stay when they reach it (0.5.6: refreshes only cover the newest ones, so
+// older batches aren't cut off again, which kept jumps to old messages
+// from ever arriving). With a gap between them, only the answer.
+- (NSArray *)merge:(NSArray *)answer hasOlder:(BOOL *)hasOlder {
+    if (!answer.count || !self.rgMessages.count) return answer;
+    long long oldest = [answer[0][@"id"] longLongValue];
+    NSMutableArray *keep = [NSMutableArray array];
+    BOOL reaches = NO;
+    for (NSDictionary *m in self.rgMessages) {
+        long long mid = [m[@"id"] longLongValue];
+        if (!mid) continue;   // (sending)
+        if (mid < oldest) [keep addObject:m]; else { reaches = YES; break; }
+    }
+    if (!reaches || !keep.count) return answer;
+    *hasOlder = self.rgHasOlder;   // (what we knew about the older ones)
+    return [keep arrayByAddingObjectsFromArray:answer];
+}
+
 - (void)apply:(NSDictionary *)json {
     BOOL first = !self.rgLoaded;
     BOOL atBottom = first || [self isAtBottom];
     self.rgLoaded = YES;
+    self.rgLastAnswer = json;
+    // Kept on disk now and then while open (the app may be closed here).
+    if (json[@"version"] && [NSDate timeIntervalSinceReferenceDate] - self.rgSavedAt > 30) {
+        self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
+        [self performSelector:@selector(saveToCache) withObject:nil afterDelay:0];
+    }
+    if (self.rgSkeleton) {
+        UIView *skeleton = self.rgSkeleton;
+        self.rgSkeleton = nil;
+        [UIView animateWithDuration:0.2 animations:^{ skeleton.alpha = 0; }
+                         completion:^(BOOL done) { [skeleton.layer removeAllAnimations]; [skeleton removeFromSuperview]; }];
+    }
     self.rgVersion = [json[@"version"] description];
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
     if (json[@"saved"]) self.rgSaved = [json[@"saved"] boolValue];
@@ -462,13 +641,8 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgStatusLabel.text = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
     [self layoutTitle];
     self.rgGroup = [json[@"group"] boolValue];
-    if (!self.rgOlderLoaded) self.rgHasOlder = [json[@"hasOlder"] boolValue];
 
-    NSString *block = [json[@"block"] isKindOfClass:[NSString class]] ? json[@"block"] : nil;
-    self.rgBlock.text = block;
-    self.rgBlock.hidden = !block;
-    self.rgInput.hidden = self.rgSend.hidden = !!block;
-    if (block) [self.rgInput resignFirstResponder];
+    [self showBar:json];
 
     NSDictionary *pin = [json[@"pinned"] isKindOfClass:[NSDictionary class]] ? json[@"pinned"] : nil;
     BOOL pinChanged = (pin == nil) != self.rgPinned.hidden;
@@ -477,16 +651,126 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgPinnedText.text = [pin[@"text"] isKindOfClass:[NSString class]] ? pin[@"text"] : @"";
     if (pinChanged) [self layoutForKeyboard];
 
-    NSArray *messages = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
-    [self showMessages:messages];
-    if (atBottom) [self scrollToBottom:NO];
-    [self updateJump];
+    NSArray *answer = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
+    BOOL hasOlder = [json[@"hasOlder"] boolValue];
+    NSArray *messages = [self merge:answer hasOlder:&hasOlder];
+    self.rgHasOlder = hasOlder;
+    [self showOlderLoader];
+    [self showMessages:messages anchored:NO then:^(BOOL shown) {
+        if (!shown) return;
+        // (Not under a finger: following the bottom would fight it.)
+        if (atBottom && !self.rgTable.isDragging && !self.rgTable.isDecelerating) [self scrollToBottom:NO];
+        [self updateJump];
+        if (first && self.rgOpenAt) {
+            long long at = self.rgOpenAt;
+            self.rgOpenAt = 0;
+            [self jumpTo:at];
+        }
+    }];
 }
 
 - (void)showMessages:(NSArray *)messages {
-    self.rgMessages = messages;
-    self.rgRows = [self rowsFor:messages];
-    [self.rgTable reloadData];
+    [self showMessages:messages anchored:NO then:nil];
+}
+
+// Rows for the messages. Measuring (CoreText) happens in the background
+// when there's more than a little of it (0.5.6: it froze the screen while
+// a batch loaded); `then` runs once the table shows them (shown YES). A
+// newer call meanwhile wins: this one's rows are dropped (shown NO).
+// anchored: what's on screen stays put (rows were added above).
+- (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored then:(void (^)(BOOL shown))then {
+    NSInteger seq = ++self.rgPrepSeq;
+    NSMutableArray *rows = [self rowsFor:messages];
+    CGFloat width = self.rgTable.bounds.size.width;
+    NSUInteger todo = 0;
+    for (NSDictionary *r in rows) if (!r[@"height"] || [r[@"width"] floatValue] != width) todo++;
+    void (^put)(void) = ^{
+        if (seq != self.rgPrepSeq) {
+            if (then) then(NO);
+            return;
+        }
+        UITableView *t = self.rgTable;
+        CGFloat heightBefore = t.contentSize.height, offset = t.contentOffset.y;
+        self.rgMessages = messages;
+        [self swapRows:rows];
+        if (anchored) {
+            [t layoutIfNeeded];
+            t.contentOffset = CGPointMake(0, offset + t.contentSize.height - heightBefore);
+        }
+        if (then) then(YES);
+    };
+    // The list moving: after it settles (whenSettled), not in between.
+    void (^show)(void) = ^{
+        if ([self isMoving]) [self whenSettled:put];
+        else put();
+    };
+    if (todo <= 4) {
+        for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
+        show();
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
+        dispatch_async(dispatch_get_main_queue(), show);
+    });
+}
+
+// Row changes held while the list moves run once it settles: when the
+// coasting ends, the finger lets go, or a drag slows down.
+- (void)whenSettled:(void (^)(void))block {
+    if (!self.rgSettled) self.rgSettled = [NSMutableArray array];
+    [self.rgSettled addObject:[block copy]];
+}
+
+// Moving: the list moved within the last 150 ms, or is coasting. (iOS 6
+// says it stopped coasting while the slow end of it is still on screen,
+// so the moves themselves are what counts, 0.5.7.)
+- (BOOL)isMoving {
+    return self.rgScrolling || self.rgTable.isDecelerating;
+}
+
+- (void)scrollQuiet {
+    self.rgScrolling = NO;
+    [self runSettled];
+}
+
+- (void)runSettled {
+    if (!self.rgSettled.count || [self isMoving]) return;
+    NSArray *blocks = self.rgSettled;
+    self.rgSettled = nil;
+    for (void (^b)(void) in blocks) b();
+}
+
+
+// The table to the new rows without reloading it (0.5.7): rows kept from
+// before are the same objects (reuseRows:), so the unchanged ones at the
+// top and at the bottom stay, and only the part between is replaced, with
+// no animation. A scroll going on carries on (a reloadData interrupted it,
+// and waiting for it to stop showed new messages late).
+- (void)swapRows:(NSMutableArray *)rows {
+    UITableView *t = self.rgTable;
+    NSArray *old = self.rgRows;
+    // (The table must hold exactly the old rows, or an update would throw.)
+    if (!old.count || !rows.count || [t numberOfRowsInSection:0] != (NSInteger)old.count) {
+        self.rgRows = rows;
+        [t reloadData];
+        return;
+    }
+    NSUInteger top = 0, bottom = 0;
+    NSUInteger n = MIN(old.count, rows.count);
+    while (top < n && old[top] == rows[top]) top++;
+    while (bottom < n - top && old[old.count - 1 - bottom] == rows[rows.count - 1 - bottom]) bottom++;
+    if (top == old.count && top == rows.count) { self.rgRows = rows; return; }   // nothing changed
+    NSMutableArray *gone = [NSMutableArray array], *added = [NSMutableArray array];
+    for (NSUInteger i = top; i < old.count - bottom; i++) [gone addObject:[NSIndexPath indexPathForRow:i inSection:0]];
+    for (NSUInteger i = top; i < rows.count - bottom; i++) [added addObject:[NSIndexPath indexPathForRow:i inSection:0]];
+    [UIView setAnimationsEnabled:NO];
+    [t beginUpdates];
+    self.rgRows = rows;
+    if (gone.count) [t deleteRowsAtIndexPaths:gone withRowAnimation:UITableViewRowAnimationNone];
+    if (added.count) [t insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
+    [t endUpdates];
+    [UIView setAnimationsEnabled:YES];
 }
 
 // Messages to rows: a date line where the day changes, groups (same sender,
@@ -536,6 +820,8 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     for (NSDictionary *m in messages) {
         NSTimeInterval date = [m[@"date"] doubleValue];
         if (!prev || [RGFormat dayNumber:date] != [RGFormat dayNumber:[prev[@"date"] doubleValue]]) {
+            // The day's last message ends its group (its avatar and tail).
+            if (prevRow) prevRow[@"last"] = @YES;
             [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:date] } mutableCopy]];
             prev = nil;
             prevRow = nil;
@@ -558,6 +844,32 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         prevRow = row;
     }
     if (prevRow) prevRow[@"last"] = @YES;
+    return [self reuseRows:rows];
+}
+
+// Rows of messages that didn't change (same message, same place in its
+// group) are the old ones, with their measured layout: a refresh then only
+// measures what's new or edited.
+- (NSMutableArray *)reuseRows:(NSMutableArray *)rows {
+    if (!self.rgRows.count) return rows;
+    NSMutableDictionary *old = [NSMutableDictionary dictionaryWithCapacity:self.rgRows.count];
+    for (NSDictionary *r in self.rgRows) {
+        id key = [r[@"kind"] isEqualToString:@"msg"] ? r[@"msg"][@"id"] : r[@"text"];
+        if (key) old[key] = r;
+    }
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        NSDictionary *r = rows[i];
+        BOOL msg = [r[@"kind"] isEqualToString:@"msg"];
+        id key = msg ? r[@"msg"][@"id"] : r[@"text"];
+        NSDictionary *o = key ? old[key] : nil;
+        if (!o || ![o[@"kind"] isEqualToString:r[@"kind"]]) continue;
+        if (msg) {
+            if (![o[@"first"] isEqual:r[@"first"]] || ![o[@"last"] isEqual:r[@"last"]] ||
+                ![o[@"name"] isEqual:r[@"name"]] || ![o[@"avatar"] isEqual:r[@"avatar"]]) continue;
+            if (o[@"msg"] != r[@"msg"] && ![o[@"msg"] isEqual:r[@"msg"]]) continue;
+        }
+        rows[i] = o;
+    }
     return rows;
 }
 
@@ -586,9 +898,24 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     [self updateJump];
+    // Still for 150 ms (also with a finger resting on it): settled.
+    self.rgScrolling = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
+    [self performSelector:@selector(scrollQuiet) withObject:nil afterDelay:0.15 inModes:@[NSRunLoopCommonModes]];
+    // Coasting into the top with older messages waiting: the scroll ends
+    // there and they go in now, instead of after the bounce.
+    if (self.rgSettled.count && scrollView.isDecelerating && !scrollView.isDragging &&
+        scrollView.contentOffset.y <= -scrollView.contentInset.top) {
+        [scrollView setContentOffset:CGPointMake(0, -scrollView.contentInset.top) animated:NO];
+        self.rgScrolling = NO;
+        [self runSettled];
+        return;
+    }
     // Near the top while the user scrolls: the next older batch.
     if (!self.rgLoaded || !self.rgHasOlder || self.rgLoadingOlder || (!scrollView.isDragging && !scrollView.isDecelerating)) return;
-    if (scrollView.contentOffset.y > 600) return;
+    // 25 rows left above the screen (0.5.6, the website's LOAD_WHEN_LEFT).
+    NSIndexPath *top = [[self.rgTable indexPathsForVisibleRows] firstObject];
+    if (!top || top.row > 25) return;
     if ([NSDate timeIntervalSinceReferenceDate] - self.rgLastOlder < 1) return;
     [self loadOlder];
 }
@@ -598,21 +925,22 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgLoadingOlder = YES;
     self.rgLastOlder = [NSDate timeIntervalSinceReferenceDate];
     NSString *before = [self.rgMessages[0][@"id"] description];
-    [[RGAPI shared] get:[self path:[@"/older?before=" stringByAppendingString:before]] done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/older?n=100&before=%@", before]] done:^(NSInteger status, id json, NSString *error) {
         self.rgLoadingOlder = NO;
         long long jump = self.rgJumpTarget;
         if (error || ![json isKindOfClass:[NSDictionary class]]) { self.rgJumpTarget = 0; return; }
         NSArray *older = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
         self.rgHasOlder = [json[@"hasMore"] boolValue];
+        [self showOlderLoader];
         if (!older.count) { if (jump) [self jumpTo:jump]; return; }
         self.rgOlderLoaded = YES;
-        // Insert above, keeping what's on screen where it is.
-        CGFloat heightBefore = self.rgTable.contentSize.height;
-        CGFloat offset = self.rgTable.contentOffset.y;
-        [self showMessages:[older arrayByAddingObjectsFromArray:self.rgMessages]];
-        [self.rgTable layoutIfNeeded];
-        self.rgTable.contentOffset = CGPointMake(0, offset + self.rgTable.contentSize.height - heightBefore);
-        if (jump) [self jumpTo:jump];   // looking for a replied / pinned message
+        // Insert above, keeping what's on screen where it is (measured
+        // first, in the background, so it doesn't freeze the scrolling).
+        self.rgLoadingOlder = YES;
+        [self showMessages:[older arrayByAddingObjectsFromArray:self.rgMessages] anchored:YES then:^(BOOL shown) {
+            self.rgLoadingOlder = NO;
+            if (jump) [self jumpTo:jump];   // looking for a replied / pinned message
+        }];
     }];
 }
 
@@ -928,7 +1256,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 }
 
 // Scrolls to the message and lights it up; if it isn't loaded, older
-// batches load until it is (up to 20 of them: 1,000 messages).
+// batches load until it is (up to 30 of 100: 3,000 messages).
 - (void)jumpTo:(long long)messageId {
     NSInteger row = [self rowOf:messageId];
     if (row != NSNotFound) {
@@ -941,7 +1269,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         });
         return;
     }
-    if (!self.rgHasOlder || self.rgJumpTries >= 20) {
+    if (!self.rgHasOlder || self.rgJumpTries >= 30) {
         self.rgJumpTarget = 0;
         [[[UIAlertView alloc] initWithTitle:nil message:@"That message isn't available any more." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
         return;
@@ -1020,6 +1348,131 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         self.rgSwipeArrow.hidden = YES;
     }];
     if (reply) [self startReply:m];
+}
+
+#pragma mark - links, join, mute (0.5.5)
+
+- (void)openAt:(long long)messageId {
+    self.rgOpenAt = messageId;
+}
+
+// Web links open in Safari, except t.me ones (like the website's /resolve):
+// those, @mentions and mentions by id open the chat here.
+- (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value {
+    if ([kind isEqualToString:@"url"]) {
+        NSString *u = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSRegularExpression *tme = [NSRegularExpression regularExpressionWithPattern:
+            @"^(?:https?://)?(?:www\\.)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{3,32})(?:/(\\d+))?/?$"
+            options:NSRegularExpressionCaseInsensitive error:NULL];
+        NSTextCheckingResult *m = [tme firstMatchInString:u options:0 range:NSMakeRange(0, u.length)];
+        if (m) {
+            NSString *name = [u substringWithRange:[m rangeAtIndex:1]];
+            NSString *post = [m rangeAtIndex:2].location != NSNotFound ? [u substringWithRange:[m rangeAtIndex:2]] : nil;
+            [self openChatAt:[NSString stringWithFormat:@"/api/v1/resolve/%@%@", name, post ? [@"?post=" stringByAppendingString:post] : @""]];
+            return;
+        }
+        if ([u rangeOfString:@"://"].location == NSNotFound) u = [@"http://" stringByAppendingString:u];
+        NSURL *url = [NSURL URLWithString:u];
+        if (url && ([url.scheme.lowercaseString isEqualToString:@"http"] || [url.scheme.lowercaseString isEqualToString:@"https"]))
+            [[UIApplication sharedApplication] openURL:url];
+    } else if ([kind isEqualToString:@"email"]) {
+        NSURL *url = [NSURL URLWithString:[@"mailto:" stringByAppendingString:[value stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]]];
+        if (url) [[UIApplication sharedApplication] openURL:url];
+    } else if ([kind isEqualToString:@"phone"]) {
+        NSString *digits = [[value componentsSeparatedByCharactersInSet:[[NSCharacterSet characterSetWithCharactersInString:@"+0123456789"] invertedSet]] componentsJoinedByString:@""];
+        NSURL *url = [NSURL URLWithString:[@"tel:" stringByAppendingString:digits]];
+        if (url) [[UIApplication sharedApplication] openURL:url];
+    } else if ([kind isEqualToString:@"mention"]) {
+        [self openChatAt:[@"/api/v1/resolve/" stringByAppendingString:[value stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]]];
+    } else if ([kind isEqualToString:@"user"]) {
+        [self openChatAt:[@"/api/v1/user/" stringByAppendingString:value]];
+    }
+}
+
+// Asks the server which chat (a list row, maybe with msg), then opens it.
+- (void)openChatAt:(NSString *)path {
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] isKindOfClass:[NSNumber class]]) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't open it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        long long msg = [json[@"msg"] longLongValue];
+        if ([json[@"id"] longLongValue] == self.rgChatId) {
+            if (msg) [self jumpTo:msg];
+            return;
+        }
+        RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:json];
+        if (msg) [vc openAt:msg];
+        [self.navigationController pushViewController:vc animated:YES];
+    }];
+}
+
+- (void)barButtonTapped {
+    self.rgBarButton.enabled = NO;
+    if (self.rgJoin) {
+        [[RGAPI shared] post:[self path:@"/join"] fields:@{} done:^(NSInteger status, id json, NSString *error) {
+            self.rgBarButton.enabled = YES;
+            if (error || ![json isKindOfClass:[NSDictionary class]]) {
+                [[[UIAlertView alloc] initWithTitle:@"Couldn't join" message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                return;
+            }
+            [self apply:json];
+        }];
+        return;
+    }
+    BOOL mute = !self.rgMuted;
+    [[RGAPI shared] post:[self path:@"/mute"] fields:@{ @"mute": mute ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+        self.rgBarButton.enabled = YES;
+        if (status >= 300 || status == 0) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        self.rgMuted = mute;
+        [self.rgBarButton setTitle:mute ? @"Unmute" : @"Mute" forState:UIControlStateNormal];
+    }];
+}
+
+#pragma mark - loading (0.5.7)
+
+// A chat with nothing kept yet: its background with the loader in the
+// middle (Telegram's way; 0.5.5's placeholder bubbles are gone).
+- (UIView *)loadingView:(CGRect)frame {
+    UIView *v = [[UIView alloc] initWithFrame:frame];
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    v.userInteractionEnabled = NO;
+    v.backgroundColor = [UIColor clearColor];
+    RGLoader *loader = [[RGLoader alloc] initWithSide:40];
+    loader.rgState = RGLoaderBusy;
+    loader.center = CGPointMake(roundf(frame.size.width / 2), roundf(frame.size.height / 2));
+    loader.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin |
+        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    [v addSubview:loader];
+    return v;
+}
+
+// Above the first loaded message while there are older ones: the loader,
+// which shows when the list is scrolled into the top (they're coming).
+- (void)showOlderLoader {
+    UITableView *t = self.rgTable;
+    if (!self.rgHasOlder) {
+        if (t.tableHeaderView) {
+            CGFloat h = t.tableHeaderView.frame.size.height, y = t.contentOffset.y;
+            t.tableHeaderView = nil;
+            t.contentOffset = CGPointMake(0, MAX(-t.contentInset.top, y - h));   // (what's on screen stays put)
+        }
+        return;
+    }
+    if (t.tableHeaderView) return;
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, t.bounds.size.width, 56)];
+    head.backgroundColor = [UIColor clearColor];
+    RGLoader *loader = [[RGLoader alloc] initWithSide:36];
+    loader.rgState = RGLoaderBusy;
+    loader.center = CGPointMake(roundf(head.bounds.size.width / 2), 28);
+    loader.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    [head addSubview:loader];
+    CGFloat y = t.contentOffset.y;
+    t.tableHeaderView = head;
+    if (self.rgRows.count) t.contentOffset = CGPointMake(0, y + 56);
 }
 
 @end

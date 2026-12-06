@@ -27,6 +27,11 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 + (UIImage *)cachedPhoto:(NSString *)url size:(CGSize)size corners:(UIEdgeInsets)corners;
 + (void)photo:(NSString *)url size:(CGSize)size corners:(UIEdgeInsets)corners done:(RGImageDone)done;
 
+// Is it being fetched from the server now (or waiting to be)?
++ (BOOL)isLoading:(NSString *)url;
+// Stops fetching it (0.5.6, the loader's ✕); whoever waits gets nil.
++ (void)cancel:(NSString *)url;
+
 // Is the file itself already on the phone (memory or disk)?
 + (BOOL)haveFile:(NSString *)url;
 
@@ -35,5 +40,7 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 
 // Telegram's minithumbnail (base64 JPEG, ~40 px) drawn at size, rounded.
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners;
+// Its own size in pixels (for its shape), or zero.
++ (CGSize)miniSize:(NSString *)base64;
 
 @end

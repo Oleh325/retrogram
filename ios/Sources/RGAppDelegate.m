@@ -1,9 +1,11 @@
 #import "RGAppDelegate.h"
+#import "RGChatViewController.h"
 #import "RGAPI.h"
 #import "RGLoginViewController.h"
 #import "RGChatListViewController.h"
 #import "RGCrash.h"
 #import "RGFormat.h"
+#import "RGCache.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -21,7 +23,15 @@
     [[UIBarButtonItem appearance] setTintColor:[RGFormat hex:0x3a6aa3]];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
-    [self showStart];
+    // Logged in before (a kept chat list): the chats at once, also offline;
+    // the server is asked in the background, and only a real "not logged
+    // in" answer goes to the login screen.
+    if ([RGCache chatList]) {
+        [self showChats];
+        [self checkStateQuietly];
+    } else {
+        [self showStart];
+    }
     [self.window makeKeyAndVisible];
     if ([RGCrash lastReport]) {
         [[[UIAlertView alloc] initWithTitle:@"Retrogram closed unexpectedly"
@@ -68,11 +78,19 @@
     }];
 }
 
+- (void)checkStateQuietly {
+    [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
+        if ([json isKindOfClass:[NSDictionary class]] && json[@"state"] && ![json[@"state"] isEqualToString:@"ready"])
+            [self showLogin:json];
+    }];
+}
+
 - (void)showChats {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
 }
 
 - (void)showLogin:(NSDictionary *)state {
+    [RGChatViewController clearCache];   // (another account may log in)
     if (!state) {
         [self showStart];
         return;

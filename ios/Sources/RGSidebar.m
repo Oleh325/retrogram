@@ -1,0 +1,226 @@
+#import "RGSidebar.h"
+#import <QuartzCore/QuartzCore.h>
+#import "RGAPI.h"
+#import "RGAppDelegate.h"
+#import "RGFormat.h"
+#import "RGImages.h"
+
+static const CGFloat kWidth = 260;
+static NSDictionary *lastMe;       // shown at once next time, then refreshed
+static NSString *lastServer;
+
+@interface RGSidebar ()
+@property (nonatomic, strong) UIView *rgBackdrop;
+@property (nonatomic, strong) UIView *rgPanel;
+@property (nonatomic, strong) UIImageView *rgPhoto;
+@property (nonatomic, strong) UILabel *rgName, *rgSub, *rgVersion;
+@property (nonatomic, copy) NSString *rgPhotoURL;
+@end
+
+@implementation RGSidebar
+
++ (UIImage *)burgerImage {
+    // 20 x 3 bars, 6 apart, corners 1, with the website's dark line above
+    // each (box-shadow 0 -1px rgba(0, 0, 0, 0.3)).
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(20, 16), NO, 0);
+    for (int i = 0; i < 3; i++) {
+        [[UIColor colorWithWhite:0 alpha:0.3] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, i * 6, 20, 3) cornerRadius:1] fill];
+        [[UIColor whiteColor] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, i * 6 + 1, 20, 3) cornerRadius:1] fill];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (void)showIn:(UIView *)container {
+    RGSidebar *bar = [[RGSidebar alloc] initWithFrame:container.bounds];
+    [container addSubview:bar];
+    [bar open];
+}
+
+- (UILabel *)label:(UIFont *)font color:(UIColor *)color {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = font;
+    l.textColor = color;
+    l.backgroundColor = [UIColor clearColor];
+    [self.rgPanel addSubview:l];
+    return l;
+}
+
+// The website's lines between parts: #1b2129, then a faint light one.
+- (void)lineAt:(CGFloat)y {
+    UIView *dark = [[UIView alloc] initWithFrame:CGRectMake(0, y, kWidth, 1)];
+    dark.backgroundColor = [RGFormat hex:0x1b2129];
+    UIView *light = [[UIView alloc] initWithFrame:CGRectMake(0, y + 1, kWidth, 1)];
+    light.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+    [self.rgPanel addSubview:dark];
+    [self.rgPanel addSubview:light];
+}
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        UIView *backdrop = [[UIView alloc] initWithFrame:self.bounds];
+        backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+        [backdrop addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(close)]];
+        [self addSubview:backdrop];
+        self.rgBackdrop = backdrop;
+        UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
+        swipe.direction = UISwipeGestureRecognizerDirectionLeft;
+        [self addGestureRecognizer:swipe];
+
+        CGFloat h = self.bounds.size.height;
+        UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kWidth, h)];
+        panel.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+        // The gradient as a stretched picture (no layer kept animating).
+        UIImageView *back = [[UIImageView alloc] initWithFrame:panel.bounds];
+        back.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+        back.image = [self gradientHeight:h];
+        [panel addSubview:back];
+        panel.layer.shadowColor = [UIColor blackColor].CGColor;
+        panel.layer.shadowOpacity = 0.4;
+        panel.layer.shadowRadius = 3;
+        panel.layer.shadowOffset = CGSizeMake(2, 0);
+        panel.layer.shadowPath = [UIBezierPath bezierPathWithRect:panel.bounds].CGPath;
+        [self addSubview:panel];
+        self.rgPanel = panel;
+
+        // Profile: 24 above, the 64 pt picture, 12, name, @username, phone.
+        self.rgPhoto = [[UIImageView alloc] initWithFrame:CGRectMake(16, 24, 64, 64)];
+        [panel addSubview:self.rgPhoto];
+        self.rgName = [self label:[UIFont boldSystemFontOfSize:18] color:[UIColor whiteColor]];
+        self.rgName.shadowColor = [UIColor colorWithWhite:0 alpha:0.4];
+        self.rgName.shadowOffset = CGSizeMake(0, -1);
+        self.rgName.frame = CGRectMake(16, 100, kWidth - 32, 22);
+        self.rgSub = [self label:[UIFont systemFontOfSize:14] color:[RGFormat hex:0x9aa7b5]];
+        self.rgSub.numberOfLines = 2;
+        self.rgSub.frame = CGRectMake(16, 125, kWidth - 32, 38);
+        CGFloat y = 125 + 38 + 14;
+        [self lineAt:y];
+        y += 2;
+
+        UIButton *logout = [UIButton buttonWithType:UIButtonTypeCustom];
+        logout.frame = CGRectMake(0, y, kWidth, 48);
+        logout.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        logout.contentEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
+        logout.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+        logout.titleLabel.shadowOffset = CGSizeMake(0, -1);
+        [logout setTitle:@"Log out" forState:UIControlStateNormal];
+        [logout setTitleColor:[RGFormat hex:0xff8a8a] forState:UIControlStateNormal];
+        [logout setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.4] forState:UIControlStateNormal];
+        [logout setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.08]] forState:UIControlStateHighlighted];
+        [logout addTarget:self action:@selector(askLogOut) forControlEvents:UIControlEventTouchUpInside];
+        [panel addSubview:logout];
+        y += 48;
+        [self lineAt:y];
+
+        self.rgVersion = [self label:[UIFont systemFontOfSize:12] color:[RGFormat hex:0x6f7c8a]];
+        self.rgVersion.numberOfLines = 2;
+        self.rgVersion.frame = CGRectMake(16, h - 14 - 32, kWidth - 32, 32);
+        self.rgVersion.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+        [self showMe:lastMe server:lastServer];
+    }
+    return self;
+}
+
+- (UIImage *)fill:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, 1), NO, 0);
+    [color setFill];
+    UIRectFill(CGRectMake(0, 0, 1, 1));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// #34404e at the top to #222a34 at the bottom, 1 pt wide.
+- (UIImage *)gradientHeight:(CGFloat)h {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, h), YES, 0);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGFloat colors[8] = { 0x34 / 255.0, 0x40 / 255.0, 0x4e / 255.0, 1, 0x22 / 255.0, 0x2a / 255.0, 0x34 / 255.0, 1 };
+    CGGradientRef g = CGGradientCreateWithColorComponents(space, colors, NULL, 2);
+    CGContextDrawLinearGradient(UIGraphicsGetCurrentContext(), g, CGPointZero, CGPointMake(0, h), 0);
+    CGGradientRelease(g);
+    CGColorSpaceRelease(space);
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)showMe:(NSDictionary *)me server:(NSString *)server {
+    NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
+    self.rgName.text = name;
+    NSMutableArray *lines = [NSMutableArray array];
+    if ([me[@"username"] isKindOfClass:[NSString class]] && [me[@"username"] length]) [lines addObject:[@"@" stringByAppendingString:me[@"username"]]];
+    if ([me[@"phone"] isKindOfClass:[NSString class]] && [me[@"phone"] length]) [lines addObject:[@"+" stringByAppendingString:me[@"phone"]]];
+    self.rgSub.text = [lines componentsJoinedByString:@"\n"];
+    CGRect f = self.rgSub.frame;
+    f.size.height = lines.count > 1 ? 38 : 19;
+    self.rgSub.frame = f;
+    NSInteger color = [me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5;
+    NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
+    UIImage *pic = [RGImages cachedCircle:url side:64];
+    if (pic) self.rgPhoto.image = pic;
+    else if (![self.rgPhotoURL isEqualToString:url] || !self.rgPhoto.image)
+        self.rgPhoto.image = [RGFormat avatarForTitle:name colorId:color chatId:[me[@"id"] longLongValue] saved:NO side:64];
+    if (url.length && !pic && ![self.rgPhotoURL isEqualToString:url]) {
+        __weak RGSidebar *weakSelf = self;
+        [RGImages circle:url side:64 done:^(UIImage *image) {
+            if (image && [weakSelf.rgPhotoURL isEqualToString:url]) weakSelf.rgPhoto.image = image;
+        }];
+    }
+    self.rgPhotoURL = url;
+    NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
+    self.rgVersion.text = server.length ? [NSString stringWithFormat:@"Retrogram %@\nServer %@", app, server]
+                                        : [NSString stringWithFormat:@"Retrogram %@", app];
+}
+
+- (void)open {
+    self.rgBackdrop.alpha = 0;
+    self.rgPanel.transform = CGAffineTransformMakeTranslation(-kWidth - 10, 0);
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.rgBackdrop.alpha = 1;
+        self.rgPanel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    __weak RGSidebar *weakSelf = self;
+    [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"me"] isKindOfClass:[NSDictionary class]]) return;
+        lastMe = json[@"me"];
+        lastServer = [json[@"server"] isKindOfClass:[NSString class]] ? json[@"server"] : nil;
+        [weakSelf showMe:lastMe server:lastServer];
+    }];
+}
+
+- (void)close {
+    self.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.rgBackdrop.alpha = 0;
+        self.rgPanel.transform = CGAffineTransformMakeTranslation(-kWidth - 10, 0);
+    } completion:^(BOOL done) {
+        [self removeFromSuperview];
+    }];
+}
+
+- (void)askLogOut {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Log out? Your session will be deleted from this server."
+        delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:@"Log Out" otherButtonTitles:nil];
+    [sheet showInView:self.window];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (index != sheet.destructiveButtonIndex) return;
+    [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
+        if (error && status != 403) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        lastMe = nil;
+        lastServer = nil;
+        [self removeFromSuperview];
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:[json isKindOfClass:[NSDictionary class]] ? json : nil];
+    }];
+}
+
+@end

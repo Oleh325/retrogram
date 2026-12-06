@@ -848,7 +848,64 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   `/api/v1/forward-targets`; in the app the strip over the box
   (`rgMode`), `UIActionSheet` menus (plus Copy), swipe to reply (a pan
   the table's scrolling waits on), `jumpTo:` loading older batches until
-  the message is there, and `RGForwardViewController`). Properties use an `rg` prefix: UIKit's view controllers have
+  the message is there, and `RGForwardViewController`; 0.5.5:
+  `/api/v1/search`, `/api/v1/resolve/:name`, `/api/v1/user/:id`,
+  `/join`, `/mute`, `entities` on messages (`apiEntities`: { t, o, l,
+  u?, user? }) and `join` / `mute` / `muted` on chats; in the app the
+  text is `RGTextView` (CoreText: iOS 6 labels can't hit-test a tap, so
+  links and spoilers need it, and measuring uses it too), search is a
+  `UISearchDisplayController` (a status row: Searching... / No results /
+  an error to retry), the menu `RGSidebar` (the website's sidebar, sliding
+  in from the left); a chat with nothing kept shows the background with
+  an `RGLoader` in `RGLoaderBusy` (ring, no ✕) until its first answer
+  (0.5.5's placeholder bubbles were dropped), and the same loader is the
+  table header while there are older messages (`showOlderLoader`); a photo without a caption has no tail; `RGCache` keeps the chat
+  list and each chat's last answer (newest 75, last 60 chats) on disk in
+  `Library/Caches/data`: the app opens on them at once, also offline
+  (launch shows the kept list and asks the state in the background), and
+  the last 8 chats keep their measured rows in memory (`rowsCache`).
+  Measuring text is CoreText (`[RGTextView layout:width:]`, the frame
+  kept in the row and drawn as is): refreshes reuse rows of unchanged
+  messages (`reuseRows:`), else every poll re-measured every message and
+  scrolling lagged. RGTextView's `gestureRecognizerShouldBegin:` only
+  judges its own tap (UIKit asks the touched view about its parents'
+  gestures too, which blocked scrolling over text). List badges are
+  as in 0.4.1 (a picture version was tried in 0.5.5 and dropped). 0.5.6:
+  `/api/v1/preload?ids=` (newest 30 of up to 15 chats, `apiChatData`
+  with peek: nothing marked read), which the list calls for the top 15
+  and pinned chats whose `lastId` isn't the kept one (`RGCache
+  newestId:`); list rows carry `block` / `join` / `mute`, so the bar is
+  right before the first answer; `?n=` (100) on the chat and its older
+  batches, the next batch when 25 rows are left above; answers are
+  parsed off the main thread (RGAPI) and rows measured in the background
+  (`showMessages:anchored:then:`; fonts and the time formatter are
+  thread-safe for it); refreshes ask `since` the 100th newest only and
+  `merge:` keeps the older loaded ones (the server's LIVE_MAX cut them,
+  so jumps to old messages never arrived). 0.5.7: new rows go in without
+  `reloadData` (`swapRows:` / `swapChats:`: unchanged rows at the top
+  and bottom stay, the part between is deleted and inserted with no
+  animation, changed visible chat rows are redrawn in place). Row
+  changes wait until the list hasn't moved for 150 ms (`isMoving`:
+  `rgScrolling`, set in `scrollViewDidScroll` and cleared by a 150 ms
+  `scrollQuiet` in the common run loop modes, or `isDecelerating`;
+  `whenSettled:` / `rgPendingList`): iOS 6 clears `isDecelerating` while
+  the slow end of the coasting is still on screen, and changing rows
+  then jittered. Coasting into the top with rows waiting stops the
+  scroll there and puts them in (no wait for the bounce). The text's
+  background color is set only when it changes (setting it redraws the
+  text), and RGTextView draws with `drawsAsynchronously`. In groups a
+  message's text is measured for the narrower bubble beside the sender's
+  picture (its opaque white box stuck out otherwise). An image download that fails for want of a
+  connection keeps its waiters and is retried every 3 s (`offline` in
+  `RGImageFetch`), so the loader turns until the phone is online. `RGLoader` is
+  the shared media loader (arrow; ring + ✕ while loading; a UIButton, so
+  on iOS 6 its tap doesn't also fire the tap gesture under it):
+  `onStart` / `onCancel`, `RGImages cancel:` stops a download (queued or
+  running), and a cancelled photo doesn't start again by itself
+  (`cancelledPhotos`). Viewer items carry `mini` / `src` for a blurry,
+  then sharper, preview. API JSON strings never hold a lone UTF-16
+  surrogate (`json replacer` -> U+FFFD): NSJSONSerialization rejects the
+  whole answer, which broke search on a snippet cut inside an emoji. Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`

@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "RGTextView.h"
 
 // A row of the chat: a message bubble, a date line or a service message.
 // Rows are NSMutableDictionaries made by the chat screen:
@@ -13,13 +14,15 @@
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image;
 // A tap on a reply's quote: show the original (0.4.1).
 - (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId;
+// A link or mention in the text (0.5.5): kind and value as RGTextView's.
+- (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown
 // within 230 x 300 at their aspect ratio, Telegram's minithumbnail until
 // loaded; tap to load (the download button), tap again for the viewer.
 // Photos loaded once (or downloaded on the server) show right away.
-@interface RGMessageCell : UITableViewCell
+@interface RGMessageCell : UITableViewCell <RGTextViewDelegate>
 @property (nonatomic, weak) id<RGMessageCellDelegate> rgDelegate;
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width;
 - (void)showRow:(NSDictionary *)row;

@@ -82,11 +82,15 @@ static NSString *initials(NSString *title) {
 }
 
 + (NSString *)timeOfDay:(NSTimeInterval)unix {
-    static NSDateFormatter *f;
+    // One formatter per thread: messages are measured in the background
+    // too (0.5.6), and iOS 6's NSDateFormatter isn't thread-safe.
+    NSMutableDictionary *local = [NSThread currentThread].threadDictionary;
+    NSDateFormatter *f = local[@"RGTimeOfDay"];
     if (!f) {
         f = [[NSDateFormatter alloc] init];
         f.timeStyle = NSDateFormatterShortStyle;
         f.dateStyle = NSDateFormatterNoStyle;
+        local[@"RGTimeOfDay"] = f;
     }
     return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
 }
@@ -184,13 +188,19 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
 }
 
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last {
+    return [self bubbleImageOut:out first:first last:last round:NO];
+}
+
+// round: a group's last bubble without a tail (a photo): its bottom corner
+// on the sender's side is round (16) instead of square.
++ (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round {
     static NSMutableDictionary *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d", out, first, last];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d%d", out, first, last, round];
     if (cache[key]) return cache[key];
     CGFloat w = 40, h = 33;
     CGFloat near = 6, far = 16;
-    CGFloat top = first ? far : near, bottom = last ? 0 : near;
+    CGFloat top = first ? far : near, bottom = round ? far : (last ? 0 : near);
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
     CGRect body = CGRectMake(0, 0, w, h - 1);
     UIBezierPath *edge = out ? cornerPath(CGRectOffset(body, 0, 1), far, top, bottom, far) : cornerPath(CGRectOffset(body, 0, 1), top, far, far, bottom);

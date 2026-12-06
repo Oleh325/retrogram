@@ -16,9 +16,11 @@
 @property (nonatomic, strong) UIButton *rgMention;
 @property (nonatomic, strong) UIImageView *rgMute;   // after the name of a muted chat
 @property (nonatomic, strong) UIImageView *rgPin;    // pinned, nothing unread
+@property (nonatomic, assign) BOOL rgClear;          // labels see-through (row blue)
 @end
 
 static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
+
 
 @implementation RGChatCell
 
@@ -38,6 +40,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
         _rgPreview = [self label:[UIFont systemFontOfSize:14] color:gray(0.5)];
         _rgPreview.numberOfLines = 2;
         _rgBadge = [self pill];
+
         _rgMention = [self pill];
         [_rgMention setTitle:@"@" forState:UIControlStateNormal];
         [_rgMention setBackgroundImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]] forState:UIControlStateNormal];
@@ -68,19 +71,41 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     return b;
 }
 
+// Labels are opaque white (cheaper to scroll) and clear while the row is
+// blue. A tap turns the highlight off before it selects the row, and
+// deselecting fades the blue out, so going back to white waits: else the
+// labels flash as white boxes on the blue.
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
     [super setHighlighted:highlighted animated:animated];
-    [self clearLabels:highlighted];
+    [self updateLabels];
 }
 
 - (void)setSelected:(BOOL)selected animated:(BOOL)animated {
     [super setSelected:selected animated:animated];
-    [self clearLabels:selected];
+    [self updateLabels];
 }
 
-- (void)clearLabels:(BOOL)on {
-    UIColor *bg = on ? [UIColor clearColor] : [UIColor whiteColor];
-    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = bg;
+- (void)updateLabels {
+    // (Only when it changes: rows are set unselected on every reuse.)
+    BOOL blue = self.highlighted || self.selected;
+    if (blue == self.rgClear && !blue) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(opaqueLabels) object:nil];
+    if (blue) {
+        self.rgClear = YES;
+        for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = [UIColor clearColor];
+    } else {
+        [self performSelector:@selector(opaqueLabels) withObject:nil afterDelay:0.5];
+    }
+}
+
+- (void)opaqueLabels {
+    if (self.highlighted || self.selected) return;
+    self.rgClear = NO;
+    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = [UIColor whiteColor];
+}
+
+- (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
 }
 
 - (void)showChat:(NSDictionary *)chat {
@@ -152,13 +177,13 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     BOOL muted = [chat[@"muted"] boolValue];
     self.rgBadge.hidden = NO;
     if (unread > 0) {
-        [self.rgBadge setTitle:unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread] forState:UIControlStateNormal];
-        [self.rgBadge setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         static UIImage *blue, *grayPill;
         if (!blue) {
             blue = [RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]];
             grayPill = [RGFormat badgeImageWithColor:gray(0.72)];
         }
+        [self.rgBadge setTitle:unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread] forState:UIControlStateNormal];
+        [self.rgBadge setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [self.rgBadge setBackgroundImage:muted ? grayPill : blue forState:UIControlStateNormal];
     } else {
         self.rgBadge.hidden = YES;
