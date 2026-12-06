@@ -3,6 +3,24 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.4.1
+
+Includes 0.4.0.
+
+- Replies show the message they answer; tap the quote to jump to it
+  (older messages load until it's there)
+- Tap a message (or beside it) for its menu: Reply, Copy, Forward, Pin or
+  Unpin, Edit and Delete (for everyone or for me), only what Telegram
+  allows for it
+- Swipe a message left to reply
+- Reply, Edit and Forward show a strip above the message box; the X
+  cancels
+- Forward: pick a chat (only ones you can post in), add a comment if you
+  like, and send
+- The pinned message shows under the header; tap it to jump there
+
+(Needs server 1.1.10.)
+
 ## 0.3.3
 
 Includes 0.3.2.

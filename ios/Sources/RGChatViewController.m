@@ -5,11 +5,15 @@
 #import "RGPhotoViewer.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
+#import "RGForwardViewController.h"
 
 extern UIColor *RGChatBackground(void);
 
 static const NSTimeInterval kPoll = 2;      // seconds between refreshes
 static const CGFloat kBarHeight = 44;
+static const CGFloat kStripHeight = 40;      // reply / edit / forward strip over the box (0.4.1)
+static const CGFloat kPinnedHeight = 40;     // the pinned banner under the header (0.4.1)
+static const CGFloat kSwipeMax = 80, kSwipeReply = 55;   // swipe left to reply, like the website
 static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within 15 min
 
 @interface RGChatViewController ()
@@ -40,6 +44,30 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @property (nonatomic, assign) CGFloat rgKeyboard;       // keyboard height over the view
 @property (nonatomic, strong) NSTimer *rgTimer;
 @property (nonatomic, strong) UIButton *rgJump;         // round ↓: back to the latest
+// 0.4.1: the strip over the box (reply / edit / forward)
+@property (nonatomic, strong) UIView *rgStrip;
+@property (nonatomic, strong) UILabel *rgStripTitle, *rgStripText;
+@property (nonatomic, copy) NSString *rgMode;           // nil, @"reply", @"edit", @"forward"
+@property (nonatomic, assign) long long rgModeId;       // the replied / edited message
+@property (nonatomic, assign) long long rgFwdFrom;
+@property (nonatomic, copy) NSString *rgFwdIds;         // comma-separated
+@property (nonatomic, copy) NSString *rgTextBeforeEdit;
+// the pinned banner
+@property (nonatomic, strong) UIView *rgPinned;
+@property (nonatomic, strong) UILabel *rgPinnedText;
+@property (nonatomic, assign) long long rgPinnedId;
+// the message menu
+@property (nonatomic, strong) NSDictionary *rgSheetMsg;
+@property (nonatomic, strong) NSArray *rgSheetActions;
+@property (nonatomic, assign) BOOL rgDeleteSheet;
+// swipe to reply
+@property (nonatomic, strong) UIPanGestureRecognizer *rgPan;
+@property (nonatomic, strong) RGMessageCell *rgSwipeCell;
+@property (nonatomic, strong) NSDictionary *rgSwipeMsg;
+@property (nonatomic, strong) UIImageView *rgSwipeArrow;
+// jumping to a message that isn't loaded yet: older batches until it is
+@property (nonatomic, assign) long long rgJumpTarget;
+@property (nonatomic, assign) NSInteger rgJumpTries;
 @end
 
 @implementation RGChatViewController
@@ -98,8 +126,44 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     barBack.image = [self barImage];
     [bar addSubview:barBack];
 
+    // The strip over the box (0.4.1): "Reply to Name" / "Edit message" /
+    // "Forward message", a line of the message, and an X. The bar grows by
+    // its height while it shows; the box and button stay at the bottom.
+    UIView *strip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kStripHeight)];
+    strip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    strip.backgroundColor = [UIColor clearColor];
+    strip.hidden = YES;
+    UIView *stripBar = [[UIView alloc] initWithFrame:CGRectMake(10, 7, 2, kStripHeight - 10)];
+    stripBar.backgroundColor = [RGFormat hex:0x3a84cf];
+    [strip addSubview:stripBar];
+    UILabel *stripTitle = [[UILabel alloc] initWithFrame:CGRectMake(20, 5, b.size.width - 70, 17)];
+    stripTitle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    stripTitle.font = [UIFont boldSystemFontOfSize:13];
+    stripTitle.textColor = [RGFormat hex:0x3a84cf];
+    stripTitle.backgroundColor = [UIColor clearColor];
+    [strip addSubview:stripTitle];
+    UILabel *stripText = [[UILabel alloc] initWithFrame:CGRectMake(20, 21, b.size.width - 70, 17)];
+    stripText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    stripText.font = [UIFont systemFontOfSize:13];
+    stripText.textColor = [UIColor colorWithWhite:0.3 alpha:1];
+    stripText.backgroundColor = [UIColor clearColor];
+    [strip addSubview:stripText];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
+    close.frame = CGRectMake(b.size.width - 44, 0, 44, kStripHeight);
+    close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [close setTitle:@"\u2715" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor colorWithWhite:0.5 alpha:1] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:17];
+    close.accessibilityLabel = @"Cancel";
+    [close addTarget:self action:@selector(cancelMode) forControlEvents:UIControlEventTouchUpInside];
+    [strip addSubview:close];
+    [bar addSubview:strip];
+    self.rgStrip = strip;
+    self.rgStripTitle = stripTitle;
+    self.rgStripText = stripText;
+
     UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(6, 7, b.size.width - 6 - 8 - 34 - 6, 30)];
-    input.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    input.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     input.borderStyle = UITextBorderStyleRoundedRect;
     input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     input.font = [UIFont systemFontOfSize:16];
@@ -113,7 +177,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     // The round blue button with the paper plane (0.2.0, like the website).
     UIButton *send = [UIButton buttonWithType:UIButtonTypeCustom];
     send.frame = CGRectMake(b.size.width - 6 - 34, 5, 34, 34);
-    send.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    send.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     send.accessibilityLabel = @"Send";
     [send setImage:[RGFormat sendButtonImage] forState:UIControlStateNormal];
     send.showsTouchWhenHighlighted = NO;
@@ -123,7 +187,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgSend = send;
 
     UILabel *block = [[UILabel alloc] initWithFrame:CGRectInset(bar.bounds, 10, 0)];
-    block.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    block.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     block.backgroundColor = [UIColor clearColor];
     block.textAlignment = NSTextAlignmentCenter;
     block.font = [UIFont systemFontOfSize:14];
@@ -135,6 +199,48 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 
     [view addSubview:bar];
     self.rgBar = bar;
+
+    // The pinned banner (0.4.1): under the header, a tap shows the message.
+    UIView *pinned = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kPinnedHeight)];
+    pinned.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    pinned.backgroundColor = [UIColor colorWithWhite:0.98 alpha:1];
+    pinned.hidden = YES;
+    UIView *pinBar = [[UIView alloc] initWithFrame:CGRectMake(10, 6, 2, kPinnedHeight - 12)];
+    pinBar.backgroundColor = [RGFormat hex:0x3a84cf];
+    [pinned addSubview:pinBar];
+    UILabel *pinTitle = [[UILabel alloc] initWithFrame:CGRectMake(20, 4, b.size.width - 30, 16)];
+    pinTitle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    pinTitle.font = [UIFont boldSystemFontOfSize:13];
+    pinTitle.textColor = [RGFormat hex:0x3a84cf];
+    pinTitle.backgroundColor = [UIColor clearColor];
+    pinTitle.text = @"Pinned message";
+    [pinned addSubview:pinTitle];
+    UILabel *pinText = [[UILabel alloc] initWithFrame:CGRectMake(20, 20, b.size.width - 30, 16)];
+    pinText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    pinText.font = [UIFont systemFontOfSize:13];
+    pinText.textColor = [UIColor colorWithWhite:0.2 alpha:1];
+    pinText.backgroundColor = [UIColor clearColor];
+    [pinned addSubview:pinText];
+    UIView *pinLine = [[UIView alloc] initWithFrame:CGRectMake(0, kPinnedHeight - 1, b.size.width, 1)];
+    pinLine.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    pinLine.backgroundColor = [UIColor colorWithWhite:0.78 alpha:1];
+    [pinned addSubview:pinLine];
+    [pinned addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pinnedTapped)]];
+    [view addSubview:pinned];
+    self.rgPinned = pinned;
+    self.rgPinnedText = pinText;
+
+    // Swipe left to reply (0.4.1): only clearly sideways moves take over;
+    // the table's scrolling waits until this one gives up.
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];
+    pan.delegate = self;
+    [t addGestureRecognizer:pan];
+    [t.panGestureRecognizer requireGestureRecognizerToFail:pan];
+    self.rgPan = pan;
+    UIImageView *arrow = [[UIImageView alloc] initWithImage:[self replyArrowImage]];
+    arrow.hidden = YES;
+    [t addSubview:arrow];
+    self.rgSwipeArrow = arrow;
 
     // The round ↓ button (0.1.1): shown when not at the bottom.
     UIButton *jump = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -285,11 +391,17 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     [UIView commitAnimations];
 }
 
+- (CGFloat)barHeight {
+    return kBarHeight + (self.rgMode ? kStripHeight : 0);
+}
+
 - (void)layoutForKeyboard {
     CGRect b = self.view.bounds;
-    self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - kBarHeight, b.size.width, kBarHeight);
+    CGFloat bar = [self barHeight];
+    CGFloat top = self.rgPinned.hidden ? 0 : kPinnedHeight;
+    self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - bar, b.size.width, bar);
     self.rgJump.frame = CGRectMake(b.size.width - 50, self.rgBar.frame.origin.y - 50, 42, 42);
-    self.rgTable.frame = CGRectMake(0, 0, b.size.width, b.size.height - self.rgKeyboard - kBarHeight);
+    self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - self.rgKeyboard - bar - top);
 }
 
 #pragma mark - loading
@@ -358,6 +470,13 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     self.rgInput.hidden = self.rgSend.hidden = !!block;
     if (block) [self.rgInput resignFirstResponder];
 
+    NSDictionary *pin = [json[@"pinned"] isKindOfClass:[NSDictionary class]] ? json[@"pinned"] : nil;
+    BOOL pinChanged = (pin == nil) != self.rgPinned.hidden;
+    self.rgPinned.hidden = !pin;
+    self.rgPinnedId = [pin[@"id"] longLongValue];
+    self.rgPinnedText.text = [pin[@"text"] isKindOfClass:[NSString class]] ? pin[@"text"] : @"";
+    if (pinChanged) [self layoutForKeyboard];
+
     NSArray *messages = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
     [self showMessages:messages];
     if (atBottom) [self scrollToBottom:NO];
@@ -402,6 +521,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         }
         merged[@"text"] = caption;
         merged[@"albumItems"] = photos;
+        merged[@"ids"] = [items valueForKey:@"id"];
         [out addObject:merged];
         i = j;
     }
@@ -480,10 +600,11 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     NSString *before = [self.rgMessages[0][@"id"] description];
     [[RGAPI shared] get:[self path:[@"/older?before=" stringByAppendingString:before]] done:^(NSInteger status, id json, NSString *error) {
         self.rgLoadingOlder = NO;
-        if (error || ![json isKindOfClass:[NSDictionary class]]) return;
+        long long jump = self.rgJumpTarget;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { self.rgJumpTarget = 0; return; }
         NSArray *older = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
         self.rgHasOlder = [json[@"hasMore"] boolValue];
-        if (!older.count) return;
+        if (!older.count) { if (jump) [self jumpTo:jump]; return; }
         self.rgOlderLoaded = YES;
         // Insert above, keeping what's on screen where it is.
         CGFloat heightBefore = self.rgTable.contentSize.height;
@@ -491,6 +612,7 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
         [self showMessages:[older arrayByAddingObjectsFromArray:self.rgMessages]];
         [self.rgTable layoutIfNeeded];
         self.rgTable.contentOffset = CGPointMake(0, offset + self.rgTable.contentSize.height - heightBefore);
+        if (jump) [self jumpTo:jump];   // looking for a replied / pinned message
     }];
 }
 
@@ -502,18 +624,32 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 }
 
 - (void)sendTapped {
-    NSString *text = [self.rgInput.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (!text.length || self.rgSending) return;
+    // (An empty box's text is nil: a forward without a comment crashed 0.4.1.)
+    NSString *text = [self.rgInput.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    NSString *mode = self.rgMode;
+    BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
+    if ((!text.length && !forward) || self.rgSending) return;
     self.rgSending = YES;
     self.rgInput.text = @"";
-    // Shown at once with a clock (0.1.1); the answer brings the real one.
-    NSArray *before = self.rgMessages;
-    NSDictionary *pending = @{ @"id": @0, @"date": @([[NSDate date] timeIntervalSince1970]), @"out": @YES,
-        @"sender": @"", @"senderId": [self mySenderId], @"text": text, @"service": [NSNull null], @"edited": @NO,
-        @"state": @"sending", @"read": @NO };
-    [self showMessages:[before arrayByAddingObject:pending]];
-    [self scrollToBottom:YES];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
+    if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
+    if (edit) fields[@"edit"] = @(self.rgModeId);
+    if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; }
+    NSString *modeBefore = mode;
+    long long modeIdBefore = self.rgModeId;
+    long long fwdFromBefore = self.rgFwdFrom;
+    NSString *fwdIdsBefore = self.rgFwdIds;
+    [self setMode:nil];
+    // Shown at once with a clock (0.1.1); the answer brings the real one.
+    // (Not for edits: the message is already there.)
+    NSArray *before = self.rgMessages;
+    if (text.length && !edit) {
+        NSDictionary *pending = @{ @"id": @0, @"date": @([[NSDate date] timeIntervalSince1970]), @"out": @YES,
+            @"sender": @"", @"senderId": [self mySenderId], @"text": text, @"service": [NSNull null], @"edited": @NO,
+            @"state": @"sending", @"read": @NO };
+        [self showMessages:[before arrayByAddingObject:pending]];
+        [self scrollToBottom:YES];
+    }
     NSString *since = [self sinceQuery];
     if (since.length) fields[@"since"] = [since substringFromIndex:6];
     [[RGAPI shared] post:[self path:@"/send"] fields:fields done:^(NSInteger status, id json, NSString *error) {
@@ -523,11 +659,19 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
             // (unless something new was typed meanwhile).
             [self showMessages:before];
             if (!self.rgInput.text.length) self.rgInput.text = text;
+            // The reply / edit / forward comes back too.
+            if (!self.rgMode && modeBefore) {
+                self.rgMode = modeBefore;
+                self.rgModeId = modeIdBefore;
+                self.rgFwdFrom = fwdFromBefore;
+                self.rgFwdIds = fwdIdsBefore;
+                [self showStrip];
+            }
             [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;
         }
         [self apply:json];
-        [self scrollToBottom:YES];
+        if (!edit) [self scrollToBottom:YES];
     }];
 }
 
@@ -551,6 +695,12 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     return cell;
 }
 
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = self.rgRows[indexPath.row];
+    if (![row[@"kind"] isEqualToString:@"msg"]) return;
+    [self openMenu:row[@"msg"]];
+}
+
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
     [self.rgInput resignFirstResponder];
     NSString *full = [photo[@"full"] length] ? photo[@"full"] : photo[@"src"];
@@ -558,6 +708,318 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
     long long msgId = [photo[@"video"] boolValue] ? 0 : [photo[@"msg"] longLongValue];
     RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithChat:self.rgChatId msg:msgId full:full placeholder:image];
     [self presentViewController:viewer animated:YES completion:nil];
+}
+
+#pragma mark - reply / edit / forward strip (0.4.1)
+
+- (void)setMode:(NSString *)mode {
+    BOOL wasEdit = [self.rgMode isEqualToString:@"edit"];
+    self.rgMode = mode;
+    if (!mode) {
+        self.rgModeId = 0;
+        self.rgFwdFrom = 0;
+        self.rgFwdIds = nil;
+        // Cancelling an edit gives the box back as it was.
+        if (wasEdit) { self.rgInput.text = self.rgTextBeforeEdit ?: @""; self.rgTextBeforeEdit = nil; }
+    }
+    [self showStrip];
+}
+
+- (void)showStrip {
+    BOOL atBottom = [self isAtBottom];
+    self.rgStrip.hidden = !self.rgMode;
+    [self layoutForKeyboard];
+    if (atBottom) [self scrollToBottom:NO];
+    self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? @"Add a comment" : @"Message";
+}
+
+- (void)cancelMode {
+    [self setMode:nil];
+}
+
+// A message's text for the strip and the menu: its text, else what it is.
+- (NSString *)lineOf:(NSDictionary *)m {
+    NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+    if (!text.length) text = [m[@"albumItems"] count] > 1 ? @"Album" : [m[@"photo"] isKindOfClass:[NSDictionary class]]
+        ? ([m[@"photo"][@"video"] boolValue] ? @"Video" : @"Photo") : @"Message";
+    return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+}
+
+- (void)startReply:(NSDictionary *)m {
+    if ([self.rgMode isEqualToString:@"edit"]) [self setMode:nil];
+    self.rgModeId = [m[@"id"] longLongValue];
+    self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
+    self.rgStripText.text = [self lineOf:m];
+    self.rgMode = @"reply";
+    [self showStrip];
+    if (!self.rgInput.hidden) [self.rgInput becomeFirstResponder];
+}
+
+- (void)startEdit:(NSDictionary *)m text:(NSString *)text {
+    if (![self.rgMode isEqualToString:@"edit"]) self.rgTextBeforeEdit = self.rgInput.text;
+    self.rgModeId = [m[@"id"] longLongValue];
+    self.rgStripTitle.text = @"Edit message";
+    self.rgStripText.text = [self lineOf:m];
+    self.rgMode = @"edit";
+    self.rgInput.text = text ?: @"";
+    [self showStrip];
+    [self.rgInput becomeFirstResponder];
+}
+
+- (void)startForwardFrom:(long long)chatId ids:(NSString *)ids line:(NSString *)line {
+    [self view];   // the strip exists from here on
+    self.rgFwdFrom = chatId;
+    self.rgFwdIds = ids;
+    self.rgStripTitle.text = @"Forward message";
+    self.rgStripText.text = line;
+    self.rgMode = @"forward";
+    [self showStrip];
+}
+
+#pragma mark - the message menu (0.4.1)
+
+- (NSString *)idsOf:(NSDictionary *)m {
+    NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
+    return [ids componentsJoinedByString:@","];
+}
+
+// A tap on a message (or beside it): Telegram says what may be done
+// (/msg/:id), then an action sheet with just that (and Copy for text,
+// which the app can do, unlike Safari 6).
+- (void)openMenu:(NSDictionary *)m {
+    long long mid = [m[@"id"] longLongValue];
+    if (!mid || self.rgSheetMsg) return;   // still sending
+    self.rgSheetMsg = m;
+    NSString *path = [self path:[NSString stringWithFormat:@"/msg/%lld", mid]];
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        NSDictionary *p = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+        NSMutableArray *actions = [NSMutableArray array];
+        NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+        if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
+        if (text.length) [actions addObject:@"Copy"];
+        if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
+        if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
+        if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
+        if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+        BOOL canDelete = [p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue];
+        if (!actions.count && !canDelete) {
+            self.rgSheetMsg = nil;
+            if (error && status != 404) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        self.rgSheetActions = actions;
+        self.rgDeleteSheet = NO;
+        // The message plus what the sheet's buttons need: Telegram's answer
+        // (for Delete's second step) and the full text (Edit, Copy).
+        NSMutableDictionary *keep = [m mutableCopy];
+        keep[@"_props"] = p;
+        keep[@"_text"] = [p[@"text"] isKindOfClass:[NSString class]] && [p[@"text"] length] ? p[@"text"] : text;
+        self.rgSheetMsg = keep;
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        for (NSString *a in actions) [sheet addButtonWithTitle:a];
+        if (canDelete) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:self.view];
+    }];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    NSDictionary *m = self.rgSheetMsg;
+    if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; return; }
+    NSString *title = [sheet buttonTitleAtIndex:index];
+    if (self.rgDeleteSheet) {
+        self.rgSheetMsg = nil;
+        [self deleteMessage:m forAll:[title isEqualToString:@"Delete for everyone"]];
+        return;
+    }
+    if ([title isEqualToString:@"Delete"]) {
+        // The second step, like the website's: for everyone and / or for me.
+        NSDictionary *p = m[@"_props"];
+        self.rgDeleteSheet = YES;
+        UIActionSheet *next = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:@"Delete for everyone"];
+        if ([p[@"deleteForMe"] boolValue]) {
+            NSInteger i = [next addButtonWithTitle:@"Delete for me"];
+            if (![p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = i;
+        }
+        next.cancelButtonIndex = [next addButtonWithTitle:@"Cancel"];
+        // After this sheet has gone (two at once confuse iOS 6).
+        dispatch_async(dispatch_get_main_queue(), ^{ [next showInView:self.view]; });
+        return;
+    }
+    self.rgSheetMsg = nil;
+    if ([title isEqualToString:@"Reply"]) [self startReply:m];
+    else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
+    else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
+    else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
+    else if ([title isEqualToString:@"Forward"]) [self forward:m];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
+    if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
+}
+
+- (void)deleteMessage:(NSDictionary *)m forAll:(BOOL)all {
+    self.rgDeleteSheet = NO;
+    NSDictionary *fields = @{ @"ids": [self idsOf:m], @"revoke": all ? @"1" : @"0" };
+    [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't delete it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        [self load:YES];
+    }];
+}
+
+- (void)pin:(NSDictionary *)m on:(BOOL)on {
+    NSDictionary *fields = @{ @"msg": m[@"id"], @"pin": on ? @"1" : @"0" };
+    [[RGAPI shared] post:[self path:@"/pin"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't pin it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        [self load:YES];
+    }];
+}
+
+// Forward: pick a chat (only those we can post in), which then opens with
+// the "Forward message" strip; sending (with or without a comment) forwards.
+- (void)forward:(NSDictionary *)m {
+    [self.rgInput resignFirstResponder];
+    RGForwardViewController *picker = [[RGForwardViewController alloc] init];
+    long long from = self.rgChatId;
+    NSString *ids = [self idsOf:m];
+    NSString *line = [self lineOf:m];
+    UINavigationController *nav = self.navigationController;
+    __weak UINavigationController *weakNav = nav;
+    picker.onPick = ^(NSDictionary *chat) {
+        UINavigationController *n = weakNav;
+        RGChatViewController *target = [[RGChatViewController alloc] initWithChat:chat];
+        [target startForwardFrom:from ids:ids line:line];
+        [n dismissViewControllerAnimated:YES completion:nil];
+        // The chat list, then the target chat (Back goes to the list).
+        NSArray *stack = n.viewControllers.count ? @[n.viewControllers[0], target] : @[target];
+        [n setViewControllers:stack animated:YES];
+    };
+    UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:picker];
+    [self presentViewController:modal animated:YES completion:nil];
+}
+
+#pragma mark - pinned banner and jumping (0.4.1)
+
+- (void)pinnedTapped {
+    if (self.rgPinnedId) [self jumpTo:self.rgPinnedId];
+}
+
+- (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId {
+    [self jumpTo:messageId];
+}
+
+- (NSInteger)rowOf:(long long)messageId {
+    for (NSUInteger i = 0; i < self.rgRows.count; i++) {
+        NSDictionary *m = self.rgRows[i][@"msg"];
+        if (!m) continue;
+        if ([m[@"id"] longLongValue] == messageId) return i;
+        for (NSNumber *n in ([m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[])) {
+            if ([n longLongValue] == messageId) return i;
+        }
+    }
+    return NSNotFound;
+}
+
+// Scrolls to the message and lights it up; if it isn't loaded, older
+// batches load until it is (up to 20 of them: 1,000 messages).
+- (void)jumpTo:(long long)messageId {
+    NSInteger row = [self rowOf:messageId];
+    if (row != NSNotFound) {
+        self.rgJumpTarget = 0;
+        NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:0];
+        [self.rgTable scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            RGMessageCell *cell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
+            if ([cell isKindOfClass:[RGMessageCell class]]) [cell flash];
+        });
+        return;
+    }
+    if (!self.rgHasOlder || self.rgJumpTries >= 20) {
+        self.rgJumpTarget = 0;
+        [[[UIAlertView alloc] initWithTitle:nil message:@"That message isn't available any more." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        return;
+    }
+    if (self.rgJumpTarget != messageId) self.rgJumpTries = 0;
+    self.rgJumpTarget = messageId;
+    self.rgJumpTries++;
+    if (!self.rgLoadingOlder) [self loadOlder];
+}
+
+#pragma mark - swipe to reply (0.4.1)
+
+- (UIImage *)replyArrowImage {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 30), NO, 0);
+    [[UIColor colorWithWhite:0 alpha:0.25] setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, 30, 30));
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(13, 9)];
+    [p addLineToPoint:CGPointMake(8, 14)];
+    [p addLineToPoint:CGPointMake(13, 19)];
+    [p moveToPoint:CGPointMake(8, 14)];
+    [p addCurveToPoint:CGPointMake(22, 21) controlPoint1:CGPointMake(17, 14) controlPoint2:CGPointMake(22, 15)];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [[UIColor whiteColor] setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (g != self.rgPan) return YES;
+    CGPoint v = [self.rgPan velocityInView:self.rgTable];
+    if (v.x >= 0 || fabsf(v.x) < fabsf(v.y) * 1.5f || self.rgInput.hidden) return NO;
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[self.rgPan locationInView:self.rgTable]];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return NO;
+    NSDictionary *row = self.rgRows[path.row];
+    NSDictionary *m = row[@"msg"];
+    if (![row[@"kind"] isEqualToString:@"msg"] || ![m[@"id"] longLongValue]) return NO;
+    self.rgSwipeCell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
+    self.rgSwipeMsg = m;
+    return self.rgSwipeCell != nil;
+}
+
+- (void)swiped:(UIPanGestureRecognizer *)pan {
+    RGMessageCell *cell = self.rgSwipeCell;
+    if (!cell) return;
+    CGFloat dx = MAX(-kSwipeMax, MIN(0, [pan translationInView:self.rgTable].x));
+    CGRect cf = cell.frame;
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+        // (The bounds' origin, not a transform: the cell sets its content
+        // view's frame on every layout, and a transform didn't show.)
+        CGRect bounds = cell.contentView.bounds;
+        bounds.origin.x = -dx;
+        cell.contentView.bounds = bounds;
+        UIImageView *arrow = self.rgSwipeArrow;
+        arrow.hidden = NO;
+        [self.rgTable bringSubviewToFront:arrow];
+        CGFloat k = MIN(1, -dx / kSwipeReply);
+        arrow.alpha = k;
+        arrow.center = CGPointMake(CGRectGetMaxX(cf) - 22 + (1 - k) * 20, CGRectGetMidY(cf));
+        return;
+    }
+    BOOL reply = pan.state == UIGestureRecognizerStateEnded && -dx >= kSwipeReply;
+    NSDictionary *m = self.rgSwipeMsg;
+    self.rgSwipeCell = nil;
+    self.rgSwipeMsg = nil;
+    [UIView animateWithDuration:0.2 animations:^{
+        CGRect bounds = cell.contentView.bounds;
+        bounds.origin.x = 0;
+        cell.contentView.bounds = bounds;
+        self.rgSwipeArrow.alpha = 0;
+    } completion:^(BOOL done) {
+        self.rgSwipeArrow.hidden = YES;
+    }];
+    if (reply) [self startReply:m];
 }
 
 @end

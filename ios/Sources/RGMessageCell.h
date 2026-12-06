@@ -11,6 +11,8 @@
 @protocol RGMessageCellDelegate <NSObject>
 // A tap on a loaded photo (open the viewer); image: what the bubble shows.
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image;
+// A tap on a reply's quote: show the original (0.4.1).
+- (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown
@@ -21,4 +23,8 @@
 @property (nonatomic, weak) id<RGMessageCellDelegate> rgDelegate;
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width;
 - (void)showRow:(NSDictionary *)row;
+// Lights the row up and fades (it was jumped to).
+- (void)flash;
+// The row's place: its bubble, for the swipe and the menu.
+@property (nonatomic, readonly) UIView *rgBubbleView;
 @end

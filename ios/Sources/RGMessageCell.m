@@ -13,6 +13,9 @@ static const CGFloat kAvatar = 32;      // a sender's circle in groups (the webs
 static UIFont *textFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:16]; return f; }
 static UIFont *nameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
 static UIFont *timeFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:11]; return f; }
+static UIFont *quoteFont(void) { static UIFont *f; if (!f) f = [UIFont systemFontOfSize:13]; return f; }
+static UIFont *quoteNameFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
+static const CGFloat kQuoteH = 34, kQuoteGap = 4;   // a reply's quote (0.4.1)
 static UIFont *dayFont(void) { static UIFont *f; if (!f) f = [UIFont boldSystemFontOfSize:13]; return f; }
 
 static UIColor *rgb(unsigned c) {
@@ -29,6 +32,11 @@ UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat 
 @property (nonatomic, strong) NSMutableArray *rgTiles;       // RGPhotoTile, reused
 @property (nonatomic, strong) UIImageView *rgPhotoPill;   // behind the time on a photo
 @property (nonatomic, strong) UILabel *rgName;
+@property (nonatomic, strong) UIView *rgQuote;        // a reply's quote: bar, name, a line of the original
+@property (nonatomic, strong) UIView *rgQuoteBar;
+@property (nonatomic, strong) UILabel *rgQuoteName, *rgQuoteText;
+@property (nonatomic, assign) long long rgQuoteId;
+@property (nonatomic, strong) UIView *rgFlash;        // the highlight after a jump
 @property (nonatomic, strong) UILabel *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
@@ -49,6 +57,18 @@ static NSString *timeText(NSDictionary *m) {
         else if ([state isEqualToString:@"failed"]) t = [t stringByAppendingString:@" !"];
     }
     return t;
+}
+
+// A reply's quote: the wider of its two lines plus the bar, within inner.
+static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
+    NSString *name = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
+    NSString *text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
+    CGFloat w = MAX([name sizeWithFont:quoteNameFont()].width, [text sizeWithFont:quoteFont()].width);
+    return MIN(inner, ceilf(w) + 10);
+}
+
+static NSDictionary *replyOf(NSDictionary *m) {
+    return [m[@"reply"] isKindOfClass:[NSDictionary class]] ? m[@"reply"] : nil;
 }
 
 // Ours sent: 1 or 2 ticks; else 0.
@@ -140,12 +160,17 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     CGFloat top = first ? 6 : 2;
     CGFloat y = top;
     BOOL name = [row[@"name"] boolValue];
+    NSDictionary *reply = replyOf(m);
     if (name) {
         row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, bw - 2 * kPadX, 17)];
         y += kPadY + 17 + 2;
-    } else {
-        y += kPhotoPad;
     }
+    if (reply) {
+        if (!name) y += kPadY;
+        row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y, bw - 2 * kPadX, kQuoteH)];
+        y += kQuoteH + kQuoteGap;
+    }
+    if (!name && !reply) y += kPhotoPad;
     CGRect photoFrame = CGRectMake(x + kPhotoPad, y, pw, ph);
     y += ph;
     if (hasCaption) {
@@ -173,7 +198,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     CGFloat tl, tr, br, bl;
     if (out) { tl = in0; tr = first ? in0 : near; br = last ? 0 : near; bl = in0; }
     else     { tl = first ? in0 : near; tr = in0; br = in0; bl = last ? 0 : near; }
-    if (name) tl = tr = 5;
+    if (name || reply) tl = tr = 5;
     if (hasCaption) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
     // Each tile gets the area's corners where it touches them (else square).
@@ -228,6 +253,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             nameH = 17;
             nameW = MIN(inner, ceilf([m[@"sender"] sizeWithFont:nameFont()].width));
         }
+        NSDictionary *reply = replyOf(m);
+        CGFloat quoteH = reply ? kQuoteH + kQuoteGap : 0;
+        if (reply) nameW = MAX(nameW, quoteWidth(reply, inner));
         CGFloat bw, bh, textW = ceilf(textSize.width), textH = ceilf(textSize.height);
         if (single && oneLine.width + 8 + timeSize.width <= inner) {
             // The time fits beside the text, on the same line.
@@ -239,7 +267,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             bh = textH + 14;
         }
         bw = MAX(bw, nameW) + 2 * kPadX;
-        bh += nameH + 2 * kPadY;
+        bh += nameH + quoteH + 2 * kPadY;
         BOOL out = [m[@"out"] boolValue];
         // Groups: others' bubbles move right of the sender's circle, which
         // sits beside the last bubble of a group (like the website's 40 px).
@@ -250,7 +278,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         CGRect bubble = CGRectMake(x, top, bw, bh);
         row[@"bubble"] = [NSValue valueWithCGRect:bubble];
         row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY, bw - 2 * kPadX, nameH)];
-        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, textW, textH)];
+        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH, textW, textH)];
+        if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
         height = top + bh + ([row[@"last"] boolValue] ? 4 : 0);
@@ -270,6 +299,20 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgBubble = [[UIImageView alloc] init];
         _rgTail = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 7, 12)];
         _rgAvatar = [[UIImageView alloc] init];
+        _rgQuote = [[UIView alloc] init];
+        _rgQuote.backgroundColor = [UIColor clearColor];
+        _rgQuoteBar = [[UIView alloc] initWithFrame:CGRectMake(0, 1, 2, kQuoteH - 2)];
+        _rgQuoteName = [self label:quoteNameFont()];
+        _rgQuoteText = [self label:quoteFont()];
+        _rgQuoteName.frame = CGRectMake(8, 0, 100, 17);
+        _rgQuoteText.frame = CGRectMake(8, 17, 100, 17);
+        _rgQuoteText.textColor = [UIColor colorWithWhite:0.15 alpha:1];
+        for (UIView *v in @[_rgQuoteBar, _rgQuoteName, _rgQuoteText]) [_rgQuote addSubview:v];
+        [_rgQuote addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(quoteTapped)]];
+        _rgFlash = [[UIView alloc] init];
+        _rgFlash.backgroundColor = [UIColor colorWithRed:58 / 255.0 green:132 / 255.0 blue:207 / 255.0 alpha:0.25];
+        _rgFlash.userInteractionEnabled = NO;
+        _rgFlash.alpha = 0;
         _rgTiles = [NSMutableArray array];
         _rgPhotoPill = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithWhite:0 alpha:0.4]]];
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
@@ -285,7 +328,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgAvatar, _rgBubble, _rgTail, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -305,6 +348,11 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     self.rgTail.hidden = YES;
     self.rgAvatar.hidden = YES;
     self.rgPhotoPill.hidden = YES;
+    self.rgQuote.hidden = YES;
+    CGRect cb = self.contentView.bounds;   // (a swipe to reply shifts it)
+    if (cb.origin.x) { cb.origin.x = 0; self.contentView.bounds = cb; }
+    [self.rgFlash.layer removeAllAnimations];
+    self.rgFlash.alpha = 0;
     for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
@@ -343,6 +391,25 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         }
     }
     if (row[@"tiles"]) [self showTiles:row[@"tiles"]];
+    NSDictionary *reply = replyOf(m);
+    if (reply && row[@"quoteFrame"]) {
+        CGRect qf = [row[@"quoteFrame"] CGRectValue];
+        self.rgQuote.frame = qf;
+        self.rgQuote.hidden = NO;
+        BOOL deleted = [reply[@"deleted"] boolValue];
+        UIColor *accent = deleted ? rgb(0x95a3b0) : out ? rgb(0x4fae4e)
+            : [RGFormat accentColor:[reply[@"color"] integerValue] chatId:[reply[@"senderId"] longLongValue]];
+        self.rgQuoteBar.backgroundColor = accent;
+        self.rgQuoteName.textColor = accent;
+        self.rgQuoteName.text = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
+        self.rgQuoteText.text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
+        self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : [UIColor colorWithWhite:0.15 alpha:1];
+        BOOL twoLines = self.rgQuoteName.text.length > 0;
+        self.rgQuoteName.hidden = !twoLines;
+        self.rgQuoteName.frame = CGRectMake(8, 0, qf.size.width - 8, 17);
+        self.rgQuoteText.frame = CGRectMake(8, twoLines ? 17 : 8, qf.size.width - 8, 17);
+        self.rgQuoteId = deleted ? 0 : [reply[@"id"] longLongValue];
+    }
     self.rgText.hidden = !row[@"textFrame"];
     self.rgText.text = [m[@"text"] length] ? m[@"text"] : @" ";
     self.rgText.frame = row[@"textFrame"] ? [row[@"textFrame"] CGRectValue] : CGRectZero;
@@ -401,5 +468,20 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         [tile showPhoto:t[@"photo"] frame:[t[@"frame"] CGRectValue] corners:[t[@"corners"] UIEdgeInsetsValue]];
     }
 }
+
+- (void)quoteTapped {
+    if (self.rgQuoteId) [self.rgDelegate messageCell:self jumpTo:self.rgQuoteId];
+}
+
+// The row lights up blue and fades (after jumping to it), like the website.
+- (void)flash {
+    self.rgFlash.frame = self.contentView.bounds;
+    self.rgFlash.alpha = 1;
+    [UIView animateWithDuration:1.4 delay:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.rgFlash.alpha = 0;
+    } completion:nil];
+}
+
+- (UIView *)rgBubbleView { return self.rgBubble; }
 
 @end
