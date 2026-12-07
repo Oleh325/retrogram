@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = Retrogram
 Retrogram_FILES = $(wildcard Sources/*.m)
-Retrogram_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreText
+Retrogram_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreText AVFoundation CoreMedia MediaPlayer
 Retrogram_CFLAGS = -fobjc-arc -ISources
 
 include $(THEOS_MAKE_PATH)/application.mk

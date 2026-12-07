@@ -80,8 +80,9 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.userInteractionEnabled = NO;
     b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    // (0.7.5: the text sat a little high and left: 1 down, half right.)
-    b.contentEdgeInsets = UIEdgeInsetsMake(1, 7, 0, 6);
+    // (0.7.5: the text sat a little high: 1 down. 0.8.1: not half a point
+    // right after all; a quarter would be half a pixel, drawn blurry.)
+    b.contentEdgeInsets = UIEdgeInsetsMake(1, 6, 0, 6);
     return b;
 }
 

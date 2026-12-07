@@ -19,6 +19,9 @@
 - (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value;
 // "N comments" under a channel post (0.7.5): open its comments.
 - (void)messageCell:(RGMessageCell *)cell openComments:(long long)postId;
+// 0.8.1: a video, GIF, video message or file that's on the phone now (a
+// tap): play or open it. (Voice and music play in the bubble.)
+- (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown

@@ -1,0 +1,57 @@
+#import <Foundation/Foundation.h>
+@class AVPlayer;
+
+// Videos, GIFs, video and voice messages, music and files (app 0.8.1, the
+// website's 0.8.0). A message's `media` is the API's { kind (video | gif |
+// note | voice | audio | file), url (/media/<chat>/<msg>), ready, size,
+// duration, name, title, ext }.
+//
+// Loading one has two steps: the server gets it from Telegram (and
+// converts what iOS 6 can't play: /media/.../state, polled), then the
+// phone downloads it into Library/Caches/media/ (kept 3 days). Progress
+// covers both. GIFs come as silent MP4s (?as=video), which the app loops.
+// Voice messages and music play here (one at a time); videos and files
+// are opened by the chat screen once they're on the phone.
+
+extern NSString * const RGMediaChanged;    // object: the media's key (progress, ready, failed, playing)
+extern NSString * const RGMediaFinished;   // object: the key of audio that played to its end
+// Something starts playing with sound (object: who): others go quiet.
+extern NSString * const RGMediaSoundStarted;
+
+@interface RGMedia : NSObject
+
++ (RGMedia *)shared;
++ (NSString *)keyOf:(NSDictionary *)media;
+
+// The file on the phone, or nil.
+- (NSString *)fileFor:(NSDictionary *)media;
+- (BOOL)isLoading:(NSDictionary *)media;
+// 0-1 while loading.
+- (float)progressOf:(NSDictionary *)media;
+// byHand: a failure is shown (else quiet, for auto-download).
+- (void)load:(NSDictionary *)media byHand:(BOOL)byHand;
+- (void)cancel:(NSDictionary *)media;
+
+// Voice, music and (0.8.2) video messages with sound: one at a time, here
+// (so they go on off screen). Plays it (loading it first), or pauses /
+// resumes it.
+- (void)toggle:(NSDictionary *)media;
+- (void)play:(NSDictionary *)media;
+- (void)stopAudio;
+- (BOOL)isPlaying:(NSDictionary *)media;   // playing now (not paused)
+- (BOOL)isCurrent:(NSDictionary *)media;   // playing or paused
+- (NSTimeInterval)audioTime;               // of the current one
+- (NSTimeInterval)audioDuration;
+- (float)audioProgress;                    // 0-1
+- (void)seekTo:(float)fraction;            // the current one
+// The player of a video message playing with sound, for its circle.
+- (AVPlayer *)videoPlayerFor:(NSDictionary *)media;
+
+// Does auto-download (Settings) take this one? Like the website's limits:
+// videos, GIFs and video messages up to 10 MB, the rest up to 1 MB.
++ (BOOL)autoLoads:(NSDictionary *)media;
+// Starts it quietly if auto-download takes it and it wasn't stopped by
+// hand (the ✕: only a tap starts that one again).
+- (void)autoLoad:(NSDictionary *)media;
+
+@end

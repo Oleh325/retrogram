@@ -1,0 +1,450 @@
+#import "RGMedia.h"
+#import "RGAPI.h"
+#import "RGTheme.h"
+#import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
+
+NSString * const RGMediaChanged = @"RGMediaChanged";
+NSString * const RGMediaFinished = @"RGMediaFinished";
+NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
+
+// One load: the server's step (polling), then the download to the phone.
+@interface RGMediaJob : NSObject <NSURLConnectionDataDelegate>
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, strong) NSDictionary *media;
+@property (nonatomic, assign) BOOL byHand, cancelled, serverWaited;
+@property (nonatomic, assign) float progress;
+@property (nonatomic, strong) NSURLConnection *connection;
+@property (nonatomic, strong) NSFileHandle *out;
+@property (nonatomic, copy) NSString *temp, *mime, *failure;
+@property (nonatomic, assign) long long expected, received;
+@property (nonatomic, assign) NSInteger status;
+@end
+
+@interface RGMedia ()
+- (void)jobGotResponse:(RGMediaJob *)job response:(NSURLResponse *)response;
+- (void)job:(RGMediaJob *)job gotData:(NSData *)data;
+- (void)job:(RGMediaJob *)job failedWith:(NSError *)error;
+- (void)jobFinished:(RGMediaJob *)job;
+@end
+
+// The job is its connection's delegate and hands everything to RGMedia.
+@implementation RGMediaJob
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)r { [[RGMedia shared] jobGotResponse:self response:r]; }
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)data { [[RGMedia shared] job:self gotData:data]; }
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)error { [[RGMedia shared] job:self failedWith:error]; }
+- (void)connectionDidFinishLoading:(NSURLConnection *)c { [[RGMedia shared] jobFinished:self]; }
+@end
+
+@interface RGMedia () <AVAudioPlayerDelegate>
+@property (nonatomic, strong) NSMutableDictionary *jobs;     // key -> RGMediaJob
+@property (nonatomic, strong) NSMutableDictionary *files;    // key -> path (found on disk)
+@property (nonatomic, strong) NSMutableSet *stopped;         // keys cancelled by hand
+@property (nonatomic, strong) AVAudioPlayer *player;
+@property (nonatomic, strong) AVPlayer *videoPlayer;   // a video message with sound (0.8.2)
+@property (nonatomic, copy) NSString *playerKey;
+@property (nonatomic, copy) NSString *playWhenReady;         // audio tapped before it was here
+@property (nonatomic, strong) NSTimer *ticker;
+@end
+
+@implementation RGMedia
+
++ (RGMedia *)shared {
+    static RGMedia *media;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        media = [[RGMedia alloc] init];
+        media.jobs = [NSMutableDictionary dictionary];
+        media.files = [NSMutableDictionary dictionary];
+        media.stopped = [NSMutableSet set];
+        [[NSNotificationCenter defaultCenter] addObserver:media selector:@selector(soundStarted:) name:RGMediaSoundStarted object:nil];
+        [media performSelectorInBackground:@selector(cleanup) withObject:nil];
+    });
+    return media;
+}
+
++ (NSString *)keyOf:(NSDictionary *)media {
+    NSString *url = [media[@"url"] isKindOfClass:[NSString class]] ? media[@"url"] : @"";
+    return [media[@"kind"] isEqual:@"gif"] ? [url stringByAppendingString:@"?as=video"] : url;
+}
+
++ (NSString *)folder {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
+    return [caches stringByAppendingPathComponent:@"media"];
+}
+
+// /media/-100123/456?as=video -> Caches/media/media_-100123_456_as_video/
++ (NSString *)folderFor:(NSString *)key {
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < key.length; i++) {
+        unichar c = [key characterAtIndex:i];
+        BOOL ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+        if (ok) [safe appendFormat:@"%C", c];
+        else if (safe.length) [safe appendString:@"_"];
+    }
+    return [[self folder] stringByAppendingPathComponent:safe];
+}
+
+// Files older than 3 days go (like the server's conversions).
+- (void)cleanup {
+    @autoreleasepool {
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        NSString *root = [RGMedia folder];
+        NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-3 * 24 * 3600];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+            NSString *dir = [root stringByAppendingPathComponent:name];
+            NSDate *made = [fm attributesOfItemAtPath:dir error:NULL][NSFileModificationDate];
+            if (made && [made compare:cutoff] == NSOrderedAscending) [fm removeItemAtPath:dir error:NULL];
+        }
+    }
+}
+
+- (NSString *)fileFor:(NSDictionary *)media {
+    NSString *key = [RGMedia keyOf:media];
+    if (!key.length) return nil;
+    NSString *have = self.files[key];
+    if (have) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:have]) return have;
+        [self.files removeObjectForKey:key];
+    }
+    NSString *dir = [RGMedia folderFor:key];
+    for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+        if ([name hasPrefix:@"."]) continue;
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        self.files[key] = path;
+        return path;
+    }
+    return nil;
+}
+
+- (BOOL)isLoading:(NSDictionary *)media {
+    return self.jobs[[RGMedia keyOf:media]] != nil;
+}
+
+- (float)progressOf:(NSDictionary *)media {
+    RGMediaJob *job = self.jobs[[RGMedia keyOf:media]];
+    return job ? job.progress : 0;
+}
+
++ (BOOL)autoLoads:(NSDictionary *)media {
+    if (![RGTheme autoDownload] || ![media isKindOfClass:[NSDictionary class]]) return NO;
+    NSString *kind = media[@"kind"];
+    long long size = [media[@"size"] longLongValue];
+    BOOL big = [kind isEqual:@"video"] || [kind isEqual:@"gif"] || [kind isEqual:@"note"];
+    return size > 0 && size <= (big ? 10 : 1) * 1024 * 1024;
+}
+
+- (void)autoLoad:(NSDictionary *)media {
+    NSString *key = [RGMedia keyOf:media];
+    if (!key.length || [self.stopped containsObject:key] || self.jobs[key] || ![RGMedia autoLoads:media] || [self fileFor:media]) return;
+    [self load:media byHand:NO];
+}
+
+- (void)changed:(NSString *)key {
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaChanged object:key];
+}
+
+#pragma mark - loading
+
+- (void)load:(NSDictionary *)media byHand:(BOOL)byHand {
+    NSString *key = [RGMedia keyOf:media];
+    if (!key.length || [self fileFor:media]) return;
+    if (byHand) [self.stopped removeObject:key];
+    RGMediaJob *job = self.jobs[key];
+    if (job) { job.byHand = job.byHand || byHand; return; }
+    job = [[RGMediaJob alloc] init];
+    job.key = key;
+    job.media = media;
+    job.byHand = byHand;
+    self.jobs[key] = job;
+    [self changed:key];
+    [self askServer:job];
+}
+
+- (void)cancel:(NSDictionary *)media {
+    NSString *key = [RGMedia keyOf:media];
+    RGMediaJob *job = self.jobs[key];
+    if (!job) return;
+    job.cancelled = YES;
+    [job.connection cancel];
+    job.connection = nil;   // (it holds the job as its delegate)
+    [self.stopped addObject:key];
+    [self dropTemp:job];
+    [self.jobs removeObjectForKey:key];
+    if ([self.playWhenReady isEqualToString:key]) self.playWhenReady = nil;
+    [self changed:key];
+}
+
+- (NSString *)stateURL:(RGMediaJob *)job {
+    NSString *url = job.media[@"url"];
+    return [job.media[@"kind"] isEqual:@"gif"] ? [url stringByAppendingString:@"/state?as=video"] : [url stringByAppendingString:@"/state"];
+}
+
+// The server's step: downloading (progress) / converting / ready / error.
+- (void)askServer:(RGMediaJob *)job {
+    if (job.cancelled) return;
+    [[RGAPI shared] get:[self stateURL:job] done:^(NSInteger status, id json, NSString *error) {
+        if (job.cancelled) return;
+        NSString *state = [json isKindOfClass:[NSDictionary class]] ? json[@"state"] : nil;
+        if ([state isEqual:@"ready"]) {
+            [self download:job];
+            return;
+        }
+        if ([state isEqual:@"downloading"] || [state isEqual:@"converting"]) {
+            job.serverWaited = YES;
+            float p = [state isEqual:@"converting"] ? 1 : [json[@"progress"] floatValue];
+            job.progress = 0.5f * MAX(0, MIN(1, p));
+            [self changed:job.key];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self askServer:job];
+            });
+            return;
+        }
+        NSString *why = [json isKindOfClass:[NSDictionary class]] && [json[@"error"] isKindOfClass:[NSString class]] ? json[@"error"]
+            : status == 404 ? @"This file isn't available any more." : error ?: @"Couldn't load it.";
+        [self fail:job message:why];
+    }];
+}
+
+// The phone's step, into a temporary file (videos can be big).
+- (void)download:(RGMediaJob *)job {
+    NSURL *url = [NSURL URLWithString:[[[RGAPI shared] server] stringByAppendingString:job.key]];
+    if (!url) { [self fail:job message:@"The server address isn't valid."]; return; }
+    NSString *dir = [RGMedia folderFor:job.key];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    job.temp = [dir stringByAppendingPathComponent:@".loading"];
+    [[NSFileManager defaultManager] createFileAtPath:job.temp contents:nil attributes:nil];
+    job.out = [NSFileHandle fileHandleForWritingAtPath:job.temp];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.timeoutInterval = 60;
+    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    job.connection = [[NSURLConnection alloc] initWithRequest:req delegate:job startImmediately:NO];
+    [job.connection scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    [job.connection start];
+}
+
+- (void)jobGotResponse:(RGMediaJob *)job response:(NSURLResponse *)response {
+    NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+    job.status = http.statusCode;
+    job.mime = [response.MIMEType lowercaseString];
+    job.expected = response.expectedContentLength;
+    job.received = 0;
+    [job.out truncateFileAtOffset:0];
+}
+
+- (void)job:(RGMediaJob *)job gotData:(NSData *)data {
+    if (job.cancelled) return;
+    if (job.status >= 300) {   // an error's text
+        job.failure = [(job.failure ?: @"") stringByAppendingString:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @""];
+        return;
+    }
+    [job.out writeData:data];
+    job.received += data.length;
+    if (job.expected > 0) {
+        float p = MIN(1, (float)job.received / job.expected);
+        job.progress = job.serverWaited ? 0.5f + 0.5f * p : p;
+        [self changed:job.key];
+    }
+}
+
+- (void)job:(RGMediaJob *)job failedWith:(NSError *)error {
+    job.connection = nil;
+    if (job.cancelled) return;
+    [self fail:job message:error.localizedDescription ?: @"Couldn't load it."];
+}
+
+- (void)jobFinished:(RGMediaJob *)job {
+    job.connection = nil;
+    if (job.cancelled) return;
+    [job.out closeFile];
+    job.out = nil;
+    if (job.status >= 300 || job.received == 0) {
+        NSString *why = job.failure.length && job.failure.length < 300 ? job.failure : @"Couldn't load it.";
+        [self fail:job message:why];
+        return;
+    }
+    NSString *path = [[RGMedia folderFor:job.key] stringByAppendingPathComponent:[self nameFor:job]];
+    [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+    if (![[NSFileManager defaultManager] moveItemAtPath:job.temp toPath:path error:NULL]) {
+        [self fail:job message:@"Couldn't keep it on this phone."];
+        return;
+    }
+    self.files[job.key] = path;
+    [self.jobs removeObjectForKey:job.key];
+    [self changed:job.key];
+    if ([self.playWhenReady isEqualToString:job.key]) {
+        self.playWhenReady = nil;
+        [self startAudio:job.media];
+    }
+}
+
+// A name iOS can tell the type from (the preview and players go by it).
+- (NSString *)nameFor:(RGMediaJob *)job {
+    NSString *kind = job.media[@"kind"];
+    NSString *mime = job.mime ?: @"";
+    if ([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"]) return @"video.mp4";
+    if ([kind isEqual:@"voice"] || [kind isEqual:@"audio"]) {
+        NSString *ext = [mime isEqualToString:@"audio/mpeg"] || [mime isEqualToString:@"audio/mp3"] ? @"mp3" : @"m4a";
+        return [@"audio." stringByAppendingString:ext];
+    }
+    NSString *name = [job.media[@"name"] isKindOfClass:[NSString class]] ? [job.media[@"name"] lastPathComponent] : @"";
+    name = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:\r\n"]] componentsJoinedByString:@"_"];
+    while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+    return name.length ? name : @"file";
+}
+
+- (void)dropTemp:(RGMediaJob *)job {
+    [job.out closeFile];
+    job.out = nil;
+    if (job.temp) [[NSFileManager defaultManager] removeItemAtPath:job.temp error:NULL];
+}
+
+- (void)fail:(RGMediaJob *)job message:(NSString *)message {
+    [self dropTemp:job];
+    [self.jobs removeObjectForKey:job.key];
+    if ([self.playWhenReady isEqualToString:job.key]) self.playWhenReady = nil;
+    [self changed:job.key];
+    if (job.byHand) [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+#pragma mark - playing (voice and music: AVAudioPlayer; a video message with sound: AVPlayer)
+
+- (BOOL)isCurrent:(NSDictionary *)media {
+    return (self.player || self.videoPlayer) && [self.playerKey isEqualToString:[RGMedia keyOf:media]];
+}
+
+- (BOOL)isPlaying:(NSDictionary *)media {
+    if (![self isCurrent:media]) return NO;
+    return self.player ? self.player.playing : self.videoPlayer.rate > 0;
+}
+
+- (NSTimeInterval)audioTime {
+    if (self.player) return self.player.currentTime;
+    CMTime t = self.videoPlayer.currentTime;
+    return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : 0;
+}
+
+- (NSTimeInterval)audioDuration {
+    if (self.player) return self.player.duration;
+    CMTime t = self.videoPlayer.currentItem.duration;
+    return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : 0;
+}
+
+- (float)audioProgress {
+    NSTimeInterval d = [self audioDuration];
+    return d > 0 ? MAX(0, MIN(1, [self audioTime] / d)) : 0;
+}
+
+- (AVPlayer *)videoPlayerFor:(NSDictionary *)media {
+    return [self isCurrent:media] ? self.videoPlayer : nil;
+}
+
+- (void)seekTo:(float)fraction {
+    NSTimeInterval d = [self audioDuration];
+    if (d <= 0) return;
+    NSTimeInterval at = MAX(0, MIN(1, fraction)) * d;
+    if (self.player) self.player.currentTime = at;
+    else [self.videoPlayer seekToTime:CMTimeMakeWithSeconds(at, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+    [self changed:self.playerKey];
+}
+
+- (void)toggle:(NSDictionary *)media {
+    if ([self isCurrent:media]) {
+        BOOL playing = [self isPlaying:media];
+        if (playing) { [self.player pause]; [self.videoPlayer pause]; }
+        else { [self activate]; [self.player play]; [self.videoPlayer play]; }
+        [self tick:!playing];
+        [self changed:self.playerKey];
+        return;
+    }
+    [self play:media];
+}
+
+- (void)play:(NSDictionary *)media {
+    if ([self fileFor:media]) { [self startAudio:media]; return; }
+    NSString *old = self.playWhenReady;
+    self.playWhenReady = [RGMedia keyOf:media];
+    if (old) [self changed:old];
+    [self load:media byHand:YES];
+}
+
+- (void)activate {
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaSoundStarted object:self];
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:NULL];
+    [[AVAudioSession sharedInstance] setActive:YES error:NULL];
+}
+
+- (void)startAudio:(NSDictionary *)media {
+    NSString *file = [self fileFor:media];
+    if (!file) return;
+    [self stopAudio];
+    [self activate];
+    NSURL *url = [NSURL fileURLWithPath:file];
+    if ([media[@"kind"] isEqual:@"note"]) {
+        // A video message: its own player, so it goes on off screen (the
+        // circle shows it while it's in view).
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        self.videoPlayer = [AVPlayer playerWithPlayerItem:item];
+        self.videoPlayer.actionAtItemEnd = AVPlayerActionAtItemEndPause;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(videoEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
+        self.playerKey = [RGMedia keyOf:media];
+        [self.videoPlayer play];
+    } else {
+        NSError *error = nil;
+        AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&error];
+        if (!player) {
+            [[[UIAlertView alloc] initWithTitle:nil message:@"This phone can't play it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        player.delegate = self;
+        self.player = player;
+        self.playerKey = [RGMedia keyOf:media];
+        [player play];
+    }
+    [self tick:YES];
+    [self changed:self.playerKey];
+}
+
+- (void)stopAudio {
+    NSString *key = self.playerKey;
+    [self.player stop];
+    self.player = nil;
+    if (self.videoPlayer) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:self.videoPlayer.currentItem];
+        [self.videoPlayer pause];
+        self.videoPlayer = nil;
+    }
+    self.playerKey = nil;
+    [self tick:NO];
+    if (key) [self changed:key];
+}
+
+// Ten times a second while playing (the ring and the waveform move with it).
+- (void)tick:(BOOL)on {
+    [self.ticker invalidate];
+    self.ticker = nil;
+    if (!on) return;
+    self.ticker = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(ticked) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.ticker forMode:NSRunLoopCommonModes];
+}
+
+- (void)soundStarted:(NSNotification *)note {
+}
+
+- (void)ticked {
+    if (self.playerKey) [self changed:self.playerKey];
+}
+
+- (void)finished {
+    NSString *key = self.playerKey;
+    [self stopAudio];
+    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    if (key) [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaFinished object:key];
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag { [self finished]; }
+- (void)videoEnded:(NSNotification *)note { [self finished]; }
+
+@end

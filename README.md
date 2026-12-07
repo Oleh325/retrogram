@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.1.14**
+**Current version: 1.1.15**
 
 ## Features
 
@@ -338,6 +338,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.1.15 | App API for app 0.8.1: messages carry `media` (kind, `/media` link, ready, size, duration, name), GIFs and video messages are preview tiles too, `/media?as=video` gives a GIF as an MP4 for the app to loop; voice messages carry their `waveform` (0-31 values) for app 0.8.2 |
 | 1.1.14 | App API for app 0.7.5: chat lists by folder and the archive (with the folder tabs and the Archived chats row), the hold sheet's actions, topics, comments, folders (edit, save, delete), unread mentions and reactions, the unread line, @ suggestions; action errors as JSON for the app |
 | 1.1.13 | App API: settings and profile (`/api/v1/settings`, profile, photo upload already cropped by the app, photo delete), contacts, new group / channel; `/file` answers 404 to a link whose `?u=` names another file (a stale id), instead of sending that other picture |
 | 1.1.12 | App API: search, @usernames / t.me links and mentions to chats, Join and Mute, formatted text (entities), your photo in the state, preloading chats (`/api/v1/preload`), bigger batches (`?n=`); for app 0.5.6 |

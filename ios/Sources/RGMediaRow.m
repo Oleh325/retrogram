@@ -1,0 +1,349 @@
+#import "RGMediaRow.h"
+#import "RGMedia.h"
+#import "RGTheme.h"
+#import <QuartzCore/QuartzCore.h>
+
+// A voice message's waveform (Telegram's 0-31 values as bars) or, for
+// music, a line with a knob (0.8.2): the played part in the row's color.
+// While it's the one playing, a drag (or a tap) along it moves in it; else
+// a tap starts it. Its touches are its own (the button under it doesn't
+// get them, and the chat's swipe to reply leaves it: rgTakesDrags).
+// (A UIControl: a table doesn't take a control's touches for scrolling,
+// like a slider's.)
+@interface RGSeekView : UIControl
+@property (nonatomic, strong) NSArray *values;   // nil: a line
+@property (nonatomic, assign) float progress;
+@property (nonatomic, strong) UIColor *tint, *rest;
+@property (nonatomic, strong) NSDictionary *media;
+@end
+
+@implementation RGSeekView
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.opaque = NO;
+        self.backgroundColor = [UIColor clearColor];
+        self.contentMode = UIViewContentModeRedraw;
+    }
+    return self;
+}
+
+- (BOOL)rgTakesDrags { return YES; }
+
+- (void)setProgress:(float)progress {
+    if (fabsf(progress - _progress) < 0.002f) return;
+    _progress = progress;
+    [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGSize s = self.bounds.size;
+    if (self.values.count) {
+        NSInteger bars = MAX(1, (NSInteger)((s.width + 1) / 3));
+        NSUInteger n = self.values.count;
+        for (NSInteger i = 0; i < bars; i++) {
+            // Each bar: the loudest of its share of the values.
+            NSUInteger from = i * n / bars, to = MAX(from + 1, (i + 1) * n / bars);
+            int v = 0;
+            for (NSUInteger k = from; k < to && k < n; k++) v = MAX(v, [self.values[k] intValue]);
+            CGFloat h = MAX(2, roundf(2 + (s.height - 2) * v / 31.0f));
+            [((i + 0.5f) / bars <= self.progress ? self.tint : self.rest) setFill];
+            CGContextFillRect(c, CGRectMake(i * 3, s.height - h, 2, h));
+        }
+        return;
+    }
+    CGFloat y = roundf(s.height / 2) - 1, x = roundf(self.progress * (s.width - 8)) + 4;
+    [self.rest setFill];
+    CGContextFillRect(c, CGRectMake(0, y, s.width, 2));
+    [self.tint setFill];
+    CGContextFillRect(c, CGRectMake(0, y, x, 2));
+    CGContextFillEllipseInRect(c, CGRectMake(x - 4, y - 3, 8, 8));
+}
+
+- (void)seekAt:(UITouch *)t {
+    float f = MAX(0, MIN(1, [t locationInView:self].x / MAX(1, self.bounds.size.width)));
+    self.progress = f;
+    [[RGMedia shared] seekTo:f];
+}
+
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    if ([[RGMedia shared] isCurrent:self.media]) [self seekAt:[touches anyObject]];
+}
+
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    if ([[RGMedia shared] isCurrent:self.media]) [self seekAt:[touches anyObject]];
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (![[RGMedia shared] isCurrent:self.media]) [[RGMedia shared] toggle:self.media];
+}
+
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+}
+
+@end
+
+typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload, RGIconLoading, RGIconExt };
+
+@interface RGMediaRow ()
+@property (nonatomic, strong) NSDictionary *media;
+@property (nonatomic, assign) BOOL rgOut, rgWantOpen;
+@property (nonatomic, assign) CGFloat rgRoom;
+@property (nonatomic, strong) UIImageView *rgIcon, *rgRing;
+@property (nonatomic, strong) UILabel *rgExt, *rgTitle, *rgSub;
+@property (nonatomic, strong) RGSeekView *rgSeek;
+@end
+
+@implementation RGMediaRow
+
++ (NSString *)sizeText:(long long)bytes {
+    if (bytes <= 0) return @"";
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%lld KB", MAX(1, (bytes + 512) / 1024)];
+    return [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+}
+
++ (NSString *)durationText:(NSTimeInterval)seconds {
+    long s = lround(MAX(0, seconds));
+    return [NSString stringWithFormat:@"%ld:%02ld", s / 60, s % 60];
+}
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _rgIcon = [[UIImageView alloc] initWithFrame:CGRectMake(0, 2, 40, 40)];
+        _rgRing = [[UIImageView alloc] initWithFrame:CGRectMake(0, 2, 40, 40)];
+        _rgExt = [self label:[UIFont boldSystemFontOfSize:11]];
+        _rgExt.frame = CGRectMake(0, 2, 40, 40);
+        _rgExt.textAlignment = NSTextAlignmentCenter;
+        _rgExt.textColor = [UIColor whiteColor];
+        _rgExt.adjustsFontSizeToFitWidth = YES;
+        _rgTitle = [self label:[UIFont boldSystemFontOfSize:14]];
+        _rgSub = [self label:[UIFont systemFontOfSize:12]];
+        for (UIView *v in @[_rgIcon, _rgRing, _rgExt, _rgTitle, _rgSub]) { v.userInteractionEnabled = NO; [self addSubview:v]; }
+        _rgSeek = [[RGSeekView alloc] initWithFrame:CGRectZero];
+        [self addSubview:_rgSeek];
+        [self addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaChanged:) name:RGMediaChanged object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (UILabel *)label:(UIFont *)font {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = font;
+    l.backgroundColor = [UIColor clearColor];
+    return l;
+}
+
+- (void)showMedia:(NSDictionary *)media out:(BOOL)out room:(CGFloat)room {
+    if (![[RGMedia keyOf:media] isEqualToString:[RGMedia keyOf:self.media]]) self.rgWantOpen = NO;
+    self.media = media;
+    self.rgOut = out;
+    self.rgRoom = room;
+    CGFloat w = self.bounds.size.width;
+    self.rgTitle.frame = CGRectMake(50, 3, w - 50, 18);
+    self.rgSub.frame = CGRectMake(50, 23, w - 50 - room, 16);
+    self.rgTitle.textColor = RGColor(0x1d2733, 0xe8eaed);
+    self.rgSub.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x7b8a99, 0x8b96a2);
+    NSString *kind = media[@"kind"];
+    NSString *title = [media[@"title"] isKindOfClass:[NSString class]] ? media[@"title"] : @"";
+    if ([kind isEqual:@"voice"]) title = @"Voice message";
+    else if ([kind isEqual:@"note"]) title = @"Video message";
+    else if (!title.length && [kind isEqual:@"video"]) title = @"Video";
+    else if (!title.length && [kind isEqual:@"gif"]) title = @"GIF";
+    self.rgTitle.text = title.length ? title : [kind isEqual:@"file"] ? @"File" : @"Audio";
+    self.rgTitle.lineBreakMode = [kind isEqual:@"file"] ? NSLineBreakByTruncatingMiddle : NSLineBreakByTruncatingTail;
+    // A voice message: its waveform instead of the title (0.8.2).
+    NSArray *wave = [media[@"waveform"] isKindOfClass:[NSArray class]] ? media[@"waveform"] : nil;
+    BOOL voice = [kind isEqual:@"voice"];
+    self.rgSeek.media = media;
+    self.rgSeek.values = voice ? (wave.count ? wave : @[@4]) : nil;
+    self.rgSeek.tint = [self tint];
+    self.rgSeek.rest = out ? RGColor(0xa8d99a, 0x4b6e48) : RGColor(0xc5d6e8, 0x3c5368);
+    [self.rgSeek setNeedsDisplay];
+    self.rgTitle.hidden = voice;
+    if (voice) self.rgSeek.frame = CGRectMake(50, 2, MIN(w - 50, 150), 20);
+    [[RGMedia shared] autoLoad:media];
+    [self refresh];
+}
+
+// Files, and videos / GIFs without a preview picture: loaded, then opened
+// (only voice and music play here).
+- (BOOL)isFile {
+    NSString *kind = self.media[@"kind"];
+    return ![kind isEqual:@"voice"] && ![kind isEqual:@"audio"];
+}
+
+- (void)refresh {
+    NSDictionary *media = self.media;
+    if (!media) return;
+    RGMedia *m = [RGMedia shared];
+    BOOL loading = [m isLoading:media];
+    BOOL here = [m fileFor:media] != nil;
+    NSString *kind = media[@"kind"];
+    NSTimeInterval duration = [media[@"duration"] doubleValue];
+    NSString *size = [RGMediaRow sizeText:[media[@"size"] longLongValue]];
+    RGRowIcon icon;
+    NSString *sub;
+    if (loading) {
+        icon = RGIconLoading;
+        int percent = (int)roundf(100 * [m progressOf:media]);
+        sub = size.length && ![kind isEqual:@"voice"] ? [NSString stringWithFormat:@"%d%% of %@", percent, size] : [NSString stringWithFormat:@"Loading... %d%%", percent];
+    } else if ([self isFile]) {
+        icon = here ? RGIconExt : RGIconDownload;
+        NSString *ext = [media[@"ext"] isKindOfClass:[NSString class]] ? [media[@"ext"] uppercaseString] : @"";
+        if (!ext.length && ![kind isEqual:@"file"]) ext = [kind isEqual:@"gif"] ? @"GIF" : @"MP4";
+        sub = ext.length && size.length ? [NSString stringWithFormat:@"%@ %@", size, ext] : size;
+        self.rgExt.text = ext.length ? ext : @"FILE";
+    } else {
+        BOOL current = [m isCurrent:media];
+        icon = [m isPlaying:media] ? RGIconPause : RGIconPlay;
+        NSString *length = duration > 0 ? [RGMediaRow durationText:duration] : @"";
+        if (current) sub = length.length ? [NSString stringWithFormat:@"%@ / %@", [RGMediaRow durationText:[m audioTime]], length] : [RGMediaRow durationText:[m audioTime]];
+        else if ([kind isEqual:@"audio"] && size.length) sub = length.length ? [NSString stringWithFormat:@"%@ · %@", length, size] : size;
+        else sub = length;
+    }
+    self.rgSub.text = sub;
+    // The waveform / the music's line: as far as it has played.
+    BOOL current = [m isCurrent:media];
+    self.rgSeek.progress = current ? [m audioProgress] : 0;
+    if ([kind isEqual:@"audio"]) {
+        // Music: while it's the one playing, a line to move in it, and
+        // just the time played beside it.
+        CGFloat w = self.bounds.size.width, room = self.rgRoom;
+        self.rgSeek.hidden = !current;
+        self.rgSub.frame = current ? CGRectMake(w - room - 40, 23, 40, 16) : CGRectMake(50, 23, w - 50 - room, 16);
+        self.rgSub.textAlignment = current ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        if (current) {
+            self.rgSub.text = [RGMediaRow durationText:[m audioTime]];
+            self.rgSeek.frame = CGRectMake(50, 24, w - 50 - room - 46, 14);
+        }
+    } else {
+        self.rgSeek.hidden = ![kind isEqual:@"voice"];
+        self.rgSub.textAlignment = NSTextAlignmentLeft;
+    }
+    self.rgIcon.image = [self iconImage:icon];
+    self.rgExt.hidden = icon != RGIconExt;
+    self.rgRing.hidden = icon != RGIconLoading;
+    if (icon == RGIconLoading) [self spin];
+    else [self.rgRing.layer removeAllAnimations];
+}
+
+- (void)spin {
+    if (!self.rgRing.image) self.rgRing.image = [RGMediaRow ringImage];
+    if ([self.rgRing.layer animationForKey:@"spin"] || !self.window) return;
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    a.toValue = @(2 * M_PI);
+    a.duration = 1;
+    a.repeatCount = HUGE_VALF;
+    [self.rgRing.layer addAnimation:a forKey:@"spin"];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && !self.rgRing.hidden) [self spin];
+}
+
+- (void)mediaChanged:(NSNotification *)note {
+    NSString *key = [RGMedia keyOf:self.media];
+    if (!key.length || ![note.object isEqual:key]) return;
+    [self refresh];
+    if (self.rgWantOpen && [[RGMedia shared] fileFor:self.media]) {
+        self.rgWantOpen = NO;
+        if (self.onOpen && self.window) self.onOpen(self.media, [[RGMedia shared] fileFor:self.media]);
+    }
+    if (![[RGMedia shared] isLoading:self.media]) self.rgWantOpen = NO;
+}
+
+- (void)tapped {
+    NSDictionary *media = self.media;
+    if (!media) return;
+    RGMedia *m = [RGMedia shared];
+    if ([m isLoading:media]) { [m cancel:media]; return; }
+    if ([self isFile]) {
+        NSString *file = [m fileFor:media];
+        if (file) { if (self.onOpen) self.onOpen(media, file); return; }
+        self.rgWantOpen = YES;
+        [m load:media byHand:YES];
+        return;
+    }
+    [m toggle:media];
+}
+
+#pragma mark - pictures
+
+- (UIColor *)tint {
+    return self.rgOut ? RGColor(0x5fb35a, 0x5d9b58) : RGColor(0x3a8bd6, 0x4a8fd0);
+}
+
+- (UIImage *)iconImage:(RGRowIcon)icon {
+    static NSCache *cache;
+    if (!cache) cache = [[NSCache alloc] init];
+    BOOL square = [self isFile];
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d", (int)icon, (int)self.rgOut, (int)square, (int)RGThemeIndex];
+    UIImage *have = [cache objectForKey:key];
+    if (have) return have;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [[self tint] setFill];
+    if (square) [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 40, 40) cornerRadius:7] fill];
+    else CGContextFillEllipseInRect(c, CGRectMake(0, 0, 40, 40));
+    [[UIColor whiteColor] setFill];
+    [[UIColor whiteColor] setStroke];
+    if (icon == RGIconPlay) {
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(15, 11)];
+        [p addLineToPoint:CGPointMake(30, 20)];
+        [p addLineToPoint:CGPointMake(15, 29)];
+        [p closePath];
+        [p fill];
+    } else if (icon == RGIconPause) {
+        CGContextFillRect(c, CGRectMake(13, 12, 5, 16));
+        CGContextFillRect(c, CGRectMake(22, 12, 5, 16));
+    } else if (icon == RGIconDownload) {
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(20, 11)];
+        [p addLineToPoint:CGPointMake(20, 28)];
+        [p moveToPoint:CGPointMake(13, 21.5)];
+        [p addLineToPoint:CGPointMake(20, 28.5)];
+        [p addLineToPoint:CGPointMake(27, 21.5)];
+        p.lineWidth = 2.5;
+        p.lineCapStyle = kCGLineCapRound;
+        p.lineJoinStyle = kCGLineJoinRound;
+        [p stroke];
+    } else if (icon == RGIconLoading) {
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(15, 15)];
+        [p addLineToPoint:CGPointMake(25, 25)];
+        [p moveToPoint:CGPointMake(25, 15)];
+        [p addLineToPoint:CGPointMake(15, 25)];
+        p.lineWidth = 2;
+        p.lineCapStyle = kCGLineCapRound;
+        [p stroke];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [cache setObject:image forKey:key];
+    return image;
+}
+
+// A quarter of a white ring, turned while loading.
++ (UIImage *)ringImage {
+    static UIImage *ring;
+    if (ring) return ring;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPathWithArcCenter:CGPointMake(20, 20) radius:16 startAngle:-M_PI_2 endAngle:M_PI_2 * 0.6 clockwise:YES];
+    p.lineWidth = 2.5;
+    p.lineCapStyle = kCGLineCapRound;
+    [[UIColor whiteColor] setStroke];
+    [p stroke];
+    ring = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return ring;
+}
+
+@end

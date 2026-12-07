@@ -105,7 +105,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == kMediaSection)
-        return @"Photos load by themselves as they come into view. When off, they wait for a tap, to save data. For this phone.";
+        return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. For this phone.";
     if (section == kLogOutSection) {
         NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
         return lastServer.length ? [NSString stringWithFormat:@"Retrogram %@ · Server %@", app, lastServer]
@@ -132,7 +132,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.accessoryView = self.rgDarkSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection) {
-        cell.textLabel.text = @"Auto-download photos";
+        cell.textLabel.text = @"Auto-download media";
         cell.accessoryView = self.rgAutoSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {

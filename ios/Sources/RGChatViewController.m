@@ -11,6 +11,17 @@
 #import "RGAppDelegate.h"
 #import "RGForwardViewController.h"
 #import "RGTopicsViewController.h"
+#import "RGMedia.h"
+#import "RGGifViewer.h"
+#import <MediaPlayer/MediaPlayer.h>
+
+// Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
+@interface UIView (RGTakesDrags)
+- (BOOL)rgTakesDrags;
+@end
+
+// Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -21,8 +32,17 @@ static const CGFloat kPinnedHeight = 40;     // the pinned banner under the head
 static const CGFloat kSwipeMax = 80, kSwipeReply = 55;   // swipe left to reply, like the website
 static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within 15 min
 
-@interface RGChatViewController ()
+@interface RGChatViewController () <UIDocumentInteractionControllerDelegate>
 @property (nonatomic, assign) long long rgChatId;
+// 0.8.1: a file being previewed; the photo viewer and what its hold menu is about
+@property (nonatomic, strong) UIDocumentInteractionController *rgDoc;
+@property (nonatomic, weak) RGPhotoViewer *rgViewer;
+@property (nonatomic, strong) NSDictionary *rgViewerItem, *rgViewerProps;
+@property (nonatomic, strong) UIImage *rgViewerImage;
+// Save N: what's still to save to the Camera Roll, and how it went
+@property (nonatomic, strong) NSMutableArray *rgSaveQueue;
+@property (nonatomic, assign) NSInteger rgSaveDone, rgSaveFailed;
+@property (nonatomic, strong) id rgSaveWait;
 // 0.7.5: a topic or comments (the API's query), the post atop comments
 @property (nonatomic, copy) NSString *rgThread;
 @property (nonatomic, strong) NSArray *rgRoot;
@@ -701,6 +721,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillShowNotification object:nil];
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:self selector:@selector(refresh) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [nc addObserver:self selector:@selector(audioFinished:) name:RGMediaFinished object:nil];
     // Seen recently: show it as it was at once (no loader); the load
     // below then brings it up to date.
     [nc addObserver:self selector:@selector(saveToCache) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -757,6 +778,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgTimer = nil;
     [self.rgInput resignFirstResponder];
     [self saveToCache];
+    // Back to the list: the voice message or song stops (like the website's).
+    if (self.isMovingFromParentViewController) [[RGMedia shared] stopAudio];
 }
 
 #pragma mark - keyboard
@@ -1441,7 +1464,224 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // Photos swipe through the chat's photos; a video's preview stands alone.
     long long msgId = [photo[@"video"] boolValue] ? 0 : [photo[@"msg"] longLongValue];
     RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithChat:self.rgChatId msg:msgId full:full placeholder:image];
+    if (msgId) {
+        __weak RGChatViewController *weakSelf = self;
+        viewer.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *held) { [weakSelf viewer:v held:item image:held]; };
+    }
+    self.rgViewer = viewer;
     [self presentViewController:viewer animated:YES completion:nil];
+}
+
+#pragma mark - videos, files, voice (0.8.1)
+
+- (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file {
+    [self.rgInput resignFirstResponder];
+    NSString *kind = media[@"kind"];
+    if ([kind isEqual:@"file"]) { [self openDocument:file menu:NO]; return; }
+    if ([kind isEqual:@"gif"]) {   // (bigger, still looping: like the website's viewer)
+        [self presentViewController:[[RGGifViewer alloc] initWithFile:file] animated:YES completion:nil];
+        return;
+    }
+    [[RGMedia shared] stopAudio];
+    MPMoviePlayerViewController *player = [[MPMoviePlayerViewController alloc] initWithContentURL:[NSURL fileURLWithPath:file]];
+    if ([kind isEqual:@"gif"]) player.moviePlayer.repeatMode = MPMovieRepeatModeOne;   // (opened bigger, still looping)
+    [self presentMoviePlayerViewControllerAnimated:player];
+}
+
+// iOS's preview (PDF, Office, iWork, pictures, text...), else the apps
+// that can open it.
+- (void)openDocument:(NSString *)file menu:(BOOL)menu {
+    UIDocumentInteractionController *doc = [UIDocumentInteractionController interactionControllerWithURL:[NSURL fileURLWithPath:file]];
+    doc.delegate = self;
+    self.rgDoc = doc;
+    if (!menu && [doc presentPreviewAnimated:YES]) return;
+    if ([doc presentOpenInMenuFromRect:self.view.bounds inView:self.view animated:YES]) return;
+    self.rgDoc = nil;
+    [[[UIAlertView alloc] initWithTitle:nil message:@"No app on this phone can open this kind of file." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+- (UIViewController *)documentInteractionControllerViewControllerForPreview:(UIDocumentInteractionController *)controller {
+    return self.navigationController ?: self;
+}
+
+// A voice or video message that played to its end: the next voice or
+// video message in the chat plays (the website's nextVoice; 0.8.2: video
+// messages too, both ways).
+- (void)audioFinished:(NSNotification *)note {
+    BOOL after = NO;
+    for (NSDictionary *m in self.rgMessages) {
+        NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+        if (![media[@"kind"] isEqual:@"voice"] && ![media[@"kind"] isEqual:@"note"]) continue;
+        if (after) { [[RGMedia shared] play:media]; return; }
+        if ([[RGMedia keyOf:media] isEqualToString:note.object]) after = YES;
+    }
+}
+
+#pragma mark - Save to the Camera Roll (0.8.1)
+
+// A message's photos and videos, an album's all: { full } or { media }.
+- (NSArray *)saveItems:(NSDictionary *)m {
+    NSMutableArray *items = [NSMutableArray array];
+    NSArray *photos = [m[@"albumItems"] isKindOfClass:[NSArray class]] && [m[@"albumItems"] count] ? m[@"albumItems"]
+        : [m[@"photo"] isKindOfClass:[NSDictionary class]] ? @[m[@"photo"]] : @[];
+    for (NSDictionary *p in photos) {
+        NSDictionary *media = [p[@"media"] isKindOfClass:[NSDictionary class]] ? p[@"media"] : nil;
+        if (media) [items addObject:@{ @"media": media }];
+        else if (![p[@"video"] boolValue] && [p[@"full"] length]) [items addObject:@{ @"full": p[@"full"] }];
+    }
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSString *kind = media[@"kind"];
+    if (!photos.count && ([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) [items addObject:@{ @"media": media }];
+    return items;
+}
+
+// Save Photo / Save Video, Save 4 Photos / Save 2 Videos / Save 5 Media.
+- (NSString *)saveTitle:(NSArray *)items {
+    if (!items.count) return nil;
+    NSInteger videos = 0;
+    for (NSDictionary *i in items) if (i[@"media"]) videos++;
+    NSInteger n = items.count;
+    if (n == 1) return videos ? @"Save Video" : @"Save Photo";
+    if (videos == n) return [NSString stringWithFormat:@"Save %ld Videos", (long)n];
+    if (!videos) return [NSString stringWithFormat:@"Save %ld Photos", (long)n];
+    return [NSString stringWithFormat:@"Save %ld Media", (long)n];
+}
+
+- (void)saveAll:(NSArray *)items {
+    if (self.rgSaveQueue.count) {
+        [[[UIAlertView alloc] initWithTitle:nil message:@"Still saving the last ones." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        return;
+    }
+    self.rgSaveQueue = [items mutableCopy];
+    self.rgSaveDone = self.rgSaveFailed = 0;
+    [self saveNext];
+}
+
+// One at a time: a photo is fetched whole, a video loaded onto the phone
+// first if it isn't there yet.
+- (void)saveNext {
+    if (!self.rgSaveQueue.count) {
+        NSInteger n = self.rgSaveDone, failed = self.rgSaveFailed;
+        self.rgSaveQueue = nil;
+        NSString *text = !failed ? (n == 1 ? @"Saved to your Camera Roll." : [NSString stringWithFormat:@"All %ld saved to your Camera Roll.", (long)n])
+            : !n ? @"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos."
+            : [NSString stringWithFormat:@"%ld saved, %ld couldn't be.", (long)n, (long)failed];
+        [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        return;
+    }
+    NSDictionary *item = self.rgSaveQueue[0];
+    [self.rgSaveQueue removeObjectAtIndex:0];
+    if (item[@"full"]) {
+        [RGImages full:item[@"full"] done:^(UIImage *image) {
+            if (image) UIImageWriteToSavedPhotosAlbum(image, self, @selector(batchImage:didFinishSavingWithError:contextInfo:), NULL);
+            else { self.rgSaveFailed++; [self saveNext]; }
+        }];
+        return;
+    }
+    NSDictionary *media = item[@"media"];
+    RGMedia *rm = [RGMedia shared];
+    NSString *file = [rm fileFor:media];
+    if (file) { [self saveVideo:file]; return; }
+    [rm load:media byHand:NO];
+    __weak RGChatViewController *weakSelf = self;
+    self.rgSaveWait = [[NSNotificationCenter defaultCenter] addObserverForName:RGMediaChanged object:[RGMedia keyOf:media] queue:nil usingBlock:^(NSNotification *note) {
+        RGChatViewController *me = weakSelf;
+        NSString *have = [rm fileFor:media];
+        if (!me || (!have && [rm isLoading:media])) return;
+        [[NSNotificationCenter defaultCenter] removeObserver:me.rgSaveWait];
+        me.rgSaveWait = nil;
+        if (have) [me saveVideo:have];
+        else { me.rgSaveFailed++; [me saveNext]; }
+    }];
+}
+
+- (void)saveVideo:(NSString *)file {
+    if (UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(file)) {
+        UISaveVideoAtPathToSavedPhotosAlbum(file, self, @selector(batchVideo:didFinishSavingWithError:contextInfo:), NULL);
+    } else {
+        self.rgSaveFailed++;
+        [self saveNext];
+    }
+}
+
+- (void)batchImage:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
+    if (error) self.rgSaveFailed++; else self.rgSaveDone++;
+    [self saveNext];
+}
+
+- (void)batchVideo:(NSString *)path didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
+    if (error) self.rgSaveFailed++; else self.rgSaveDone++;
+    [self saveNext];
+}
+
+- (void)saved:(NSError *)error what:(NSString *)what {
+    [[[UIAlertView alloc] initWithTitle:nil message:error ? [NSString stringWithFormat:@"Couldn't save the %@: %@", what, error.localizedDescription]
+        : [NSString stringWithFormat:@"The %@ is in your Camera Roll.", what] delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info { [self saved:error what:@"photo"]; }
+
+// The photo viewer's hold menu (the website's 0.8.1): Save Image, Go to
+// Message, and Reply / Delete when Telegram allows them.
+- (void)viewer:(RGPhotoViewer *)viewer held:(NSDictionary *)item image:(UIImage *)image {
+    long long mid = [item[@"id"] longLongValue];
+    if (!mid) return;
+    self.rgViewerItem = item;
+    self.rgViewerImage = image;
+    self.rgViewerProps = nil;
+    [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/msg/%lld", mid]] done:^(NSInteger status, id json, NSString *error) {
+        if (self.rgViewerItem != item || !viewer.view.window) return;
+        NSDictionary *p = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+        self.rgViewerProps = p;
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = kViewerSheet;
+        if (image) [sheet addButtonWithTitle:@"Save Image"];
+        [sheet addButtonWithTitle:@"Go to Message"];
+        if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [sheet addButtonWithTitle:@"Reply"];
+        if ([p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:viewer.view];
+    }];
+}
+
+- (void)viewerSheet:(UIActionSheet *)sheet clicked:(NSInteger)index {
+    if (index == sheet.cancelButtonIndex || index < 0) return;
+    NSString *title = [sheet buttonTitleAtIndex:index];
+    long long mid = [self.rgViewerItem[@"id"] longLongValue];
+    RGPhotoViewer *viewer = self.rgViewer;
+    if (sheet.tag == kViewerDeleteSheet) {
+        NSDictionary *fields = @{ @"ids": [NSString stringWithFormat:@"%lld", mid], @"revoke": [title isEqualToString:@"Delete for everyone"] ? @"1" : @"0" };
+        [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+            if (status >= 300 || status == 0) {
+                [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't delete it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                return;
+            }
+            [viewer close];
+            [self load:YES];
+        }];
+        return;
+    }
+    if ([title isEqualToString:@"Save Image"] && self.rgViewerImage) {
+        UIImageWriteToSavedPhotosAlbum(self.rgViewerImage, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+    } else if ([title isEqualToString:@"Go to Message"]) {
+        [self dismissViewControllerAnimated:YES completion:^{ [self jumpTo:mid animated:YES]; }];
+    } else if ([title isEqualToString:@"Reply"]) {
+        NSDictionary *m = nil;
+        for (NSDictionary *one in self.rgMessages) if ([one[@"id"] longLongValue] == mid) m = one;
+        if (!m) m = @{ @"id": @(mid), @"photo": @{}, @"sender": @"" };
+        [self dismissViewControllerAnimated:YES completion:^{ [self startReply:m]; }];
+    } else if ([title isEqualToString:@"Delete"]) {
+        NSDictionary *p = self.rgViewerProps;
+        UIActionSheet *next = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        next.tag = kViewerDeleteSheet;
+        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:@"Delete for everyone"];
+        if ([p[@"deleteForMe"] boolValue]) {
+            NSInteger i = [next addButtonWithTitle:@"Delete for me"];
+            if (![p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = i;
+        }
+        next.cancelButtonIndex = [next addButtonWithTitle:@"Cancel"];
+        dispatch_async(dispatch_get_main_queue(), ^{ if (viewer.view.window) [next showInView:viewer.view]; });
+    }
 }
 
 #pragma mark - reply / edit / forward strip (0.4.1)
@@ -1474,6 +1714,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // A message's text for the strip and the menu: its text, else what it is.
 - (NSString *)lineOf:(NSDictionary *)m {
     NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSString *kind = media[@"kind"];
+    if (!text.length && media && [m[@"albumItems"] count] <= 1) {
+        text = [kind isEqual:@"voice"] ? @"Voice message" : [kind isEqual:@"note"] ? @"Video message" : [kind isEqual:@"gif"] ? @"GIF"
+            : [kind isEqual:@"video"] ? @"Video" : [media[@"title"] length] ? media[@"title"] : @"File";
+    }
     if (!text.length) text = [m[@"albumItems"] count] > 1 ? @"Album" : [m[@"photo"] isKindOfClass:[NSDictionary class]]
         ? ([m[@"photo"][@"video"] boolValue] ? @"Video" : @"Photo") : @"Message";
     return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
@@ -1531,6 +1777,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
         if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
         if (text.length) [actions addObject:@"Copy"];
+        // 0.8.1: what's on the phone can be kept (an album's items: from the viewer)
+        NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+        NSDictionary *photo = [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"] : nil;
+        NSString *file = media ? [[RGMedia shared] fileFor:media] : nil;
+        (void)photo;
+        NSString *save = [self saveTitle:[self saveItems:m]];
+        if (save) [actions addObject:save];
+        if (file && ([media[@"kind"] isEqual:@"file"] || [media[@"kind"] isEqual:@"audio"])) [actions addObject:@"Open In..."];
         if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
         if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
         if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
@@ -1558,6 +1812,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
     NSDictionary *m = self.rgSheetMsg;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; return; }
     NSString *title = [sheet buttonTitleAtIndex:index];
@@ -1587,9 +1842,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
     else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
     else if ([title isEqualToString:@"Forward"]) [self forward:m];
+    else if ([title hasPrefix:@"Save "]) [self saveAll:[self saveItems:m]];
+    else if ([title isEqualToString:@"Open In..."]) {
+        NSString *file = [[RGMedia shared] fileFor:m[@"media"]];
+        if (file) [self openDocument:file menu:YES];
+    }
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 
@@ -1767,6 +2028,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (g != self.rgPan) return YES;
     CGPoint v = [self.rgPan velocityInView:self.rgTable];
     if (v.x >= 0 || fabsf(v.x) < fabsf(v.y) * 1.5f || self.rgInput.hidden) return NO;
+    // A voice message's waveform, a playing video message's ring: they
+    // take drags themselves (0.8.2).
+    for (UIView *hit = [self.rgTable hitTest:[self.rgPan locationInView:self.rgTable] withEvent:nil]; hit; hit = hit.superview) {
+        if ([hit respondsToSelector:@selector(rgTakesDrags)] && [hit rgTakesDrags]) return NO;
+    }
     NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[self.rgPan locationInView:self.rgTable]];
     if (!path || path.row >= (NSInteger)self.rgRows.count) return NO;
     NSDictionary *row = self.rgRows[path.row];

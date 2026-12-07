@@ -753,6 +753,19 @@ function apiEntities(ft) {
   });
 }
 
+function voiceWaveform(b64) {
+  if (!b64 || typeof b64 !== 'string') return [];
+  const buf = Buffer.from(b64, 'base64');
+  const n = Math.min(Math.floor(buf.length * 8 / 5), 200);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const at = Math.floor(i * 5 / 8);
+    const two = buf[at] | ((buf[at + 1] || 0) << 8);
+    out.push((two >> ((i * 5) % 8)) & 31);
+  }
+  return out;
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -764,7 +777,19 @@ function apiMessage(tg, chat, m, replies) {
   const album = m.media_album_id && m.media_album_id !== '0' ? String(m.media_album_id) : '';
   const isPhoto = m.content._ === 'messagePhoto';
   const isVideoTile = m.content._ === 'messageVideo';
-  const info = isPhoto || isVideoTile ? mediaInfo(m.content) : null;
+  let info = isPhoto || isVideoTile ? mediaInfo(m.content) : null;
+  // app 0.8.1: GIFs and video messages are tiles too (their preview).
+  const played = mediaFile(m.content);
+  if (!info && played && (played.kind === 'gif' || played.kind === 'note') && (played.thumb || played.mini)) {
+    info = {
+      ratio: played.kind === 'note' ? 1 : (played.width || 16) / (played.height || 9),
+      mini: played.mini,
+      src: played.thumb ? apiFileUrl(played.thumb) : '',
+      full: played.thumb ? apiFileUrl(played.thumb) : '',
+      video: true,
+      cached: !!(played.thumb && played.thumb.local && played.thumb.local.is_downloading_completed)
+    };
+  }
   let w = 0, h = 0;
   if (info && isPhoto) {
     const big = m.content.photo.sizes.filter(function (z) { return z.photo && z.width > 0 && z.height > 0; })
@@ -781,8 +806,33 @@ function apiMessage(tg, chat, m, replies) {
     full: info.full,
     cached: !!info.cached,
     video: !!info.video,
+    gif: !!(played && played.kind === 'gif'),
+    note: !!(played && played.kind === 'note'),
     msg: m.id
   } : null;
+  // app 0.8.1: what plays or opens (videos, GIFs, video and voice
+  // messages, music, files): /media/<chat>/<msg> like the website's.
+  // ready: already downloaded on the server.
+  const fileName = played ? String(played.name || '') : '';
+  const playable = played ? {
+    kind: played.kind,
+    url: '/media/' + chat.id + '/' + m.id,
+    ready: !!(played.file.local && played.file.local.is_downloading_completed),
+    size: played.file.size || played.file.expected_size || 0,
+    duration: played.duration || 0,
+    name: fileName,
+    title: played.title || fileName,
+    ext: ((/\.([A-Za-z0-9]{1,5})$/.exec(fileName) || [])[1] || '').toLowerCase(),
+    // app 0.8.2: a voice message's waveform, 0-31 each (Telegram packs
+    // them as 5-bit values)
+    waveform: played.kind === 'voice' ? voiceWaveform(m.content.voice_note && m.content.voice_note.waveform) : undefined
+  } : null;
+  // A tile that plays: what it plays, and its corner label (GIF / 0:15).
+  if (photo && playable) {
+    photo.media = playable;
+    const d = Math.round(played.duration || 0);
+    photo.label = played.kind === 'gif' ? 'GIF' : d ? Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0') : '';
+  }
   return {
     id: m.id,
     date: m.date,
@@ -790,7 +840,8 @@ function apiMessage(tg, chat, m, replies) {
     sender: tg.senderName(m),
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
-    text: photo ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
+    text: photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
+    media: playable,
     senderPhoto: apiFileUrl(tg.senderPhoto(m)),
     photo: photo,
     album: photo ? album : '',
@@ -3074,7 +3125,7 @@ async function mediaState(req, tg) {
   const msgId = parseId(req.params.msg);
   if (chatId === null || !msgId || !tg.getChat(chatId)) return { status: 404 };
   const m = await tg.getMessage(chatId, msgId);
-  const info = m ? mediaFile(m.content) : null;
+  let info = m ? mediaFile(m.content) : null;
   if (!info) return { status: 404 };
   let file = await tg.getFile(info.file.id);
   if (!file) return { status: 404 };
@@ -3090,6 +3141,9 @@ async function mediaState(req, tg) {
   }
   const input = path.resolve(file.local.path);
   if (!input.startsWith(req.rgSession.dir + path.sep)) return { status: 404 };
+  // ?as=video (app 0.8.1): a GIF as a silent MP4 the app loops, not the
+  // website's real GIF (every frame of which iOS keeps in memory).
+  if (info.kind === 'gif' && req.query.as === 'video') info = Object.assign({}, info, { kind: 'video' });
   const prepared = await media.prepare(req.rgSession.dir, file.remote.unique_id, info.kind, input, info.mime, info.duration);
   if (prepared.error) return { state: 'error', error: prepared.error };
   if (prepared.converting) return { state: 'converting', file: file, info: info };

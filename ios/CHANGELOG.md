@@ -3,6 +3,38 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.8.2
+
+(Needs server 1.1.15.)
+
+- Video messages play with sound (in 0.8.1 they stayed silent)
+- Voice and video messages play one after another: when one ends, the
+  next voice or video message in the chat plays
+- A video message goes on playing (its sound) when it scrolls out of view
+- Voice messages show their waveform, filling in as they play; drag along
+  it (or tap) to move in it. Music gets a line to move in while it plays
+
+## 0.8.1
+
+Includes 0.8.0. (Needs server 1.1.15.)
+
+- Videos: a tap loads them (the percentage on the picture, ✕ to stop),
+  then they play in iOS's player
+- GIFs loop in the bubble; a tap opens them bigger, still looping
+- Video messages are circles that loop silently once they're on the phone;
+  a tap plays one with sound right there, a ring around it showing how far
+  it has played (a tap pauses)
+- Voice messages and music play in the bubble (play / pause and the time
+  played); a voice message goes on to the next one
+- Files open in iOS's preview (PDF, Office, pictures, text...), or Open
+  In... another app
+- Auto-download (Settings) takes media too, within the website's limits
+  (10 MB for videos and GIFs, 1 MB for the rest)
+- Save in the message menu: a photo, a video, or all of an album's
+  ("Save 4 Photos", "Save 3 Media"); videos are loaded first if needed
+- Holding a photo in the viewer: Save Image, Go to Message, Reply, Delete
+- The digits in the list's unread badges back half a point to the left
+
 ## 0.7.5
 
 Includes 0.7.0 to 0.7.4. (Needs server 1.1.14.)

@@ -988,6 +988,37 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   whole answer, which broke search on a snippet cut inside an emoji. Properties use an `rg` prefix: UIKit's view controllers have
   private methods with plain names (`state`...), and overriding one broke
   the login screen in 0.0.1.
+- **App 0.8.1** (server 1.1.15): messages carry `media` (`playable` in
+  apiMessage: kind, `/media/<chat>/<msg>`, ready, size, duration, name,
+  title, ext); a video / GIF / video message's `photo` is its preview tile
+  with `media` and `label` (GIF / 0:15). `RGMedia` loads one onto the
+  phone (`/state` polled, then the file into `Library/Caches/media/`,
+  3 days; progress covers both; GIFs with `?as=video`, an MP4 the server
+  makes like a video), plays voice / music (AVAudioPlayer, one at a
+  time; `RGMediaFinished` -> the chat plays the next voice), and
+  `autoLoad:` follows Settings within the website's limits (a ✕ stops it
+  for good). `RGMediaRow` is voice / music / file in the bubble (a
+  UIButton); `RGPhotoTile` plays: videos and notes open
+  MPMoviePlayerViewController, GIFs and video messages loop in place
+  (AVPlayerLayer, at most 3, silent via an audio mix: no `muted` on iOS
+  6); a tap on a playing GIF opens `RGGifViewer`. 0.8.2: a video message
+  with sound plays in RGMedia's own AVPlayer (`videoPlayer`, so it goes
+  on off screen and chains with voice: `RGMediaFinished` -> the next
+  voice or video message); the circle shows it while in view
+  (`soundOn:` with `videoPlayerFor:`, a `CAShapeLayer` ring from the top,
+  clockwise, `RGRingControl` to drag along it). Dropping the silencing
+  audio mix mid-playback doesn't bring the sound back on iOS 6 (0.8.1's
+  silent notes). Voice rows draw `waveform` (server: 5-bit values
+  decoded, `voiceWaveform`) in `RGSeekView`; music gets a line while
+  playing. Drag areas are UIControls (a table doesn't take their touches
+  for scrolling) and answer `rgTakesDrags`, which the swipe to reply
+  respects. Files open with
+  UIDocumentInteractionController. A lone video message is a bare circle
+  (`bare`). The viewer's hold menu: `viewer:held:image:` (sheet tags 81 /
+  82). Message menu: Save Photo / Video / N Media
+  (`saveItems:` / `saveAll:`, one at a time, videos loaded first) and
+  Open In.... `RGMediaRow` must stay above the bubble picture (added
+  before it, the bubble hid it).
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`
   only, never `resizableImageWithCapInsets:`** (it tiles, and iOS 6
   over-releases its pre-tiled cache, `_UIImageViewPretiledImageCacheKey`,

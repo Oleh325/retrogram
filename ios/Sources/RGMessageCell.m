@@ -4,6 +4,7 @@
 #import "RGImages.h"
 #import "RGPhotoTile.h"
 #import "RGTextView.h"
+#import "RGMediaRow.h"
 
 static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
@@ -31,6 +32,13 @@ static NSString *commentsText(NSInteger n) {
     if (n <= 0) return @"Leave a comment";
     return n == 1 ? @"1 comment" : [NSString stringWithFormat:@"%ld comments", (long)n];
 }
+// 0.8.1: what shows as a row in the bubble (voice, music, a file; a video
+// or GIF without any preview picture too), or nil.
+static NSDictionary *rowMediaOf(NSDictionary *m) {
+    if ([m[@"photo"] isKindOfClass:[NSDictionary class]]) return nil;
+    return [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+}
+static const CGFloat kMediaRowH = 44, kNoteSide = 200;
 static UIFont *dayFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 
 static UIColor *rgb(unsigned c) {
@@ -61,6 +69,7 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIView *rgCommentsLine;
 @property (nonatomic, assign) long long rgCommentsId;
 @property (nonatomic, strong) UILabel *rgDivider;     // "Unread messages" (0.7.5)
+@property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
 @end
 
 @implementation RGMessageCell
@@ -179,7 +188,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     // Tiles: frames inside the photo area (0, 0, pw, ph).
     NSMutableArray *tiles = [NSMutableArray array];
     CGFloat pw, ph;
-    if (items.count == 1) {
+    BOOL note = items.count == 1 && [photo[@"note"] boolValue];
+    if (note) {
+        // A video message: a circle (0.8.1).
+        pw = ph = MIN(kNoteSide, maxW);
+        [tiles addObject:@{ @"photo": photo, @"frame": [NSValue valueWithCGRect:CGRectMake(0, 0, pw, ph)] }];
+    } else if (items.count == 1) {
         CGFloat ratio = MAX(0.2f, [photo[@"w"] floatValue] / MAX(1.0f, [photo[@"h"] floatValue]));
         pw = kPhotoW; ph = roundf(pw / ratio);
         if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(kPhotoMinW, roundf(ph * ratio)); }
@@ -254,6 +268,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (name || reply) tl = tr = 5;
     if (hasCaption || hasComments) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
+    if (note) tl = tr = br = bl = pw / 2;
+    // Nothing else on it: no bubble at all, like Telegram's.
+    row[@"bare"] = @(note && !name && !reply && !hasCaption && !hasComments);
     // Each tile gets the area's corners where it touches them (else square).
     NSMutableArray *placed = [NSMutableArray array];
     for (NSDictionary *t in tiles) {
@@ -336,6 +353,17 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         }
         bw = MAX(bw, nameW) + 2 * kPadX;
         bh += nameH + quoteH + 2 * kPadY;
+        // Voice, music, a file (0.8.1): their row above the caption; with
+        // no caption the time goes on the row's second line.
+        NSDictionary *media = rowMediaOf(m);
+        BOOL bareMedia = media && ![m[@"text"] length];
+        CGFloat mediaH = 0;
+        if (media) {
+            mediaH = kMediaRowH + (bareMedia ? 0 : 4);
+            bw = MAX(bw, MIN(maxBubble, [media[@"kind"] isEqual:@"voice"] ? 210 : kMaxBubble));
+            if (bareMedia) bh = nameH + quoteH + 2 * kPadY + kMediaRowH;
+            else bh += mediaH;
+        }
         BOOL hasComments = commentsOf(m) >= 0;
         if (hasComments) bw = MAX(bw, MIN(kCommentsMinW, maxBubble));
         BOOL out = [m[@"out"] boolValue];
@@ -350,7 +378,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         CGRect bubble = CGRectMake(x, top, bw, bh);
         row[@"bubble"] = [NSValue valueWithCGRect:bubble];
         row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY, bw - 2 * kPadX, nameH)];
-        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH, textW, textH)];
+        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH + mediaH, textW, textH)];
+        if (media) {
+            row[@"mediaFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH, bw - 2 * kPadX + 3, kMediaRowH)];
+            row[@"mediaRoom"] = @(bareMedia ? ceilf(timeSize.width) + 8 : 0);
+            if (bareMedia) [row removeObjectForKey:@"textFrame"];
+        }
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
@@ -424,11 +457,19 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgCommentsLine = [[UIView alloc] init];
         _rgCommentsLine.backgroundColor = RGColor(0xe1e6ea, 0x2f3a45);
         [_rgComments addSubview:_rgCommentsLine];
+        _rgMediaRow = [[RGMediaRow alloc] initWithFrame:CGRectZero];
+        __weak RGMessageCell *weakCell = self;
+        _rgMediaRow.onOpen = ^(NSDictionary *media, NSString *file) {
+            RGMessageCell *me = weakCell;
+            if (me) [me.rgDelegate messageCell:me play:media file:file];
+        };
         _rgDivider = [self label:[UIFont boldSystemFontOfSize:13]];
         _rgDivider.textAlignment = NSTextAlignmentCenter;
         _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
         _rgDivider.backgroundColor = RGColor(0xeef2f5, 0x1b2128);
         for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
+        // Over the bubble (added before it, the bubble hid it: 0.8.1's first build).
+        [self.contentView insertSubview:_rgMediaRow aboveSubview:_rgText];
     }
     return self;
 }
@@ -444,6 +485,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     BOOL divider = [row[@"kind"] isEqualToString:@"divider"];
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgDivider.hidden = !divider;
+    self.rgMediaRow.hidden = YES;
     self.rgComments.hidden = YES;
     if (divider) {
         self.rgDivider.text = row[@"text"];
@@ -484,6 +526,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     self.rgBubble.image = noTail && last ? [RGFormat bubbleImageOut:out first:first last:NO round:YES]
                                          : [RGFormat bubbleImageOut:out first:first last:last];
     self.rgBubble.frame = bubble;
+    if ([row[@"bare"] boolValue]) self.rgBubble.hidden = YES;   // (a video message alone)
+    if (row[@"mediaFrame"]) {
+        self.rgMediaRow.frame = [row[@"mediaFrame"] CGRectValue];
+        self.rgMediaRow.hidden = NO;
+        [self.rgMediaRow showMedia:m[@"media"] out:out room:[row[@"mediaRoom"] floatValue]];
+    }
     if (last && !noTail) {
         // The tail at the bubble's square bottom corner (above its 1 px edge).
         self.rgTail.image = [RGFormat tailImageOut:out];
@@ -595,6 +643,10 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         tile.onOpen = ^(RGPhotoTile *t) {
             RGMessageCell *me = weakSelf;
             if (me) [me.rgDelegate messageCell:me openPhoto:t.photo image:t.image];
+        };
+        tile.onPlay = ^(RGPhotoTile *t, NSDictionary *media, NSString *file) {
+            RGMessageCell *me = weakSelf;
+            if (me) [me.rgDelegate messageCell:me play:media file:file];
         };
         // Above the bubble, under the time and its pill.
         [self.contentView insertSubview:tile aboveSubview:self.rgTail];
