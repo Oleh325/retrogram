@@ -1,0 +1,36 @@
+#import <UIKit/UIKit.h>
+
+// Settings kept on the phone (app 0.6.2): the dark theme and auto-download,
+// like the website's per-device cookies.
+@interface RGTheme : NSObject
++ (BOOL)dark;
++ (void)setDark:(BOOL)on;           // the caller rebuilds the screens (RGAppDelegate restyle)
++ (BOOL)autoDownload;               // photos load by themselves as they come into view
++ (void)setAutoDownload:(BOOL)on;
+@end
+
+// The color for the current theme (0xRRGGBB each). The same object comes
+// back for the same color, so "set only when it changes" checks work, and
+// it's safe off the main thread (rows are measured in the background).
+UIColor *RGColor(unsigned light, unsigned dark);
+// Index for static caches of drawn pictures: one per theme.
+#define RGThemeIndex ([RGTheme dark] ? 1 : 0)
+
+// Grouped tables (Settings, Edit profile, new group / channel): iOS 6's
+// own look in the light theme, the website's dark groups in the dark one.
+void RGStyleGroupedTable(UITableView *table);
+void RGStyleGroupedCell(UITableViewCell *cell);     // from tableView:willDisplayCell:
+void RGStyleGroupedTitle(UIView *headerOrFooter);   // from willDisplayHeaderView: / FooterView:
+// A text field in a grouped cell: the theme's text color and keyboard.
+void RGStyleField(UITextField *field);
+// The dark theme's text box: #12171d, a #3a444f edge, round ends (iOS 6
+// draws a rounded field white whatever its color). Stretchable.
+UIImage *RGDarkFieldImage(CGFloat height);
+// A plain circle while there's no picture or name yet (no "?").
+UIImage *RGBlankCircle(CGFloat side, UIColor *color);
+// Section titles drawn by the app (0.6.2), for grouped tables: iOS 6's
+// look in light (#4c566c, a white shadow), the website's in dark (no
+// shadow). iOS's own title views ignored restyling in places, and
+// resizing their label made it wrap over the next row. nil text: no view.
+UIView *RGGroupTitleView(NSString *text, BOOL header, UILabel **label);
+CGFloat RGGroupTitleHeight(NSString *text, BOOL header);

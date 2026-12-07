@@ -160,7 +160,7 @@ app.use(function (req, res, next) {
   if (req.method !== 'POST') return next();
   // Uploads (multipart) aren't parsed here; their route checks the token
   // itself, from the form's first field, before accepting the file.
-  if (req.path === '/settings/photo' && req.is('multipart/form-data')) return next();
+  if ((req.path === '/settings/photo' || req.path === '/api/v1/settings/photo') && req.is('multipart/form-data')) return next();
   // Sending photos and videos: these check the token themselves (it's the
   // form's first field, before any file).
   if (/^\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
@@ -486,6 +486,173 @@ app.post('/api/v1/chat/:id/join', async function (req, res) {
     return res.status(400).json({ error: 'telegram', message: describeError(err) });
   }
   await apiChatAnswer(res, c.tg, c.chat, null, '');
+});
+
+// ---- Settings, new groups and channels for the app (0.6.2) ----
+
+// The profile as Edit profile shows it, with all our photos (newest first).
+async function apiSettings(tg) {
+  const me = tg.me() || {};
+  const photos = await tg.myProfilePhotos();
+  return {
+    id: me.id, name: me.name || '', first: me.first || '', last: me.last || '',
+    username: me.editableUsername || '', phone: me.phone || '', color: me.accent,
+    photo: apiFileUrl(me.photo), bio: await tg.myBio(), bioMax: me.bioMax || 70,
+    photos: photos.map(function (p) { return { id: String(p.id), full: apiFileUrl(p.full) }; })
+  };
+}
+
+app.get('/api/v1/settings', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  res.json(await apiSettings(tg));
+});
+
+// Name, bio and @username, checked like the page's form.
+app.post('/api/v1/settings/profile', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const clean = function (v, max) { return String(v || '').replace(/^\s+|\s+$/g, '').slice(0, max); };
+  const values = {
+    first: clean(req.body.first, 64),
+    last: clean(req.body.last, 64),
+    bio: clean(String(req.body.bio || '').replace(/\s*[\r\n]+\s*/g, ' '), (tg.me() || {}).bioMax || 70),
+    username: clean(req.body.username, 32).replace(/^@/, '')
+  };
+  if (!values.first) return res.status(400).json({ error: 'first', message: 'Enter a first name.' });
+  if (values.username && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(values.username)) {
+    return res.status(400).json({ error: 'username', message: FRIENDLY_ERRORS.USERNAME_INVALID });
+  }
+  try {
+    await tg.saveProfile(values);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json(await apiSettings(tg));
+});
+
+// A new profile photo: one JPEG the app already cropped (iOS's own Move
+// and Scale), multipart with _csrf first. Made upright and 640 x 640.
+app.post('/api/v1/settings/photo', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const dir = path.join(req.rgSession.dir, 'uploads');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.readdirSync(dir).forEach(function (name) {
+    const f = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(f).mtimeMs > UPLOAD_KEEP_MS) fs.unlinkSync(f);
+    } catch (e) { /* gone already */ }
+  });
+  let csrfOk = false, problem = '', saving = null, target = '';
+  let bb;
+  try {
+    bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 5, fileSize: PHOTO_UPLOAD_MAX } });
+  } catch (err) {
+    return res.status(400).json({ error: 'upload', message: 'The upload failed. Try again.' });
+  }
+  bb.on('field', function (name, value) {
+    if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
+  });
+  bb.on('file', function (name, file, info) {
+    if (!csrfOk || name !== 'photo' || !/^image\/(jpeg|png)$/.test(info.mimeType)) {
+      if (csrfOk) problem = 'Choose a JPEG or PNG photo.';
+      file.resume();
+      return;
+    }
+    target = path.join(dir, 'photo-' + Date.now() + '.img');
+    const out = fs.createWriteStream(target, { mode: 0o600 });
+    file.on('limit', function () { problem = 'That photo is too big (at most 10 MB).'; });
+    saving = new Promise(function (resolve, reject) { out.on('finish', resolve); out.on('error', reject); });
+    file.pipe(out);
+  });
+  bb.on('close', async function () {
+    if (!csrfOk) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
+    if (saving) await saving.catch(function () { problem = problem || 'The upload failed. Try again.'; });
+    if (problem || !saving) {
+      if (target) fs.unlink(target, function () {});
+      return res.status(400).json({ error: 'upload', message: problem || 'Choose a photo first.' });
+    }
+    const square = target.replace(/\.img$/, '-square.jpg');
+    try {
+      await sharp(target).rotate().flatten({ background: '#ffffff' })
+        .resize(PROFILE_PHOTO, PROFILE_PHOTO, { fit: 'cover' }).jpeg({ quality: 90 }).toFile(square);
+    } catch (err) {
+      return res.status(400).json({ error: 'upload', message: 'That file isn\'t a photo Retrogram can read. Try another one.' });
+    } finally {
+      fs.unlink(target, function () {});
+    }
+    try {
+      await tg.setProfilePhoto(square);
+    } catch (err) {
+      return res.status(400).json({ error: 'telegram', message: describeError(err) });
+    }
+    res.json(await apiSettings(tg));
+  });
+  bb.on('error', function () {
+    if (!res.headersSent) res.status(400).json({ error: 'upload', message: 'The upload failed. Try again.' });
+  });
+  req.pipe(bb);
+});
+
+app.post('/api/v1/settings/photo/delete', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const id = String(req.body.id || '');
+  if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'id', message: 'That photo doesn\'t exist.' });
+  try {
+    await tg.deleteProfilePhoto(id);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json(await apiSettings(tg));
+});
+
+// Contacts, to pick a new group's members.
+app.get('/api/v1/contacts', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const contacts = await tg.contacts();
+  res.json({ contacts: contacts.map(function (c) {
+    return { id: c.id, name: c.name, photo: apiFileUrl(c.photo), color: c.accent };
+  }) });
+});
+
+// New group (title, members = comma-separated user ids) or channel (title,
+// description): { chat: the chat's row, failed: people who couldn't be added }.
+app.post('/api/v1/new/group', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
+  const picked = String(req.body.members || '').split(',').map(function (v) { return parseId(v); })
+    .filter(function (v) { return v && v > 0; }).slice(0, 200);
+  if (!title) return res.status(400).json({ error: 'title', message: 'Enter a group name.' });
+  let created;
+  try {
+    created = await tg.createGroup(title, picked);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  const chat = tg.getChat(created.chatId);
+  res.json({ chat: chat ? apiChat(tg, chat) : { id: created.chatId, title: title }, failed: created.failed });
+});
+
+app.post('/api/v1/new/channel', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
+  const description = String(req.body.description || '').replace(/^\s+|\s+$/g, '').slice(0, 255);
+  if (!title) return res.status(400).json({ error: 'title', message: 'Enter a channel name.' });
+  let chatId;
+  try {
+    chatId = await tg.createChannel(title, description);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  const chat = tg.getChat(chatId);
+  res.json({ chat: chat ? apiChat(tg, chat) : { id: chatId, title: title }, failed: 0 });
 });
 
 // Chats a forward can go to (app 0.4.1): the main list's, only those we
@@ -2779,6 +2946,10 @@ app.get('/file/:id', async function (req, res) {
   const type = IMAGE_TYPES[path.extname(filePath).toLowerCase()];
   if (!type) return res.status(415).end();
   const stable = typeof req.query.u === 'string' && req.query.u === file.remote.unique_id;
+  // A link naming another file (a stale id: ids belong to one TDLib
+  // client) gets nothing, rather than another picture the app would keep
+  // under that name (1.1.13: other people's photos on a bot's messages).
+  if (typeof req.query.u === 'string' && req.query.u && !stable) return res.status(404).end();
   res.set('Cache-Control', stable ? 'private, max-age=31536000' : 'no-store');
   res.type(type).sendFile(filePath);
 });

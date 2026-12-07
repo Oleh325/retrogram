@@ -1,4 +1,5 @@
 #import "RGMessageCell.h"
+#import "RGTheme.h"
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGPhotoTile.h"
@@ -24,7 +25,7 @@ static UIColor *rgb(unsigned c) {
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
 }
 
-UIColor *RGChatBackground(void) { return rgb(0xcfdce8); } // the website's chat page
+UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the website's chat page
 
 @interface RGMessageCell ()
 @property (nonatomic, strong) UIImageView *rgBubble;
@@ -70,7 +71,7 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
     NSAttributedString *rich = row[@"rich"];
     if (!rich) {
         NSArray *entities = [m[@"entities"] isKindOfClass:[NSArray class]] ? m[@"entities"] : @[];
-        rich = [RGTextView text:text entities:entities font:textFont() color:[UIColor blackColor]];
+        rich = [RGTextView text:text entities:entities font:textFont() color:RGColor(0x000000, 0xe8eaed)];
         row[@"rich"] = rich;
     }
     NSDictionary *layout = [RGTextView layout:rich width:width];
@@ -352,7 +353,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgQuoteText = [self label:quoteFont()];
         _rgQuoteName.frame = CGRectMake(8, 0, 100, 17);
         _rgQuoteText.frame = CGRectMake(8, 17, 100, 17);
-        _rgQuoteText.textColor = [UIColor colorWithWhite:0.15 alpha:1];
+        _rgQuoteText.textColor = RGColor(0x262626, 0xaab3bc);
         for (UIView *v in @[_rgQuoteBar, _rgQuoteName, _rgQuoteText]) [_rgQuote addSubview:v];
         [_rgQuote addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(quoteTapped)]];
         _rgFlash = [[UIView alloc] init];
@@ -361,7 +362,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgFlash.alpha = 0;
         _rgTiles = [NSMutableArray array];
         _rgPhotoPill = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithWhite:0 alpha:0.4]]];
-        _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
+        _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[RGTheme dark] ? [UIColor colorWithRed:60 / 255.0 green:76 / 255.0 blue:92 / 255.0 alpha:0.75]
+            : [UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
         _rgText = [[RGTextView alloc] initWithFrame:CGRectZero];
         _rgText.delegate = self;
@@ -445,13 +447,13 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         self.rgQuote.frame = qf;
         self.rgQuote.hidden = NO;
         BOOL deleted = [reply[@"deleted"] boolValue];
-        UIColor *accent = deleted ? rgb(0x95a3b0) : out ? rgb(0x4fae4e)
+        UIColor *accent = deleted ? rgb(0x95a3b0) : out ? RGColor(0x4fae4e, 0x8fc58a)
             : [RGFormat accentColor:[reply[@"color"] integerValue] chatId:[reply[@"senderId"] longLongValue]];
         self.rgQuoteBar.backgroundColor = accent;
         self.rgQuoteName.textColor = accent;
         self.rgQuoteName.text = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
         self.rgQuoteText.text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
-        self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : [UIColor colorWithWhite:0.15 alpha:1];
+        self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : RGColor(0x262626, 0xaab3bc);
         BOOL twoLines = self.rgQuoteName.text.length > 0;
         self.rgQuoteName.hidden = !twoLines;
         self.rgQuoteName.frame = CGRectMake(8, 0, qf.size.width - 8, 17);
@@ -467,14 +469,13 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         self.rgText.frame = [row[@"textFrame"] CGRectValue];
         // Only when it changes: setting a drawn view's color redraws it,
         // which redrew every visible message's text on every update.
-        static UIColor *outColor, *inColor;
-        if (!outColor) { outColor = rgb(0xe3fbcd); inColor = [UIColor whiteColor]; }
-        UIColor *back = [m[@"out"] boolValue] ? outColor : inColor;
+        UIColor *back = [m[@"out"] boolValue] ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
         if (self.rgText.backgroundColor != back) self.rgText.backgroundColor = back;
+        self.rgText.quoteColor = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
     BOOL onPhoto = row[@"pillFrame"] != nil;
-    UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : onPhoto ? [UIColor whiteColor] : out ? rgb(0x5aa64b) : rgb(0x95a3b0);
+    UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : onPhoto ? [UIColor whiteColor] : out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x95a3b0, 0x8b96a2);
     if (onPhoto) {
         self.rgPhotoPill.frame = [row[@"pillFrame"] CGRectValue];
         self.rgPhotoPill.hidden = NO;
@@ -486,10 +487,11 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (ticks) {
         CGFloat tw = ticks == 2 ? 15 : 11;
         self.rgTime.frame = CGRectMake(tf.origin.x, tf.origin.y, tf.size.width - tw - 3, tf.size.height);
-        static UIImage *one, *two, *oneWhite, *twoWhite;
-        if (!one) {
-            one = [RGFormat ticksImage:NO color:rgb(0x5fa958)];
-            two = [RGFormat ticksImage:YES color:rgb(0x5fa958)];
+        // (Made for each theme; ticksImage keeps them by color.)
+        UIImage *one = [RGFormat ticksImage:NO color:RGColor(0x5fa958, 0x8fc58a)];
+        UIImage *two = [RGFormat ticksImage:YES color:RGColor(0x5fa958, 0x8fc58a)];
+        static UIImage *oneWhite, *twoWhite;
+        if (!oneWhite) {
             oneWhite = [RGFormat ticksImage:NO color:[UIColor whiteColor]];
             twoWhite = [RGFormat ticksImage:YES color:[UIColor whiteColor]];
         }

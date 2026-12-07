@@ -1,4 +1,5 @@
 #import "RGFormat.h"
+#import "RGTheme.h"
 
 @implementation RGFormat
 
@@ -196,7 +197,7 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round {
     static NSMutableDictionary *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d%d", out, first, last, round];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d%d%d", out, first, last, round, RGThemeIndex];
     if (cache[key]) return cache[key];
     CGFloat w = 40, h = 33;
     CGFloat near = 6, far = 16;
@@ -206,9 +207,9 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
     UIBezierPath *edge = out ? cornerPath(CGRectOffset(body, 0, 1), far, top, bottom, far) : cornerPath(CGRectOffset(body, 0, 1), top, far, far, bottom);
     UIBezierPath *fill = out ? cornerPath(body, far, top, bottom, far) : cornerPath(body, top, far, far, bottom);
     // The website's 1 px bottom border: rgba(0, 0, 0, 0.14) (out: a green one).
-    [[UIColor colorWithWhite:0 alpha:out ? 0.12 : 0.14] setFill];
+    [[UIColor colorWithWhite:0 alpha:[RGTheme dark] ? 0.4 : out ? 0.12 : 0.14] setFill];
     [edge fill];
-    [(out ? [self hex:0xe3fbcd] : [UIColor whiteColor]) setFill];
+    [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
     [fill fill];
     UIImage *image = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:17 topCapHeight:16];
     UIGraphicsEndImageContext();
@@ -217,8 +218,8 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
 }
 
 + (UIImage *)tailImageOut:(BOOL)out {
-    static UIImage *inTail, *outTail;
-    UIImage *have = out ? outTail : inTail;
+    static UIImage *tails[2][2];   // [theme][out]
+    UIImage *have = tails[RGThemeIndex][out ? 1 : 0];
     if (have) return have;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(7, 12), NO, 0);
     UIBezierPath *p = [UIBezierPath bezierPath];
@@ -230,11 +231,11 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
         [p addCurveToPoint:CGPointMake(7, 3) controlPoint1:CGPointMake(3, 11.4) controlPoint2:CGPointMake(6, 9)];
     }
     [p closePath];
-    [(out ? [self hex:0xe3fbcd] : [UIColor whiteColor]) setFill];
+    [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
     [p fill];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    if (out) outTail = image; else inTail = image;
+    tails[RGThemeIndex][out ? 1 : 0] = image;
     return image;
 }
 
@@ -252,10 +253,13 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, 44), YES, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
     const CGFloat stops[] = { 0, 0.5, 0.51, 1 };
-    drawGradient(c, CGRectMake(0, 0, 1, 43), @[[self hex:0x6a9dd6], [self hex:0x4a7fbb], [self hex:0x3f72ad], [self hex:0x3a6aa3]], stops);
-    [[UIColor colorWithWhite:1 alpha:0.35] setFill];
+    // Dark (0.6.2): the website's .dark #header.
+    BOOL dark = [RGTheme dark];
+    drawGradient(c, CGRectMake(0, 0, 1, 43), dark ? @[[self hex:0x34414f], [self hex:0x263240], [self hex:0x202b37], [self hex:0x1b242e]]
+        : @[[self hex:0x6a9dd6], [self hex:0x4a7fbb], [self hex:0x3f72ad], [self hex:0x3a6aa3]], stops);
+    [[UIColor colorWithWhite:1 alpha:dark ? 0.12 : 0.35] setFill];
     UIRectFillUsingBlendMode(CGRectMake(0, 0, 1, 1), kCGBlendModeNormal);
-    [[self hex:0x2a5384] setFill];
+    [(dark ? [self hex:0x0b0f14] : [self hex:0x2a5384]) setFill];
     UIRectFill(CGRectMake(0, 43, 1, 1));
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();

@@ -6,6 +6,8 @@
 #import "RGCrash.h"
 #import "RGFormat.h"
 #import "RGCache.h"
+#import "RGTheme.h"
+#import "RGSettingsViewController.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -14,13 +16,7 @@
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RGCrash install];
-    // The website's glossy blue header on every navigation bar (0.2.0).
-    UINavigationBar *bar = [UINavigationBar appearance];
-    [bar setBackgroundImage:[RGFormat navBarImage] forBarMetrics:UIBarMetricsDefault];
-    [bar setTitleTextAttributes:@{ UITextAttributeTextColor: [UIColor whiteColor],
-        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.4],
-        UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)] }];
-    [[UIBarButtonItem appearance] setTintColor:[RGFormat hex:0x3a6aa3]];
+    [self applyAppearance];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
     // Logged in before (a kept chat list): the chats at once, also offline;
@@ -39,6 +35,28 @@
             delegate:self cancelButtonTitle:@"Don't Send" otherButtonTitles:@"Send", nil] show];
     }
     return YES;
+}
+
+// The website's glossy header on every navigation bar (0.2.0), blue or
+// dark (0.6.2); only bars made after this get it.
+- (void)applyAppearance {
+    UINavigationBar *bar = [UINavigationBar appearance];
+    [bar setBackgroundImage:[RGFormat navBarImage] forBarMetrics:UIBarMetricsDefault];
+    [bar setTitleTextAttributes:@{ UITextAttributeTextColor: [UIColor whiteColor],
+        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.4],
+        UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)] }];
+    [[UIBarButtonItem appearance] setTintColor:[RGTheme dark] ? [RGFormat hex:0x2b3846] : [RGFormat hex:0x3a6aa3]];
+    [[UISearchBar appearance] setTintColor:[RGTheme dark] ? [RGFormat hex:0x2a333d] : nil];
+}
+
+// After a theme change (0.6.2): the screens are made again in its colors,
+// like the website reloading the page, back on Settings.
+- (void)restyle {
+    [self applyAppearance];
+    [RGChatViewController clearMemory];   // (rows hold their text in the old colors)
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
+    [nav pushViewController:[[RGSettingsViewController alloc] init] animated:NO];
+    self.window.rootViewController = nav;
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)index {
@@ -91,6 +109,7 @@
 
 - (void)showLogin:(NSDictionary *)state {
     [RGChatViewController clearCache];   // (another account may log in)
+    [RGSettingsViewController setLastSettings:nil];
     if (!state) {
         [self showStart];
         return;

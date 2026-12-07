@@ -19,5 +19,8 @@ typedef void (^RGAPIDone)(NSInteger status, id json, NSString *error);
 
 - (void)get:(NSString *)path done:(RGAPIDone)done;
 - (void)post:(NSString *)path fields:(NSDictionary *)fields done:(RGAPIDone)done;
+// A file as multipart/form-data (0.6.2), the CSRF token as the first field
+// (the server checks it before taking the file).
+- (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type done:(RGAPIDone)done;
 
 @end

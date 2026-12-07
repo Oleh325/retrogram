@@ -10,4 +10,11 @@
 @interface RGPhotoViewer : UIViewController <UIScrollViewDelegate>
 // msgId 0: just this picture (a video's preview), no counter or swiping.
 - (id)initWithChat:(long long)chatId msg:(long long)msgId full:(NSString *)full placeholder:(UIImage *)placeholder;
+// A set list of pictures (0.6.2: your profile photos): items { full, ... },
+// with "N of total" and swiping, opening at index.
+- (id)initWithItems:(NSArray *)items index:(NSInteger)index;
+// A hold on the shown photo (0.6.2): its item and the full picture (nil
+// while it's still loading).
+@property (nonatomic, copy) void (^onHold)(RGPhotoViewer *viewer, NSDictionary *item, UIImage *image);
+- (void)close;
 @end

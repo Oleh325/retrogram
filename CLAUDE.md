@@ -823,6 +823,42 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
     oldest first), or all from `since` on (`LIVE_MAX`); marks them read
     like the page. `/older?before=` gives `OLDER_BATCH` more; `POST /send`
     (`text`, `since`) sends and answers like GET.
+  - 1.1.13 (app 0.6.2): `GET /api/v1/settings` (`apiSettings`: names,
+    editable username, bio, `bioMax`, `photos` [{ id, full }]); `POST
+    /settings/profile` (checked like the page's form), `/settings/photo`
+    (multipart, `_csrf` first like the page's upload, skipped by the
+    global CSRF check; the app sends the square it cropped, the server
+    makes it upright 640 x 640), `/settings/photo/delete`; `GET
+    /api/v1/contacts`; `POST /api/v1/new/group` (`members` = comma-
+    separated ids) and `/new/channel`, answering `{ chat, failed }`.
+- **App 0.6.2:** `RGTheme` keeps the per-phone settings (dark theme,
+  auto-download) and `RGColor(light, dark)` gives a theme's color (the
+  same object each time, thread-safe: text is measured in the
+  background). Static caches of drawn pictures are kept per theme
+  (`RGThemeIndex`). A theme change rebuilds the screens
+  (`RGAppDelegate restyle`, back on Settings) and drops the rows kept in
+  memory (their text holds the old colors). Grouped tables use
+  `RGStyleGrouped...` (iOS 6's own look in light). The dark message box
+  is a drawn picture (iOS 6 draws a rounded field white) with the dark
+  keyboard. Screens: `RGSettingsViewController`,
+  `RGProfileViewController` (UIImagePickerController with
+  `allowsEditing` = iOS's Move and Scale; `RGAPI upload:` multipart;
+  the gallery is `RGPhotoViewer initWithItems:` with `onHold`),
+  `RGCreateViewController` (group or channel). The sidebar has New
+  Group / New Channel / Settings, and its profile opens Settings.
+  Grouped tables draw their own section titles (`RGGroupTitleView`):
+  iOS's title views ignored restyling in places, and resizing their
+  label made it wrap over the next row. Quotes in RGTextView are one
+  block per run of quoted lines (tinted background, 3 pt bar,
+  `quoteColor` = the message's accent), and a text's width comes from
+  its lines with their indents (the suggested size left a quote's indent
+  out and cut letters). `RGImages` keeps a file on disk only when the
+  answer has a `max-age` (`keepable`): the server sends `no-store` (and
+  since 1.1.13 a 404) when `?u=` doesn't match the file, and a stale
+  link once saved another person's photo under a message picture's
+  name (the folder is now `images2`; the old one is deleted). Pull to
+  refresh is the app's own (`rgPull`, an RGLoader above the list), not
+  UIRefreshControl.
 - App screens: `RGChatListViewController`, `RGChatViewController`
   (bubbles in `RGMessageCell`, rows measured once and cached; polls every
   2 s, not while scrolling; older messages near the top, keeping the

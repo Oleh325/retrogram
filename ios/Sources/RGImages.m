@@ -16,6 +16,7 @@ static const NSInteger kMaxActive = 3;
 @property (nonatomic, strong) NSMutableData *data;
 @property (nonatomic, assign) NSInteger status;
 @property (nonatomic, assign) BOOL offline;   // failed for want of a connection (0.5.7)
+@property (nonatomic, assign) BOOL keepable;  // the server says it never changes (0.6.2)
 @property (nonatomic, copy) void (^done)(NSData *data);   // nil data: failed
 @end
 
@@ -26,6 +27,10 @@ static const NSInteger kMaxActive = 3;
 }
 - (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)response {
     self.status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+    // Only a file the server vouches for (?u= matched it: a max-age) goes on
+    // disk; a stale link once saved another picture under that name.
+    NSString *cache = self.status ? [((NSHTTPURLResponse *)response).allHeaderFields[@"Cache-Control"] description] : nil;
+    self.keepable = cache && [cache rangeOfString:@"max-age"].location != NSNotFound && [cache rangeOfString:@"no-store"].location == NSNotFound;
 }
 - (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)data { [self.data appendData:data]; }
 - (void)connectionDidFinishLoading:(NSURLConnection *)c { [self finish:self.status == 200 && self.data.length ? self.data : nil]; }
@@ -64,11 +69,15 @@ static const NSInteger kMaxActive = 3;
     running = [NSMutableDictionary dictionary];
     drawing = dispatch_queue_create("retrogram.images", DISPATCH_QUEUE_SERIAL);
     [[NSFileManager defaultManager] createDirectoryAtPath:[self folder] withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *old = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"images"];
+    dispatch_async(drawing, ^{ [[NSFileManager defaultManager] removeItemAtPath:old error:NULL]; });
 }
 
 + (NSString *)folder {
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
-    return [caches stringByAppendingPathComponent:@"images"];
+    // images2 (0.6.2): "images" may hold wrong pictures saved under other
+    // files' names (see keepable); it's dropped once.
+    return [caches stringByAppendingPathComponent:@"images2"];
 }
 
 // Disk name for a link that never changes (?u=), else nil. Unique ids are
@@ -145,7 +154,7 @@ static const NSInteger kMaxActive = 3;
             }
             NSArray *blocks = waiting[url];
             [waiting removeObjectForKey:url];
-            NSString *path = [self diskPath:url];
+            NSString *path = weakFetch.keepable ? [self diskPath:url] : nil;
             dispatch_async(drawing, ^{
                 if (ok && path) [ok writeToFile:path atomically:YES];
                 for (void (^b)(NSData *) in blocks) b(ok);

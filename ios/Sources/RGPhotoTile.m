@@ -1,4 +1,5 @@
 #import "RGPhotoTile.h"
+#import "RGTheme.h"
 #import "RGLoader.h"
 #import "RGImages.h"
 #import "RGFormat.h"
@@ -73,19 +74,22 @@ static NSMutableSet *cancelledPhotos(void) {
     }
     BOOL cancelled = [cancelledPhotos() containsObject:src];
     BOOL known = !cancelled && ([loadedPhotos() containsObject:src] || [photo[@"cached"] boolValue] || [RGImages haveFile:src]);
-    self.rgLoader.rgState = known ? RGLoaderHidden : RGLoaderDownload;
-    if (known) [self load];
+    // Auto-download (0.6.2, Settings): loads as it comes into view, with
+    // the ring and its ✕; one stopped by hand waits for a tap.
+    BOOL automatic = !known && !cancelled && [RGTheme autoDownload];
+    self.rgLoader.rgState = known ? RGLoaderHidden : automatic ? RGLoaderLoading : RGLoaderDownload;
+    if (known || automatic) [self load];
 }
 
 // A gray box while there's nothing to show (one per size and corners).
 - (UIImage *)blank:(CGSize)size corners:(UIEdgeInsets)k {
     static NSCache *blanks;
     if (!blanks) blanks = [[NSCache alloc] init];
-    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f|%.0f", size.width, size.height, MAX(k.top, k.left)];
+    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f|%.0f|%d", size.width, size.height, MAX(k.top, k.left), RGThemeIndex];
     UIImage *have = [blanks objectForKey:key];
     if (have) return have;
     UIGraphicsBeginImageContextWithOptions(size, NO, 0);
-    [[UIColor colorWithRed:0xb9 / 255.0 green:0xc6 / 255.0 blue:0xd2 / 255.0 alpha:1] setFill];
+    [RGColor(0xb9c6d2, 0x2a323c) setFill];
     [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:MAX(k.top, k.left)] fill];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();

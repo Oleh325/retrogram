@@ -4,6 +4,9 @@
 #import "RGAppDelegate.h"
 #import "RGFormat.h"
 #import "RGImages.h"
+#import "RGTheme.h"
+#import "RGSettingsViewController.h"
+#import "RGCreateViewController.h"
 
 static const CGFloat kWidth = 260;
 static NSDictionary *lastMe;       // shown at once next time, then refreshed
@@ -15,6 +18,7 @@ static NSString *lastServer;
 @property (nonatomic, strong) UIImageView *rgPhoto;
 @property (nonatomic, strong) UILabel *rgName, *rgSub, *rgVersion;
 @property (nonatomic, copy) NSString *rgPhotoURL;
+@property (nonatomic, weak) UINavigationController *rgNav;
 @end
 
 @implementation RGSidebar
@@ -34,8 +38,70 @@ static NSString *lastServer;
     return image;
 }
 
-+ (void)showIn:(UIView *)container {
+// The menu's line icons (0.6.2), 22 pt, drawn on a 24 grid: two people,
+// a megaphone, a gear, a door with an arrow.
++ (UIImage *)menuIcon:(NSString *)name color:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextScaleCTM(c, 22.0f / 24, 22.0f / 24);
+    [color setStroke];
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    p.lineWidth = 1.8f;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    if ([name isEqualToString:@"group"]) {
+        [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(5, 4.5, 7.5, 7.5)]];
+        [p moveToPoint:CGPointMake(2.5, 20)];
+        [p addArcWithCenter:CGPointMake(8.75, 20) radius:6.25 startAngle:M_PI endAngle:0 clockwise:YES];
+        [p moveToPoint:CGPointMake(15.5, 5.2)];
+        [p addArcWithCenter:CGPointMake(17, 8.5) radius:3.3 startAngle:-1.98 endAngle:1.98 clockwise:YES];
+        [p moveToPoint:CGPointMake(17.5, 14.3)];
+        [p addArcWithCenter:CGPointMake(17, 20) radius:5.5 startAngle:-1.48 endAngle:0 clockwise:YES];
+    } else if ([name isEqualToString:@"channel"]) {
+        [p moveToPoint:CGPointMake(3.5, 9.5)];
+        [p addLineToPoint:CGPointMake(3.5, 14.5)];
+        [p addLineToPoint:CGPointMake(8, 14.5)];
+        [p addLineToPoint:CGPointMake(18, 19.5)];
+        [p addLineToPoint:CGPointMake(18, 4.5)];
+        [p addLineToPoint:CGPointMake(8, 9.5)];
+        [p closePath];
+        [p moveToPoint:CGPointMake(8, 14.5)];
+        [p addLineToPoint:CGPointMake(9.5, 20)];
+        [p moveToPoint:CGPointMake(21, 10)];
+        [p addLineToPoint:CGPointMake(21, 14)];
+    } else if ([name isEqualToString:@"settings"]) {
+        [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(9, 9, 6, 6)]];
+        [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(5, 5, 14, 14)]];
+        [p stroke];
+        UIBezierPath *teeth = [UIBezierPath bezierPath];
+        teeth.lineWidth = 3.2f;
+        for (int i = 0; i < 8; i++) {
+            CGFloat a = (CGFloat)(i * M_PI_4);
+            [teeth moveToPoint:CGPointMake(12 + 7 * cosf(a), 12 + 7 * sinf(a))];
+            [teeth addLineToPoint:CGPointMake(12 + 9.6f * cosf(a), 12 + 9.6f * sinf(a))];
+        }
+        [teeth stroke];
+        p = nil;
+    } else {   // logout
+        [p moveToPoint:CGPointMake(13, 4)];
+        [p addLineToPoint:CGPointMake(5, 4)];
+        [p addLineToPoint:CGPointMake(5, 20)];
+        [p addLineToPoint:CGPointMake(13, 20)];
+        [p moveToPoint:CGPointMake(10, 12)];
+        [p addLineToPoint:CGPointMake(20.5, 12)];
+        [p moveToPoint:CGPointMake(16.5, 8)];
+        [p addLineToPoint:CGPointMake(20.5, 12)];
+        [p addLineToPoint:CGPointMake(16.5, 16)];
+    }
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (void)showIn:(UIView *)container nav:(UINavigationController *)nav {
     RGSidebar *bar = [[RGSidebar alloc] initWithFrame:container.bounds];
+    bar.rgNav = nav;
     [container addSubview:bar];
     [bar open];
 }
@@ -88,17 +154,37 @@ static NSString *lastServer;
         [self addSubview:panel];
         self.rgPanel = panel;
 
-        // Profile: 24 above, the 64 pt picture, 12, name, @username, phone.
-        self.rgPhoto = [[UIImageView alloc] initWithFrame:CGRectMake(16, 24, 64, 64)];
+        // Profile (0.6.2): the 56 pt picture with the name, @username and
+        // phone beside it, not under it, so it takes little room.
+        self.rgPhoto = [[UIImageView alloc] initWithFrame:CGRectMake(16, 26, 56, 56)];
         [panel addSubview:self.rgPhoto];
         self.rgName = [self label:[UIFont boldSystemFontOfSize:18] color:[UIColor whiteColor]];
         self.rgName.shadowColor = [UIColor colorWithWhite:0 alpha:0.4];
         self.rgName.shadowOffset = CGSizeMake(0, -1);
-        self.rgName.frame = CGRectMake(16, 100, kWidth - 32, 22);
+        self.rgName.font = [UIFont boldSystemFontOfSize:17];
+        self.rgName.frame = CGRectMake(84, 26, kWidth - 84 - 12, 21);
         self.rgSub = [self label:[UIFont systemFontOfSize:14] color:[RGFormat hex:0x9aa7b5]];
         self.rgSub.numberOfLines = 2;
-        self.rgSub.frame = CGRectMake(16, 125, kWidth - 32, 38);
-        CGFloat y = 125 + 38 + 14;
+        self.rgSub.frame = CGRectMake(84, 48, kWidth - 84 - 12, 34);
+        CGFloat y = 26 + 56 + 16;
+        // The profile opens Settings (a clear button over it).
+        UIButton *profile = [UIButton buttonWithType:UIButtonTypeCustom];
+        profile.frame = CGRectMake(0, 0, kWidth, y);
+        [profile setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.06]] forState:UIControlStateHighlighted];
+        [profile addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+        [panel insertSubview:profile atIndex:1];
+        [self lineAt:y];
+        y += 2;
+
+        // The website's menu items (0.6.2).
+        NSArray *items = @[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
+                           @[@"Settings", @"openSettings", @"settings"]];
+        for (NSArray *item in items) {
+            UIButton *b = [self item:item[0] y:y];
+            [b setImage:[RGSidebar menuIcon:item[2] color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
+            [b addTarget:self action:NSSelectorFromString(item[1]) forControlEvents:UIControlEventTouchUpInside];
+            y += 48;
+        }
         [self lineAt:y];
         y += 2;
 
@@ -109,6 +195,8 @@ static NSString *lastServer;
         logout.titleLabel.font = [UIFont boldSystemFontOfSize:16];
         logout.titleLabel.shadowOffset = CGSizeMake(0, -1);
         [logout setTitle:@"Log out" forState:UIControlStateNormal];
+        [logout setImage:[RGSidebar menuIcon:@"logout" color:[RGFormat hex:0xff8a8a]] forState:UIControlStateNormal];
+        logout.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, -14);
         [logout setTitleColor:[RGFormat hex:0xff8a8a] forState:UIControlStateNormal];
         [logout setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.4] forState:UIControlStateNormal];
         [logout setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.08]] forState:UIControlStateHighlighted];
@@ -121,10 +209,38 @@ static NSString *lastServer;
         self.rgVersion.numberOfLines = 2;
         self.rgVersion.frame = CGRectMake(16, h - 14 - 32, kWidth - 32, 32);
         self.rgVersion.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
-        [self showMe:lastMe server:lastServer];
+        [self showMe:lastMe ?: [RGSettingsViewController lastSettings] server:lastServer];
     }
     return self;
 }
+
+- (UIButton *)item:(NSString *)title y:(CGFloat)y {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, y, kWidth, 48);
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
+    b.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, -14);   // (after the icon)
+    b.adjustsImageWhenHighlighted = NO;
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    b.titleLabel.shadowOffset = CGSizeMake(0, -1);
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [b setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.4] forState:UIControlStateNormal];
+    [b setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.08]] forState:UIControlStateHighlighted];
+    [self.rgPanel addSubview:b];
+    return b;
+}
+
+// Closes, and the screen slides in on the chat list's navigation.
+- (void)push:(UIViewController *)vc {
+    UINavigationController *nav = self.rgNav;
+    [self close];
+    [nav pushViewController:vc animated:YES];
+}
+
+- (void)openSettings { [self push:[[RGSettingsViewController alloc] init]]; }
+- (void)newGroup { [self push:[[RGCreateViewController alloc] initChannel:NO]]; }
+- (void)newChannel { [self push:[[RGCreateViewController alloc] initChannel:YES]]; }
 
 - (UIImage *)fill:(UIColor *)color {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, 1), NO, 0);
@@ -157,17 +273,21 @@ static NSString *lastServer;
     if ([me[@"phone"] isKindOfClass:[NSString class]] && [me[@"phone"] length]) [lines addObject:[@"+" stringByAppendingString:me[@"phone"]]];
     self.rgSub.text = [lines componentsJoinedByString:@"\n"];
     CGRect f = self.rgSub.frame;
-    f.size.height = lines.count > 1 ? 38 : 19;
+    f.size.height = lines.count > 1 ? 34 : 17;
+    // One line under the name: the three lines centered on the picture.
+    self.rgName.frame = CGRectMake(84, lines.count > 1 ? 26 : 35, kWidth - 84 - 12, 21);
+    f.origin.y = CGRectGetMaxY(self.rgName.frame) + 1;
     self.rgSub.frame = f;
     NSInteger color = [me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5;
     NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
-    UIImage *pic = [RGImages cachedCircle:url side:64];
+    UIImage *pic = [RGImages cachedCircle:url side:56];
     if (pic) self.rgPhoto.image = pic;
+    else if (!me) self.rgPhoto.image = RGBlankCircle(56, [RGFormat hex:0x3a4654]);   // (nothing yet: no "?")
     else if (![self.rgPhotoURL isEqualToString:url] || !self.rgPhoto.image)
-        self.rgPhoto.image = [RGFormat avatarForTitle:name colorId:color chatId:[me[@"id"] longLongValue] saved:NO side:64];
+        self.rgPhoto.image = [RGFormat avatarForTitle:name colorId:color chatId:[me[@"id"] longLongValue] saved:NO side:56];
     if (url.length && !pic && ![self.rgPhotoURL isEqualToString:url]) {
         __weak RGSidebar *weakSelf = self;
-        [RGImages circle:url side:64 done:^(UIImage *image) {
+        [RGImages circle:url side:56 done:^(UIImage *image) {
             if (image && [weakSelf.rgPhotoURL isEqualToString:url]) weakSelf.rgPhoto.image = image;
         }];
     }

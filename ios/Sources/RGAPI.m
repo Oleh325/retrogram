@@ -61,7 +61,7 @@ static NSString *formEscape(NSString *s) {
 }
 
 - (void)send:(NSMutableURLRequest *)req done:(RGAPIDone)done {
-    req.timeoutInterval = 45;
+    if (req.timeoutInterval == 60) req.timeoutInterval = 45;   // (60 = not chosen; uploads choose more)
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
@@ -136,6 +136,32 @@ static NSString *formEscape(NSString *s) {
     req.HTTPMethod = @"POST";
     req.HTTPBody = [[pairs componentsJoinedByString:@"&"] dataUsingEncoding:NSUTF8StringEncoding];
     [req setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+    [self send:req done:done];
+}
+
+- (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type done:(RGAPIDone)done {
+    if (!self.csrf) {
+        [self get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
+            if (!self.csrf) { done(status, json, error ?: @"Couldn't reach the server."); return; }
+            [self upload:path name:name data:data type:type done:done];
+        }];
+        return;
+    }
+    NSURL *url = [self urlFor:path];
+    if (!url) { done(0, nil, @"The server address isn't valid."); return; }
+    NSString *boundary = [NSString stringWithFormat:@"RGBoundary%08x%08x", arc4random(), arc4random()];
+    NSMutableData *body = [NSMutableData data];
+    NSString *head = [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n%@\r\n"
+        "--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"photo.jpg\"\r\nContent-Type: %@\r\n\r\n",
+        boundary, self.csrf, boundary, name, type];
+    [body appendData:[head dataUsingEncoding:NSUTF8StringEncoding]];
+    [body appendData:data];
+    [body appendData:[[NSString stringWithFormat:@"\r\n--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.HTTPBody = body;
+    [req setValue:[@"multipart/form-data; boundary=" stringByAppendingString:boundary] forHTTPHeaderField:@"Content-Type"];
+    req.timeoutInterval = 180;   // (a slow connection)
     [self send:req done:done];
 }
 

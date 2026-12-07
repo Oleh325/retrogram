@@ -10,6 +10,8 @@
 // Opens with a "Forward message" strip (0.4.1): sending forwards these.
 // Forgets the chats kept in memory (at log out).
 + (void)clearCache;
+// Forgets only the rows kept in memory (a theme change: they hold its colors).
++ (void)clearMemory;
 // Opens at this message once loaded (0.5.5: search results, t.me posts).
 - (void)openAt:(long long)messageId;
 - (void)startForwardFrom:(long long)chatId ids:(NSString *)ids line:(NSString *)line;

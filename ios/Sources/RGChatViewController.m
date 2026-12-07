@@ -1,4 +1,5 @@
 #import "RGChatViewController.h"
+#import "RGTheme.h"
 #import "RGCache.h"
 #import "RGLoader.h"
 #import <QuartzCore/QuartzCore.h>
@@ -228,7 +229,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UILabel *stripText = [[UILabel alloc] initWithFrame:CGRectMake(20, 21, b.size.width - 70, 17)];
     stripText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     stripText.font = [UIFont systemFontOfSize:13];
-    stripText.textColor = [UIColor colorWithWhite:0.3 alpha:1];
+    stripText.textColor = RGColor(0x4d4d4d, 0xaab3bc);
     stripText.backgroundColor = [UIColor clearColor];
     [strip addSubview:stripText];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -247,7 +248,18 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
     UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(6, 7, b.size.width - 6 - 8 - 34 - 6, 30)];
     input.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    input.borderStyle = UITextBorderStyleRoundedRect;
+    if ([RGTheme dark]) {
+        // iOS 6 draws a rounded field white whatever its color: the
+        // website's dark box as a picture, and the dark keyboard.
+        input.borderStyle = UITextBorderStyleNone;
+        input.background = RGDarkFieldImage(30);
+        input.textColor = RGColor(0, 0xe8eaed);
+        input.keyboardAppearance = UIKeyboardAppearanceAlert;
+        input.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 30)];
+        input.leftViewMode = UITextFieldViewModeAlways;
+    } else {
+        input.borderStyle = UITextBorderStyleRoundedRect;
+    }
     input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     input.font = [UIFont systemFontOfSize:16];
     input.placeholder = @"Message";
@@ -274,7 +286,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     block.backgroundColor = [UIColor clearColor];
     block.textAlignment = NSTextAlignmentCenter;
     block.font = [UIFont systemFontOfSize:14];
-    block.textColor = [UIColor colorWithWhite:0.35 alpha:1];
+    block.textColor = RGColor(0x595959, 0x8b96a2);
     block.numberOfLines = 2;
     block.hidden = YES;
     [bar addSubview:block];
@@ -298,7 +310,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // The pinned banner (0.4.1): under the header, a tap shows the message.
     UIView *pinned = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kPinnedHeight)];
     pinned.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    pinned.backgroundColor = [UIColor colorWithWhite:0.98 alpha:1];
+    pinned.backgroundColor = RGColor(0xfafafa, 0x1b2128);
     pinned.hidden = YES;
     UIView *pinBar = [[UIView alloc] initWithFrame:CGRectMake(10, 6, 2, kPinnedHeight - 12)];
     pinBar.backgroundColor = [RGFormat hex:0x3a84cf];
@@ -313,12 +325,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UILabel *pinText = [[UILabel alloc] initWithFrame:CGRectMake(20, 20, b.size.width - 30, 16)];
     pinText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     pinText.font = [UIFont systemFontOfSize:13];
-    pinText.textColor = [UIColor colorWithWhite:0.2 alpha:1];
+    pinText.textColor = RGColor(0x333333, 0xe8eaed);
     pinText.backgroundColor = [UIColor clearColor];
     [pinned addSubview:pinText];
     UIView *pinLine = [[UIView alloc] initWithFrame:CGRectMake(0, kPinnedHeight - 1, b.size.width, 1)];
     pinLine.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    pinLine.backgroundColor = [UIColor colorWithWhite:0.78 alpha:1];
+    pinLine.backgroundColor = RGColor(0xc7c7c7, 0x0b0f14);
     [pinned addSubview:pinLine];
     [pinned addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pinnedTapped)]];
     [view addSubview:pinned];
@@ -404,13 +416,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, kBarHeight), YES, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    // The website's compose bar: #f7f7f8 -> #dfe2e6.
-    CGFloat comps[] = { 0xf7 / 255.0, 0xf7 / 255.0, 0xf8 / 255.0, 1, 0xdf / 255.0, 0xe2 / 255.0, 0xe6 / 255.0, 1 };
+    // The website's compose bar: #f7f7f8 -> #dfe2e6 (dark: #26303a -> #1b2128).
+    BOOL dark = [RGTheme dark];
+    CGFloat light[] = { 0xf7 / 255.0, 0xf7 / 255.0, 0xf8 / 255.0, 1, 0xdf / 255.0, 0xe2 / 255.0, 0xe6 / 255.0, 1 };
+    CGFloat night[] = { 0x26 / 255.0, 0x30 / 255.0, 0x3a / 255.0, 1, 0x1b / 255.0, 0x21 / 255.0, 0x28 / 255.0, 1 };
+    CGFloat *comps = dark ? night : light;
     CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
     CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, kBarHeight), 0);
     CGGradientRelease(g);
     CGColorSpaceRelease(space);
-    [[UIColor colorWithWhite:0.62 alpha:1] setFill];
+    [(dark ? RGColor(0, 0x0b0f14) : [UIColor colorWithWhite:0.62 alpha:1]) setFill];
     UIRectFill(CGRectMake(0, 0, 1, 1));
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
@@ -421,9 +436,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (UIImage *)jumpImage {
     CGFloat side = 42;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
-    [[UIColor colorWithRed:0.62 green:0.68 blue:0.74 alpha:1] setFill];
+    // The lower rim: gray on light, the dark theme's edge color there
+    // (0.6.2: it showed as a light line under the button).
+    [([RGTheme dark] ? RGColor(0, 0x0b0f14) : [UIColor colorWithRed:0.62 green:0.68 blue:0.74 alpha:1]) setFill];
     CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(1, 2, side - 2, side - 2));
-    [[UIColor whiteColor] setFill];
+    [RGColor(0xffffff, 0x232c36) setFill];
     CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(1, 1, side - 2, side - 2));
     UIBezierPath *chevron = [UIBezierPath bezierPath];
     [chevron moveToPoint:CGPointMake(13, 17)];
@@ -432,7 +449,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     chevron.lineWidth = 2.5;
     chevron.lineCapStyle = kCGLineCapRound;
     chevron.lineJoinStyle = kCGLineJoinRound;
-    [[UIColor colorWithRed:0.47 green:0.53 blue:0.60 alpha:1] setStroke];
+    [([RGTheme dark] ? RGColor(0, 0x8b96a2) : [UIColor colorWithRed:0.47 green:0.53 blue:0.60 alpha:1]) setStroke];
     [chevron stroke];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
@@ -627,10 +644,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [self performSelector:@selector(saveToCache) withObject:nil afterDelay:0];
     }
     if (self.rgSkeleton) {
-        UIView *skeleton = self.rgSkeleton;
+        // Gone at once (0.6.2): while it faded, the send bar came up and
+        // the shrinking view carried the loader up with it.
+        [self.rgSkeleton removeFromSuperview];
         self.rgSkeleton = nil;
-        [UIView animateWithDuration:0.2 animations:^{ skeleton.alpha = 0; }
-                         completion:^(BOOL done) { [skeleton.layer removeAllAnimations]; [skeleton removeFromSuperview]; }];
     }
     self.rgVersion = [json[@"version"] description];
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
@@ -1438,14 +1455,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // middle (Telegram's way; 0.5.5's placeholder bubbles are gone).
 - (UIView *)loadingView:(CGRect)frame {
     UIView *v = [[UIView alloc] initWithFrame:frame];
-    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // Its own height, not the table's (0.6.2): the table shrinks when the
+    // send bar settles, which carried the loader up before it went.
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     v.userInteractionEnabled = NO;
     v.backgroundColor = [UIColor clearColor];
     RGLoader *loader = [[RGLoader alloc] initWithSide:40];
     loader.rgState = RGLoaderBusy;
     loader.center = CGPointMake(roundf(frame.size.width / 2), roundf(frame.size.height / 2));
-    loader.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin |
-        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    loader.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
     [v addSubview:loader];
     return v;
 }

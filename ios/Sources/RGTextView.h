@@ -23,6 +23,9 @@
 @property (nonatomic, strong, readonly) NSAttributedString *text;
 // Spoilers revealed (by their offset), kept by the row across redraws.
 @property (nonatomic, strong) NSMutableSet *revealed;
+// Quotes' color (0.6.2): their bar, and their background at a tenth or so
+// (Telegram's look); the message's accent, blue in, green out.
+@property (nonatomic, strong) UIColor *quoteColor;
 
 // The text with its entities, in the bubble's font and color.
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities font:(UIFont *)font color:(UIColor *)color;

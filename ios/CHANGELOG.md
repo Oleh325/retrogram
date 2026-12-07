@@ -3,6 +3,32 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.6.2
+
+Includes 0.6.0 and 0.6.1. (Needs server 1.1.13.)
+
+- Settings (in the menu, or a tap on your profile there): Dark theme, the
+  website's dark look across the app; Auto-download photos (they load by
+  themselves as they come into view, with the ✕ to stop one); Log Out
+- Edit profile: name, bio and @username; Choose a New Photo (take one or
+  pick one, then iOS's Move and Scale crops it); a tap on your photo shows
+  all of them ("1 of 4", swipe), and holding one offers Save Image and
+  Delete
+- The menu has icons, and a smaller profile at its top; your profile is
+  kept on the phone, so it shows offline too
+- New Group (a name and members ticked from your contacts, with a search
+  line) and New Channel (a name and a description) from the menu; Create
+  opens the new chat
+- A chat opening with nothing kept: its loader stays in the middle and
+  goes at once when the messages come, instead of sliding up
+- Pull to refresh in the chat list uses the app's loader
+- Quotes are one block, like Telegram's: a tinted background and one bar
+  down the side (it broke between lines), and their last letters are no
+  longer cut off
+- Fixed: messages (often a bot's) could show someone's profile photo
+  instead of their own picture; pictures kept on the phone start over once
+- The search bar's magnifier matches the website's
+
 ## 0.5.7
 
 Includes 0.5.0 to 0.5.6.

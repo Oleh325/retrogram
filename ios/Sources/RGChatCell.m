@@ -1,4 +1,5 @@
 #import "RGChatCell.h"
+#import "RGTheme.h"
 #import "RGFormat.h"
 #import "RGImages.h"
 
@@ -20,6 +21,7 @@
 @end
 
 static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
+static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6.2: and dark)
 
 
 @implementation RGChatCell
@@ -27,17 +29,20 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         UIView *c = self.contentView;
+        UIView *back = [[UIView alloc] init];
+        back.backgroundColor = rowColor();
+        self.backgroundView = back;
         _rgAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(8, 9, 54, 54)];
         _rgOnlineDot = [[UIView alloc] initWithFrame:CGRectMake(48, 48, 14, 14)];
         _rgOnlineDot.backgroundColor = [UIColor colorWithRed:0.30 green:0.62 blue:0.95 alpha:1];
         _rgOnlineDot.layer.cornerRadius = 7;
         _rgOnlineDot.layer.borderWidth = 2;
-        _rgOnlineDot.layer.borderColor = [UIColor whiteColor].CGColor;
-        _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:[UIColor blackColor]];
-        _rgTime = [self label:[UIFont systemFontOfSize:14] color:gray(0.55)];
+        _rgOnlineDot.layer.borderColor = rowColor().CGColor;
+        _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:RGColor(0x000000, 0xe8eaed)];
+        _rgTime = [self label:[UIFont systemFontOfSize:14] color:RGColor(0x8c8c8c, 0x8b96a2)];
         _rgTime.textAlignment = NSTextAlignmentRight;
         _rgTicks = [[UIImageView alloc] init];
-        _rgPreview = [self label:[UIFont systemFontOfSize:14] color:gray(0.5)];
+        _rgPreview = [self label:[UIFont systemFontOfSize:14] color:RGColor(0x808080, 0x8b96a2)];
         _rgPreview.numberOfLines = 2;
         _rgBadge = [self pill];
 
@@ -58,7 +63,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectZero];
     l.font = font;
     l.textColor = color;
-    l.backgroundColor = [UIColor whiteColor]; // opaque: cheaper to scroll
+    l.backgroundColor = rowColor(); // opaque: cheaper to scroll
     l.highlightedTextColor = [UIColor whiteColor];
     return l;
 }
@@ -101,7 +106,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
 - (void)opaqueLabels {
     if (self.highlighted || self.selected) return;
     self.rgClear = NO;
-    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = [UIColor whiteColor];
+    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = rowColor();
 }
 
 - (void)dealloc {
@@ -171,7 +176,7 @@ static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
     } else {
         self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
     }
-    self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : gray(0.5);
+    self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : RGColor(0x808080, 0x8b96a2);
 
     NSInteger unread = [chat[@"unread"] integerValue];
     BOOL muted = [chat[@"muted"] boolValue];

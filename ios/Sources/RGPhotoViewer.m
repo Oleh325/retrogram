@@ -182,6 +182,33 @@ static const CGFloat kGap = 20;   // between pages while swiping
     return self;
 }
 
+- (id)initWithItems:(NSArray *)items index:(NSInteger)index {
+    if ((self = [super init])) {
+        NSMutableArray *list = [NSMutableArray array];
+        for (NSDictionary *item in items) {
+            NSMutableDictionary *i = [item mutableCopy];
+            i[@"id"] = @(list.count + 1);   // (pages are kept by id)
+            i[@"pos"] = @(list.count + 1);
+            [list addObject:i];
+        }
+        _rgItems = list;
+        _rgTotal = list.count;
+        _rgIndex = MAX(0, MIN(index, (NSInteger)list.count - 1));
+        _rgPages = [NSMutableDictionary dictionary];
+        _rgOlderDone = _rgNewerDone = YES;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+        self.wantsFullScreenLayout = YES;
+    }
+    return self;
+}
+
+- (void)held:(UILongPressGestureRecognizer *)press {
+    if (press.state != UIGestureRecognizerStateBegan || !self.onHold || self.rgIndex >= (NSInteger)self.rgItems.count) return;
+    NSDictionary *item = self.rgItems[self.rgIndex];
+    RGZoomPage *page = self.rgPages[item[@"id"]];
+    self.onHold(self, item, page.rgFull ? page.rgImage.image : nil);
+}
+
 - (void)loadView {
     UIView *view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
     view.backgroundColor = [UIColor blackColor];
@@ -200,6 +227,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
     UITapGestureRecognizer *one = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
     [scroll addGestureRecognizer:one];
     self.rgSingleTap = one;
+    [scroll addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
 
     // A semi-transparent bar, so the text reads over light photos.
     UIView *topBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, view.bounds.size.width, 60)];

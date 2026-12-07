@@ -1,4 +1,5 @@
 #import "RGTextView.h"
+#import "RGTheme.h"
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
 
@@ -9,7 +10,7 @@ static NSString * const RGStrike = @"RGStrike";
 static NSString * const RGQuote = @"RGQuote";
 
 static UIColor *linkColor(void) {
-    return [UIColor colorWithRed:0x24 / 255.0 green:0x81 / 255.0 blue:0xcc / 255.0 alpha:1];
+    return RGColor(0x2481cc, 0x6fb0f0);
 }
 
 @interface RGTextView ()
@@ -76,7 +77,8 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         else if ([t isEqualToString:@"strike"]) [s addAttribute:RGStrike value:@YES range:r];
         else if ([t isEqualToString:@"spoiler"]) [s addAttribute:RGSpoiler value:@(o) range:r];
         else if ([t isEqualToString:@"quote"]) {
-            // Room for its bar: the quoted paragraphs start 10 pt in.
+            // Room for its bar: the quoted paragraphs start 10 pt in (the
+            // block's background reaches the right edge).
             [s addAttribute:RGQuote value:@YES range:r];
             CGFloat indent = 10;
             CTParagraphStyleSetting set[2] = {
@@ -134,6 +136,23 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     CFArrayRef lines = CTFrameGetLines(frame);
     CFIndex n = CFArrayGetCount(lines);
     CGFloat lastW = -1, single = -1;
+    // The width from the lines themselves, indents included: the suggested
+    // size leaves out a quote's indent, which cut its last letters (0.6.2).
+    if (n > 0) {
+        CGPoint *origins = malloc(sizeof(CGPoint) * n);
+        CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), origins);
+        for (CFIndex i = 0; i < n; i++) {
+            CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+            CGFloat w = origins[i].x + CTLineGetTypographicBounds(line, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(line);
+            size.width = MAX(size.width, MIN(width, w));
+        }
+        free(origins);
+    }
+    __block BOOL quoted = NO;
+    [text enumerateAttribute:RGQuote inRange:NSMakeRange(0, text.length) options:0 usingBlock:^(id v, NSRange r, BOOL *stop) {
+        if (v) { quoted = YES; *stop = YES; }
+    }];
+    if (quoted) size.width = width;   // (a quote's block is as wide as the text can be)
     if (n > 0) {
         CTLineRef line = CFArrayGetValueAtIndex(lines, n - 1);
         CGPoint origin;   // (x: a quote's indent)
@@ -187,13 +206,10 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     if (!frame) return;
     CGContextRef c = UIGraphicsGetCurrentContext();
     BOOL decor = self.rgDecor;
-    // Quote bars, behind the text.
-    if (decor) [self eachRun:^(CTRunRef run, NSDictionary *attrs, CGRect box) {
-        if (attrs[RGQuote]) {
-            CGContextSetFillColorWithColor(c, linkColor().CGColor);
-            CGContextFillRect(c, CGRectMake(0, box.origin.y - 1, 2, box.size.height + 2));
-        }
-    }];
+    // Quotes, behind the text: one block per run of quoted lines (0.6.2:
+    // the bar used to break between lines), a tinted background with
+    // rounded corners and a solid bar on the left, like Telegram's.
+    if (decor) [self drawQuotes:c];
     CGContextSaveGState(c);
     CGContextSetTextMatrix(c, CGAffineTransformIdentity);
     CGContextTranslateCTM(c, 0, kPathH);
@@ -209,10 +225,48 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
         }
         NSNumber *spoiler = attrs[RGSpoiler];
         if (spoiler && ![self.revealed containsObject:spoiler]) {
-            CGContextSetFillColorWithColor(c, [UIColor colorWithRed:0.70 green:0.75 blue:0.80 alpha:1].CGColor);
+            CGContextSetFillColorWithColor(c, RGColor(0xb3bfcc, 0x3a4654).CGColor);
             CGContextFillRect(c, CGRectInset(box, -1, 0));
         }
     }];
+}
+
+- (void)setQuoteColor:(UIColor *)color {
+    if (color == _quoteColor) return;
+    _quoteColor = color;
+    if (self.rgDecor) [self setNeedsDisplay];
+}
+
+- (void)drawQuotes:(CGContextRef)c {
+    UIColor *color = self.quoteColor ?: linkColor();
+    __block CGFloat top = -1, bottom = -1;
+    CGFloat w = self.bounds.size.width;
+    void (^flush)(void) = ^{
+        if (top < 0) return;
+        CGRect block = CGRectMake(0, top - 2, w, bottom - top + 4);
+        CGContextSaveGState(c);
+        [[UIBezierPath bezierPathWithRoundedRect:block cornerRadius:4] addClip];
+        CGContextSetFillColorWithColor(c, [color colorWithAlphaComponent:[RGTheme dark] ? 0.16f : 0.1f].CGColor);
+        CGContextFillRect(c, block);
+        CGContextSetFillColorWithColor(c, color.CGColor);
+        CGContextFillRect(c, CGRectMake(0, block.origin.y, 3, block.size.height));
+        CGContextRestoreGState(c);
+        top = bottom = -1;
+    };
+    [self eachLine:^(CTLineRef line, CGPoint origin) {
+        BOOL quoted = NO;
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        for (CFIndex k = 0; k < CFArrayGetCount(runs) && !quoted; k++) {
+            NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(CFArrayGetValueAtIndex(runs, k));
+            if (attrs[RGQuote]) quoted = YES;
+        }
+        if (!quoted) { flush(); return; }
+        CGFloat ascent = 0, descent = 0;
+        CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
+        if (top < 0) top = origin.y - ascent;
+        bottom = origin.y + descent;
+    }];
+    flush();
 }
 
 // Every glyph run with its attributes and box (view coordinates).

@@ -1,4 +1,5 @@
 #import "RGForwardViewController.h"
+#import "RGTheme.h"
 #import "RGChatCell.h"
 #import "RGAPI.h"
 
@@ -25,6 +26,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.rowHeight = 72;
+    self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
+    self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
     UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
