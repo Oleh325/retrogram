@@ -8,6 +8,7 @@
 #import "RGChatViewController.h"
 #import "RGSidebar.h"
 #import "RGCache.h"
+#import "RGFolderViewController.h"
 
 static const NSInteger kFirst = 50;    // chats shown at first
 static const NSInteger kMore = 20;     // more per batch while scrolling
@@ -34,8 +35,21 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, assign) BOOL rgPreloading;
 @property (nonatomic, strong) NSDictionary *rgPendingList;   // came while the list moved (0.5.7)
 @property (nonatomic, assign) BOOL rgScrolling;              // moved within the last 150 ms
-@property (nonatomic, strong) RGLoader *rgPull;              // pull to refresh (0.6.2)
-@property (nonatomic, assign) BOOL rgPullLoading;
+// 0.7.5: which list (nil: All; "list=archive"; "folder=<id>"), the folder
+// tabs, the Archived Chats row, and the hold sheet's chat
+@property (nonatomic, copy) NSString *rgList;
+@property (nonatomic, assign) BOOL rgArchiveScreen;
+@property (nonatomic, strong) NSArray *rgFolders;
+@property (nonatomic, strong) NSDictionary *rgArchive;
+@property (nonatomic, strong) UIScrollView *rgTabs;
+// The search bar and tabs float over the list (0.7.5): they hide while
+// scrolling down and come back as soon as the list moves up.
+@property (nonatomic, strong) UIView *rgHeaderBox;
+@property (nonatomic, assign) CGFloat rgReveal, rgLastOffset;
+@property (nonatomic, strong) NSDictionary *rgHeld;
+@property (nonatomic, strong) NSDictionary *rgHeldLists;
+@property (nonatomic, strong) NSArray *rgSheetActions;
+@property (nonatomic, assign) NSInteger rgHeldFolder;      // a held folder tab
 @property (nonatomic, strong) NSMutableDictionary *rgPreloadTried;   // chat id -> newest id asked for
 @property (nonatomic, assign) NSTimeInterval rgPreloadedAt;
 @end
@@ -48,12 +62,30 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 
 - (id)init {
+    return [self initArchive:NO];
+}
+
+- (id)initArchive:(BOOL)archive {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        self.title = @"Chats";
+        self.title = archive ? @"Archived Chats" : @"Chats";
+        _rgArchiveScreen = archive;
+        _rgList = archive ? @"list=archive" : nil;
         _rgChats = @[];
+        _rgFolders = @[];
         _rgCount = kFirst;
     }
     return self;
+}
+
+// Hidden Archived Chats (0.7.5, per phone like the website's cookie): the
+// row goes from the list, and the menu has the archive instead.
++ (BOOL)archiveHidden {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGArchiveHidden"];
+}
+
++ (void)setArchiveHidden:(BOOL)hidden {
+    [[NSUserDefaults standardUserDefaults] setBool:hidden forKey:@"RGArchiveHidden"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 - (void)viewDidLoad {
@@ -61,6 +93,20 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     self.tableView.rowHeight = 72;
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    // Holding a chat (0.7.5): Pin, Archive, Add to folder...
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    hold.minimumPressDuration = 0.45;
+    [self.tableView addGestureRecognizer:hold];
+    self.refreshControl = [[UIRefreshControl alloc] init];
+    [self.refreshControl addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
+    if (self.rgArchiveScreen) {
+        if ([RGChatListViewController archiveHidden]) {
+            self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Unhide"
+                style:UIBarButtonItemStyleBordered target:self action:@selector(unhideArchive)];
+        }
+        [self addStatusLine];
+        return;   // (no menu, search or tabs)
+    }
     // The menu (0.5.5): profile, versions, Log Out.
     // (A plain picture, no button background, like the website's ☰.)
     UIButton *menu = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -78,7 +124,6 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     bar.autocorrectionType = UITextAutocorrectionTypeNo;
     if ([RGTheme dark]) [self darkSearchBar:bar];
     [bar setImage:[self magnifier] forSearchBarIcon:UISearchBarIconSearch state:UIControlStateNormal];
-    self.tableView.tableHeaderView = bar;
     UISearchDisplayController *search = [[UISearchDisplayController alloc] initWithSearchBar:bar contentsController:self];
     search.delegate = self;
     search.searchResultsDataSource = self;
@@ -86,16 +131,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     self.rgSearch = search;
     self.rgFoundChats = @[];
     self.rgFoundMessages = [NSMutableArray array];
-    // Pull to refresh with the app's loader (0.6.2), not iOS 6's stretching
-    // drop: it shows above the list as it's pulled, and turns while loading.
-    RGLoader *pull = [[RGLoader alloc] initWithSide:36];
-    pull.rgState = RGLoaderBusy;
-    pull.center = CGPointMake(160, -32);
-    pull.alpha = 0;
-    pull.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-    [self.tableView addSubview:pull];
-    self.rgPull = pull;
+    [self buildTabs];
+    [self addStatusLine];
 
+    // The list as it was last time (0.5.5), at once and also offline; the
+    // first load then replaces it.
+    NSDictionary *kept = [RGCache chatList];
+    if ([kept[@"chats"] isKindOfClass:[NSArray class]]) {
+        [self takeLists:kept];
+        self.rgChats = [self withArchiveRow:kept[@"chats"]];
+        self.rgHasMore = [kept[@"hasMore"] boolValue];
+        self.rgStatus.text = @"";
+    }
+}
+
+- (void)addStatusLine {
     self.rgStatus = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     self.rgStatus.textAlignment = NSTextAlignmentCenter;
     self.rgStatus.textColor = [UIColor grayColor];
@@ -106,15 +156,6 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh)
         name:UIApplicationWillEnterForegroundNotification object:nil];
-
-    // The list as it was last time (0.5.5), at once and also offline; the
-    // first load then replaces it.
-    NSDictionary *kept = [RGCache chatList];
-    if ([kept[@"chats"] isKindOfClass:[NSArray class]]) {
-        self.rgChats = kept[@"chats"];
-        self.rgHasMore = [kept[@"hasMore"] boolValue];
-        self.rgStatus.text = @"";
-    }
 }
 
 // The website's magnifier (.search-icon): a 2 pt ring, 12 across, and a
@@ -197,43 +238,19 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [self load:YES];
 }
 
-static const CGFloat kPullDistance = 64, kPullRoom = 60;
-
-- (void)pulled {
-    if (self.rgPullLoading) return;
-    self.rgPullLoading = YES;
-    UITableView *t = self.tableView;
-    [UIView animateWithDuration:0.2 animations:^{
-        UIEdgeInsets inset = t.contentInset;
-        inset.top += kPullRoom;
-        t.contentInset = inset;
-        self.rgPull.alpha = 1;
-    }];
-    [self load:YES];
-}
-
-- (void)endPull {
-    if (!self.rgPullLoading) return;
-    self.rgPullLoading = NO;
-    UITableView *t = self.tableView;
-    [UIView animateWithDuration:0.25 animations:^{
-        UIEdgeInsets inset = t.contentInset;
-        inset.top -= kPullRoom;
-        t.contentInset = inset;
-        self.rgPull.alpha = 0;
-    }];
-}
-
 // force: ask for the whole list even if the version didn't change.
 - (void)load:(BOOL)force {
     if (self.rgLoading) return;
     self.rgLoading = YES;
     NSString *path = [NSString stringWithFormat:@"/api/v1/chats?n=%ld", (long)self.rgCount];
+    if (self.rgList) path = [path stringByAppendingFormat:@"&%@", self.rgList];
     if (!force && self.rgVersion) path = [path stringByAppendingFormat:@"&v=%@", self.rgVersion];
     NSInteger asked = self.rgCount;
+    NSString *list = self.rgList;
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgLoading = NO;
-        [self endPull];
+        [self.refreshControl endRefreshing];
+        if (list != self.rgList && ![list isEqual:self.rgList]) return;   // (another tab meanwhile: it has its own request)
         if (status == 401) {
             [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];
             return;
@@ -271,9 +288,16 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
 }
 
 - (void)showList:(NSDictionary *)json {
-    NSArray *chats = json[@"chats"];
-    [self swapChats:[chats isKindOfClass:[NSArray class]] ? chats : @[]];
-    [RGCache saveChatList:@{ @"chats": self.rgChats, @"hasMore": @([json[@"hasMore"] boolValue]) }];
+    NSArray *chats = [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[];
+    [self takeLists:json];
+    [self swapChats:[self withArchiveRow:chats]];
+    // (Only All is kept on the phone, with its tabs and archive row.)
+    if (!self.rgList) {
+        NSMutableDictionary *keep = [@{ @"chats": chats, @"hasMore": @([json[@"hasMore"] boolValue]) } mutableCopy];
+        if ([json[@"folders"] isKindOfClass:[NSArray class]]) keep[@"folders"] = json[@"folders"];
+        if ([json[@"archive"] isKindOfClass:[NSDictionary class]]) keep[@"archive"] = json[@"archive"];
+        [RGCache saveChatList:keep];
+    }
     self.rgVersion = [json[@"version"] description];
     self.rgHasMore = [json[@"hasMore"] boolValue];
     self.rgStatus.text = self.rgHasMore ? @"Loading chats..." : (self.rgChats.count ? @"" : @"No chats yet.");
@@ -323,8 +347,6 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
 
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
-    if (scrollView == self.tableView && !self.rgPullLoading &&
-        -(scrollView.contentOffset.y + scrollView.contentInset.top) > kPullDistance) [self pulled];
     if (scrollView == self.tableView && !decelerate) [self scrollStopped];
 }
 
@@ -339,10 +361,7 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (scrollView != self.tableView) return;   // (the search results)
-    if (!self.rgPullLoading) {
-        CGFloat pulled = -(scrollView.contentOffset.y + scrollView.contentInset.top);
-        self.rgPull.alpha = MAX(0, MIN(1, (pulled - 12) / (kPullDistance - 12)));
-    }
+    [self placeHeader];
     // Still for 150 ms (also with a finger resting on it): settled.
     self.rgScrolling = YES;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
@@ -439,7 +458,13 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
     }
     RGChatCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chat"];
     if (!cell) cell = [[RGChatCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chat"];
-    [cell showChat:[self chatAt:indexPath in:tableView]];
+    NSDictionary *chat = [self chatAt:indexPath in:tableView];
+    if ([chat[@"archive"] boolValue]) {
+        NSMutableDictionary *row = [chat mutableCopy];
+        row[@"icon"] = [self archiveIcon];
+        chat = row;
+    }
+    [cell showChat:chat];
     // Near the end of the message results: the next page.
     if ([self isResults:tableView] && indexPath.section == kMessagesSection && indexPath.row >= (NSInteger)self.rgFoundMessages.count - 5) [self searchMore];
     return cell;
@@ -453,10 +478,18 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
     }
     NSDictionary *chat = [self chatAt:indexPath in:tableView];
     if (!chat) return;
-    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat];
-    // A message result opens the chat at it.
-    if ([chat[@"msg"] longLongValue]) [vc openAt:[chat[@"msg"] longLongValue]];
-    [self.navigationController pushViewController:vc animated:YES];
+    if ([chat[@"archive"] boolValue]) {
+        [self.navigationController pushViewController:[[RGChatListViewController alloc] initArchive:YES] animated:YES];
+        return;
+    }
+    // A message result opens the chat at it; a forum, its topics.
+    if ([chat[@"msg"] longLongValue]) {
+        RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat];
+        [vc openAt:[chat[@"msg"] longLongValue]];
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
+    [self.navigationController pushViewController:[RGChatViewController screenFor:chat] animated:YES];
 }
 
 #pragma mark - preloading (0.5.6)
@@ -480,6 +513,7 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
     NSMutableArray *ids = [NSMutableArray array];
     for (NSDictionary *c in order) {
         if (ids.count >= 15) break;
+        if (![c[@"id"] isKindOfClass:[NSNumber class]] || [c[@"forum"] boolValue]) continue;   // (the archive row, forums)
         if ([ids containsObject:[c[@"id"] description]]) continue;
         long long last = [c[@"lastId"] longLongValue];
         NSString *key = [c[@"id"] description];
@@ -508,6 +542,333 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
         // More than 10 waiting: the next ones a moment later.
         self.rgPreloadedAt = 0;
         [self performSelector:@selector(preload) withObject:nil afterDelay:2];
+    }];
+}
+
+#pragma mark - folders and the archive (0.7.5)
+
+// The answer's folders (tabs) and Archived Chats summary.
+- (void)takeLists:(NSDictionary *)json {
+    if (self.rgArchiveScreen) return;
+    NSArray *folders = [json[@"folders"] isKindOfClass:[NSArray class]] ? json[@"folders"] : @[];
+    self.rgArchive = [json[@"archive"] isKindOfClass:[NSDictionary class]] ? json[@"archive"] : nil;
+    if (![folders isEqual:self.rgFolders]) {
+        self.rgFolders = folders;
+        // The folder shown is gone: back to All.
+        BOOL found = !self.rgList;
+        for (NSDictionary *f in folders) if ([self.rgList isEqual:[NSString stringWithFormat:@"folder=%@", f[@"id"]]]) found = YES;
+        [self buildTabs];
+        if (!found) dispatch_async(dispatch_get_main_queue(), ^{
+            [self showList:nil named:nil];
+            [self buildTabs];
+        });
+    }
+}
+
+// All's chats with the Archived Chats row on top (unless it's hidden).
+- (NSArray *)withArchiveRow:(NSArray *)chats {
+    if (self.rgList || !self.rgArchive || [RGChatListViewController archiveHidden]) return chats;
+    NSDictionary *a = self.rgArchive;
+    NSDictionary *row = @{ @"id": @"archive", @"archive": @YES, @"title": @"Archived Chats",
+        @"preview": [a[@"names"] isKindOfClass:[NSString class]] ? a[@"names"] : @"",
+        @"unread": a[@"unread"] ?: @0, @"muted": @YES, @"date": @0 };
+    return [@[row] arrayByAddingObjectsFromArray:chats];
+}
+
+// A gray circle with a box, like the website's archive row.
+- (UIImage *)archiveIcon {
+    static UIImage *icons[2];
+    NSInteger t = RGThemeIndex;
+    if (icons[t]) return icons[t];
+    CGFloat side = 54;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [RGColor(0x9aa5b0, 0x4a5563) setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(0, 0, side, side));
+    [[UIColor whiteColor] setStroke];
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    p.lineWidth = 2;
+    p.lineJoinStyle = kCGLineJoinRound;
+    p.lineCapStyle = kCGLineCapRound;
+    [p appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(15, 17, 24, 6) cornerRadius:1.5]];
+    [p moveToPoint:CGPointMake(17, 23)];
+    [p addLineToPoint:CGPointMake(17, 37)];
+    [p addLineToPoint:CGPointMake(37, 37)];
+    [p addLineToPoint:CGPointMake(37, 23)];
+    [p moveToPoint:CGPointMake(23.5, 28)];
+    [p addLineToPoint:CGPointMake(30.5, 28)];
+    [p stroke];
+    icons[t] = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return icons[t];
+}
+
+- (void)unhideArchive {
+    [RGChatListViewController setArchiveHidden:NO];
+    self.navigationItem.rightBarButtonItem = nil;
+}
+
+// The search bar, and under it the tabs: All and the folders, sideways
+// when they don't fit (no folders: no tabs). Holding a folder's tab edits
+// it. They're one box over the list (placeHeader), with an empty table
+// header of its height under it.
+- (void)buildTabs {
+    UISearchBar *bar = self.rgSearch.searchBar;
+    if (!bar) return;
+    CGFloat h = self.rgFolders.count ? 44 + 38 : 44;
+    UIView *box = self.rgHeaderBox;
+    if (!box) {
+        box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, h)];
+        box.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        box.backgroundColor = RGColor(0xf4f6f8, 0x1f262e);
+        [bar removeFromSuperview];
+        bar.frame = CGRectMake(0, 0, 320, 44);
+        bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [box addSubview:bar];
+        [self.tableView addSubview:box];
+        self.rgHeaderBox = box;
+        self.rgReveal = h;
+    }
+    [[box viewWithTag:77] removeFromSuperview];
+    [self.rgTabs removeFromSuperview];
+    self.rgTabs = nil;
+    CGRect f = box.frame;
+    f.size.height = h;
+    box.frame = f;
+    if (self.tableView.tableHeaderView.bounds.size.height != h) {
+        self.tableView.tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, h)];
+    }
+    if (!self.rgFolders.count) { [self placeHeader]; return; }
+    UIScrollView *tabs = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, 320, 38)];
+    tabs.showsHorizontalScrollIndicator = NO;
+    tabs.scrollsToTop = NO;
+    CGFloat x = 6;
+    NSMutableArray *all = [NSMutableArray arrayWithObject:@{ @"id": @0, @"name": @"All" }];
+    [all addObjectsFromArray:self.rgFolders];
+    UIButton *current = nil;
+    for (NSDictionary *fo in all) {
+        NSString *list = [fo[@"id"] integerValue] ? [NSString stringWithFormat:@"folder=%@", fo[@"id"]] : nil;
+        BOOL on = (!list && !self.rgList) || [list isEqual:self.rgList];
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        NSString *name = [fo[@"name"] description];
+        [b setTitle:name forState:UIControlStateNormal];
+        [b setTitleColor:on ? RGColor(0x2481cc, 0x6fb0f0) : RGColor(0x6d7884, 0x8b96a2) forState:UIControlStateNormal];
+        CGFloat w = ceilf([name sizeWithFont:b.titleLabel.font].width) + 24;
+        b.frame = CGRectMake(x, 0, w, 38);
+        b.tag = [fo[@"id"] integerValue];
+        [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
+        if (b.tag) [b addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tabHeld:)]];
+        if (on) {
+            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(8, 35, w - 16, 3)];
+            line.backgroundColor = RGColor(0x2481cc, 0x6fb0f0);
+            line.userInteractionEnabled = NO;
+            [b addSubview:line];
+            current = b;
+        }
+        [tabs addSubview:b];
+        x += w;
+    }
+    tabs.contentSize = CGSizeMake(x + 6, 38);
+    if (current && CGRectGetMaxX(current.frame) > 320) tabs.contentOffset = CGPointMake(MIN(x + 6 - 320, current.frame.origin.x - 20), 0);
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 44 + 37, 320, 1)];
+    line.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    line.backgroundColor = RGColor(0xd9d9d9, 0x0b0f14);
+    line.tag = 77;
+    [box addSubview:tabs];
+    [box addSubview:line];
+    self.rgTabs = tabs;
+    [self placeHeader];
+}
+
+// At the top the box sits in its place; scrolling down takes it along
+// out of sight, and any move up brings it down again, over the list.
+- (void)placeHeader {
+    UIView *box = self.rgHeaderBox;
+    if (!box) return;
+    UITableView *t = self.tableView;
+    // Searching: only the bar (the tabs covered the first result), and the
+    // results' table stays on top of the box.
+    BOOL searching = self.rgSearch.active;
+    self.rgTabs.hidden = searching;
+    [box viewWithTag:77].hidden = searching;
+    CGFloat h = searching ? 44 : self.tableView.tableHeaderView.bounds.size.height;
+    CGFloat offset = t.contentOffset.y + t.contentInset.top;
+    CGFloat d = offset - self.rgLastOffset;
+    self.rgLastOffset = offset;
+    BOOL bouncingAtEnd = t.contentOffset.y + t.bounds.size.height > t.contentSize.height + t.contentInset.bottom;
+    if (self.rgSearch.active || offset <= 0) self.rgReveal = h;
+    else if (!bouncingAtEnd) self.rgReveal = MAX(0, MIN(h, self.rgReveal - d));
+    CGFloat y = self.rgSearch.active ? 0 : MAX(0, offset - h + self.rgReveal);
+    if (box.frame.origin.y != y || box.frame.size.height != h) box.frame = CGRectMake(0, y, t.bounds.size.width, h);
+    if (!searching) [t bringSubviewToFront:box];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self placeHeader];   // (above rows the table just added)
+}
+
+- (void)searchDisplayControllerWillBeginSearch:(UISearchDisplayController *)controller {
+    // Searching starts from the top, with the bar in its place.
+    [self.tableView setContentOffset:CGPointMake(0, -self.tableView.contentInset.top) animated:NO];
+    [self placeHeader];
+}
+
+- (void)tabTapped:(UIButton *)b {
+    NSString *list = b.tag ? [NSString stringWithFormat:@"folder=%ld", (long)b.tag] : nil;
+    if (list == self.rgList || [list isEqual:self.rgList]) {
+        [self.tableView setContentOffset:CGPointMake(0, -self.tableView.contentInset.top) animated:YES];
+        return;
+    }
+    [self showList:list named:nil];
+    [self buildTabs];
+}
+
+// Another list: from the top, loading.
+- (void)showList:(NSString *)list named:(NSString *)name {
+    self.rgList = list;
+    self.rgVersion = nil;
+    self.rgCount = kFirst;
+    self.rgPendingList = nil;
+    self.rgChats = list ? @[] : [self withArchiveRow:[RGCache chatList][@"chats"] ?: @[]];
+    self.rgStatus.text = self.rgChats.count ? @"" : @"Loading chats...";
+    [self.tableView reloadData];
+    [self.tableView setContentOffset:CGPointMake(0, -self.tableView.contentInset.top) animated:NO];
+    self.rgLoading = NO;   // (the answer for the old list is dropped)
+    [self load:YES];
+}
+
+- (void)tabHeld:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    self.rgHeldFolder = g.view.tag;
+    self.rgHeld = nil;
+    [self sheet:nil actions:@[@[@"Edit Folder", @"editFolder"], @[@"New Folder", @"newFolder"]] destructive:nil];
+}
+
+- (void)editFolder {
+    [self.navigationController pushViewController:[[RGFolderViewController alloc] initWithFolder:self.rgHeldFolder chat:0] animated:YES];
+}
+
+- (void)newFolder {
+    [self.navigationController pushViewController:[[RGFolderViewController alloc] initWithFolder:0 chat:[self.rgHeld[@"id"] longLongValue]] animated:YES];
+}
+
+#pragma mark - holding a chat (0.7.5)
+
+- (void)held:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]];
+    if (!p || p.row >= (NSInteger)self.rgChats.count) return;
+    NSDictionary *chat = self.rgChats[p.row];
+    self.rgHeld = chat;
+    self.rgHeldFolder = 0;
+    if ([chat[@"archive"] boolValue]) {
+        [self sheet:@"Hidden, Archived Chats is in the menu." actions:@[@[@"Hide", @"hideArchive"]] destructive:nil];
+        return;
+    }
+    // What's possible depends on the list shown (pins are per list).
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/lists%@", chat[@"id"], self.rgList ? [@"?" stringByAppendingString:self.rgList] : @""];
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || self.rgHeld != chat) {
+            if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        self.rgHeldLists = json;
+        BOOL pinned = [json[@"pinned"] boolValue], archived = [json[@"archived"] boolValue];
+        NSMutableArray *actions = [NSMutableArray array];
+        [actions addObject:@[pinned ? @"Unpin" : @"Pin", @"togglePin"]];
+        if ([json[@"canMoveUp"] boolValue]) [actions addObject:@[@"Move Up", @"moveUp"]];
+        if ([json[@"canMoveDown"] boolValue]) [actions addObject:@[@"Move Down", @"moveDown"]];
+        [actions addObject:@[archived ? @"Unarchive" : @"Archive", @"toggleArchive"]];
+        [actions addObject:@[@"Add to Folder...", @"folderSheet"]];
+        [self sheet:[chat[@"title"] description] actions:actions destructive:nil];
+    }];
+}
+
+// An action sheet whose buttons call methods of this screen.
+- (void)sheet:(NSString *)title actions:(NSArray *)actions destructive:(NSString *)destructive {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    for (NSArray *a in actions) [sheet addButtonWithTitle:a[0]];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    self.rgSheetActions = actions;
+    [sheet showInView:self.view.window];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (index == sheet.cancelButtonIndex || index < 0 || index >= (NSInteger)self.rgSheetActions.count) return;
+    NSArray *a = self.rgSheetActions[index];
+    SEL action = NSSelectorFromString(a[1]);
+    // (After this sheet has gone: the folder sheet is a second one.)
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (a.count > 2) [self toggleFolder:a[2]];
+        else if ([self respondsToSelector:action]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [self performSelector:action];
+#pragma clang diagnostic pop
+        }
+    });
+}
+
+- (void)hideArchive {
+    [RGChatListViewController setArchiveHidden:YES];
+    [self swapChats:[self withArchiveRow:[self chatsWithoutArchive]]];
+}
+
+- (NSArray *)chatsWithoutArchive {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *c in self.rgChats) if (![c[@"archive"] boolValue]) [out addObject:c];
+    return out;
+}
+
+// POSTs an action on the held chat, then the list again.
+- (void)act:(NSString *)action fields:(NSDictionary *)fields {
+    NSMutableDictionary *f = [fields mutableCopy];
+    if ([self.rgList hasPrefix:@"folder="]) f[@"folder"] = [self.rgList substringFromIndex:7];
+    else if (self.rgList) f[@"list"] = @"archive";
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/%@", self.rgHeld[@"id"], action];
+    [[RGAPI shared] post:path fields:f done:^(NSInteger status, id json, NSString *error) {
+        if (error) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        [self load:YES];
+    }];
+}
+
+- (void)togglePin { [self act:@"pin-chat" fields:@{ @"on": [self.rgHeldLists[@"pinned"] boolValue] ? @"0" : @"1" }]; }
+- (void)moveUp { [self act:@"pin-move" fields:@{ @"dir": @"up" }]; }
+- (void)moveDown { [self act:@"pin-move" fields:@{ @"dir": @"down" }]; }
+
+- (void)toggleArchive {
+    // (Not with the list's own name: archiving is the same from any list.)
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/archive", self.rgHeld[@"id"]];
+    NSDictionary *fields = @{ @"on": [self.rgHeldLists[@"archived"] boolValue] ? @"0" : @"1" };
+    [[RGAPI shared] post:path fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        else [self load:YES];
+    }];
+}
+
+// The folders, ✓ where the chat is: a tap adds or takes it out.
+- (void)folderSheet {
+    NSArray *folders = [self.rgHeldLists[@"folders"] isKindOfClass:[NSArray class]] ? self.rgHeldLists[@"folders"] : @[];
+    NSMutableArray *actions = [NSMutableArray array];
+    for (NSDictionary *f in folders) {
+        NSString *title = [f[@"in"] boolValue] ? [NSString stringWithFormat:@"\u2713 %@", f[@"name"]] : [f[@"name"] description];
+        [actions addObject:@[title, @"", f]];
+    }
+    [actions addObject:@[@"New Folder...", @"newFolder"]];
+    [self sheet:@"Add to Folder" actions:actions destructive:nil];
+}
+
+- (void)toggleFolder:(NSDictionary *)folder {
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/folder", self.rgHeld[@"id"]];
+    NSDictionary *fields = @{ @"folder": [folder[@"id"] description], @"on": [folder[@"in"] boolValue] ? @"0" : @"1" };
+    [[RGAPI shared] post:path fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        else [self load:YES];
     }];
 }
 
@@ -550,6 +911,37 @@ static const CGFloat kPullDistance = 64, kPullRoom = 60;
         [self performSelector:@selector(runSearch) withObject:nil afterDelay:0.35];
     }
     [self.rgSearch.searchResultsTableView reloadData];
+}
+
+- (void)searchDisplayControllerDidBeginSearch:(UISearchDisplayController *)controller {
+    [self placeHeader];
+}
+
+- (void)searchDisplayControllerDidEndSearch:(UISearchDisplayController *)controller {
+    [self placeHeader];   // (the tabs back)
+}
+
+// The results' "Chats" / "Messages" titles in the theme's colors (iOS's
+// own are light gray, also in the dark theme).
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSString *title = [self tableView:tableView titleForHeaderInSection:section];
+    if (!title) return nil;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 24)];
+    v.backgroundColor = RGColor(0xeef1f4, 0x151b21);
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, tableView.bounds.size.width - 24, 24)];
+    l.font = [UIFont boldSystemFontOfSize:14];
+    l.text = title;
+    l.textColor = RGColor(0x6d7884, 0x8b96a2);
+    l.backgroundColor = [UIColor clearColor];
+    [v addSubview:l];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 23, tableView.bounds.size.width, 1)];
+    line.backgroundColor = RGColor(0xd9d9d9, 0x0b0f14);
+    [v addSubview:line];
+    return v;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return [self tableView:tableView titleForHeaderInSection:section] ? 24 : 0;
 }
 
 - (void)searchDisplayControllerWillEndSearch:(UISearchDisplayController *)controller {

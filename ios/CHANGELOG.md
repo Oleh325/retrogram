@@ -3,6 +3,47 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.7.5
+
+Includes 0.7.0 to 0.7.4. (Needs server 1.1.14.)
+
+- Folders: tabs above the chat list (All and your folders), Folders in the
+  menu to make, edit (name and chats in a short box with a search line,
+  so Delete is near) and delete them; holding a folder's tab edits it
+- The search bar and folder tabs hide while you scroll down and come back
+  as soon as you scroll up
+- Archived Chats: a row on top of the list opens them; hold it to Hide it
+  (it's then in the menu, and Unhide is on its screen)
+- Holding a chat: Pin / Unpin (each list has its own pins), Move Up /
+  Move Down among the pins, Archive / Unarchive, Add to Folder (✓ where
+  it is already, or a New Folder with it)
+- Mentions and reactions: a round @ and ♥ above ↓ with their count; each
+  tap goes to the next one. Chat rows show a red ♥ badge too. They're marked read once they're on screen,
+  not when the chat opens
+- "Unread messages": a chat opens right at the line before what's new
+  (no stop at the bottom first), and it stays there while the chat is open
+- Going to a message that isn't loaded (a search result, the pinned
+  banner, a reply far up) loads the messages around it at once, instead
+  of paging back until it timed out; newer ones load as you scroll down,
+  and ↓ goes back to the latest
+- The online dot no longer blinks out when a chat is tapped
+- Search: a message result opens the chat right at that message, and the
+  words found are bold in the results; the folder tabs step aside while
+  searching, and the results' titles follow the dark theme
+- The @ badge in the chat list shows its "@" again, beside the new ♥
+- @ suggestions while typing in a group: members with a username, a tap
+  puts the name in
+- Topics in groups: the topic list (unread counts, @, ♥, pins, closed
+  topics locked; no pictures, like Telegram's), each topic a chat of its
+  own, with "Topics" to go back
+- Comments under channel posts: "N comments" (with the website's icon
+  and arrow) at the bottom of the post opens them, with the post on top
+- Tall photos and videos keep a sensible width (at least 200 pt), cropped
+  to fit in the chat; the viewer shows them whole
+- A chat opening with nothing kept: the loader stays in the middle until
+  the messages show (the empty list's top loader looked like it jumping)
+- Pull to refresh in the chat list is iOS 6's own again
+
 ## 0.6.2
 
 Includes 0.6.0 and 0.6.1. (Needs server 1.1.13.)

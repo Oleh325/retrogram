@@ -831,6 +831,51 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
     makes it upright 640 x 640), `/settings/photo/delete`; `GET
     /api/v1/contacts`; `POST /api/v1/new/group` (`members` = comma-
     separated ids) and `/new/channel`, answering `{ chat, failed }`.
+  - 1.1.14 (app 0.7.5): `/api/v1/chats?list=archive|folder=<id>`
+    (rows' `pinned` is the list's; the answer has `folders` and, in All,
+    `archive` = { count, unread, names }); `forum` on chat rows; the
+    website's `/lists`, `/pin-chat`, `/pin-move`, `/archive`, `/folder`,
+    `/seen`, `/members`, `/mention`, `/reaction` also under
+    `/api/v1/chat/:id/` (action errors JSON there: `failAction`); GET /
+    older / send take `?topic=` or `?thread=&from=&post=` (`threadOf`),
+    answering `thread`, `root` (the post atop comments), `mentions`,
+    `reactions`, `lastRead` (the unread line); messages carry `comments`
+    (-1: none) and `unseen` (marked read once on screen, POST `/seen`);
+    `/api/v1/chat/:id/topics?v=`, `/api/v1/chat/:id/comments/:post`
+    (`{ chat, thread }`), `/api/v1/folders/:id|new?chat=` (name,
+    chatIds, every chat), `POST /api/v1/folders/save` and
+    `/folders/:id/delete`.
+- **App 0.7.5:** `RGChatListViewController` has the folder tabs (under
+  the search bar, `rgList` = the API's query), the Archived Chats row
+  (`withArchiveRow`, not kept in RGCache; hidden per phone,
+  `RGArchiveHidden`, then in the sidebar) and the hold sheet
+  (`/lists`). `initArchive:` is the archive's screen. Forums open
+  `RGTopicsViewController` (`[RGChatViewController screenFor:]`); a
+  topic or comments is `initWithChat:thread:` (every request names the
+  thread, nothing kept on disk). Chat rows: `divider` (Unread messages /
+  Comments), `commentsFrame` ("N comments", `commentsId` in albums).
+  The @ / ♥ buttons stack over ↓ (`placeButtons`); `markSeen` posts
+  visible `unseen` ids. Pull to refresh is UIRefreshControl again.
+  The search bar and tabs are `rgHeaderBox`, floating over the list
+  (an empty `tableHeaderView` of its height under it; `placeHeader`
+  hides it while scrolling down, shows it on any move up). The folder
+  editor's chats are a short inner table (`rgPicker`, the website's
+  picker). `lastRead` is read before the answer marks anything read
+  (afterwards the count was 0). `RGAPI` accepts JSON arrays too
+  (`/members`). The opening loader goes only once the rows show.
+  Chat rows carry `lastRead` (1.1.14): the chat is placed from its kept
+  answer before it shows (kept messages that end before the line: the
+  loader instead), and `openAt` likewise, behind the loader until
+  `jumpTo:animated:` finds the message. Search rows carry `match`
+  (bold in RGChatCell's preview).
+  A message that isn't loaded is reached with `/api/v1/chat/:id/around?at=`
+  (`loadAround`; paging older batches timed out): `rgAround` while the
+  page doesn't reach the newest (no polls; `/newer?after=` while
+  scrolling down, then live; ↓ = `goLatest`).
+  `swapRows:` keeps the first row on screen where it is when rows come
+  or go above it (a 30-message preload placed at the unread line, then
+  the answer's 70 older ones on top, left the chat far above the line);
+  older batches rely on it too.
 - **App 0.6.2:** `RGTheme` keeps the per-phone settings (dark theme,
   auto-download) and `RGColor(light, dark)` gives a theme's color (the
   same object each time, thread-safe: text is measured in the
@@ -856,9 +901,8 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   answer has a `max-age` (`keepable`): the server sends `no-store` (and
   since 1.1.13 a 404) when `?u=` doesn't match the file, and a stale
   link once saved another person's photo under a message picture's
-  name (the folder is now `images2`; the old one is deleted). Pull to
-  refresh is the app's own (`rgPull`, an RGLoader above the list), not
-  UIRefreshControl.
+  name (the folder is now `images2`; the old one is deleted). (0.6.2's
+  own pull-to-refresh loader was dropped in 0.7.5 at the user's choice.)
 - App screens: `RGChatListViewController`, `RGChatViewController`
   (bubbles in `RGMessageCell`, rows measured once and cached; polls every
   2 s, not while scrolling; older messages near the top, keeping the

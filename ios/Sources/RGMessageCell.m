@@ -9,7 +9,9 @@ static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
 static const CGFloat kPadY = 6;
 static const CGFloat kSide = 12;        // bubble to screen edge (room for the 7 pt tail)
-static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 120, kPhotoPad = 3; // the website's
+// 0.7.5: a tall photo or video keeps at least 200 of the 230 and is cropped
+// to fit (centered, like Telegram's previews); the viewer shows it whole.
+static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 200, kPhotoPad = 3;
 static const CGFloat kAvatar = 32;      // a sender's circle in groups (the website's .avatar.small)
 
 // (dispatch_once: rows are also measured in the background, 0.5.6)
@@ -19,6 +21,16 @@ static UIFont *timeFont(void) { static UIFont *f; static dispatch_once_t once; d
 static UIFont *quoteFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
 static UIFont *quoteNameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 static const CGFloat kQuoteH = 34, kQuoteGap = 4;   // a reply's quote (0.4.1)
+static const CGFloat kCommentsH = 36, kCommentsMinW = 180;   // "N comments" (0.7.5)
+static const CGFloat kDividerH = 26;                 // "Unread messages" (0.7.5)
+// A channel post's comment count, or -1 (no comments there).
+static NSInteger commentsOf(NSDictionary *m) {
+    return [m[@"comments"] isKindOfClass:[NSNumber class]] ? [m[@"comments"] integerValue] : -1;
+}
+static NSString *commentsText(NSInteger n) {
+    if (n <= 0) return @"Leave a comment";
+    return n == 1 ? @"1 comment" : [NSString stringWithFormat:@"%ld comments", (long)n];
+}
 static UIFont *dayFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 
 static UIColor *rgb(unsigned c) {
@@ -45,6 +57,10 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIImageView *rgTicks;
 @property (nonatomic, strong) UILabel *rgPill;   // date lines and service messages
 @property (nonatomic, strong) UIImageView *rgPillBack;
+@property (nonatomic, strong) UIButton *rgComments;   // "N comments" (0.7.5)
+@property (nonatomic, strong) UIView *rgCommentsLine;
+@property (nonatomic, assign) long long rgCommentsId;
+@property (nonatomic, strong) UILabel *rgDivider;     // "Unread messages" (0.7.5)
 @end
 
 @implementation RGMessageCell
@@ -153,7 +169,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     BOOL first = [row[@"first"] boolValue], last = [row[@"last"] boolValue];
     // Only a photo (no caption): no tail, so its corner is round like the
     // others (showRow draws such a bubble as a group's middle one).
-    BOOL noTail = [m[@"text"] length] == 0;
+    BOOL hasComments = commentsOf(m) >= 0;
+    BOOL noTail = [m[@"text"] length] == 0 && !hasComments;
     row[@"noTail"] = @(noTail);
     BOOL tailCorner = last && !noTail;
     BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
@@ -222,6 +239,10 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
     }
+    if (hasComments) {
+        row[@"commentsFrame"] = [NSValue valueWithCGRect:CGRectMake(x, y, bw, kCommentsH)];
+        y += kCommentsH;
+    }
     CGRect bubble = CGRectMake(x, top, bw, y - top);
     row[@"bubble"] = [NSValue valueWithCGRect:bubble];
 
@@ -231,7 +252,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (out) { tl = in0; tr = first ? in0 : near; br = tailCorner ? 0 : (last ? in0 : near); bl = in0; }
     else     { tl = first ? in0 : near; tr = in0; br = in0; bl = tailCorner ? 0 : (last ? in0 : near); }
     if (name || reply) tl = tr = 5;
-    if (hasCaption) br = bl = 5;
+    if (hasCaption || hasComments) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
     // Each tile gets the area's corners where it touches them (else square).
     NSMutableArray *placed = [NSMutableArray array];
@@ -255,7 +276,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
     NSString *kind = row[@"kind"];
     CGFloat height;
-    if ([kind isEqualToString:@"day"] || [kind isEqualToString:@"service"]) {
+    if ([kind isEqualToString:@"divider"]) {
+        height = kDividerH + 8;
+    } else if ([kind isEqualToString:@"day"] || [kind isEqualToString:@"service"]) {
         NSString *text = row[@"text"];
         CGSize s = [text sizeWithFont:dayFont() constrainedToSize:CGSizeMake(width - 60, 200) lineBreakMode:NSLineBreakByWordWrapping];
         CGFloat w = ceilf(s.width) + 16, h = ceilf(s.height) + 6;
@@ -313,6 +336,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         }
         bw = MAX(bw, nameW) + 2 * kPadX;
         bh += nameH + quoteH + 2 * kPadY;
+        BOOL hasComments = commentsOf(m) >= 0;
+        if (hasComments) bw = MAX(bw, MIN(kCommentsMinW, maxBubble));
         BOOL out = [m[@"out"] boolValue];
         // Groups: others' bubbles move right of the sender's circle, which
         // sits beside the last bubble of a group (like the website's 40 px).
@@ -329,6 +354,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
+        if (hasComments) {
+            // The bar is the bubble's bottom part, under the time.
+            row[@"commentsFrame"] = [NSValue valueWithCGRect:CGRectMake(x, top + bh, bw, kCommentsH)];
+            bh += kCommentsH;
+            row[@"bubble"] = [NSValue valueWithCGRect:CGRectMake(x, top, bw, bh)];
+        }
         height = top + bh + ([row[@"last"] boolValue] ? 4 : 0);
         if (withAvatar && [row[@"last"] boolValue])
             row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, top + bh - kAvatar, kAvatar, kAvatar)];
@@ -374,7 +405,30 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgPill.textAlignment = NSTextAlignmentCenter;
         _rgPill.numberOfLines = 0;
         _rgPill.backgroundColor = [UIColor clearColor];
-        for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill]) [self.contentView addSubview:v];
+        _rgComments = [UIButton buttonWithType:UIButtonTypeCustom];
+        // The website's .comments-bar: a speech bubble, bold 14 pt, a
+        // chevron on the right (#2a74c4, dark #8fc1f2).
+        UIColor *blue = RGColor(0x2a74c4, 0x8fc1f2);
+        _rgComments.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        _rgComments.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        _rgComments.contentEdgeInsets = UIEdgeInsetsMake(0, kPadX, 0, 30);
+        _rgComments.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, -6);
+        _rgComments.adjustsImageWhenHighlighted = NO;
+        [_rgComments setImage:[RGMessageCell commentIcon:blue] forState:UIControlStateNormal];
+        [_rgComments setTitleColor:blue forState:UIControlStateNormal];
+        [_rgComments setTitleColor:[blue colorWithAlphaComponent:0.6] forState:UIControlStateHighlighted];
+        [_rgComments addTarget:self action:@selector(commentsTapped) forControlEvents:UIControlEventTouchUpInside];
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:[RGMessageCell chevron:blue]];
+        chevron.tag = 5;
+        [_rgComments addSubview:chevron];
+        _rgCommentsLine = [[UIView alloc] init];
+        _rgCommentsLine.backgroundColor = RGColor(0xe1e6ea, 0x2f3a45);
+        [_rgComments addSubview:_rgCommentsLine];
+        _rgDivider = [self label:[UIFont boldSystemFontOfSize:13]];
+        _rgDivider.textAlignment = NSTextAlignmentCenter;
+        _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
+        _rgDivider.backgroundColor = RGColor(0xeef2f5, 0x1b2128);
+        for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
     }
     return self;
 }
@@ -387,7 +441,20 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
 }
 
 - (void)showRow:(NSDictionary *)row {
+    BOOL divider = [row[@"kind"] isEqualToString:@"divider"];
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
+    self.rgDivider.hidden = !divider;
+    self.rgComments.hidden = YES;
+    if (divider) {
+        self.rgDivider.text = row[@"text"];
+        self.rgDivider.frame = CGRectMake(0, 4, self.contentView.bounds.size.width, kDividerH);
+        self.rgDivider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        pill = NO;
+        for (UIView *v in @[self.rgPill, self.rgPillBack, self.rgBubble, self.rgText, self.rgTime, self.rgName, self.rgTicks,
+                            self.rgTail, self.rgAvatar, self.rgPhotoPill, self.rgQuote]) v.hidden = YES;
+        for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
+        return;
+    }
     self.rgPill.hidden = self.rgPillBack.hidden = !pill;
     self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
     self.rgTicks.hidden = YES;
@@ -501,6 +568,16 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     } else {
         self.rgTime.frame = tf;
     }
+    if (row[@"commentsFrame"]) {
+        CGRect cf = [row[@"commentsFrame"] CGRectValue];
+        self.rgComments.frame = cf;
+        self.rgComments.hidden = NO;
+        [self.rgComments setTitle:commentsText(commentsOf(m)) forState:UIControlStateNormal];
+        UIView *chevron = [self.rgComments viewWithTag:5];
+        chevron.frame = CGRectMake(cf.size.width - 13 - chevron.bounds.size.width, roundf((kCommentsH - chevron.bounds.size.height) / 2), chevron.bounds.size.width, chevron.bounds.size.height);
+        self.rgCommentsLine.frame = CGRectMake(kPadX, 0, cf.size.width - 2 * kPadX, 1);
+        self.rgCommentsId = [m[@"commentsId"] longLongValue] ?: [m[@"id"] longLongValue];
+    }
     self.rgName.hidden = ![row[@"name"] boolValue];
     if (!self.rgName.hidden) {
         self.rgName.text = m[@"sender"];
@@ -529,6 +606,48 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         tile.hidden = NO;
         [tile showPhoto:t[@"photo"] frame:[t[@"frame"] CGRectValue] corners:[t[@"corners"] UIEdgeInsetsValue]];
     }
+}
+
+// The website's comment icon (viewBox 16: M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z), 15 pt.
++ (UIImage *)commentIcon:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(15, 15), NO, 0);
+    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 15.0f / 16, 15.0f / 16);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(2.5, 3.5)];
+    [p addLineToPoint:CGPointMake(13.5, 3.5)];
+    [p addLineToPoint:CGPointMake(13.5, 10.5)];
+    [p addLineToPoint:CGPointMake(7.5, 10.5)];
+    [p addLineToPoint:CGPointMake(4.5, 13)];
+    [p addLineToPoint:CGPointMake(4.5, 10.5)];
+    [p addLineToPoint:CGPointMake(2.5, 10.5)];
+    [p closePath];
+    p.lineWidth = 1.5;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// The website's .chevron-right: an 8 pt corner, 2 pt thick, turned 45°.
++ (UIImage *)chevron:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(9, 14), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(1.5, 1.5)];
+    [p addLineToPoint:CGPointMake(7, 7)];
+    [p addLineToPoint:CGPointMake(1.5, 12.5)];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapSquare;
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)commentsTapped {
+    if (self.rgCommentsId) [self.rgDelegate messageCell:self openComments:self.rgCommentsId];
 }
 
 - (void)quoteTapped {

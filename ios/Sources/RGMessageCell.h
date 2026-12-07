@@ -3,7 +3,8 @@
 
 // A row of the chat: a message bubble, a date line or a service message.
 // Rows are NSMutableDictionaries made by the chat screen:
-//   kind: @"msg" / @"day" / @"service"; msg: the API message;
+//   kind: @"msg" / @"day" / @"service" / @"divider" (0.7.5: a full-width
+//   line, "Unread messages" or "Comments"); msg: the API message;
 //   first / last: first or last bubble of a group (name on the first, a
 //   bigger gap after the last); name: show the sender's name.
 // +prepare:width: measures a row once and keeps the frames in it.
@@ -16,6 +17,8 @@
 - (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId;
 // A link or mention in the text (0.5.5): kind and value as RGTextView's.
 - (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value;
+// "N comments" under a channel post (0.7.5): open its comments.
+- (void)messageCell:(RGMessageCell *)cell openComments:(long long)postId;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown

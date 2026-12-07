@@ -5,8 +5,14 @@
 // open; the server answers 204 when nothing changed), older ones while
 // scrolling up, and a send bar that rides on the keyboard.
 @interface RGChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, RGMessageCellDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
+@property (nonatomic, readonly) long long rgChatId;
 // A chat row of /api/v1/chats (id, title, color, saved).
 - (id)initWithChat:(NSDictionary *)chat;
+// A topic or a post's comments (0.7.5): thread = the API's query for it
+// ("topic=5", "thread=..&from=..&post=..").
+- (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread;
+// The screen a chat row opens: a forum's topics, else the chat.
++ (UIViewController *)screenFor:(NSDictionary *)chat;
 // Opens with a "Forward message" strip (0.4.1): sending forwards these.
 // Forgets the chats kept in memory (at log out).
 + (void)clearCache;

@@ -367,11 +367,21 @@ app.get('/api/v1/chats', async function (req, res) {
   if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
   res.set('Cache-Control', 'no-store');
   const n = Math.min(Math.max(parseInt(req.query.n, 10) || CHATS_FIRST, 1), CHATS_MAX);
-  const hasMore = await tg.ensureChats(n, 'chatListMain');
+  // app 0.7.5: ?list=archive / ?folder=<id> as for /chats; the answer
+  // also has the folders (tabs) and, in All, the Archived chats row.
+  const list = chatListOf(req.query, tg);
+  const hasMore = await tg.ensureChats(n, list.key);
   const v = String(tg.getVersion());
   if (String(req.query.v) === v) return res.status(204).end();
-  tg.ensureChats(n + CHATS_PRELOAD, 'chatListMain').catch(function () {});
-  res.json({ version: v, hasMore: !!hasMore, chats: tg.getChats(n, 'chatListMain').map(function (chat) { return apiChat(tg, chat); }) });
+  tg.ensureChats(n + CHATS_PRELOAD, list.key).catch(function () {});
+  const archive = list.key === 'chatListMain' ? tg.archiveSummary() : null;
+  res.json({
+    version: v,
+    hasMore: !!hasMore,
+    folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name }; }),
+    archive: archive && archive.count ? { count: archive.count, unread: archive.unread, names: archive.names.filter(Boolean).join(', ') } : null,
+    chats: tg.getChats(n, list.key).map(function (chat) { return apiChat(tg, chat, list.key); })
+  });
 });
 
 // A crash report from the app (app 0.1.1), sent when the user agrees:
@@ -429,6 +439,9 @@ app.get('/api/v1/search', async function (req, res) {
     row.thumb = null;
     row.draft = null;
     row.unread = row.mentions = row.reactions = 0;
+    row.lastRead = 0;
+    // app 0.7.5: the words found, in bold in the snippet.
+    row.match = query;
     row.out = false;
     row.pinned = false;
     return row;
@@ -786,40 +799,74 @@ function apiMessage(tg, chat, m, replies) {
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
     read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id,
     reply: apiReply(tg, chat, m, replies),
+    // app 0.7.5: a channel post's "N comments" (-1: none), and messages
+    // marked read only once on screen (unread mentions / reactions: /seen).
+    comments: isChannel && m.interaction_info && m.interaction_info.reply_info ? m.interaction_info.reply_info.reply_count || 0 : -1,
+    unseen: !!(m.contains_unread_mention || hasUnreadReactions(m)),
     entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption)
   };
 }
 
-async function apiChatAnswer(res, tg, chat, since, v, limit) {
+async function apiChatAnswer(res, tg, chat, since, v, limit, thread) {
   // Version first, so changes made while fetching bring another refresh.
   const version = String(tg.getMessagesVersion(chat.id));
   if (v && v === version) return res.status(204).end();
-  res.json(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version));
+  res.json(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version, thread));
 }
 
 // The chat's answer: header, bar, pinned and messages (newest `limit`, or
 // all from `since`). peek (app 0.5.6's preload): nothing is marked read and
 // the chat isn't opened.
-async function apiChatData(tg, chat, since, limit, peek, version) {
+// thread (app 0.7.5): a topic or a post's comments (threadOf), or null.
+async function apiChatData(tg, chat, since, limit, peek, version, thread) {
+  thread = thread || null;
+  // The unread line's place, before this answer marks the messages read
+  // (read afterwards, the count was already 0: the line never showed).
+  // In a topic its own read state; comments have none.
+  const readState = thread && thread.topic ? thread.info : thread ? null : chat;
+  const lastRead = readState && readState.unread_count > 0 ? readState.last_read_inbox_message_id : 0;
   const messages = since
-    ? await tg.getHistorySince(chat.id, since, LIVE_MAX)
-    : await tg.getHistory(chat.id, 0, limit).catch(function () { return []; });
+    ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
+    : await tg.getHistory(chat.id, 0, limit, thread).catch(function () { return []; });
   if (!peek) {
     await tg.viewChat(chat.id);
-    tg.markRead(chat.id, readableIds(messages.slice(-limit)));
+    tg.markRead(chat.id, readableIds(messages.slice(-limit)), thread);
   }
-  const block = tg.postBlock(chat);
+  const block = postBlockIn(tg, chat, thread);
   const replies = await tg.replyTargets(chat.id, messages);
-  const pinned = await tg.pinnedMessage(chat.id);
+  const pinned = thread ? null : await tg.pinnedMessage(chat.id);
+  const counts = unreadCounts(chat, thread);
+  let root = null, title = null, status = null;
+  if (thread && thread.topic) {
+    title = thread.info.info.name;
+    status = chat.title || '';
+  } else if (thread) {
+    // The post atop its comments (all of an album), without its own bar.
+    const channel = thread.from ? tg.getChat(thread.from) : null;
+    const rootMsgs = since ? [] : await tg.threadRoot(chat.id, thread.root);
+    root = rootMsgs.map(function (m) {
+      const out = apiMessage(tg, channel || chat, m, replies);
+      out.comments = -1;
+      return out;
+    });
+    title = 'Comments';
+    status = channel ? channel.title : (chat.title || '');
+  }
   return {
+    thread: thread ? thread.query : null,
+    root: root,
+    mentions: counts.mentions,
+    reactions: counts.reactions,
+    // Where the "Unread messages" line goes: after this message (0: none).
+    lastRead: lastRead,
     version: version,
     // The pinned banner (app 0.4.1): the newest pinned message.
     pinned: pinned ? { id: pinned.id, name: tg.senderName(pinned), text: quoteLine(pinned) } : null,
-    title: tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    title: title || (tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account')),
     saved: tg.isSavedMessages(chat),
     color: chat.accent_color_id,
     photo: tg.isSavedMessages(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
-    status: tg.chatSubtitle(chat) || '',
+    status: status !== null ? status : tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,
     // app 0.5.5: a Join button, or Mute / Unmute in a channel you only read.
@@ -841,7 +888,8 @@ app.get('/api/v1/chat/:id', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const since = req.query.since ? parseId(String(req.query.since)) : null;
-  await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '', apiCount(req, CHAT_PAGE, 150));
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '', apiCount(req, CHAT_PAGE, 150), thread);
 });
 
 // app 0.5.6: a few newest messages of several chats (?ids=1,2,3, at most
@@ -870,9 +918,43 @@ app.get('/api/v1/chat/:id/older', async function (req, res) {
   const before = parseId(String(req.query.before || ''));
   if (!before) return res.status(400).json({ error: 'before', message: 'Which messages?' });
   const count = apiCount(req, OLDER_BATCH, 100);
-  const older = await c.tg.getHistory(c.chat.id, before, count).catch(function () { return []; });
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const older = await c.tg.getHistory(c.chat.id, before, count, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, older);
   res.json({ hasMore: older.length >= count, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
+});
+
+// app 0.7.5: a chat opened at a message (search, the pinned banner, a
+// reply far up): the messages around it, then newer ones while scrolling
+// down. hasNewer: the page doesn't reach the newest message yet.
+app.get('/api/v1/chat/:id/around', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const at = parseId(String(req.query.at || ''));
+  if (!at) return res.status(400).json({ error: 'at', message: 'Which message?' });
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const page = await c.tg.getHistoryAround(c.chat.id, at, thread).catch(function () { return []; });
+  const replies = await c.tg.replyTargets(c.chat.id, page);
+  const last = c.chat.last_message;
+  res.json({
+    hasOlder: page.length > 0,
+    // (In a thread, newer ones are asked for until a batch comes back short.)
+    hasNewer: thread ? page.length > 0 : !!(page.length && last && page[page.length - 1].id < last.id),
+    messages: page.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); })
+  });
+});
+
+app.get('/api/v1/chat/:id/newer', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const after = parseId(String(req.query.after || ''));
+  if (!after) return res.status(400).json({ error: 'after', message: 'Which messages?' });
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const got = await c.tg.getHistoryAfter(c.chat.id, after, 50, thread).catch(function () { return { messages: [], hasMore: false }; });
+  const replies = await c.tg.replyTargets(c.chat.id, got.messages);
+  // (Read once seen in a live chat: these are marked read here as shown.)
+  c.tg.markRead(c.chat.id, readableIds(got.messages), thread);
+  res.json({ hasMore: !!got.hasMore, messages: got.messages.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });
 
 app.post('/api/v1/chat/:id/send', async function (req, res) {
@@ -886,13 +968,15 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
   if (!text && !fwdIds.length) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
-  const block = c.tg.postBlock(c.chat);
+  // (In a topic or comments: ?topic= / ?thread= as for GET.)
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const block = postBlockIn(c.tg, c.chat, thread);
   if (block) return res.status(400).json({ error: 'blocked', message: block.text });
   try {
     if (editId) {
       await c.tg.editText(c.chat.id, editId, text);
     } else {
-      if (text) await c.tg.sendText(c.chat.id, text, replyTo, null, 0);
+      if (text) await c.tg.sendText(c.chat.id, text, replyTo, thread, 0);
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
@@ -902,10 +986,128 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
     return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
   }
   const since = req.body.since ? parseId(String(req.body.since)) : null;
-  await apiChatAnswer(res, c.tg, c.chat, since, '');
+  await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread);
 });
 
-function apiChat(tg, chat) {
+// ---- app 0.7.5: topics, comments, folders ----
+
+// A forum's topics (?v= as for chats: the chat's messages version).
+app.get('/api/v1/chat/:id/topics', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const tg = c.tg, chat = c.chat;
+  if (!tg.isForum(chat)) return res.status(404).json({ error: 'topics', message: 'This group has no topics.' });
+  const version = String(tg.getMessagesVersion(chat.id));
+  if (String(req.query.v) === version) return res.status(204).end();
+  const topics = await tg.forumTopics(chat.id).catch(function () { return []; });
+  const muted = !!tg.isMuted(chat);
+  res.json({
+    version: version,
+    title: chat.title || 'Topics',
+    status: tg.chatSubtitle(chat) || '',
+    topics: topics.filter(function (t) { return !t.info.is_hidden; }).map(function (t) {
+      const msg = t.last_message;
+      let preview = '';
+      if (msg) {
+        const media = mediaPreview(msg);
+        const service = contentText(msg.content) === null;
+        preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '');
+      }
+      return {
+        id: t.info.forum_topic_id,
+        name: t.info.name,
+        // The topic's icon color (0xRRGGBB), for its round mark.
+        iconColor: t.info.icon ? t.info.icon.color : 0x6fb9f0,
+        general: !!t.info.is_general,
+        closed: !!t.info.is_closed,
+        pinned: !!t.is_pinned,
+        who: msg ? previewAuthor(chat, msg, tg, false) : '',
+        preview: msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : 'No messages yet',
+        date: msg ? msg.date : 0,
+        out: !!(msg && msg.is_outgoing),
+        read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),
+        unread: t.unread_count || 0,
+        mentions: t.unread_mention_count || 0,
+        reactions: t.unread_reaction_count || 0,
+        muted: muted
+      };
+    })
+  });
+});
+
+// A channel post's comments: the discussion group and the thread to open
+// there ({ chat, thread: the query for its requests }).
+app.get('/api/v1/chat/:id/comments/:post', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const post = parseId(req.params.post);
+  const t = post ? await c.tg.commentThread(c.chat.id, post) : null;
+  const group = t ? c.tg.getChat(t.chatId) : null;
+  if (!group) return res.status(404).json({ error: 'comments', message: 'Comments aren\'t available for this post.' });
+  res.json({ chat: apiChat(c.tg, group), thread: 'thread=' + t.root + '&from=' + c.chat.id + '&post=' + post });
+});
+
+// A folder to edit (id, or 'new'): its name, chosen chats, and every chat
+// to choose from (?chat= starts a new one with that chat).
+app.get('/api/v1/folders/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const id = req.params.id === 'new' ? 0 : parseInt(req.params.id, 10) || 0;
+  const preset = parseId(String(req.query.chat || ''));
+  let folder = { name: '', chatIds: preset !== null && !id ? [preset] : [] };
+  if (id) {
+    folder = await tg.getFolder(id);
+    if (!folder) return res.status(404).json({ error: 'folder', message: 'This folder is gone.' });
+  }
+  await tg.ensureChats(CHATS_MAX);
+  res.json({
+    id: id,
+    name: folder.name,
+    chatIds: folder.chatIds,
+    chats: tg.getChats(CHATS_MAX).map(function (chat) {
+      const saved = tg.isSavedMessages(chat);
+      return {
+        id: chat.id,
+        title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+        saved: saved,
+        color: chat.accent_color_id,
+        photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null)
+      };
+    })
+  });
+});
+
+// Saves a folder (id 0: a new one; chats: comma-separated ids). { id }
+app.post('/api/v1/folders/save', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const id = parseInt(req.body.id, 10) || 0;
+  const name = String(req.body.name || '').replace(/^\s+|\s+$/g, '').slice(0, 12);
+  const chatIds = String(req.body.chats || '').split(',').map(function (v) { return parseId(v.trim()); })
+    .filter(function (v) { return v !== null; }).slice(0, 200);
+  if (!name) return res.status(400).json({ error: 'name', message: 'Enter a folder name.' });
+  if (!chatIds.length) return res.status(400).json({ error: 'chats', message: 'Choose at least one chat.' });
+  try {
+    res.json({ id: await tg.saveFolder(id, name, chatIds) });
+  } catch (err) {
+    res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+});
+
+app.post('/api/v1/folders/:id/delete', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const id = parseInt(req.params.id, 10);
+  if (id > 0) {
+    try {
+      await tg.deleteFolder(id);
+    } catch (err) { /* already gone */ }
+  }
+  res.json({ ok: true });
+});
+
+function apiChat(tg, chat, key) {
   const msg = chat.last_message;
   const saved = tg.isSavedMessages(chat);
   const counts = tg.listCounts(chat);
@@ -939,7 +1141,9 @@ function apiChat(tg, chat) {
     mentions: counts.mentions || 0,
     reactions: counts.reactions || 0,
     muted: !!tg.isMuted(chat),
-    pinned: !!tg.isPinnedIn(chat, 'chatListMain'),
+    pinned: !!tg.isPinnedIn(chat, key || 'chatListMain'),
+    // app 0.7.5: a forum opens its topic list.
+    forum: !!tg.isForum(chat),
     online: !saved && !!tg.isOnline(chat),
     color: chat.accent_color_id,
     photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
@@ -948,7 +1152,10 @@ function apiChat(tg, chat) {
     block: block ? block.text : null,
     join: !!(block && block.join),
     mute: !!(block && block.mute),
-    lastId: msg ? msg.id : 0
+    lastId: msg ? msg.id : 0,
+    // app 0.7.5: where its "Unread messages" line goes (0: nothing unread),
+    // so the chat opens there at once from what's kept on the phone.
+    lastRead: counts.unread > 0 && !tg.isForum(chat) ? chat.last_read_inbox_message_id : 0
   };
 }
 
@@ -1127,7 +1334,7 @@ app.post('/folders/:id/delete', async function (req, res) {
 // For the chat list's hold sheet: is the chat pinned in the list shown
 // (?list= / ?folder= as for /chats), archived, and which folders it's in
 // (JSON).
-app.get('/chat/:id/lists', async function (req, res) {
+app.get(['/chat/:id/lists', '/api/v1/chat/:id/lists'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
@@ -1147,15 +1354,15 @@ app.get('/chat/:id/lists', async function (req, res) {
 
 // Pin (on=1) or unpin (on=0) a chat in one list: list=archive / folder=<id>
 // as for /chats, else All. Pins in one list don't touch the others. XHR: 204.
-app.post('/chat/:id/pin-chat', async function (req, res) {
+app.post(['/chat/:id/pin-chat', '/api/v1/chat/:id/pin-chat'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const list = chatListOf(req.body, c.tg);
-  if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return res.status(400).type('text/plain').send('This chat isn\'t in this list.');
+  if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return failAction(req, res, 'This chat isn\'t in this list.');
   try {
     await c.tg.setPinnedIn(c.chat.id, list.key, req.body.on === '1');
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
@@ -1179,43 +1386,43 @@ app.post('/chat/:id/react', async function (req, res) {
   if (!c) return;
   const mid = parseId(String(req.body.msg || ''));
   const emoji = String(req.body.emoji || '');
-  if (!mid || !emoji || emoji.length > 16) return res.status(400).type('text/plain').send('Not a reaction.');
+  if (!mid || !emoji || emoji.length > 16) return failAction(req, res, 'Not a reaction.');
   try {
     await c.tg.setReaction(c.chat.id, mid, emoji, req.body.on === '1');
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
 
 // Moves a pinned chat one place up or down (dir=up|down) among the pins of a
 // list (list= / folder= as for pin-chat). XHR: 204.
-app.post('/chat/:id/pin-move', async function (req, res) {
+app.post(['/chat/:id/pin-move', '/api/v1/chat/:id/pin-move'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const list = chatListOf(req.body, c.tg);
   try {
     await c.tg.movePin(c.chat.id, list.key, req.body.dir === 'up' ? -1 : 1);
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
 
 // Archive (on=1) or unarchive (on=0) a chat. XHR: 204.
-app.post('/chat/:id/archive', async function (req, res) {
+app.post(['/chat/:id/archive', '/api/v1/chat/:id/archive'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   try {
     await c.tg.setArchived(c.chat.id, req.body.on === '1');
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
 
 // Add (on=1) or remove (on=0) a chat from a folder. XHR: 204.
-app.post('/chat/:id/folder', async function (req, res) {
+app.post(['/chat/:id/folder', '/api/v1/chat/:id/folder'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const folderId = parseInt(req.body.folder, 10);
@@ -1223,11 +1430,11 @@ app.post('/chat/:id/folder', async function (req, res) {
   if (!folder) return res.status(404).end();
   const ids = folder.chatIds.filter(function (x) { return x !== c.chat.id; });
   if (req.body.on === '1') ids.push(c.chat.id);
-  if (!ids.length) return res.status(400).type('text/plain').send('A folder needs at least one chat. Delete the folder instead.');
+  if (!ids.length) return failAction(req, res, 'A folder needs at least one chat. Delete the folder instead.');
   try {
     await c.tg.saveFolder(folderId, folder.name, ids);
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
@@ -2675,6 +2882,13 @@ app.get('/user/:id', async function (req, res) {
 // ---- Message actions ---------------------------------------------------------
 
 // The chat of a POST to /chat/:id/..., or null after answering with an error.
+// An action's error (400): plain text for the page's scripts, JSON for the
+// app's /api/v1 paths (app 0.7.5), so it can say what went wrong.
+function failAction(req, res, message) {
+  if (req.path.indexOf('/api/v1/') === 0) return res.status(400).json({ error: 'telegram', message: message });
+  return res.status(400).type('text/plain').send(message);
+}
+
 async function chatForAction(req, res) {
   const tg = await readyClient(req);
   if (!tg) {
@@ -2736,7 +2950,7 @@ function quoteLine(m) {
 // taps go on to newer ones even before Telegram has counted it as read.
 // It's marked as read: the page shows it now.
 // /chat/:id/reaction: the same for unread reactions to our messages (0.9.5).
-app.get(['/chat/:id/mention', '/chat/:id/reaction'], async function (req, res) {
+app.get(['/chat/:id/mention', '/chat/:id/reaction', '/api/v1/chat/:id/mention', '/api/v1/chat/:id/reaction'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
@@ -2756,7 +2970,7 @@ app.get(['/chat/:id/mention', '/chat/:id/reaction'], async function (req, res) {
 
 // Messages that came into view on the page (unread mentions of us): marks
 // them read. ids: comma-separated (an album lists all its items).
-app.post('/chat/:id/seen', async function (req, res) {
+app.post(['/chat/:id/seen', '/api/v1/chat/:id/seen'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
@@ -2771,7 +2985,7 @@ app.post('/chat/:id/seen', async function (req, res) {
 });
 
 // Members to suggest after "@" while typing in a group (JSON).
-app.get('/chat/:id/members', async function (req, res) {
+app.get(['/chat/:id/members', '/api/v1/chat/:id/members'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
@@ -2790,7 +3004,7 @@ app.post(['/chat/:id/delete', '/api/v1/chat/:id/delete'], async function (req, r
   try {
     await c.tg.deleteMessages(c.chat.id, ids, req.body.revoke === '1');
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });
@@ -2804,7 +3018,7 @@ app.post(['/chat/:id/pin', '/api/v1/chat/:id/pin'], async function (req, res) {
   try {
     await c.tg.setPinned(c.chat.id, mid, req.body.pin === '1');
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });

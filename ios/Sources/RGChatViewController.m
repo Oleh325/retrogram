@@ -10,6 +10,7 @@
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 #import "RGForwardViewController.h"
+#import "RGTopicsViewController.h"
 
 extern UIColor *RGChatBackground(void);
 
@@ -22,6 +23,26 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 
 @interface RGChatViewController ()
 @property (nonatomic, assign) long long rgChatId;
+// 0.7.5: a topic or comments (the API's query), the post atop comments
+@property (nonatomic, copy) NSString *rgThread;
+@property (nonatomic, strong) NSArray *rgRoot;
+@property (nonatomic, strong) NSSet *rgRootIds;
+// the "Unread messages" line: after this message (decided by the first answer)
+@property (nonatomic, assign) long long rgUnreadAfter;
+@property (nonatomic, assign) BOOL rgPlaced;
+// a page around a message that doesn't reach the newest (0.7.5): not
+// live; newer batches load while scrolling down, then it goes live
+@property (nonatomic, assign) BOOL rgAround, rgLoadingAround, rgLoadingNewer, rgWantBottom;
+@property (nonatomic, assign) NSTimeInterval rgLastNewer;
+// the @ and ♥ buttons: unread mentions / reactions, stepped through
+@property (nonatomic, strong) UIButton *rgMentionButton, *rgReactionButton;
+@property (nonatomic, assign) long long rgMentionAfter, rgReactionAfter;
+@property (nonatomic, strong) NSMutableSet *rgSeenSent;   // unseen ids already reported
+// @ suggestions while typing in groups
+@property (nonatomic, strong) UITableView *rgSuggest;
+@property (nonatomic, strong) NSArray *rgSuggestions;
+@property (nonatomic, assign) NSRange rgSuggestRange;
+@property (nonatomic, assign) NSInteger rgSuggestSeq;
 @property (nonatomic, copy) NSString *rgTitleText;
 @property (nonatomic, assign) NSInteger rgColor;           // the chat's accent (its circle)
 @property (nonatomic, assign) BOOL rgSaved;
@@ -133,6 +154,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)saveToCache {
+    if (self.rgThread || self.rgAround) return;   // (only whole chats' newest are kept)
     NSDictionary *answer = [self answerToKeep];
     if (!answer) return;
     [RGCache saveChat:self.rgChatId answer:answer];
@@ -147,6 +169,25 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
 }
 
++ (UIViewController *)screenFor:(NSDictionary *)chat {
+    if ([chat[@"forum"] boolValue]) return [[RGTopicsViewController alloc] initWithChat:chat];
+    return [[RGChatViewController alloc] initWithChat:chat];
+}
+
+- (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread {
+    if ((self = [self initWithChat:chat])) {
+        _rgThread = [thread copy];
+        _rgUnreadAfter = 0;   // (the row's line is the whole chat's)
+        if ([self isComments]) _rgTitleText = @"Comments";
+    }
+    return self;
+}
+
+// A post's comments (not a topic).
+- (BOOL)isComments {
+    return [self.rgThread hasPrefix:@"thread="];
+}
+
 - (id)initWithChat:(NSDictionary *)chat {
     if ((self = [super init])) {
         _rgChatId = [chat[@"id"] longLongValue];
@@ -155,6 +196,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         _rgSaved = [chat[@"saved"] boolValue];
         _rgPhotoURL = [chat[@"photo"] isKindOfClass:[NSString class]] ? [chat[@"photo"] copy] : nil;
         _rgChatRow = chat;
+        // Where the "Unread messages" line goes, from the list (0.7.5), so
+        // the chat opens there at once instead of at the bottom first.
+        _rgUnreadAfter = [chat[@"lastRead"] longLongValue];
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         self.hidesBottomBarWhenPushed = YES;
@@ -172,8 +216,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgInput.delegate = nil;
 }
 
+// (In a thread, every request names it.)
 - (NSString *)path:(NSString *)sub {
-    return [NSString stringWithFormat:@"/api/v1/chat/%lld%@", self.rgChatId, sub];
+    NSString *p = [NSString stringWithFormat:@"/api/v1/chat/%lld%@", self.rgChatId, sub];
+    if (!self.rgThread.length) return p;
+    return [p stringByAppendingFormat:@"%@%@", [p rangeOfString:@"?"].location == NSNotFound ? @"?" : @"&", self.rgThread];
 }
 
 #pragma mark - view
@@ -195,7 +242,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgTable = t;
 
     // Seen before: its kept answer (and rows) instead of the loader.
-    self.rgCachedAnswer = [RGCache chat:self.rgChatId];
+    self.rgCachedAnswer = self.rgThread ? nil : [RGCache chat:self.rgChatId];
+    // Kept messages that end before the unread ones can't show the line:
+    // the loader instead, and the chat opens at it with the answer.
+    NSArray *keptMessages = self.rgCachedAnswer[@"messages"];
+    if (self.rgUnreadAfter && [keptMessages isKindOfClass:[NSArray class]] &&
+        [[keptMessages lastObject][@"id"] longLongValue] <= self.rgUnreadAfter) self.rgCachedAnswer = nil;
     if (!self.rgCachedAnswer) {
         UIView *skeleton = [self loadingView:t.frame];
         [view addSubview:skeleton];
@@ -358,6 +410,22 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     jump.hidden = YES;
     [view addSubview:jump];
     self.rgJump = jump;
+    // @ and ♥ (0.7.5): unread mentions and reactions, above ↓.
+    self.rgMentionButton = [self roundButton:@"mention"];
+    self.rgReactionButton = [self roundButton:@"reaction"];
+
+    // @ suggestions (0.7.5): a short list over the bar while typing "@..".
+    UITableView *suggest = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, 0) style:UITableViewStylePlain];
+    suggest.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    suggest.rowHeight = 40;
+    suggest.dataSource = self;
+    suggest.delegate = self;
+    suggest.hidden = YES;
+    suggest.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    suggest.separatorColor = RGColor(0xe1e6ea, 0x2a323c);
+    [view addSubview:suggest];
+    self.rgSuggest = suggest;
+    [input addTarget:self action:@selector(inputChanged) forControlEvents:UIControlEventEditingChanged];
 
     // Title and the status line ("online", "12 members") in the nav bar.
     UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 44)];
@@ -457,14 +525,174 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)jumpTapped {
+    if (self.rgAround) { [self goLatest]; return; }
     [self scrollToBottom:YES];
+}
+
+// From a page around a message to the newest messages, live again.
+- (void)goLatest {
+    self.rgAround = NO;
+    self.rgWantBottom = YES;
+    self.rgFetching = NO;
+    [self load:YES];
 }
 
 // Shows the ↓ button when the latest messages are out of view.
 - (void)updateJump {
-    BOOL show = self.rgLoaded && ![self isAtBottom];
+    BOOL show = self.rgLoaded && (![self isAtBottom] || self.rgAround);
     if (show == !self.rgJump.hidden) return;
     self.rgJump.hidden = !show;
+    [self placeButtons];
+}
+
+#pragma mark - @ and ♥ (0.7.5)
+
+// The ↓ button's circle with "@" or a heart, and a count on its corner.
+- (UIButton *)roundButton:(NSString *)kind {
+    CGFloat side = 42;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [([RGTheme dark] ? RGColor(0, 0x0b0f14) : [UIColor colorWithRed:0.62 green:0.68 blue:0.74 alpha:1]) setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(1, 2, side - 2, side - 2));
+    [RGColor(0xffffff, 0x232c36) setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(1, 1, side - 2, side - 2));
+    if ([kind isEqualToString:@"mention"]) {
+        UIFont *font = [UIFont boldSystemFontOfSize:21];
+        CGSize s = [@"@" sizeWithFont:font];
+        [RGColor(0x3a84cf, 0x6fb0f0) set];
+        [@"@" drawAtPoint:CGPointMake(roundf((side - s.width) / 2), roundf((side - s.height) / 2) - 1) withFont:font];
+    } else {
+        UIBezierPath *heart = [UIBezierPath bezierPath];
+        [heart moveToPoint:CGPointMake(21, 29)];
+        [heart addCurveToPoint:CGPointMake(12, 17.5) controlPoint1:CGPointMake(16, 25) controlPoint2:CGPointMake(12, 22)];
+        [heart addCurveToPoint:CGPointMake(21, 15) controlPoint1:CGPointMake(12, 12.5) controlPoint2:CGPointMake(18.5, 11.5)];
+        [heart addCurveToPoint:CGPointMake(30, 17.5) controlPoint1:CGPointMake(23.5, 11.5) controlPoint2:CGPointMake(30, 12.5)];
+        [heart addCurveToPoint:CGPointMake(21, 29) controlPoint1:CGPointMake(30, 22) controlPoint2:CGPointMake(26, 25)];
+        [[RGFormat hex:0xe64d4d] setFill];
+        [heart fill];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, 0, side, side);
+    [b setImage:image forState:UIControlStateNormal];
+    [b addTarget:self action:@selector(unreadTapped:) forControlEvents:UIControlEventTouchUpInside];
+    b.hidden = YES;
+    UIImageView *badge = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[kind isEqualToString:@"mention"] ? [RGFormat hex:0x3a84cf] : [RGFormat hex:0xe64d4d]]];
+    badge.tag = 8;
+    UILabel *count = [[UILabel alloc] init];
+    count.tag = 9;
+    count.font = [UIFont boldSystemFontOfSize:12];
+    count.textColor = [UIColor whiteColor];
+    count.backgroundColor = [UIColor clearColor];
+    count.textAlignment = NSTextAlignmentCenter;
+    [badge addSubview:count];
+    [b addSubview:badge];
+    [self.view insertSubview:b belowSubview:self.rgJump];
+    return b;
+}
+
+- (void)setUnread:(NSInteger)n on:(UIButton *)b {
+    BOOL show = n > 0;
+    if (show) {
+        UILabel *count = (UILabel *)[b viewWithTag:9];
+        count.text = n > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)n];
+        CGFloat w = MAX(20, ceilf([count.text sizeWithFont:count.font].width) + 10);
+        UIView *badge = [b viewWithTag:8];
+        badge.frame = CGRectMake(b.bounds.size.width - w + 4, -5, w, 20);
+        count.frame = badge.bounds;
+    }
+    if (show == !b.hidden) return;
+    b.hidden = !show;
+    [self placeButtons];
+}
+
+// ↓, then @, then ♥, up from the bar with no gaps (like the website).
+- (void)placeButtons {
+    CGFloat x = self.view.bounds.size.width - 50, y = self.rgBar.frame.origin.y - 50;
+    for (UIButton *b in @[self.rgJump, self.rgMentionButton, self.rgReactionButton]) {
+        b.frame = CGRectMake(x, y, 42, 42);
+        if (!b.hidden) y -= 50;
+    }
+}
+
+// The next unread mention / reaction, oldest first: jumps there (the
+// server marks it read), and the count goes down.
+- (void)unreadTapped:(UIButton *)b {
+    BOOL reaction = b == self.rgReactionButton;
+    long long after = reaction ? self.rgReactionAfter : self.rgMentionAfter;
+    NSString *path = [self path:[NSString stringWithFormat:@"/%@?after=%lld", reaction ? @"reaction" : @"mention", after]];
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        if (status == 204) { [self setUnread:0 on:b]; return; }
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] longLongValue]) return;
+        long long mid = [json[@"id"] longLongValue];
+        if (reaction) self.rgReactionAfter = mid; else self.rgMentionAfter = mid;
+        [self setUnread:[json[@"left"] integerValue] on:b];
+        [self jumpTo:mid];
+    }];
+}
+
+// Unread mentions of us and reactions to ours are read once they're on
+// screen (like the website's data-mention), not when the chat opens.
+- (void)markSeen {
+    if (!self.rgSeenSent) self.rgSeenSent = [NSMutableSet set];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
+        if (p.row >= (NSInteger)self.rgRows.count) continue;
+        NSDictionary *m = self.rgRows[p.row][@"msg"];
+        if (![m[@"unseen"] boolValue]) continue;
+        NSArray *all = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
+        for (NSNumber *n in all) {
+            if ([n longLongValue] && ![self.rgSeenSent containsObject:n]) { [self.rgSeenSent addObject:n]; [ids addObject:n]; }
+        }
+    }
+    if (!ids.count) return;
+    [[RGAPI shared] post:[self path:@"/seen"] fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {}];
+}
+
+#pragma mark - @ suggestions (0.7.5)
+
+// "@" and letters at the end of the box, in a group: members with a
+// username (the server's, up to 5); a tap puts "@name " in.
+- (void)inputChanged {
+    NSString *text = self.rgInput.text ?: @"";
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\s)@([A-Za-z0-9_]{0,32})$" options:0 error:NULL];
+    NSTextCheckingResult *m = self.rgGroup ? [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] : nil;
+    NSInteger seq = ++self.rgSuggestSeq;
+    if (!m) { [self showSuggestions:nil]; return; }
+    NSRange word = [m rangeAtIndex:1];
+    self.rgSuggestRange = NSMakeRange(word.location - 1, word.length + 1);
+    NSString *q = [[text substringWithRange:word] stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (seq != self.rgSuggestSeq) return;
+        [[RGAPI shared] get:[self path:[@"/members?q=" stringByAppendingString:q]] done:^(NSInteger status, id json, NSString *error) {
+            if (seq != self.rgSuggestSeq) return;
+            [self showSuggestions:[json isKindOfClass:[NSArray class]] ? json : nil];
+        }];
+    });
+}
+
+- (void)showSuggestions:(NSArray *)list {
+    self.rgSuggestions = list.count ? list : nil;
+    self.rgSuggest.hidden = !self.rgSuggestions;
+    [self.rgSuggest reloadData];
+    [self layoutSuggestions];
+}
+
+- (void)layoutSuggestions {
+    if (self.rgSuggest.hidden) return;
+    // About 3.5 rows at most: the half row shows there's more.
+    CGFloat h = MIN(self.rgSuggestions.count, 3.5f) * 40;
+    self.rgSuggest.frame = CGRectMake(0, self.rgBar.frame.origin.y - h, self.view.bounds.size.width, h);
+}
+
+- (void)pickSuggestion:(NSDictionary *)member {
+    NSString *text = self.rgInput.text ?: @"";
+    NSRange r = self.rgSuggestRange;
+    if (NSMaxRange(r) > text.length) return;
+    self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[NSString stringWithFormat:@"@%@ ", member[@"username"]]];
+    self.rgSuggestSeq++;
+    [self showSuggestions:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -477,9 +705,26 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // below then brings it up to date.
     [nc addObserver:self selector:@selector(saveToCache) name:UIApplicationDidEnterBackgroundNotification object:nil];
     if (!self.rgLoaded && self.rgChatRow) [self showBar:self.rgChatRow];
+    // The loader in the middle of the list as it really is (loadView's
+    // frame is the whole screen's, before the header takes its part).
+    if (self.rgSkeleton) {
+        [self.view layoutIfNeeded];
+        self.rgSkeleton.frame = self.rgTable.frame;
+        UIView *loader = self.rgSkeleton.subviews.firstObject;
+        loader.center = CGPointMake(roundf(self.rgTable.frame.size.width / 2), roundf(self.rgTable.frame.size.height / 2));
+    }
     NSDictionary *cached = self.rgLoaded ? nil : self.rgCachedAnswer;
     self.rgCachedAnswer = nil;
-    if (cached) {
+    // Opening at the unread line or a message: no quick bottom first (it
+    // jumped up from there); the loader until the kept ones are placed.
+    BOOL placing = self.rgUnreadAfter || self.rgOpenAt;
+    if (cached && placing && !self.rgSkeleton) {
+        [self.view layoutIfNeeded];
+        UIView *skeleton = [self loadingView:self.rgTable.frame];
+        [self.view insertSubview:skeleton aboveSubview:self.rgTable];
+        self.rgSkeleton = skeleton;
+    }
+    if (cached && !placing) {
         [self.view layoutIfNeeded];
         NSArray *rows = rowsCache[@(self.rgChatId)];
         NSArray *kept = [cached[@"messages"] isKindOfClass:[NSArray class]] ? cached[@"messages"] : @[];
@@ -498,8 +743,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             [self.rgTable reloadData];
             [self scrollToBottom:NO];
         }
-        [self apply:cached];
     }
+    if (cached) [self apply:cached];
     [self load:YES];
     self.rgTimer = [NSTimer scheduledTimerWithTimeInterval:kPoll target:self selector:@selector(poll) userInfo:nil repeats:YES];
 }
@@ -541,7 +786,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     CGFloat bar = [self barHeight];
     CGFloat top = self.rgPinned.hidden ? 0 : kPinnedHeight;
     self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - bar, b.size.width, bar);
-    self.rgJump.frame = CGRectMake(b.size.width - 50, self.rgBar.frame.origin.y - 50, 42, 42);
+    [self placeButtons];
+    [self layoutSuggestions];
     self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - self.rgKeyboard - bar - top);
 }
 
@@ -572,6 +818,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)load:(BOOL)force {
     if (self.rgFetching || self.rgSending || self.rgLoadingOlder) return;
+    if (self.rgAround || self.rgLoadingAround) return;   // (not live there)
     self.rgFetching = YES;
     NSMutableArray *query = [NSMutableArray array];
     NSString *since = [self sinceQuery];
@@ -591,6 +838,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             }
             return;
         }
+        // (A page around a message came meanwhile: it isn't replaced.)
+        if (self.rgAround || self.rgLoadingAround) return;
         [self apply:json];
     }];
 }
@@ -635,6 +884,24 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)apply:(NSDictionary *)json {
     BOOL first = !self.rgLoaded;
+    // The server's first answer (kept ones have no version) decides where
+    // the chat opens: at the "Unread messages" line, the post atop its
+    // comments, or the bottom. The line then stays put while it's open.
+    // (0.7.5: the list's row already says where the line is, and a search
+    // result which message: then the kept answer is placed at once.)
+    BOOL fromServer = json[@"version"] != nil;
+    BOOL place = !self.rgPlaced && (fromServer || self.rgUnreadAfter || self.rgOpenAt);
+    if (place) {
+        self.rgPlaced = YES;
+        if (fromServer && !self.rgUnreadAfter) self.rgUnreadAfter = [json[@"lastRead"] longLongValue];
+    }
+    NSArray *root = [json[@"root"] isKindOfClass:[NSArray class]] ? json[@"root"] : nil;
+    if (root.count) {
+        self.rgRoot = root;
+        self.rgRootIds = [NSSet setWithArray:[root valueForKey:@"id"]];
+    }
+    if (json[@"mentions"]) [self setUnread:[json[@"mentions"] integerValue] on:self.rgMentionButton];
+    if (json[@"reactions"]) [self setUnread:[json[@"reactions"] integerValue] on:self.rgReactionButton];
     BOOL atBottom = first || [self isAtBottom];
     self.rgLoaded = YES;
     self.rgLastAnswer = json;
@@ -642,12 +909,6 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (json[@"version"] && [NSDate timeIntervalSinceReferenceDate] - self.rgSavedAt > 30) {
         self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
         [self performSelector:@selector(saveToCache) withObject:nil afterDelay:0];
-    }
-    if (self.rgSkeleton) {
-        // Gone at once (0.6.2): while it faded, the send bar came up and
-        // the shrinking view carried the loader up with it.
-        [self.rgSkeleton removeFromSuperview];
-        self.rgSkeleton = nil;
     }
     self.rgVersion = [json[@"version"] description];
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
@@ -672,18 +933,52 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     BOOL hasOlder = [json[@"hasOlder"] boolValue];
     NSArray *messages = [self merge:answer hasOlder:&hasOlder];
     self.rgHasOlder = hasOlder;
-    [self showOlderLoader];
     [self showMessages:messages anchored:NO then:^(BOOL shown) {
         if (!shown) return;
+        // The middle loader goes only now, with the rows there (0.7.5): it
+        // went with the answer, while the rows were still being measured,
+        // and the empty list's "older messages" loader at the top looked
+        // like it jumping up.
+        // (Opening at a message older than these: it stays while older
+        // batches load, until jumpTo finds it.)
+        BOOL waiting = place && self.rgOpenAt && [self rowOf:self.rgOpenAt] == NSNotFound;
+        if (self.rgSkeleton && !waiting) [self dropSkeleton];
+        [self showOlderLoader];
+        if (place && self.rgOpenAt) {
+            // A search result / link: at that message, no scrolling there.
+            long long at = self.rgOpenAt;
+            self.rgOpenAt = 0;
+            [self jumpTo:at animated:NO];
+            [self updateJump];
+            return;
+        }
+        if (place && [self openAtPlace]) {
+            [self updateJump];
+            return;
+        }
+        if (self.rgWantBottom) {   // (↓ from a page around a message)
+            self.rgWantBottom = NO;
+            [self scrollToBottom:NO];
+            [self updateJump];
+            return;
+        }
         // (Not under a finger: following the bottom would fight it.)
         if (atBottom && !self.rgTable.isDragging && !self.rgTable.isDecelerating) [self scrollToBottom:NO];
         [self updateJump];
-        if (first && self.rgOpenAt) {
-            long long at = self.rgOpenAt;
-            self.rgOpenAt = 0;
-            [self jumpTo:at];
-        }
     }];
+}
+
+// Where a chat opens (0.7.5): the "Unread messages" line near the top,
+// or a post's comments from the post. NO: at the bottom as usual.
+- (BOOL)openAtPlace {
+    NSUInteger row = NSNotFound;
+    for (NSUInteger i = 0; i < self.rgRows.count; i++) {
+        if ([self.rgRows[i][@"unread"] boolValue]) { row = i; break; }
+    }
+    if (row == NSNotFound && [self isComments] && self.rgRoot.count && !self.rgHasOlder) row = 0;
+    if (row == NSNotFound) return NO;
+    [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:NO];
+    return YES;
 }
 
 - (void)showMessages:(NSArray *)messages {
@@ -709,12 +1004,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         UITableView *t = self.rgTable;
         CGFloat heightBefore = t.contentSize.height, offset = t.contentOffset.y;
         self.rgMessages = messages;
-        [self swapRows:rows];
-        if (anchored) {
+        BOOL kept = [self swapRows:rows];
+        if (anchored && !kept) {
             [t layoutIfNeeded];
             t.contentOffset = CGPointMake(0, offset + t.contentSize.height - heightBefore);
         }
         if (then) then(YES);
+        [self performSelector:@selector(markSeen) withObject:nil afterDelay:0.3];
     };
     // The list moving: after it settles (whenSettled), not in between.
     void (^show)(void) = ^{
@@ -749,6 +1045,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)scrollQuiet {
     self.rgScrolling = NO;
     [self runSettled];
+    [self markSeen];
 }
 
 - (void)runSettled {
@@ -764,20 +1061,28 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // top and at the bottom stay, and only the part between is replaced, with
 // no animation. A scroll going on carries on (a reloadData interrupted it,
 // and waiting for it to stop showed new messages late).
-- (void)swapRows:(NSMutableArray *)rows {
+// Returns YES when what's on screen was kept in place (0.7.5): rows
+// added or taken away above it move the offset along, so it doesn't slide
+// (a chat opened at its unread line from 30 kept messages ended up far
+// above it when the answer brought 70 more on top).
+- (BOOL)swapRows:(NSMutableArray *)rows {
     UITableView *t = self.rgTable;
     NSArray *old = self.rgRows;
     // (The table must hold exactly the old rows, or an update would throw.)
     if (!old.count || !rows.count || [t numberOfRowsInSection:0] != (NSInteger)old.count) {
         self.rgRows = rows;
         [t reloadData];
-        return;
+        return NO;
     }
     NSUInteger top = 0, bottom = 0;
     NSUInteger n = MIN(old.count, rows.count);
     while (top < n && old[top] == rows[top]) top++;
     while (bottom < n - top && old[old.count - 1 - bottom] == rows[rows.count - 1 - bottom]) bottom++;
-    if (top == old.count && top == rows.count) { self.rgRows = rows; return; }   // nothing changed
+    if (top == old.count && top == rows.count) { self.rgRows = rows; return YES; }   // nothing changed
+    // The first row on screen, and where it is on screen.
+    NSIndexPath *first = [[t indexPathsForVisibleRows] firstObject];
+    id anchor = first && first.row < (NSInteger)old.count ? old[first.row] : nil;
+    CGFloat anchorY = anchor ? [t rectForRowAtIndexPath:first].origin.y - t.contentOffset.y : 0;
     NSMutableArray *gone = [NSMutableArray array], *added = [NSMutableArray array];
     for (NSUInteger i = top; i < old.count - bottom; i++) [gone addObject:[NSIndexPath indexPathForRow:i inSection:0]];
     for (NSUInteger i = top; i < rows.count - bottom; i++) [added addObject:[NSIndexPath indexPathForRow:i inSection:0]];
@@ -788,6 +1093,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (added.count) [t insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
     [t endUpdates];
     [UIView setAnimationsEnabled:YES];
+    NSUInteger now = anchor ? [rows indexOfObjectIdenticalTo:anchor] : NSNotFound;
+    if (now == NSNotFound) return NO;
+    CGFloat y = [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:now inSection:0]].origin.y - anchorY;
+    y = MAX(-t.contentInset.top, MIN(y, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height));
+    if (fabsf(y - t.contentOffset.y) > 0.5f) t.contentOffset = CGPointMake(0, y);
+    return YES;
 }
 
 // Messages to rows: a date line where the day changes, groups (same sender,
@@ -822,6 +1133,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         merged[@"text"] = caption;
         merged[@"albumItems"] = photos;
+        // "N comments": the album's item that has them (0.7.5).
+        for (NSDictionary *item in items) {
+            if ([item[@"comments"] integerValue] >= 0 && item[@"comments"]) {
+                merged[@"comments"] = item[@"comments"];
+                merged[@"commentsId"] = item[@"id"];
+                break;
+            }
+        }
+        for (NSDictionary *item in items) if ([item[@"unseen"] boolValue]) merged[@"unseen"] = @YES;
         merged[@"ids"] = [items valueForKey:@"id"];
         [out addObject:merged];
         i = j;
@@ -830,11 +1150,27 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (NSMutableArray *)rowsFor:(NSArray *)messages {
+    NSMutableArray *rows = [NSMutableArray array];
+    // Comments (0.7.5): the post on top once the first comment is loaded,
+    // then a "Comments" line (or "No comments yet").
+    if (self.rgRoot.count && !self.rgHasOlder) {
+        [rows addObjectsFromArray:[self rowsOf:self.rgRoot unread:0]];
+        [rows addObject:[@{ @"kind": @"divider", @"text": messages.count ? @"Comments" : @"No comments yet" } mutableCopy]];
+    }
+    // The "Unread messages" line, when the last read one is loaded.
+    long long unread = self.rgUnreadAfter;
+    if (unread && (!messages.count || [messages[0][@"id"] longLongValue] > unread)) unread = 0;
+    [rows addObjectsFromArray:[self rowsOf:messages unread:unread]];
+    return [self reuseRows:rows];
+}
+
+- (NSMutableArray *)rowsOf:(NSArray *)messages unread:(long long)unreadAfter {
     messages = [self mergeAlbums:messages];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:messages.count + 8];
+    BOOL unreadPlaced = !unreadAfter;
     NSDictionary *prev = nil;
     NSMutableDictionary *prevRow = nil;
-    for (NSDictionary *m in messages) {
+    for (__strong NSDictionary *m in messages) {
         NSTimeInterval date = [m[@"date"] doubleValue];
         if (!prev || [RGFormat dayNumber:date] != [RGFormat dayNumber:[prev[@"date"] doubleValue]]) {
             // The day's last message ends its group (its avatar and tail).
@@ -842,6 +1178,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:date] } mutableCopy]];
             prev = nil;
             prevRow = nil;
+        }
+        if (!unreadPlaced && ![m[@"out"] boolValue] && [m[@"id"] longLongValue] > unreadAfter) {
+            unreadPlaced = YES;
+            if (prevRow) prevRow[@"last"] = @YES;
+            [rows addObject:[@{ @"kind": @"divider", @"text": @"Unread messages", @"unread": @YES } mutableCopy]];
+            prev = nil;
+            prevRow = nil;
+        }
+        // Comments don't quote the post they're under (it's on top).
+        NSDictionary *reply = [m[@"reply"] isKindOfClass:[NSDictionary class]] ? m[@"reply"] : nil;
+        if (reply && [self.rgRootIds containsObject:reply[@"id"]]) {
+            NSMutableDictionary *copy = [m mutableCopy];
+            [copy removeObjectForKey:@"reply"];
+            m = copy;
         }
         BOOL service = [m[@"service"] isKindOfClass:[NSString class]];
         if (service) {
@@ -861,7 +1211,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         prevRow = row;
     }
     if (prevRow) prevRow[@"last"] = @YES;
-    return [self reuseRows:rows];
+    return rows;
 }
 
 // Rows of messages that didn't change (same message, same place in its
@@ -914,6 +1264,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 #pragma mark - older messages
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView != self.rgTable) return;   // (the @ suggestions)
     [self updateJump];
     // Still for 150 ms (also with a finger resting on it): settled.
     self.rgScrolling = YES;
@@ -927,6 +1278,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         self.rgScrolling = NO;
         [self runSettled];
         return;
+    }
+    // Near the end of a page around a message: newer ones (0.7.5).
+    if (self.rgAround && !self.rgLoadingNewer && !self.rgLoadingAround && (scrollView.isDragging || scrollView.isDecelerating) &&
+        [NSDate timeIntervalSinceReferenceDate] - self.rgLastNewer > 1) {
+        NSIndexPath *bottom = [[self.rgTable indexPathsForVisibleRows] lastObject];
+        if (bottom && bottom.row >= (NSInteger)self.rgRows.count - 25) [self loadNewer];
     }
     // Near the top while the user scrolls: the next older batch.
     if (!self.rgLoaded || !self.rgHasOlder || self.rgLoadingOlder || (!scrollView.isDragging && !scrollView.isDecelerating)) return;
@@ -945,7 +1302,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/older?n=100&before=%@", before]] done:^(NSInteger status, id json, NSString *error) {
         self.rgLoadingOlder = NO;
         long long jump = self.rgJumpTarget;
-        if (error || ![json isKindOfClass:[NSDictionary class]]) { self.rgJumpTarget = 0; return; }
+        if (error || ![json isKindOfClass:[NSDictionary class]]) {
+            self.rgJumpTarget = 0;
+            if (self.rgSkeleton) { [self dropSkeleton]; [self scrollToBottom:NO]; }
+            return;
+        }
         NSArray *older = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
         self.rgHasOlder = [json[@"hasMore"] boolValue];
         [self showOlderLoader];
@@ -975,7 +1336,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
     if ((!text.length && !forward) || self.rgSending) return;
     self.rgSending = YES;
+    self.rgAround = NO;   // (the answer is the newest messages)
     self.rgInput.text = @"";
+    self.rgSuggestSeq++;
+    [self showSuggestions:nil];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
     if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
     if (edit) fields[@"edit"] = @(self.rgModeId);
@@ -1023,14 +1387,34 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 #pragma mark - table
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (tableView == self.rgSuggest) return self.rgSuggestions.count;
     return self.rgRows.count;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.rgSuggest) return 40;
     return [RGMessageCell prepare:self.rgRows[indexPath.row] width:tableView.bounds.size.width];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.rgSuggest) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"member"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"member"];
+            cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:14];
+            cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
+            cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+            UIView *back = [[UIView alloc] init];
+            back.backgroundColor = RGColor(0xffffff, 0x1b2128);
+            cell.backgroundView = back;
+            cell.textLabel.backgroundColor = cell.detailTextLabel.backgroundColor = [UIColor clearColor];
+        }
+        NSDictionary *member = self.rgSuggestions[indexPath.row];
+        cell.textLabel.text = [member[@"name"] isKindOfClass:[NSString class]] ? member[@"name"] : @"";
+        cell.detailTextLabel.text = [@"@" stringByAppendingString:[member[@"username"] description]];
+        return cell;
+    }
     RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"];
     if (!cell) cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
     cell.rgDelegate = self;
@@ -1041,6 +1425,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.rgSuggest) {
+        [tableView deselectRowAtIndexPath:indexPath animated:NO];
+        [self pickSuggestion:self.rgSuggestions[indexPath.row]];
+        return;
+    }
     NSDictionary *row = self.rgRows[indexPath.row];
     if (![row[@"kind"] isEqualToString:@"msg"]) return;
     [self openMenu:row[@"msg"]];
@@ -1275,26 +1664,81 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // Scrolls to the message and lights it up; if it isn't loaded, older
 // batches load until it is (up to 30 of 100: 3,000 messages).
 - (void)jumpTo:(long long)messageId {
+    [self jumpTo:messageId animated:YES];
+}
+
+- (void)dropSkeleton {
+    [self.rgSkeleton removeFromSuperview];
+    self.rgSkeleton = nil;
+}
+
+- (void)jumpTo:(long long)messageId animated:(BOOL)animated {
     NSInteger row = [self rowOf:messageId];
     if (row != NSNotFound) {
         self.rgJumpTarget = 0;
+        // Found behind the opening loader: shown right there.
+        if (self.rgSkeleton) { [self dropSkeleton]; animated = NO; }
         NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:0];
-        [self.rgTable scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+        [self.rgTable scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:animated];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             RGMessageCell *cell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
             if ([cell isKindOfClass:[RGMessageCell class]]) [cell flash];
         });
         return;
     }
-    if (!self.rgHasOlder || self.rgJumpTries >= 30) {
-        self.rgJumpTarget = 0;
-        [[[UIAlertView alloc] initWithTitle:nil message:@"That message isn't available any more." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
-        return;
-    }
-    if (self.rgJumpTarget != messageId) self.rgJumpTries = 0;
-    self.rgJumpTarget = messageId;
-    self.rgJumpTries++;
-    if (!self.rgLoadingOlder) [self loadOlder];
+    // Not loaded: the messages around it (0.7.5; paging back to it 100 at
+    // a time took long enough to time out).
+    [self loadAround:messageId];
+}
+
+- (void)loadAround:(long long)messageId {
+    if (self.rgLoadingAround) return;
+    self.rgLoadingAround = YES;
+    [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/around?at=%lld", messageId]] done:^(NSInteger status, id json, NSString *error) {
+        NSArray *page = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
+        BOOL there = NO;
+        for (NSDictionary *m in page) if ([m[@"id"] longLongValue] == messageId) there = YES;
+        if (!there) {
+            self.rgLoadingAround = NO;
+            if (self.rgSkeleton) { [self dropSkeleton]; [self scrollToBottom:NO]; }
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"That message isn't available any more." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        self.rgAround = [json[@"hasNewer"] boolValue];
+        self.rgHasOlder = [json[@"hasOlder"] boolValue];
+        self.rgOlderLoaded = YES;
+        [self showMessages:page anchored:NO then:^(BOOL shown) {
+            self.rgLoadingAround = NO;
+            if (!shown) return;
+            [self showOlderLoader];
+            if (self.rgSkeleton) [self dropSkeleton];
+            [self jumpTo:messageId animated:NO];
+            [self updateJump];
+        }];
+    }];
+}
+
+// Near the end of a page around a message: the next newer batch; at the
+// newest the chat is live again.
+- (void)loadNewer {
+    long long newest = 0;
+    for (NSDictionary *m in self.rgMessages) newest = MAX(newest, [m[@"id"] longLongValue]);
+    if (!newest) return;
+    self.rgLoadingNewer = YES;
+    self.rgLastNewer = [NSDate timeIntervalSinceReferenceDate];
+    [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/newer?after=%lld", newest]] done:^(NSInteger status, id json, NSString *error) {
+        NSArray *newer = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
+        if (!newer) { self.rgLoadingNewer = NO; return; }
+        BOOL more = [json[@"hasMore"] boolValue];
+        [self showMessages:[self.rgMessages arrayByAddingObjectsFromArray:newer] anchored:NO then:^(BOOL shown) {
+            self.rgLoadingNewer = NO;
+            if (!more && self.rgAround) {
+                self.rgAround = NO;   // live from here
+                [self load:YES];
+            }
+            [self updateJump];
+        }];
+    }];
 }
 
 #pragma mark - swipe to reply (0.4.1)
@@ -1406,6 +1850,19 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
 }
 
+// "N comments" (0.7.5): the discussion group's thread for the post.
+- (void)messageCell:(RGMessageCell *)cell openComments:(long long)postId {
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/comments/%lld", self.rgChatId, postId] done:^(NSInteger status, id json, NSString *error) {
+        NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
+        if (![chat isKindOfClass:[NSDictionary class]] || ![json[@"thread"] isKindOfClass:[NSString class]]) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Comments aren't available for this post." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:json[@"thread"]];
+        [self.navigationController pushViewController:vc animated:YES];
+    }];
+}
+
 // Asks the server which chat (a list row, maybe with msg), then opens it.
 - (void)openChatAt:(NSString *)path {
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
@@ -1416,6 +1873,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         long long msg = [json[@"msg"] longLongValue];
         if ([json[@"id"] longLongValue] == self.rgChatId) {
             if (msg) [self jumpTo:msg];
+            return;
+        }
+        if ([json[@"forum"] boolValue] && !msg) {
+            [self.navigationController pushViewController:[RGChatViewController screenFor:json] animated:YES];
             return;
         }
         RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:json];

@@ -86,7 +86,8 @@ static NSString *formEscape(NSString *s) {
         }
         NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
         [self saveCookies];
-        if (status < 300 && status != 204 && ![json isKindOfClass:[NSDictionary class]]) {
+        // (0.7.5: a list is an answer too, e.g. the @ suggestions.)
+        if (status < 300 && status != 204 && ![json isKindOfClass:[NSDictionary class]] && ![json isKindOfClass:[NSArray class]]) {
             // Not JSON (a page instead?): say what came, to find out why.
             NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
             if (body.length > 160) body = [body substringToIndex:160];

@@ -6,6 +6,8 @@
 #import "RGImages.h"
 #import "RGTheme.h"
 #import "RGSettingsViewController.h"
+#import "RGFolderViewController.h"
+#import "RGChatListViewController.h"
 #import "RGCreateViewController.h"
 
 static const CGFloat kWidth = 260;
@@ -82,6 +84,23 @@ static NSString *lastServer;
         }
         [teeth stroke];
         p = nil;
+    } else if ([name isEqualToString:@"folders"]) {
+        [p moveToPoint:CGPointMake(3, 6.5)];
+        [p addLineToPoint:CGPointMake(3, 19)];
+        [p addLineToPoint:CGPointMake(21, 19)];
+        [p addLineToPoint:CGPointMake(21, 8.5)];
+        [p addLineToPoint:CGPointMake(11.5, 8.5)];
+        [p addLineToPoint:CGPointMake(9.5, 5)];
+        [p addLineToPoint:CGPointMake(4.5, 5)];
+        [p closePath];
+    } else if ([name isEqualToString:@"archive"]) {
+        [p appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(3, 4.5, 18, 4.5) cornerRadius:1]];
+        [p moveToPoint:CGPointMake(4.5, 9)];
+        [p addLineToPoint:CGPointMake(4.5, 19.5)];
+        [p addLineToPoint:CGPointMake(19.5, 19.5)];
+        [p addLineToPoint:CGPointMake(19.5, 9)];
+        [p moveToPoint:CGPointMake(9.5, 13)];
+        [p addLineToPoint:CGPointMake(14.5, 13)];
     } else {   // logout
         [p moveToPoint:CGPointMake(13, 4)];
         [p addLineToPoint:CGPointMake(5, 4)];
@@ -177,8 +196,11 @@ static NSString *lastServer;
         y += 2;
 
         // The website's menu items (0.6.2).
-        NSArray *items = @[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
-                           @[@"Settings", @"openSettings", @"settings"]];
+        // 0.7.5: Folders, and Archived Chats while its row is hidden.
+        NSMutableArray *items = [@[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
+                                   @[@"Folders", @"openFolders", @"folders"]] mutableCopy];
+        if ([RGChatListViewController archiveHidden]) [items addObject:@[@"Archived Chats", @"openArchive", @"archive"]];
+        [items addObject:@[@"Settings", @"openSettings", @"settings"]];
         for (NSArray *item in items) {
             UIButton *b = [self item:item[0] y:y];
             [b setImage:[RGSidebar menuIcon:item[2] color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
@@ -239,6 +261,8 @@ static NSString *lastServer;
 }
 
 - (void)openSettings { [self push:[[RGSettingsViewController alloc] init]]; }
+- (void)openFolders { [self push:[[RGFoldersViewController alloc] init]]; }
+- (void)openArchive { [self push:[[RGChatListViewController alloc] initArchive:YES]]; }
 - (void)newGroup { [self push:[[RGCreateViewController alloc] initChannel:NO]]; }
 - (void)newChannel { [self push:[[RGCreateViewController alloc] initChannel:YES]]; }
 

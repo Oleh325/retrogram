@@ -6,7 +6,7 @@
 @interface RGChatCell ()
 @property (nonatomic, strong) UIImageView *rgAvatar;
 @property (nonatomic, copy) NSString *rgAvatarURL;
-@property (nonatomic, strong) UIView *rgOnlineDot;
+@property (nonatomic, strong) UIImageView *rgOnlineDot;
 @property (nonatomic, strong) UILabel *rgTitle;
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
@@ -15,6 +15,8 @@
 @property (nonatomic, copy) NSString *rgThumbURL;
 @property (nonatomic, strong) UIButton *rgBadge;
 @property (nonatomic, strong) UIButton *rgMention;
+@property (nonatomic, strong) UIButton *rgHeart;      // new reactions (0.7.5)
+@property (nonatomic, assign) BOOL rgNoAvatar;        // a topic row (0.7.5)
 @property (nonatomic, strong) UIImageView *rgMute;   // after the name of a muted chat
 @property (nonatomic, strong) UIImageView *rgPin;    // pinned, nothing unread
 @property (nonatomic, assign) BOOL rgClear;          // labels see-through (row blue)
@@ -33,11 +35,10 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         back.backgroundColor = rowColor();
         self.backgroundView = back;
         _rgAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(8, 9, 54, 54)];
-        _rgOnlineDot = [[UIView alloc] initWithFrame:CGRectMake(48, 48, 14, 14)];
-        _rgOnlineDot.backgroundColor = [UIColor colorWithRed:0.30 green:0.62 blue:0.95 alpha:1];
-        _rgOnlineDot.layer.cornerRadius = 7;
-        _rgOnlineDot.layer.borderWidth = 2;
-        _rgOnlineDot.layer.borderColor = rowColor().CGColor;
+        // A picture (0.7.5): a highlighted row clears its views' background
+        // colors, which made the dot vanish for a moment on a tap.
+        _rgOnlineDot = [[UIImageView alloc] initWithImage:[RGChatCell onlineDot]];
+        _rgOnlineDot.frame = CGRectMake(48, 48, 14, 14);
         _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:RGColor(0x000000, 0xe8eaed)];
         _rgTime = [self label:[UIFont systemFontOfSize:14] color:RGColor(0x8c8c8c, 0x8b96a2)];
         _rgTime.textAlignment = NSTextAlignmentRight;
@@ -46,7 +47,14 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         _rgPreview.numberOfLines = 2;
         _rgBadge = [self pill];
 
+        // ♥ (0.7.5): new reactions to ours, a red badge with a white heart.
+        _rgHeart = [self pill];
+        [_rgHeart setBackgroundImage:[RGFormat badgeImageWithColor:[RGFormat hex:0xe64d4d]] forState:UIControlStateNormal];
+        [_rgHeart setImage:[RGChatCell heartImage] forState:UIControlStateNormal];
+        _rgHeart.contentEdgeInsets = UIEdgeInsetsZero;   // (a 20 pt circle: the pill's sides squeezed it)
         _rgMention = [self pill];
+        _rgMention.contentEdgeInsets = UIEdgeInsetsMake(1.5, 1, 0, 0);   // (no sides: room for the "@")
+        _rgMention.titleLabel.font = [UIFont boldSystemFontOfSize:13];
         [_rgMention setTitle:@"@" forState:UIControlStateNormal];
         [_rgMention setBackgroundImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]] forState:UIControlStateNormal];
         _rgMute = [[UIImageView alloc] initWithImage:[RGFormat icon:@"mute" side:14 color:gray(0.62)]];
@@ -54,7 +62,7 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         [c addSubview:_rgMute];
         [c addSubview:_rgPin];
         _rgThumb = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
-        for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgThumb, _rgBadge, _rgMention]) [c addSubview:v];
+        for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgThumb, _rgBadge, _rgMention, _rgHeart]) [c addSubview:v];
     }
     return self;
 }
@@ -72,7 +80,8 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.userInteractionEnabled = NO;
     b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    b.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 1, 6);
+    // (0.7.5: the text sat a little high and left: 1 down, half right.)
+    b.contentEdgeInsets = UIEdgeInsetsMake(1, 7, 0, 6);
     return b;
 }
 
@@ -122,7 +131,9 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     NSString *url = [chat[@"photo"] isKindOfClass:[NSString class]] ? chat[@"photo"] : nil;
     self.rgAvatarURL = url;
     UIImage *pic = [RGImages cachedCircle:url side:54];
-    self.rgAvatar.image = pic ?: [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
+    // (0.7.5: a row may bring its own picture: Archived Chats, topics.)
+    UIImage *icon = [chat[@"icon"] isKindOfClass:[UIImage class]] ? chat[@"icon"] : nil;
+    self.rgAvatar.image = icon ?: pic ?: [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
     if (url.length && !pic) {
         __weak RGChatCell *weakSelf = self;
         [RGImages circle:url side:54 done:^(UIImage *image) {
@@ -177,6 +188,22 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
     }
     self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : RGColor(0x808080, 0x8b96a2);
+    // A search result (0.7.5): the words found in bold, like the website.
+    NSString *match = [chat[@"match"] isKindOfClass:[NSString class]] ? chat[@"match"] : nil;
+    if (match.length && self.rgPreview.text.length) {
+        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:self.rgPreview.text attributes:@{
+            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: self.rgPreview.textColor }];
+        NSString *t = self.rgPreview.text;
+        NSRange r = NSMakeRange(0, t.length);
+        while (YES) {
+            NSRange found = [t rangeOfString:match options:NSCaseInsensitiveSearch range:r];
+            if (found.location == NSNotFound) break;
+            [a addAttributes:@{ NSFontAttributeName: [UIFont boldSystemFontOfSize:self.rgPreview.font.pointSize],
+                                NSForegroundColorAttributeName: RGColor(0x333333, 0xd0d6dc) } range:found];
+            r = NSMakeRange(NSMaxRange(found), t.length - NSMaxRange(found));
+        }
+        self.rgPreview.attributedText = a;
+    }
 
     NSInteger unread = [chat[@"unread"] integerValue];
     BOOL muted = [chat[@"muted"] boolValue];
@@ -194,15 +221,60 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         self.rgBadge.hidden = YES;
     }
     self.rgMention.hidden = [chat[@"mentions"] integerValue] <= 0;
+    self.rgHeart.hidden = [chat[@"reactions"] integerValue] <= 0;
+    // Topics have no picture (0.7.5): the text starts at the left.
+    self.rgNoAvatar = [chat[@"noAvatar"] boolValue];
+    self.rgAvatar.hidden = self.rgNoAvatar;
+    if (self.rgNoAvatar) self.rgOnlineDot.hidden = YES;
     self.rgPin.hidden = !(unread <= 0 && [chat[@"pinned"] boolValue]);
     self.rgMute.hidden = !muted;
     [self setNeedsLayout];
 }
 
+// The website's heart (viewBox 16: M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3
+// 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7
+// 13.5 10.6 8 14 8 14z), white, 12 pt.
+// The blue dot with a ring in the row's color.
++ (UIImage *)onlineDot {
+    static UIImage *dots[2];
+    NSInteger t = RGThemeIndex;
+    if (dots[t]) return dots[t];
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(14, 14), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [rowColor() setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(0, 0, 14, 14));
+    [[UIColor colorWithRed:0.30 green:0.62 blue:0.95 alpha:1] setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(2, 2, 10, 10));
+    dots[t] = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return dots[t];
+}
+
++ (UIImage *)heartImage {
+    static UIImage *image;
+    if (image) return image;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(12, 12), NO, 0);
+    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 12.0f / 16, 12.0f / 16);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(8, 14)];
+    [p addCurveToPoint:CGPointMake(2.5, 6.7) controlPoint1:CGPointMake(8, 14) controlPoint2:CGPointMake(2.5, 10.6)];
+    [p addCurveToPoint:CGPointMake(5.8, 3) controlPoint1:CGPointMake(2.5, 4.6) controlPoint2:CGPointMake(4, 3)];
+    [p addCurveToPoint:CGPointMake(8, 4.3) controlPoint1:CGPointMake(6.9, 3) controlPoint2:CGPointMake(7.6, 3.6)];
+    [p addCurveToPoint:CGPointMake(10.2, 3) controlPoint1:CGPointMake(8.4, 3.6) controlPoint2:CGPointMake(9.1, 3)];
+    [p addCurveToPoint:CGPointMake(13.5, 6.7) controlPoint1:CGPointMake(12, 3) controlPoint2:CGPointMake(13.5, 4.6)];
+    [p addCurveToPoint:CGPointMake(8, 14) controlPoint1:CGPointMake(13.5, 10.6) controlPoint2:CGPointMake(8, 14)];
+    [p closePath];
+    [[UIColor whiteColor] setFill];
+    [p fill];
+    image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.contentView.bounds.size.width;
-    CGFloat left = 72;
+    CGFloat left = self.rgNoAvatar ? 14 : 72;
     CGSize timeSize = [self.rgTime.text sizeWithFont:self.rgTime.font];
     self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9, timeSize.width, 18);
     CGSize tickSize = self.rgTicks.image ? self.rgTicks.image.size : CGSizeZero;
@@ -228,6 +300,10 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     }
     if (!self.rgMention.hidden) {
         self.rgMention.frame = CGRectMake(right - 20, 38, 20, 20);
+        right -= 24;
+    }
+    if (!self.rgHeart.hidden) {
+        self.rgHeart.frame = CGRectMake(right - 20, 38, 20, 20);
         right -= 24;
     }
     // (Top-aligned: a UILabel centers its text vertically.)
