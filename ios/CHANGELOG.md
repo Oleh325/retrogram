@@ -3,6 +3,31 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.1.17
+
+Includes the website's 1.0.x (already the app's way: forum counts from
+their topics, its own previews, times in the phone's time zone) and
+1.1.0-1.1.2. From now on the app and the website share one version
+number. (Needs server 1.1.17.)
+
+- Stickers in chats, without a bubble: video stickers move, animated
+  (Lottie) ones show their still picture. A tap opens the sticker's pack:
+  Add / Remove N Stickers, and a tap on one there sends it or adds it to
+  (removes it from) Favorites; holding shows it big
+- The smiley between the box and Send opens stickers and GIFs in the
+  keyboard's place: Recent (Favorites with Edit, then Recently used), My
+  GIFs, and each of your packs as tabs at the bottom; search stickers by
+  emoji or word, or GIFs on the GIF tab (more load as you scroll). A tap
+  sends (as a reply when one is set up); holding a sticker shows it big,
+  holding a GIF offers Add to / Remove from My GIFs. The last tab is
+  remembered, the lists show at once next time (kept on the phone, then
+  refreshed), pack covers load first, My GIFs come 30 at a time, and GIFs
+  play while in view
+- One paperclip instead of the camera and the paperclip, for more room in
+  the box: Take Photo or Video / Choose Existing
+- The message menu adds Add to / Remove from Favorites for a sticker and
+  Add to / Remove from My GIFs for a GIF
+
 ## 0.9.8
 
 Includes the website's 0.9.0-0.9.8 (0.9.8: a security check of the app

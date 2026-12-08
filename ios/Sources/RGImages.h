@@ -38,6 +38,18 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 // The plain picture, decoded (for the viewer).
 + (void)full:(NSString *)url done:(RGImageDone)done;
 
+// Moves these (if waiting) to the front of the queue, urls[0] first
+// (1.1.17: the queue takes the newest first, so a grid loaded from the
+// bottom up and the panel's pack covers came last).
++ (void)prioritize:(NSArray *)urls;
+
+// Stickers (1.1.17): the picture fitted in size, transparency kept.
++ (UIImage *)cachedSticker:(NSString *)url size:(CGSize)size;
++ (void)sticker:(NSString *)url size:(CGSize)size done:(RGImageDone)done;
+// A video sticker's looping GIF as an animated UIImage at size (frames
+// drawn at 1x: iOS 6 keeps them all in memory; the last 3 are kept).
++ (void)animation:(NSString *)url size:(CGSize)size done:(RGImageDone)done;
+
 // Telegram's minithumbnail (base64 JPEG, ~40 px) drawn at size, rounded.
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners;
 // Its own size in pixels (for its shape), or zero.

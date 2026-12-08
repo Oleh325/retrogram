@@ -19,6 +19,7 @@
 #import "RGPickers.h"
 #import "RGScheduledViewController.h"
 #import "RGAssetPicker.h"
+#import "RGStickers.h"
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
 @interface UIView (RGTakesDrags)
@@ -26,7 +27,7 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -47,7 +48,10 @@ static const NSUInteger kMaxAttachments = 10;
 // processing / ready / error), token, progress, duration }
 @property (nonatomic, strong) NSMutableArray *rgAttachments;
 @property (nonatomic, strong) UIScrollView *rgAttach;
-@property (nonatomic, strong) UIButton *rgAttachButton, *rgCameraButton;
+@property (nonatomic, strong) UIButton *rgAttachButton;
+@property (nonatomic, strong) UIButton *rgSmiley;              // opens the stickers (1.1.17)
+@property (nonatomic, strong) RGStickerPanel *rgStickers;
+@property (nonatomic, assign) BOOL rgStickersOpen;
 // 0.9.8: scheduled messages
 @property (nonatomic, strong) UIButton *rgSchedLink;
 @property (nonatomic, assign) NSInteger rgScheduledCount;
@@ -344,19 +348,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgStripTitle = stripTitle;
     self.rgStripText = stripText;
 
-    // Like the website's: the camera (a photo or video), and the paperclip
-    // (several photos and videos from the library) (0.9.8).
-    UIButton *camera = [UIButton buttonWithType:UIButtonTypeCustom];
-    camera.frame = CGRectMake(2, 5, 34, 34);
-    camera.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
-    camera.accessibilityLabel = @"Camera";
-    [camera setImage:[self cameraImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
-    [camera setImage:[self cameraImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
-    [camera addTarget:self action:@selector(cameraTapped) forControlEvents:UIControlEventTouchUpInside];
-    [bar addSubview:camera];
-    self.rgCameraButton = camera;
+    // The paperclip (1.1.17: one button, for room in the box): Take Photo
+    // or Video / Choose Existing (several photos and videos at once).
     UIButton *clip = [UIButton buttonWithType:UIButtonTypeCustom];
-    clip.frame = CGRectMake(34, 5, 34, 34);
+    clip.frame = CGRectMake(2, 5, 34, 34);
     clip.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
     clip.accessibilityLabel = @"Attach";
     [clip setImage:[self clipImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
@@ -392,7 +387,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [bar addSubview:sched];
     self.rgSchedLink = sched;
 
-    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(70, 7, b.size.width - 70 - 8 - 34 - 6, 30)];
+    // The box between the paperclip and the smiley (1.1.17).
+    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(40, 7, b.size.width - 40 - 4 - 32 - 4 - 34 - 6, 30)];
     input.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     if ([RGTheme dark]) {
         // iOS 6 draws a rounded field white whatever its color: the
@@ -406,10 +402,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     } else {
         input.borderStyle = UITextBorderStyleRoundedRect;
     }
-    // Room at the right end too (0.9.8): typed text ran into the box's
-    // round end (the dark picture had padding only on the left).
+    // Room at the right end (0.9.8): typed text ran into the box's round end.
     input.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, [RGTheme dark] ? 10 : 4, 30)];
     input.rightViewMode = UITextFieldViewModeAlways;
+    // The smiley between the box and Send (1.1.17): stickers and GIFs.
+    UIButton *smiley = [UIButton buttonWithType:UIButtonTypeCustom];
+    smiley.frame = CGRectMake(b.size.width - 6 - 34 - 4 - 32, 6, 32, 32);
+    smiley.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    smiley.accessibilityLabel = @"Stickers";
+    smiley.adjustsImageWhenHighlighted = NO;
+    [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
+    [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
+    [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateSelected];
+    [smiley addTarget:self action:@selector(smileyTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.rgSmiley = smiley;
     input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     input.font = [UIFont systemFontOfSize:16];
     input.placeholder = @"Message";
@@ -418,6 +424,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     input.delegate = self;
     [bar addSubview:input];
     self.rgInput = input;
+    [bar addSubview:smiley];
 
     // The round blue button with the paper plane (0.2.0, like the website).
     UIButton *send = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -873,6 +880,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [self.rgTimer invalidate];
     self.rgTimer = nil;
     [self.rgInput resignFirstResponder];
+    [self closeStickers:NO];
     [self saveToCache];
     [self saveDraft];
     // Back to the list: the voice message or song stops (like the website's).
@@ -883,6 +891,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)keyboardMoves:(NSNotification *)note {
     BOOL atBottom = [self isAtBottom];
+    // The box got the keyboard: the sticker panel goes (its own search box
+    // keeps it, short, over the keyboard).
+    BOOL showing = [note.name isEqualToString:UIKeyboardWillShowNotification];
+    if (showing && self.rgStickersOpen && !self.rgStickers.searching) {
+        self.rgStickersOpen = NO;
+        self.rgSmiley.selected = NO;
+        [self.rgStickers closed];
+        [self.rgStickers removeFromSuperview];
+    }
     CGRect end = [self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
     CGFloat covered = [note.name isEqualToString:UIKeyboardWillHideNotification] ? 0
         : MAX(0, self.view.bounds.size.height - end.origin.y);
@@ -929,11 +946,112 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     CGRect b = self.view.bounds;
     CGFloat bar = [self barHeight];
     CGFloat top = self.rgPinned.hidden ? 0 : kPinnedHeight;
-    self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - bar, b.size.width, bar);
+    // The sticker panel (1.1.17): in the keyboard's place, or short over
+    // the keyboard while its search box is typed in.
+    CGFloat panel = self.rgStickersOpen ? (self.rgStickers.searching ? [RGStickerPanel searchHeight] : [RGStickerPanel height]) : 0;
+    CGFloat bottom = self.rgKeyboard + panel;
+    if (self.rgStickersOpen) self.rgStickers.frame = CGRectMake(0, b.size.height - bottom, b.size.width, panel);
+    self.rgBar.frame = CGRectMake(0, b.size.height - bottom - bar, b.size.width, bar);
     [self layoutBarParts];
     [self placeButtons];
     [self layoutSuggestions];
-    self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - self.rgKeyboard - bar - top);
+    self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - bottom - bar - top);
+}
+
+#pragma mark - stickers and GIFs (1.1.17, the website's 1.1.0-1.1.2)
+
+- (void)smileyTapped {
+    if (self.rgStickersOpen) {
+        // Back to the keyboard.
+        [self.rgInput becomeFirstResponder];
+        return;
+    }
+    if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
+        [self tell:@"Stickers can't be sent while editing or forwarding."];
+        return;
+    }
+    // (One panel for all chats: it opens with what it showed last.)
+    RGStickerPanel *panel = [RGStickerPanel shared];
+    panel.chatId = self.rgChatId;
+    __weak RGChatViewController *weakSelf = self;
+    panel.onSend = ^(NSDictionary *fields) { [weakSelf sendPicked:fields]; };
+    panel.onSearching = ^(BOOL searching) {
+        RGChatViewController *me = weakSelf;
+        if (!me || !me.rgStickersOpen) return;
+        [UIView animateWithDuration:0.25 animations:^{ [me layoutForKeyboard]; }];
+        [me scrollToBottom:NO];
+    };
+    self.rgStickers = panel;
+    BOOL atBottom = [self isAtBottom];
+    self.rgStickersOpen = YES;
+    self.rgSmiley.selected = YES;
+    [self.view addSubview:self.rgStickers];
+    [self.rgStickers opened];
+    if (self.rgInput.isFirstResponder) {
+        // The keyboard goes, the panel takes its place (keyboardMoves:
+        // lays it out).
+        [self.rgInput resignFirstResponder];
+    } else {
+        CGRect f = self.rgStickers.frame;
+        f.origin.y = self.view.bounds.size.height;
+        self.rgStickers.frame = f;
+        [UIView animateWithDuration:0.25 animations:^{
+            [self layoutForKeyboard];
+            if (atBottom) [self scrollToBottom:NO];
+        }];
+    }
+}
+
+- (void)closeStickers:(BOOL)animated {
+    if (!self.rgStickersOpen) return;
+    [self.rgStickers endSearch];
+    self.rgStickersOpen = NO;
+    self.rgSmiley.selected = NO;
+    RGStickerPanel *panel = self.rgStickers;
+    [panel closed];
+    void (^moves)(void) = ^{
+        CGRect f = panel.frame;
+        f.origin.y = self.view.bounds.size.height;
+        panel.frame = f;
+        [self layoutForKeyboard];
+    };
+    if (!animated) { moves(); [panel removeFromSuperview]; return; }
+    [UIView animateWithDuration:0.25 animations:moves completion:^(BOOL done) {
+        if (!self.rgStickersOpen) [panel removeFromSuperview];
+    }];
+}
+
+// Sends what the panel or a pack picked (fields: sticker / gif / inline),
+// answered like /send.
+- (void)sendPicked:(NSDictionary *)picked {
+    if (self.rgSending) return;
+    NSMutableDictionary *fields = [picked mutableCopy];
+    if ([self.rgMode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
+    NSString *since = [self sinceQuery];
+    if (since.length) fields[@"since"] = [since substringFromIndex:6];
+    self.rgSending = YES;
+    self.rgAround = NO;
+    BOOL replying = [self.rgMode isEqualToString:@"reply"];
+    if (replying) [self setMode:nil];
+    long long replyId = [fields[@"reply_to"] longLongValue];
+    [[RGAPI shared] post:[self path:@"/sticker"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        self.rgSending = NO;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) {
+            if (replying && !self.rgMode) { self.rgMode = @"reply"; self.rgModeId = replyId; [self showStrip]; }
+            [self tell:error ?: @"Couldn't send it."];
+            return;
+        }
+        [self apply:json];
+        [self scrollToBottom:YES];
+    }];
+}
+
+- (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set {
+    __weak RGChatViewController *weakSelf = self;
+    BOOL canSend = !self.rgInput.hidden && ![self.rgMode isEqualToString:@"edit"] && ![self.rgMode isEqualToString:@"forward"];
+    [self.rgInput resignFirstResponder];
+    [RGStickerPack showSet:set in:self.navigationController.view ?: self.view
+        send:canSend ? ^(NSDictionary *fields) { [weakSelf sendPicked:fields]; } : nil];
 }
 
 #pragma mark - loading
@@ -1003,7 +1121,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgBlock.hidden = !block || button;
     self.rgBarButton.hidden = !button;
     if (button) [self.rgBarButton setTitle:self.rgJoin ? @"Join" : (self.rgMuted ? @"Unmute" : @"Mute") forState:UIControlStateNormal];
-    self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = self.rgCameraButton.hidden = !!block;
+    self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = self.rgSmiley.hidden = !!block;
     if (block) [self.rgInput resignFirstResponder];
 }
 
@@ -1730,30 +1848,6 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return image;
 }
 
-// The website's camera icon (icons.js): a body with a raised top and a lens.
-- (UIImage *)cameraImage:(UIColor *)color {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
-    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 22.0f / 24, 22.0f / 24);
-    UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(3, 8)];
-    [p addLineToPoint:CGPointMake(7, 8)];
-    [p addLineToPoint:CGPointMake(9, 5)];
-    [p addLineToPoint:CGPointMake(15, 5)];
-    [p addLineToPoint:CGPointMake(17, 8)];
-    [p addLineToPoint:CGPointMake(21, 8)];
-    [p addLineToPoint:CGPointMake(21, 19)];
-    [p addLineToPoint:CGPointMake(3, 19)];
-    [p closePath];
-    [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(8.5, 9.5, 7, 7)]];
-    p.lineWidth = 2;
-    p.lineJoinStyle = kCGLineJoinRound;
-    [color setStroke];
-    [p stroke];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
 - (BOOL)canAttach {
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
         [self tell:@"Photos can't be added while editing or forwarding."];
@@ -1763,17 +1857,24 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return YES;
 }
 
-// The camera: a photo or a video (without one, a pick from the library).
-- (void)cameraTapped {
-    if (![self canAttach]) return;
-    BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
-    [self pickFrom:camera ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary];
-}
-
-// The paperclip: several from the library at once.
+// The paperclip (1.1.17): the camera or the library (iOS's own words).
 - (void)attachTapped {
     if (![self canAttach]) return;
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) { [self chooseExisting]; return; }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil
+        otherButtonTitles:@"Take Photo or Video", @"Choose Existing", nil];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.tag = kAttachSheet;
     [self.rgInput resignFirstResponder];
+    [self closeStickers:YES];
+    [sheet showInView:self.view];
+}
+
+// Several from the library at once.
+- (void)chooseExisting {
+    if (![self canAttach]) return;
+    [self.rgInput resignFirstResponder];
+    [self closeStickers:NO];
     __weak RGChatViewController *weakSelf = self;
     UINavigationController *picker = [RGAssetPicker pickerWithMax:kMaxAttachments - self.rgAttachments.count done:^(NSArray *assets) {
         RGChatViewController *me = weakSelf;
@@ -2410,6 +2511,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         text = [kind isEqual:@"voice"] ? @"Voice message" : [kind isEqual:@"note"] ? @"Video message" : [kind isEqual:@"gif"] ? @"GIF"
             : [kind isEqual:@"video"] ? @"Video" : [media[@"title"] length] ? media[@"title"] : @"File";
     }
+    NSDictionary *st = [m[@"sticker"] isKindOfClass:[NSDictionary class]] ? m[@"sticker"] : nil;
+    if (!text.length && st) text = [st[@"emoji"] length] ? [st[@"emoji"] stringByAppendingString:@" Sticker"] : @"Sticker";
     if (!text.length) text = [m[@"albumItems"] count] > 1 ? @"Album" : [m[@"photo"] isKindOfClass:[NSDictionary class]]
         ? ([m[@"photo"][@"video"] boolValue] ? @"Video" : @"Photo") : @"Message";
     return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
@@ -2502,6 +2605,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
     if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
     if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+    // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
+    if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
+        [actions addObject:[p[@"sticker"][@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
+    if ([p[@"gif"] isKindOfClass:[NSDictionary class]])
+        [actions addObject:[p[@"gif"][@"saved"] boolValue] ? @"Remove from My GIFs" : @"Add to My GIFs"];
     BOOL canDelete = [p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue];
     if (!actions.count && !canDelete && !reactions.count) {
         if (error && status != 404) [self tell:error];
@@ -2546,6 +2654,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
     else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
     else if ([title isEqualToString:@"Forward"]) [self forward:m];
+    else if ([title hasSuffix:@" Favorites"] || [title hasSuffix:@" My GIFs"]) {
+        BOOL fav = [title hasSuffix:@" Favorites"];
+        NSDictionary *fields = @{ @"chat": @(self.rgChatId), @"msg": m[@"id"] ?: @0, @"on": [title hasPrefix:@"Add"] ? @"1" : @"0" };
+        [[RGAPI shared] post:fav ? @"/api/v1/stickers/favorite" : @"/api/v1/stickers/gif" fields:fields done:^(NSInteger status, id json, NSString *error) {
+            if (error) [self tell:error];
+        }];
+    }
     else if ([title hasPrefix:@"Save "]) [self saveAll:[self saveItems:m]];
     else if ([title isEqualToString:@"Open In..."]) {
         NSString *file = [[RGMedia shared] fileFor:m[@"media"]];
@@ -2556,6 +2671,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
     if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
     if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
+    if (sheet.tag == kAttachSheet) {
+        if (index == sheet.firstOtherButtonIndex) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
+        else if (index == sheet.firstOtherButtonIndex + 1) [self chooseExisting];
+        return;
+    }
     // Delete's second step.
     NSDictionary *m = self.rgSheetMsg;
     self.rgSheetMsg = nil;
@@ -2566,7 +2686,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 

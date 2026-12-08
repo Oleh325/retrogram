@@ -26,6 +26,9 @@
 // on a sender's name or picture in a group (their info).
 - (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on;
 - (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message;
+@optional
+// 1.1.17: a tap on a sticker (its pack; set: its id).
+- (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown

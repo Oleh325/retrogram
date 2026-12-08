@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.1.16**
+**Current version: 1.1.17**
 
 ## Features
 
@@ -338,6 +338,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.1.17 | App API for app 1.1.17 (the app and the website share one version number from now on): stickers in messages (`sticker`: still / anim pictures, set), the sticker and GIF picker (`/api/v1/stickers/tabs`, `/list`, `/pack`), favorites, My GIFs and packs (`POST /api/v1/stickers/favorite|gif|pack`) and sending them (`/api/v1/chat/:id/sticker`); My GIFs 30 at a time, and a picked GIF's file for the app to play (`/api/v1/gif/<file>/<unique id>`, only GIFs the picker offered) |
 | 1.1.16 | App API for app 0.9.8: sending photos and videos (`/api/v1/chat/:id/upload`, then `media` tokens on send) and scheduled sends (`schedule`), reactions on messages and `/react`, drafts (`draft` in the chat answer, `/draft`), leaving a group (`/leave`; `canJoin` / `canLeave` in the info), the scheduled list (`/scheduled`, Send now / Delete), chat info (`/api/v1/chat/:id/info`, contact, block, share) and shared media (`/info/photos|voice|files|links`). Security: sending a scheduled message now and deleting a contact count as actions; crash reports are also capped at 30 an hour in all. Emoji pictures from Telegram are trimmed to what's drawn (`?v=tg2`: the unicorn reaction was half the size of the others) |
 | 1.1.15 | App API for app 0.8.1: messages carry `media` (kind, `/media` link, ready, size, duration, name), GIFs and video messages are preview tiles too, `/media?as=video` gives a GIF as an MP4 for the app to loop; voice messages carry their `waveform` (0-31 values) for app 0.8.2 |
 | 1.1.14 | App API for app 0.7.5: chat lists by folder and the archive (with the folder tabs and the Archived chats row), the hold sheet's actions, topics, comments, folders (edit, save, delete), unread mentions and reactions, the unread line, @ suggestions; action errors as JSON for the app |

@@ -1,8 +1,10 @@
 #import "RGImages.h"
 #import "RGAPI.h"
+#import <ImageIO/ImageIO.h>
 
 static NSCache *drawn;                 // finished pictures, by key
 static NSCache *fulls;                 // full-size pictures (big: only a few)
+static NSCache *animations;            // video stickers' frames (1.1.17)
 static NSMutableDictionary *waiting;   // url -> blocks waiting for its data
 static NSMutableArray *queue;          // urls not started yet
 static NSInteger active;
@@ -64,6 +66,8 @@ static const NSInteger kMaxActive = 3;
     drawn.countLimit = 300;
     fulls = [[NSCache alloc] init];
     fulls.countLimit = 4;
+    animations = [[NSCache alloc] init];
+    animations.countLimit = 3;
     waiting = [NSMutableDictionary dictionary];
     queue = [NSMutableArray array];
     running = [NSMutableDictionary dictionary];
@@ -127,6 +131,15 @@ static const NSInteger kMaxActive = 3;
     waiting[url] = [NSMutableArray arrayWithObject:[done copy]];
     [queue addObject:url];
     [self next];
+}
+
++ (void)prioritize:(NSArray *)urls {
+    // (The queue is taken from its end.)
+    for (NSString *url in [urls reverseObjectEnumerator]) {
+        if (![url isKindOfClass:[NSString class]] || ![queue containsObject:url]) continue;
+        [queue removeObject:url];
+        [queue addObject:url];
+    }
 }
 
 + (void)next {
@@ -278,6 +291,69 @@ static UIImage *render(UIImage *image, CGSize size, BOOL circle, UIEdgeInsets co
         dispatch_async(dispatch_get_main_queue(), ^{
             if (image) [drawn setObject:image forKey:key];
             done(image);
+        });
+    }];
+}
+
+#pragma mark - stickers (1.1.17)
+
+// Fitted inside size, centered, on a clear background.
+static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
+    if (!image || size.width < 1 || size.height < 1) return nil;
+    UIGraphicsBeginImageContextWithOptions(size, NO, scale);
+    CGContextSetInterpolationQuality(UIGraphicsGetCurrentContext(), kCGInterpolationHigh);
+    CGSize s = image.size;
+    CGFloat k = MIN(size.width / MAX(1, s.width), size.height / MAX(1, s.height));
+    CGSize d = CGSizeMake(roundf(s.width * k), roundf(s.height * k));
+    [image drawInRect:CGRectMake(roundf((size.width - d.width) / 2), roundf((size.height - d.height) / 2), d.width, d.height)];
+    UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return out;
+}
+
++ (NSString *)stickerKey:(NSString *)url size:(CGSize)size {
+    return [NSString stringWithFormat:@"s%.0fx%.0f|%@", size.width, size.height, url];
+}
+
++ (UIImage *)cachedSticker:(NSString *)url size:(CGSize)size {
+    return [self cached:url key:[self stickerKey:url size:size]];
+}
+
++ (void)sticker:(NSString *)url size:(CGSize)size done:(RGImageDone)done {
+    [self drawn:url key:[self stickerKey:url size:size] make:^UIImage *(UIImage *image) {
+        return fitted(image, size, [UIScreen mainScreen].scale);
+    } done:done];
+}
+
++ (void)animation:(NSString *)url size:(CGSize)size done:(RGImageDone)done {
+    if (!url.length) { done(nil); return; }
+    NSString *key = [self stickerKey:url size:size];
+    UIImage *have = [animations objectForKey:key];
+    if (have) { done(have); return; }
+    [self data:url done:^(NSData *data) {
+        UIImage *animated = nil;
+        CGImageSourceRef src = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
+        if (src) {
+            size_t n = CGImageSourceGetCount(src);
+            NSMutableArray *frames = [NSMutableArray array];
+            NSTimeInterval total = 0;
+            for (size_t i = 0; i < n && i < 90; i++) {
+                CGImageRef f = CGImageSourceCreateImageAtIndex(src, i, NULL);
+                if (!f) continue;
+                NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, i, NULL));
+                NSDictionary *gif = props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
+                double delay = [gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
+                total += delay >= 0.02 ? delay : 0.1;
+                UIImage *frame = fitted([UIImage imageWithCGImage:f], size, 1);
+                CGImageRelease(f);
+                if (frame) [frames addObject:frame];
+            }
+            CFRelease(src);
+            if (frames.count > 1) animated = [UIImage animatedImageWithImages:frames duration:total];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (animated) [animations setObject:animated forKey:key];
+            done(animated);
         });
     }];
 }

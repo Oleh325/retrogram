@@ -802,9 +802,11 @@ their own session.
 A native UIKit app for iOS 6 (armv7, Objective-C with ARC, Theos on
 Linux/WSL; setup in `ios/README.md`). It goes through the website's
 releases again, in order (app 0.0.1 = login and the chat list), up to
-1.1.x; after that the website only gets fixes. App versions are separate
-(`ios/Resources/Info.plist` and `ios/control`); a tag `app-vX.Y.Z` makes
-GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
+1.1.x; after that the website only gets fixes. From 1.1.17 the app and
+the website share one version number (`package.json`,
+`ios/Resources/Info.plist` and `ios/control` all the same; before that the
+app had its own, up to 0.9.8); a tag `app-vX.Y.Z` makes GitHub build and
+publish the IPA (`.github/workflows/app-release.yml`).
 
 - **API** (`/api/v1/...` in server.js): JSON for the app, on the same
   visitor sessions (the `rg_sid` cookie, kept by iOS's cookie storage) and
@@ -863,8 +865,36 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
   - Emoji pictures from Telegram are trimmed of empty margins
     (`trimmedPng`, files `tg2-*`, URLs `?v=tg2`; old `tg-*` files are
     trimmed when Telegram can't be asked).
-- **App 0.9.8:** the camera button (`cameraTapped`, UIImagePickerController,
-  videos at 640 x 480) and the paperclip (`RGAssetPicker`, AssetsLibrary:
+- **1.1.17 (stickers and GIFs):** `apiMessage` gives a drawable
+  sticker as `sticker` { w, h (fit in 150), still, anim, emoji, set } and
+  no text; the bar is paperclip | box | smiley | Send. `RGMessageCell`
+  draws it without a bubble (`prepareSticker`:
+  name / quote on a small bubble above, the time on a dark pill), a tap
+  opens `RGStickerPack` (else the menu). `RGImages sticker:` keeps the
+  transparency, `animation:` decodes a video sticker's GIF with ImageIO
+  into an animated UIImage at 1x (3 kept: iOS 6 holds every frame). The
+  smiley is the box's `rightView`; `RGStickerPanel` (RGStickers.m) sits
+  in the keyboard's place (`rgStickersOpen` in `layoutForKeyboard`; the
+  box's keyboard closes it; its own search box makes it short, over the
+  keyboard: `searching`, set in `textFieldShouldBeginEditing`). API:
+  `/api/v1/stickers/tabs`, `/list?tab=&q=&offset=&chat=` ({ sections:
+  [{ title, edit, items }], next, empty }; items `apiSticker` / `apiGif`),
+  `/pack?set=`, POST `/stickers/favorite|gif|pack` ({ ok }), and `POST
+  /api/v1/chat/:id/sticker` answering like send; all through the
+  session's `offered` like the website's. The tab is `RGStickerTab` in
+  NSUserDefaults; a pack change posts `RGStickerSetsChanged`. One panel
+  for all chats (`+shared`, new after a theme change); lists without a
+  search are kept in memory and `Library/Caches/stickers/` and shown at
+  once, then refreshed (redrawn only when the answer changed); pack
+  covers, then the grid top-down, go first in RGImages' queue
+  (`prioritize:`; it takes the newest first). My GIFs come 30 at a time
+  (`offset`). GIF items carry `media` (`/api/v1/gif/<file id>/<unique
+  id>`, served like `/media` from `offeredGif`), loaded by RGMedia and
+  looped in view (`RGLoopView`, at most 4).
+- **App 0.9.8:** the camera button (1.1.17: merged into the paperclip's
+  Take Photo or Video / Choose Existing sheet, `kAttachSheet`;
+  UIImagePickerController, videos at 640 x 480) and the paperclip
+  (`chooseExisting`: `RGAssetPicker`, AssetsLibrary:
   iOS 6's picker takes one item; it opens on the Camera Roll, ticks up to
   10, the library is one shared `ALAssetsLibrary` so assets stay valid)
   put picks in `rgAttachments` (a row over the box, `layoutBarParts`

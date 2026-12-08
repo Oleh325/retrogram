@@ -166,4 +166,4 @@ function packView(pack, favs) {
   return html`<div class="pack-head"><a href="#" class="pack-close" aria-label="Close">&#215;</a><span class="pack-title">${pack.title}</span></div><div class="pack-grid sp-scroll">${stickerGrid(pack.stickers, 'This pack is empty.', favs)}</div><a href="#" class="pack-toggle${pack.installed ? ' remove' : ''}" data-pack="${pack.id}" data-on="${pack.installed ? '0' : '1'}">${pack.installed ? 'Remove ' + n + ' Stickers' : 'Add ' + n + ' Stickers'}</a>`;
 }
 
-module.exports = { recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };
+module.exports = { fitSticker: fit, recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };

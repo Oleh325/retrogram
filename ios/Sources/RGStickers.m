@@ -1,0 +1,967 @@
+#import "RGStickers.h"
+#import "RGAPI.h"
+#import "RGImages.h"
+#import "RGTheme.h"
+#import "RGMedia.h"
+#import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
+
+// A GIF looping in its grid cell (1.1.17): the MP4 RGMedia got (?as=video,
+// like the chat's), silent.
+@interface RGLoopView : UIView
+@property (nonatomic, copy) NSString *file;
+- (void)playFile:(NSString *)file;
+- (void)stop;
+@end
+
+@implementation RGLoopView
++ (Class)layerClass { return [AVPlayerLayer class]; }
+- (void)playFile:(NSString *)file {
+    if ([self.file isEqualToString:file]) return;
+    [self stop];
+    self.file = file;
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:file]];
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+    player.actionAtItemEnd = AVPlayerActionAtItemEndNone;
+    AVPlayerLayer *l = (AVPlayerLayer *)self.layer;
+    l.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    l.player = player;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(ended:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
+    [player play];
+}
+- (void)ended:(NSNotification *)note {
+    AVPlayer *p = ((AVPlayerLayer *)self.layer).player;
+    [p seekToTime:kCMTimeZero];
+    [p play];
+}
+- (void)stop {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    AVPlayerLayer *l = (AVPlayerLayer *)self.layer;
+    [l.player pause];
+    l.player = nil;
+    self.file = nil;
+}
+- (void)dealloc { [self stop]; }
+@end
+
+// Lists kept (1.1.17): in memory, and on disk for those without a search
+// (tabs, Recent, My GIFs, packs), so the panel shows them at once and
+// refreshes them quietly.
+static NSMutableDictionary *keptLists;
+
+static NSString *keptPath(NSString *key) {
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"stickers"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *name = [NSString stringWithFormat:@"%lu-%lu.json", (unsigned long)[[RGAPI shared].server hash], (unsigned long)[key hash]];
+    return [dir stringByAppendingPathComponent:name];
+}
+
+static id keptList(NSString *key) {
+    if (!keptLists) keptLists = [NSMutableDictionary dictionary];
+    id have = keptLists[key];
+    if (have) return have;
+    NSData *data = [NSData dataWithContentsOfFile:keptPath(key)];
+    have = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    if (have) keptLists[key] = have;
+    return have;
+}
+
+static void keepList(NSString *key, id json, BOOL disk) {
+    if (!keptLists) keptLists = [NSMutableDictionary dictionary];
+    keptLists[key] = json;
+    if (!disk) return;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
+    if (data) [data writeToFile:keptPath(key) atomically:YES];
+}
+
+static const CGFloat kPanelH = 216, kSearchPanelH = 150;
+static const CGFloat kSearchRowH = 38, kTabsH = 40;
+static const CGFloat kPicture = 52;      // a sticker in a grid cell
+static const CGFloat kGifH = 80;
+
+#pragma mark - shared bits
+
+// A sticker's shape fitted in box x box.
+static CGSize fitIn(NSDictionary *item, CGFloat box) {
+    CGFloat w = MAX(1, [item[@"w"] floatValue] ?: 512), h = MAX(1, [item[@"h"] floatValue] ?: 512);
+    CGFloat k = MIN(box / w, box / h);
+    return CGSizeMake(MAX(1, roundf(w * k)), MAX(1, roundf(h * k)));
+}
+
+static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
+
+// A grid cell: a sticker picture, or a GIF's preview with "GIF".
+static UIButton *itemButton(NSDictionary *item, CGRect frame) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = frame;
+    b.showsTouchWhenHighlighted = YES;
+    UIImageView *pic = [[UIImageView alloc] init];
+    pic.tag = 1;
+    pic.userInteractionEnabled = NO;
+    [b addSubview:pic];
+    if ([item[@"kind"] isEqual:@"gif"]) {
+        CGRect r = CGRectInset(b.bounds, 1, 1);
+        pic.frame = r;
+        UIEdgeInsets k = UIEdgeInsetsMake(4, 4, 4, 4);
+        NSString *mini = str(item[@"mini"]);
+        if (mini.length) pic.image = [RGImages mini:mini size:r.size corners:k];
+        else pic.backgroundColor = RGColor(0xdfe4e8, 0x2a323c);
+        NSString *url = str(item[@"preview"]);
+        UIImage *have = [RGImages cachedPhoto:url size:r.size corners:k];
+        if (have) pic.image = have;
+        else if (url.length) {
+            __weak UIImageView *weakPic = pic;
+            [RGImages photo:url size:r.size corners:k done:^(UIImage *image) { if (image) { weakPic.image = image; weakPic.backgroundColor = nil; } }];
+        }
+        UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(r.origin.x + 4, CGRectGetMaxY(r) - 18, 28, 14)];
+        tag.text = @"GIF";
+        tag.font = [UIFont boldSystemFontOfSize:10];
+        tag.textAlignment = NSTextAlignmentCenter;
+        tag.textColor = [UIColor whiteColor];
+        tag.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+        tag.layer.cornerRadius = 3;
+        tag.userInteractionEnabled = NO;
+        [b addSubview:tag];
+        return b;
+    }
+    CGSize s = fitIn(item, kPicture);
+    pic.frame = CGRectMake(roundf((frame.size.width - s.width) / 2), roundf((frame.size.height - s.height) / 2), s.width, s.height);
+    NSString *url = str(item[@"src"]);
+    UIImage *have = [RGImages cachedSticker:url size:s];
+    if (have) pic.image = have;
+    else if (url.length) {
+        __weak UIImageView *weakPic = pic;
+        [RGImages sticker:url size:s done:^(UIImage *image) { if (image) weakPic.image = image; }];
+    }
+    if (!url.length) {
+        [b setTitle:str(item[@"emoji"]).length ? item[@"emoji"] : @"?" forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:32];
+    }
+    return b;
+}
+
+// Holding a sticker: it big over a grayed screen until the finger lifts.
+static UIView *showPeek(NSDictionary *item, UIView *host) {
+    UIView *peek = [[UIView alloc] initWithFrame:host.bounds];
+    peek.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    peek.backgroundColor = [RGTheme dark] ? [UIColor colorWithWhite:0 alpha:0.7] : [UIColor colorWithWhite:1 alpha:0.85];
+    peek.userInteractionEnabled = NO;
+    CGFloat side = MIN(260, host.bounds.size.width - 60);
+    CGSize s = fitIn(item, side);
+    UIImageView *big = [[UIImageView alloc] initWithFrame:CGRectMake(roundf((host.bounds.size.width - s.width) / 2),
+        roundf((host.bounds.size.height - s.height) / 2), s.width, s.height)];
+    big.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin |
+        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    // The small picture at once, then the big one, then its animation.
+    big.image = [RGImages cachedSticker:str(item[@"src"]) size:fitIn(item, kPicture)];
+    [peek addSubview:big];
+    __weak UIImageView *weakBig = big;
+    NSString *anim = str(item[@"bigAnim"]);
+    [RGImages sticker:str(item[@"big"]) size:s done:^(UIImage *image) {
+        if (image) weakBig.image = image;
+        if (anim.length) [RGImages animation:anim size:s done:^(UIImage *a) { if (a) weakBig.image = a; }];
+    }];
+    UILabel *emoji = [[UILabel alloc] initWithFrame:CGRectMake(0, CGRectGetMinY(big.frame) - 50, host.bounds.size.width, 40)];
+    emoji.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    emoji.backgroundColor = [UIColor clearColor];
+    emoji.textAlignment = NSTextAlignmentCenter;
+    emoji.font = [UIFont systemFontOfSize:30];
+    emoji.text = str(item[@"emoji"]);
+    [peek addSubview:emoji];
+    peek.alpha = 0;
+    [host addSubview:peek];
+    [UIView animateWithDuration:0.15 animations:^{ peek.alpha = 1; }];
+    return peek;
+}
+
+static void hidePeek(UIView *peek) {
+    if (!peek) return;
+    [UIView animateWithDuration:0.15 animations:^{ peek.alpha = 0; } completion:^(BOOL done) { [peek removeFromSuperview]; }];
+}
+
+// The topmost view to cover (the navigation controller's, so the bar
+// grays too).
+static UIView *hostOf(UIView *v) {
+    UIView *top = v.window.rootViewController.view;
+    return top ?: v.window ?: v;
+}
+
+static void say(NSString *message) {
+    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+// Lays items out in rows (stickers: as many 64 pt cells as fit; GIFs: 3
+// a row), adding their buttons to `into` from y. Returns the new y.
+static CGFloat layItems(NSArray *items, UIView *into, CGFloat width, CGFloat y, id target, SEL action, NSInteger firstTag, NSMutableArray *all) {
+    if (!items.count) return y;
+    BOOL gifs = [items[0][@"kind"] isEqual:@"gif"];
+    NSInteger cols = gifs ? 3 : MAX(4, (NSInteger)floorf(width / 64));
+    CGFloat cw = floorf(width / cols), ch = gifs ? kGifH : cw;
+    CGFloat left = floorf((width - cw * cols) / 2);
+    for (NSUInteger i = 0; i < items.count; i++) {
+        CGRect f = CGRectMake(left + (i % cols) * cw, y + (i / cols) * ch, cw, ch);
+        UIButton *b = itemButton(items[i], gifs ? CGRectInset(f, 1, 1) : f);
+        b.tag = firstTag + (NSInteger)i;
+        [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+        [into addSubview:b];
+        [all addObject:items[i]];
+    }
+    return y + ((items.count + cols - 1) / cols) * ch;
+}
+
+static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, y, width - 20, 24)];
+    l.backgroundColor = [UIColor clearColor];
+    l.font = [UIFont boldSystemFontOfSize:13];
+    l.textColor = RGColor(0x6d7884, 0x8b96a2);
+    l.text = text;
+    return l;
+}
+
+#pragma mark - the panel
+
+@interface RGStickerPanel ()
+@property (nonatomic, strong) UITextField *rgSearch;
+@property (nonatomic, strong) UIScrollView *rgGrid;
+@property (nonatomic, strong) UIScrollView *rgTabs;
+@property (nonatomic, strong) NSArray *rgSets;          // installed packs
+@property (nonatomic, copy) NSString *rgTab;            // recent / gifs / a set's id
+@property (nonatomic, strong) NSMutableArray *rgItems;  // by button tag
+@property (nonatomic, strong) NSArray *rgSections;
+@property (nonatomic, copy) NSString *rgNext, *rgQuery, *rgEmpty;
+@property (nonatomic, assign) NSInteger rgSeq;          // the latest request
+@property (nonatomic, assign) BOOL rgLoadingMore, rgEditing, rgSearching;
+@property (nonatomic, strong) UIView *rgPeek;
+@property (nonatomic, strong) NSDictionary *rgHeldGif;
+@property (nonatomic, strong) id rgShownList;           // the answer on screen
+@property (nonatomic, assign) BOOL rgOpen;
+@end
+
+@implementation RGStickerPanel
+
++ (RGStickerPanel *)shared {
+    static RGStickerPanel *panel;
+    static int theme = -1;
+    if (!panel || theme != (int)RGThemeIndex) {
+        panel = [[RGStickerPanel alloc] initWithFrame:CGRectMake(0, 0, [UIScreen mainScreen].bounds.size.width, kPanelH)];
+        theme = (int)RGThemeIndex;
+    }
+    return panel;
+}
+
++ (CGFloat)height { return kPanelH; }
++ (CGFloat)searchHeight { return kSearchPanelH; }
+
+// The website's smiley (icons.js): a circle, two eyes, a smile.
++ (UIImage *)smileyImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextScaleCTM(c, 22.0f / 24, 22.0f / 24);
+    [color set];
+    UIBezierPath *face = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(3, 3, 18, 18)];
+    face.lineWidth = 2;
+    [face stroke];
+    CGContextFillEllipseInRect(c, CGRectMake(8.2, 8.5, 2.6, 2.6));
+    CGContextFillEllipseInRect(c, CGRectMake(13.2, 8.5, 2.6, 2.6));
+    UIBezierPath *smile = [UIBezierPath bezierPath];
+    [smile moveToPoint:CGPointMake(8, 14)];
+    [smile addQuadCurveToPoint:CGPointMake(16, 14) controlPoint:CGPointMake(12, 18.5)];
+    smile.lineWidth = 2;
+    smile.lineCapStyle = kCGLineCapRound;
+    [smile stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// Recent's clock, like the website's tab.
++ (UIImage *)clockImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    [color setStroke];
+    UIBezierPath *p = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(3, 3, 18, 18)];
+    [p moveToPoint:CGPointMake(12, 7)];
+    [p addLineToPoint:CGPointMake(12, 12)];
+    [p addLineToPoint:CGPointMake(15.5, 14)];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = RGColor(0xf4f5f7, 0x1b2128);
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        CGFloat w = frame.size.width;
+        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 1)];
+        line.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        line.backgroundColor = RGColor(0xc8ced4, 0x0b0f14);
+        [self addSubview:line];
+        UITextField *search = [[UITextField alloc] initWithFrame:CGRectMake(8, 6, w - 16, 28)];
+        search.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        search.borderStyle = UITextBorderStyleRoundedRect;
+        if ([RGTheme dark]) {
+            search.borderStyle = UITextBorderStyleNone;
+            search.background = RGDarkFieldImage(28);
+            search.textColor = RGColor(0, 0xe8eaed);
+            search.keyboardAppearance = UIKeyboardAppearanceAlert;
+            search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 28)];
+            search.leftViewMode = UITextFieldViewModeAlways;
+        }
+        search.font = [UIFont systemFontOfSize:15];
+        search.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+        search.clearButtonMode = UITextFieldViewModeWhileEditing;
+        search.returnKeyType = UIReturnKeySearch;
+        search.autocorrectionType = UITextAutocorrectionTypeNo;
+        search.delegate = self;
+        [search addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+        [self addSubview:search];
+        self.rgSearch = search;
+        UIScrollView *grid = [[UIScrollView alloc] init];
+        grid.alwaysBounceVertical = YES;
+        grid.delegate = self;
+        [self addSubview:grid];
+        self.rgGrid = grid;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+        hold.minimumPressDuration = 0.45;
+        [grid addGestureRecognizer:hold];
+        UIScrollView *tabs = [[UIScrollView alloc] init];
+        tabs.showsHorizontalScrollIndicator = NO;
+        tabs.backgroundColor = RGColor(0xe9ecef, 0x161b21);
+        [self addSubview:tabs];
+        self.rgTabs = tabs;
+        self.rgItems = [NSMutableArray array];
+        NSString *kept = [[NSUserDefaults standardUserDefaults] stringForKey:@"RGStickerTab"];
+        self.rgTab = kept.length ? kept : @"recent";
+        [self placeholder];
+        // A pack added or removed (from a pack's view): new tabs.
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadTabs) name:@"RGStickerSetsChanged" object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaChanged:) name:RGMediaChanged object:nil];
+    }
+    return self;
+}
+
+// (Set as editing starts: the keyboard's notice can come before the box
+// is first responder, and the chat would close the panel.)
+- (BOOL)searching { return self.rgSearching; }
+
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    self.rgSearching = YES;
+    return YES;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    BOOL tabs = !self.searching;
+    self.rgTabs.hidden = !tabs;
+    self.rgTabs.frame = CGRectMake(0, b.size.height - kTabsH, b.size.width, kTabsH);
+    self.rgGrid.frame = CGRectMake(0, kSearchRowH, b.size.width, b.size.height - kSearchRowH - (tabs ? kTabsH : 0));
+}
+
+- (void)placeholder {
+    self.rgSearch.placeholder = [self.rgTab isEqualToString:@"gifs"] ? @"Search GIFs" : @"Search stickers";
+}
+
+- (void)opened {
+    self.rgOpen = YES;
+    [self loadTabs];
+    [self loadGrid];
+}
+
+- (void)closed {
+    self.rgOpen = NO;
+    [self stopGifs];
+}
+
+- (void)endSearch {
+    if (self.searching) [self.rgSearch resignFirstResponder];
+}
+
+#pragma mark tabs
+
+- (void)loadTabs {
+    __weak RGStickerPanel *weakSelf = self;
+    NSDictionary *kept = keptList(@"tabs");
+    if (!self.rgSets && [kept[@"sets"] isKindOfClass:[NSArray class]]) self.rgSets = kept[@"sets"];
+    [[RGAPI shared] get:@"/api/v1/stickers/tabs" done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPanel *me = weakSelf;
+        if (!me || ![json isKindOfClass:[NSDictionary class]] || ![json[@"sets"] isKindOfClass:[NSArray class]]) return;
+        keepList(@"tabs", json, YES);
+        if ([me.rgSets isEqual:json[@"sets"]]) return;
+        me.rgSets = json[@"sets"];
+        [me showTabs];
+    }];
+    [self showTabs];
+}
+
+// The pack covers first, then the grid's pictures from the top.
+- (void)loadFirst {
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSDictionary *set in self.rgSets) if (str(set[@"cover"]).length) [urls addObject:set[@"cover"]];
+    for (NSDictionary *item in self.rgItems) {
+        NSString *u = [item[@"kind"] isEqual:@"gif"] ? str(item[@"preview"]) : str(item[@"src"]);
+        if (u.length) [urls addObject:u];
+    }
+    [RGImages prioritize:urls];
+}
+
+- (void)showTabs {
+    for (UIView *v in self.rgTabs.subviews) if (v.tag >= 100) [v removeFromSuperview];
+    NSMutableArray *keys = [NSMutableArray arrayWithObjects:@"recent", @"gifs", nil];
+    for (NSDictionary *set in self.rgSets) [keys addObject:str(set[@"id"])];
+    CGFloat x = 4, cw = 44;
+    UIButton *shown = nil;
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        UIButton *t = [UIButton buttonWithType:UIButtonTypeCustom];
+        t.frame = CGRectMake(x, 2, cw, kTabsH - 4);
+        t.tag = 100 + (NSInteger)i;
+        t.layer.cornerRadius = 6;
+        BOOL on = [keys[i] isEqualToString:self.rgTab];
+        if (on) { t.backgroundColor = RGColor(0xd2d8de, 0x2a323c); shown = t; }
+        [t addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
+        if (i == 0) {
+            [t setImage:[RGStickerPanel clockImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
+        } else if (i == 1) {
+            [t setTitle:@"GIF" forState:UIControlStateNormal];
+            t.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+            [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
+        } else {
+            NSDictionary *set = self.rgSets[i - 2];
+            NSString *cover = str(set[@"cover"]);
+            if (cover.length) {
+                UIImageView *pic = [[UIImageView alloc] initWithFrame:CGRectMake(8, 4, 28, 28)];
+                pic.userInteractionEnabled = NO;
+                pic.image = [RGImages cachedSticker:cover size:pic.bounds.size];
+                if (!pic.image) {
+                    __weak UIImageView *weakPic = pic;
+                    [RGImages sticker:cover size:pic.bounds.size done:^(UIImage *image) { if (image) weakPic.image = image; }];
+                }
+                [t addSubview:pic];
+            } else {
+                NSString *title = str(set[@"title"]);
+                [t setTitle:title.length ? [title substringToIndex:1] : @"?" forState:UIControlStateNormal];
+                [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
+            }
+        }
+        [self.rgTabs addSubview:t];
+        x += cw + 2;
+    }
+    self.rgTabs.contentSize = CGSizeMake(x + 4, kTabsH);
+    [self loadFirst];
+    if (shown) [self.rgTabs scrollRectToVisible:CGRectInset(shown.frame, -20, 0) animated:NO];
+    // A remembered pack that's gone: back to Recent.
+    if (self.rgSets && ![keys containsObject:self.rgTab]) { self.rgTab = @"recent"; [self loadGrid]; [self showTabs]; }
+}
+
+- (void)tabTapped:(UIButton *)t {
+    NSInteger i = t.tag - 100;
+    NSString *key = i == 0 ? @"recent" : i == 1 ? @"gifs" : (i - 2 < (NSInteger)self.rgSets.count ? str(self.rgSets[i - 2][@"id"]) : @"recent");
+    BOOL wasGifs = [self.rgTab isEqualToString:@"gifs"];
+    self.rgTab = key;
+    [[NSUserDefaults standardUserDefaults] setObject:key forKey:@"RGStickerTab"];
+    self.rgEditing = NO;
+    // A search goes when switching between stickers and GIFs (they search
+    // different things).
+    if (wasGifs != [key isEqualToString:@"gifs"]) self.rgSearch.text = @"";
+    [self placeholder];
+    [self stopGifs];
+    [self showTabs];
+    [self loadGrid];
+}
+
+#pragma mark grid
+
+- (NSString *)query { return [self.rgSearch.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]; }
+
+- (NSString *)listPath:(NSString *)offset {
+    NSString *q = [self query];
+    NSString *tab = q.length && ![self.rgTab isEqualToString:@"gifs"] ? @"search" : self.rgTab;
+    NSString *path = [NSString stringWithFormat:@"/api/v1/stickers/list?tab=%@&chat=%lld", tab, self.chatId];
+    NSString *(^enc)(NSString *) = ^NSString *(NSString *v) {
+        return CFBridgingRelease(CFURLCreateStringByAddingPercentEscapes(NULL, (__bridge CFStringRef)v, NULL, CFSTR(":/?#[]@!$&'()*+,;="), kCFStringEncodingUTF8));
+    };
+    if (q.length) path = [path stringByAppendingFormat:@"&q=%@", enc(q)];
+    if (offset.length) path = [path stringByAppendingFormat:@"&offset=%@", enc(offset)];
+    return path;
+}
+
+- (void)showList:(NSDictionary *)json toTop:(BOOL)toTop {
+    self.rgShownList = json;
+    self.rgSections = json[@"sections"];
+    self.rgNext = str(json[@"next"]);
+    self.rgEmpty = str(json[@"empty"]);
+    [self showGrid:toTop];
+}
+
+- (void)loadGrid {
+    NSInteger seq = ++self.rgSeq;
+    self.rgLoadingMore = NO;
+    NSString *path = [self listPath:nil];
+    BOOL searched = [self query].length > 0;
+    // Shown before: at once (unchanged answers then change nothing).
+    NSDictionary *kept = keptList(path);
+    BOOL showingKept = NO;
+    if ([kept isKindOfClass:[NSDictionary class]] && [kept[@"sections"] isKindOfClass:[NSArray class]]) {
+        if (![kept isEqual:self.rgShownList]) [self showList:kept toTop:YES];
+        else [self playGifs];
+        showingKept = YES;
+    } else {
+        self.rgShownList = nil;
+        [self showMessage:@"Loading..."];
+    }
+    __weak RGStickerPanel *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPanel *me = weakSelf;
+        if (!me || seq != me.rgSeq) return;
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"sections"] isKindOfClass:[NSArray class]]) {
+            if (showingKept) return;   // (the kept one stays)
+            me.rgSections = nil;
+            [me showMessage:error ?: @"Couldn't load them."];
+            return;
+        }
+        // GIF search results aren't kept (their ids last only a while).
+        if (!searched) keepList(path, json, YES);
+        if ([json isEqual:me.rgShownList]) return;
+        [me showList:json toTop:!showingKept];
+    }];
+}
+
+// More GIF search results near the end.
+- (void)loadMore {
+    if (self.rgLoadingMore || !self.rgNext.length || !self.rgSections.count) return;
+    self.rgLoadingMore = YES;
+    NSInteger seq = self.rgSeq;
+    __weak RGStickerPanel *weakSelf = self;
+    [[RGAPI shared] get:[self listPath:self.rgNext] done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPanel *me = weakSelf;
+        if (!me || seq != me.rgSeq) return;
+        me.rgLoadingMore = NO;
+        NSArray *more = [json isKindOfClass:[NSDictionary class]] && [json[@"sections"] isKindOfClass:[NSArray class]] ? json[@"sections"] : nil;
+        if (!more.count) { me.rgNext = @""; return; }
+        NSMutableDictionary *first = [me.rgSections[0] mutableCopy];
+        first[@"items"] = [first[@"items"] arrayByAddingObjectsFromArray:more[0][@"items"] ?: @[]];
+        me.rgSections = @[first];
+        me.rgNext = str(json[@"next"]);
+        [me showGrid:NO];
+    }];
+}
+
+- (void)showMessage:(NSString *)text {
+    [self stopGifs];
+    for (UIView *v in [self.rgGrid.subviews copy]) if (![v isKindOfClass:[UIImageView class]] || v.tag) [v removeFromSuperview];
+    [self.rgItems removeAllObjects];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(20, 10, self.rgGrid.bounds.size.width - 40, 60)];
+    l.tag = 1;
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    l.backgroundColor = [UIColor clearColor];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.numberOfLines = 0;
+    l.font = [UIFont systemFontOfSize:14];
+    l.textColor = RGColor(0x7d8c9b, 0x8b96a2);
+    l.text = text;
+    [self.rgGrid addSubview:l];
+    self.rgGrid.contentSize = CGSizeMake(self.rgGrid.bounds.size.width, 80);
+}
+
+- (void)showGrid:(BOOL)toTop {
+    // (The scroll view's own indicators are UIImageViews without a tag.)
+    for (UIView *v in [self.rgGrid.subviews copy]) if (![v isKindOfClass:[UIImageView class]] || v.tag) [v removeFromSuperview];
+    [self.rgItems removeAllObjects];
+    CGFloat width = self.rgGrid.bounds.size.width, y = 0;
+    BOOL any = NO;
+    for (NSDictionary *section in self.rgSections) {
+        NSArray *items = [section[@"items"] isKindOfClass:[NSArray class]] ? section[@"items"] : @[];
+        if (!items.count) continue;
+        any = YES;
+        NSString *title = str(section[@"title"]);
+        if (title.length) {
+            [self.rgGrid addSubview:sectionLabel(title, width, y + 2)];
+            if ([section[@"edit"] boolValue]) {
+                UIButton *edit = [UIButton buttonWithType:UIButtonTypeCustom];
+                edit.frame = CGRectMake(width - 70, y, 64, 28);
+                edit.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+                edit.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+                [edit setTitle:self.rgEditing ? @"Done" : @"Edit" forState:UIControlStateNormal];
+                [edit setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
+                [edit addTarget:self action:@selector(editTapped) forControlEvents:UIControlEventTouchUpInside];
+                [self.rgGrid addSubview:edit];
+            }
+            y += 28;
+        }
+        NSUInteger first = self.rgItems.count;
+        y = layItems(items, self.rgGrid, width, y, self, @selector(itemTapped:), 1000 + (NSInteger)first, self.rgItems);
+        // Editing Favorites: a ✕ on each (a tap removes it).
+        if (self.rgEditing && [section[@"edit"] boolValue]) {
+            for (UIView *v in self.rgGrid.subviews) {
+                if (v.tag < 1000 + (NSInteger)first || v.tag >= 1000 + (NSInteger)self.rgItems.count) continue;
+                UILabel *x = [[UILabel alloc] initWithFrame:CGRectMake(v.bounds.size.width - 20, 2, 18, 18)];
+                x.text = @"✕";
+                x.font = [UIFont boldSystemFontOfSize:11];
+                x.textAlignment = NSTextAlignmentCenter;
+                x.textColor = [UIColor whiteColor];
+                x.backgroundColor = RGColor(0x8a96a3, 0x5a6672);
+                x.layer.cornerRadius = 9;
+                x.userInteractionEnabled = NO;
+                [v addSubview:x];
+            }
+        }
+        y += 4;
+    }
+    if (!any) { [self showMessage:self.rgEmpty.length ? self.rgEmpty : @"Nothing here."]; return; }
+    self.rgGrid.contentSize = CGSizeMake(width, y + 4);
+    if (toTop) self.rgGrid.contentOffset = CGPointZero;
+    [self loadFirst];
+    [self playGifs];
+}
+
+#pragma mark GIFs playing (1.1.17)
+
+// The GIFs in view play once they're on the phone (at most 4 at a time:
+// each is a video decoder); those in view are fetched, the rest stop.
+- (void)playGifs {
+    if (!self.rgOpen) return;
+    CGRect seen = self.rgGrid.bounds;
+    NSInteger playing = 0;
+    for (UIView *v in self.rgGrid.subviews) {
+        NSDictionary *item = v.tag >= 1000 ? [self itemFor:v.tag] : nil;
+        NSDictionary *media = [item[@"media"] isKindOfClass:[NSDictionary class]] ? item[@"media"] : nil;
+        if (!media) continue;
+        RGLoopView *loop = (RGLoopView *)[v viewWithTag:2];
+        BOOL inView = CGRectIntersectsRect(CGRectInset(v.frame, 0, 10), seen);
+        NSString *file = inView ? [[RGMedia shared] fileFor:media] : nil;
+        if (file && playing < 4) {
+            if (!loop) {
+                loop = [[RGLoopView alloc] initWithFrame:[v viewWithTag:1].frame];
+                loop.tag = 2;
+                loop.userInteractionEnabled = NO;
+                [v insertSubview:loop aboveSubview:[v viewWithTag:1]];
+            }
+            [loop playFile:file];
+            playing++;
+        } else {
+            if (loop) { [loop stop]; [loop removeFromSuperview]; }
+            if (inView && !file && ![[RGMedia shared] isLoading:media]) [[RGMedia shared] load:media byHand:NO];
+        }
+    }
+}
+
+- (void)stopGifs {
+    for (UIView *v in self.rgGrid.subviews) {
+        RGLoopView *loop = (RGLoopView *)[v viewWithTag:2];
+        if ([loop isKindOfClass:[RGLoopView class]]) { [loop stop]; [loop removeFromSuperview]; }
+    }
+}
+
+- (void)mediaChanged:(NSNotification *)note {
+    if (!self.rgOpen || ![self.rgTab isEqualToString:@"gifs"]) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(playGifs) object:nil];
+    [self performSelector:@selector(playGifs) withObject:nil afterDelay:0.1];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)s willDecelerate:(BOOL)decelerate {
+    if (s == self.rgGrid && !decelerate) [self playGifs];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)s {
+    if (s == self.rgGrid) [self playGifs];
+}
+
+- (void)editTapped {
+    self.rgEditing = !self.rgEditing;
+    [self showGrid:NO];
+}
+
+- (NSDictionary *)itemFor:(NSInteger)tag {
+    NSInteger i = tag - 1000;
+    return i >= 0 && i < (NSInteger)self.rgItems.count ? self.rgItems[i] : nil;
+}
+
+- (void)itemTapped:(UIButton *)b {
+    NSDictionary *item = [self itemFor:b.tag];
+    if (!item) return;
+    if (self.rgEditing && [item[@"fav"] boolValue]) {
+        // Edit: a tap on a favorite removes it.
+        __weak RGStickerPanel *weakSelf = self;
+        [[RGAPI shared] post:@"/api/v1/stickers/favorite" fields:@{ @"file": item[@"file"], @"on": @"0" } done:^(NSInteger status, id json, NSString *error) {
+            if (error) say(error);
+            [weakSelf loadGrid];
+        }];
+        return;
+    }
+    NSDictionary *fields;
+    if ([item[@"kind"] isEqual:@"gif"]) fields = str(item[@"inline"]).length ? @{ @"inline": item[@"inline"] } : @{ @"gif": item[@"file"] };
+    else fields = @{ @"sticker": item[@"file"] };
+    if (self.onSend) self.onSend(fields);
+}
+
+- (void)held:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) {
+        UIView *hit = [self.rgGrid hitTest:[g locationInView:self.rgGrid] withEvent:nil];
+        while (hit && hit != self.rgGrid && hit.tag < 1000) hit = hit.superview;
+        NSDictionary *item = hit && hit != self.rgGrid ? [self itemFor:hit.tag] : nil;
+        if (!item) return;
+        if ([item[@"kind"] isEqual:@"gif"]) {
+            self.rgHeldGif = item;
+            UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+            if ([item[@"saved"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Remove from My GIFs"];
+            else [sheet addButtonWithTitle:@"Add to My GIFs"];
+            sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+            [sheet showInView:hostOf(self)];
+            return;
+        }
+        self.rgPeek = showPeek(item, hostOf(self));
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        hidePeek(self.rgPeek);
+        self.rgPeek = nil;
+    }
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    NSDictionary *gif = self.rgHeldGif;
+    self.rgHeldGif = nil;
+    if (!gif || index == sheet.cancelButtonIndex || index < 0) return;
+    BOOL on = ![gif[@"saved"] boolValue];
+    __weak RGStickerPanel *weakSelf = self;
+    [[RGAPI shared] post:@"/api/v1/stickers/gif" fields:@{ @"file": gif[@"file"], @"on": on ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPanel *me = weakSelf;
+        if (error) { say(error); return; }
+        // My GIFs changed: the list shows it (a search keeps its results,
+        // marked anew).
+        if (me && [me.rgTab isEqualToString:@"gifs"]) [me loadGrid];
+    }];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)s {
+    if (s != self.rgGrid) return;
+    if (s.contentOffset.y + s.bounds.size.height > s.contentSize.height - 2 * kGifH) [self loadMore];
+}
+
+#pragma mark search
+
+- (void)searchChanged {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadGrid) object:nil];
+    [self performSelector:@selector(loadGrid) withObject:nil afterDelay:0.5];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadGrid) object:nil];
+    [self loadGrid];
+    [field resignFirstResponder];
+    return NO;
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)field {
+    [self setNeedsLayout];
+    if (self.onSearching) self.onSearching(YES);
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    self.rgSearching = NO;
+    [self setNeedsLayout];
+    if (self.onSearching) self.onSearching(NO);
+}
+
+- (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+@end
+
+#pragma mark - a pack
+
+@interface RGStickerPack ()
+@property (nonatomic, strong) UIView *rgBox;
+@property (nonatomic, strong) UIScrollView *rgGrid;
+@property (nonatomic, strong) UILabel *rgTitle;
+@property (nonatomic, strong) UIButton *rgToggle;
+@property (nonatomic, strong) NSDictionary *rgPack;
+@property (nonatomic, strong) NSMutableArray *rgItems;
+@property (nonatomic, strong) NSDictionary *rgPicked;
+@property (nonatomic, copy) RGStickerSend rgSend;
+@property (nonatomic, copy) NSString *rgSet;
+@property (nonatomic, strong) UIView *rgPeek;
+@end
+
+@implementation RGStickerPack
+
++ (void)showSet:(NSString *)set in:(UIView *)view send:(RGStickerSend)send {
+    RGStickerPack *p = [[RGStickerPack alloc] initWithFrame:view.bounds];
+    p.rgSet = set;
+    p.rgSend = send;
+    [view addSubview:p];
+    [p load];
+    p.alpha = 0;
+    [UIView animateWithDuration:0.2 animations:^{ p.alpha = 1; }];
+}
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+        UIControl *back = [[UIControl alloc] initWithFrame:self.bounds];
+        back.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [back addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:back];
+        CGFloat h = MIN(400, frame.size.height - 40);
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(10, roundf((frame.size.height - h) / 2), frame.size.width - 20, h)];
+        box.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        box.backgroundColor = RGColor(0xffffff, 0x232c36);
+        box.layer.cornerRadius = 10;
+        box.clipsToBounds = YES;
+        [self addSubview:box];
+        self.rgBox = box;
+        CGFloat w = box.bounds.size.width;
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(44, 0, w - 88, 44)];
+        title.backgroundColor = [UIColor clearColor];
+        title.textAlignment = NSTextAlignmentCenter;
+        title.font = [UIFont boldSystemFontOfSize:17];
+        title.textColor = RGColor(0x000000, 0xe8eaed);
+        title.text = @"Loading...";
+        [box addSubview:title];
+        self.rgTitle = title;
+        UIButton *x = [UIButton buttonWithType:UIButtonTypeCustom];
+        x.frame = CGRectMake(0, 0, 44, 44);
+        x.accessibilityLabel = @"Close";
+        [x setTitle:@"✕" forState:UIControlStateNormal];
+        x.titleLabel.font = [UIFont systemFontOfSize:20];
+        [x setTitleColor:RGColor(0x8a96a3, 0x8b96a2) forState:UIControlStateNormal];
+        [x addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:x];
+        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 44, w, 1)];
+        line.backgroundColor = RGColor(0xe1e6ea, 0x2f3a45);
+        [box addSubview:line];
+        UIScrollView *grid = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 45, w, h - 45 - 50)];
+        grid.alwaysBounceVertical = YES;
+        [box addSubview:grid];
+        self.rgGrid = grid;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+        hold.minimumPressDuration = 0.45;
+        [grid addGestureRecognizer:hold];
+        UIView *line2 = [[UIView alloc] initWithFrame:CGRectMake(0, h - 50, w, 1)];
+        line2.backgroundColor = line.backgroundColor;
+        [box addSubview:line2];
+        UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
+        toggle.frame = CGRectMake(0, h - 49, w, 49);
+        toggle.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        toggle.hidden = YES;
+        [toggle addTarget:self action:@selector(toggleTapped) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:toggle];
+        self.rgToggle = toggle;
+        self.rgItems = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)load {
+    __weak RGStickerPack *weakSelf = self;
+    NSString *set = [self.rgSet stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    [[RGAPI shared] get:[@"/api/v1/stickers/pack?set=" stringByAppendingString:set] done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPack *me = weakSelf;
+        if (!me) return;
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"items"] isKindOfClass:[NSArray class]]) {
+            me.rgTitle.text = @"Sticker pack";
+            [me close];
+            say(error ?: @"This sticker pack isn't available.");
+            return;
+        }
+        me.rgPack = json;
+        [me show];
+    }];
+}
+
+- (void)show {
+    NSDictionary *p = self.rgPack;
+    self.rgTitle.text = str(p[@"title"]);
+    for (UIView *v in [self.rgGrid.subviews copy]) if (v.tag >= 1000) [v removeFromSuperview];
+    [self.rgItems removeAllObjects];
+    CGFloat y = layItems(p[@"items"], self.rgGrid, self.rgGrid.bounds.size.width, 4, self, @selector(itemTapped:), 1000, self.rgItems);
+    self.rgGrid.contentSize = CGSizeMake(self.rgGrid.bounds.size.width, y + 4);
+    NSUInteger n = [p[@"items"] count];
+    BOOL installed = [p[@"installed"] boolValue];
+    [self.rgToggle setTitle:[NSString stringWithFormat:@"%@ %lu Sticker%@", installed ? @"Remove" : @"Add", (unsigned long)n, n == 1 ? @"" : @"s"] forState:UIControlStateNormal];
+    UIColor *c = installed ? RGColor(0xd9383a, 0xff6b6b) : RGColor(0x2a74c4, 0x8fc1f2);
+    [self.rgToggle setTitleColor:c forState:UIControlStateNormal];
+    [self.rgToggle setTitleColor:[c colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
+    self.rgToggle.hidden = NO;
+}
+
+- (void)toggleTapped {
+    BOOL on = ![self.rgPack[@"installed"] boolValue];
+    __weak RGStickerPack *weakSelf = self;
+    self.rgToggle.enabled = NO;
+    [[RGAPI shared] post:@"/api/v1/stickers/pack" fields:@{ @"set": str(self.rgPack[@"id"]), @"on": on ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+        RGStickerPack *me = weakSelf;
+        me.rgToggle.enabled = YES;
+        if (error) { say(error); return; }
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
+        [me close];
+    }];
+}
+
+- (void)itemTapped:(UIButton *)b {
+    NSInteger i = b.tag - 1000;
+    if (i < 0 || i >= (NSInteger)self.rgItems.count) return;
+    NSDictionary *item = self.rgItems[i];
+    self.rgPicked = item;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    if (self.rgSend) [sheet addButtonWithTitle:@"Send Sticker"];
+    [sheet addButtonWithTitle:[item[@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    [sheet showInView:self];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    NSDictionary *item = self.rgPicked;
+    self.rgPicked = nil;
+    if (!item || index == sheet.cancelButtonIndex || index < 0) return;
+    NSString *title = [sheet buttonTitleAtIndex:index];
+    if ([title isEqualToString:@"Send Sticker"]) {
+        RGStickerSend send = self.rgSend;
+        [self close];
+        if (send) send(@{ @"sticker": item[@"file"] });
+        return;
+    }
+    BOOL on = ![item[@"fav"] boolValue];
+    __weak RGStickerPack *weakSelf = self;
+    [[RGAPI shared] post:@"/api/v1/stickers/favorite" fields:@{ @"file": item[@"file"], @"on": on ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+        if (error) { say(error); return; }
+        RGStickerPack *me = weakSelf;
+        // Marked anew (the next tap offers the other way).
+        NSMutableArray *items = [me.rgPack[@"items"] mutableCopy];
+        for (NSUInteger k = 0; k < items.count; k++) {
+            if ([items[k][@"file"] isEqual:item[@"file"]]) {
+                NSMutableDictionary *it = [items[k] mutableCopy];
+                it[@"fav"] = @(on);
+                items[k] = it;
+            }
+        }
+        NSMutableDictionary *pack = [me.rgPack mutableCopy];
+        pack[@"items"] = items;
+        me.rgPack = pack;
+        [me.rgItems setArray:items];
+    }];
+}
+
+- (void)held:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) {
+        UIView *hit = [self.rgGrid hitTest:[g locationInView:self.rgGrid] withEvent:nil];
+        while (hit && hit != self.rgGrid && hit.tag < 1000) hit = hit.superview;
+        NSInteger i = hit && hit != self.rgGrid ? hit.tag - 1000 : -1;
+        if (i >= 0 && i < (NSInteger)self.rgItems.count) self.rgPeek = showPeek(self.rgItems[i], self);
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        hidePeek(self.rgPeek);
+        self.rgPeek = nil;
+    }
+}
+
+- (void)close {
+    self.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.2 animations:^{ self.alpha = 0; } completion:^(BOOL done) { [self removeFromSuperview]; }];
+}
+
+@end

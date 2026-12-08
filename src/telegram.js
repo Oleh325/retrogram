@@ -1771,6 +1771,13 @@ function create(cfg, dir) {
       return a;
     },
 
+    // A GIF the picker offered (its TDLib animation), or null: the app's
+    // panel plays only these (app 1.1.17).
+    offeredGif(fileId) {
+      const o = offered.get(Number(fileId));
+      return o && o.kind === 'gif' ? o.item : null;
+    },
+
     // File ids of the saved GIFs.
     async savedGifIds() {
       const r = await client.invoke({ _: 'getSavedAnimations' }).catch(function () { return { animations: [] }; });

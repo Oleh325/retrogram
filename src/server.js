@@ -11,7 +11,7 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
-const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView } = require('./views/stickers');
+const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -713,6 +713,15 @@ async function apiChatFor(req, res) {
   return { tg: tg, chat: chat };
 }
 
+// The visitor's ready client for an API route without a chat, else a 401
+// answer and null (app 1.1.17).
+async function apiClient(req, res) {
+  const tg = await readyClient(req);
+  if (!tg) { res.status(401).json({ error: 'login', message: 'Log in first.' }); return null; }
+  res.set('Cache-Control', 'no-store');
+  return tg;
+}
+
 // A reply's quote (app 0.4.1): the original's sender and a line of it,
 // from tg.replyTargets (null = deleted). Replies to other chats don't jump.
 function apiReply(tg, chat, m, replies) {
@@ -852,16 +861,26 @@ function apiMessage(tg, chat, m, replies) {
     const d = Math.round(played.duration || 0);
     photo.label = played.kind === 'gif' ? 'GIF' : d ? Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0') : '';
   }
+  // app 1.1.17: a sticker, drawn without a bubble (fit in 150 x 150):
+  // still (PNG), anim (a looping GIF of a video sticker), set (its pack).
+  // One that can't be drawn (Lottie without a thumbnail) stays text.
+  const st = m.content._ === 'messageSticker' ? m.content.sticker : null;
+  const stSrc = st ? stickerSources(st, true) : null;
+  const sticker = stSrc && stSrc.still ? Object.assign(fitSticker(st, 150), {
+    still: stSrc.still, anim: stSrc.anim, emoji: st.emoji || '',
+    set: st.set_id && String(st.set_id) !== '0' ? String(st.set_id) : ''
+  }) : null;
   return {
     id: m.id,
     date: m.date,
     out: !!m.is_outgoing && !isChannel,
+    sticker: sticker,
     sender: tg.senderName(m),
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
     // app 0.9.8: a chat posting as itself (its info is the chat's)
     senderChat: !!(m.sender_id && m.sender_id.chat_id),
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
-    text: photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
+    text: sticker ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     media: playable,
     senderPhoto: apiFileUrl(tg.senderPhoto(m)),
     photo: photo,
@@ -1096,6 +1115,154 @@ app.post('/api/v1/chat/:id/upload', async function (req, res) {
   } catch (err) {
     res.status(400).json({ error: 'upload', message: err instanceof UserError ? err.message : 'The upload failed. Try again.' });
   }
+});
+
+// ---- app 1.1.17: stickers and GIFs (the website's 1.1.0-1.1.2) ----
+// The picker's JSON: the same Telegram calls as /stickers/tabs|list|pack,
+// and every item listed is remembered as offered (only those can be sent,
+// favorited or saved).
+
+// A sticker for the app: file (its id, to send), src (the grid's picture),
+// big / bigAnim (the hold preview), emoji, fav, w / h (its shape).
+function apiSticker(st, favs) {
+  const small = stickerSources(st, false);
+  const big = stickerSources(st, true);
+  return {
+    kind: 'sticker', file: st.sticker.id, src: small.still, big: big.still, bigAnim: big.anim,
+    emoji: st.emoji || '', fav: !!(favs && favs.has(st.sticker.id)), w: st.width || 512, h: st.height || 512
+  };
+}
+
+// A GIF: file (a saved one, sent by id) or inline ("<query>:<result>", a
+// search result), its JPEG preview (or Telegram's tiny one), saved.
+function apiGif(a, inline, saved) {
+  const t = a.thumbnail;
+  const jpeg = t && t.file && t.format && t.format._ === 'thumbnailFormatJpeg';
+  return {
+    kind: 'gif', file: a.animation.id, inline: inline || '', saved: !!saved,
+    preview: jpeg ? apiFileUrl(t.file) : '', mini: a.minithumbnail ? a.minithumbnail.data : '',
+    w: a.width || 0, h: a.height || 0,
+    // What the panel plays (as the chat's GIFs: RGMedia, ?as=video).
+    media: { kind: 'gif', url: '/api/v1/gif/' + a.animation.id + '/' + encodeURIComponent(a.animation.remote.unique_id),
+      ready: !!(a.animation.local && a.animation.local.is_downloading_completed), size: a.animation.size || a.animation.expected_size || 0,
+      duration: a.duration || 0 }
+  };
+}
+
+app.get('/api/v1/stickers/tabs', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const sets = await tg.stickerSets().catch(function () { return []; });
+  res.json({ sets: sets.map(function (set) {
+    return { id: set.id, title: set.title, cover: set.cover ? stickerSources(set.cover, false).still : '' };
+  }) });
+});
+
+// ?tab=recent|gifs|search|<set id>, q (search), offset (more GIF results),
+// chat (where GIF search runs): { sections: [{ title, edit, items }],
+// next, empty (what to say when there's nothing) }.
+app.get('/api/v1/stickers/list', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const tab = stickerTabOf(req.query.tab);
+  const q = String(req.query.q || '').trim().slice(0, 64);
+  const offset = String(req.query.offset || '').slice(0, 64);
+  const chatId = parseId(String(req.query.chat || '')) || 0;
+  try {
+    if (tab === 'gifs') {
+      if (q) {
+        const r = await tg.searchGifs(q, offset, chatId && tg.getChat(chatId) ? chatId : 0);
+        const saved = await tg.savedGifIds();
+        return res.json({ sections: [{ title: '', items: r.items.map(function (it) {
+          return apiGif(it.animation, r.queryId + ':' + it.resultId, saved.has(it.animation.animation.id));
+        }) }], next: r.next, empty: offset ? '' : 'No GIFs found.' });
+      }
+      // 30 at a time (the panel asks for more near the end): all at once
+      // took long with many saved.
+      const gifs = await tg.savedGifs();
+      const from = Math.max(0, parseInt(offset, 10) || 0);
+      const page = gifs.slice(from, from + 30);
+      return res.json({ sections: [{ title: '', items: page.map(function (a) { return apiGif(a, '', true); }) }],
+        next: from + 30 < gifs.length ? String(from + 30) : '', empty: from ? '' : 'No saved GIFs yet. Search for one above.' });
+    }
+    const favs = await tg.favoriteStickerIds();
+    if (tab === 'search') {
+      const found = await tg.searchStickers(q);
+      return res.json({ sections: [{ title: '', items: found.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: 'No stickers found.' });
+    }
+    if (tab === 'recent') {
+      const r = await tg.recentStickers();
+      const sections = [];
+      if (r.favorites.length) sections.push({ title: 'Favorites', edit: true, items: r.favorites.map(function (st) { return apiSticker(st, favs); }) });
+      if (r.recent.length) sections.push({ title: 'Recently used', items: r.recent.map(function (st) { return apiSticker(st, favs); }) });
+      return res.json({ sections: sections, next: '', empty: 'No recent stickers yet. Pick a set above, or search.' });
+    }
+    const list = await tg.stickers(tab);
+    res.json({ sections: [{ title: '', items: list.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: 'This set is empty.' });
+  } catch (err) {
+    res.status(400).json({ error: 'stickers', message: err instanceof UserError ? err.message : describeError(err) });
+  }
+});
+
+// A pack (a tap on a sticker in a chat): { id, title, installed, items }.
+app.get('/api/v1/stickers/pack', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const pack = await tg.stickerPack(String(req.query.set || ''));
+  if (!pack) return res.status(404).json({ error: 'missing', message: 'This sticker pack isn\'t available.' });
+  const favs = await tg.favoriteStickerIds();
+  res.json({ id: pack.id, title: pack.title, installed: pack.installed, items: pack.stickers.map(function (st) { return apiSticker(st, favs); }) });
+});
+
+// Add / remove a pack, a favorite, a saved GIF: as the website's (file,
+// or chat + msg for one in a chat; set; on=1|0), answering { ok }.
+app.post(['/api/v1/stickers/pack', '/api/v1/stickers/favorite', '/api/v1/stickers/gif'], async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const on = req.body.on === '1';
+  try {
+    if (/pack$/.test(req.path)) {
+      await tg.setPackInstalled(String(req.body.set || ''), on);
+    } else {
+      const fav = /favorite$/.test(req.path);
+      let file = parseId(String(req.body.file || '')) || 0;
+      const chatId = parseId(String(req.body.chat || ''));
+      const msgId = parseId(String(req.body.msg || ''));
+      if (!file && chatId !== null && msgId && tg.getChat(chatId)) {
+        const it = fav ? await tg.messageSticker(chatId, msgId) : await tg.messageAnimation(chatId, msgId);
+        file = it ? (fav ? it.sticker.id : it.animation.id) : 0;
+      }
+      if (fav) await tg.setFavorite(file, on);
+      else await tg.setGifSaved(file, on);
+    }
+  } catch (err) {
+    return res.status(400).json({ error: 'stickers', message: err instanceof UserError ? err.message : describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+// Sends a sticker or GIF the picker offered (sticker | gif = file id,
+// inline = "<query>:<result>", reply_to, since; ?topic= / ?thread=),
+// answering like /send.
+app.post('/api/v1/chat/:id/sticker', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const pick = {
+    file: parseId(String(req.body.sticker || req.body.gif || '')) || 0,
+    gif: !!req.body.gif,
+    inline: req.body.inline ? String(req.body.inline) : ''
+  };
+  try {
+    const block = postBlockIn(c.tg, c.chat, thread);
+    if (block) throw new UserError(block.text);
+    if (!pick.file && !pick.inline) throw new UserError('Pick a sticker or GIF.');
+    await c.tg.sendPicked(c.chat.id, pick, parseId(String(req.body.reply_to || '')) || 0, thread);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
+  }
+  const since = req.body.since ? parseId(String(req.body.since)) : null;
+  await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread);
 });
 
 // The emoji a message may get as a reaction: { reactions: [{ emoji, pic }] }.
@@ -3380,7 +3547,18 @@ async function mediaState(req, tg) {
   const msgId = parseId(req.params.msg);
   if (chatId === null || !msgId || !tg.getChat(chatId)) return { status: 404 };
   const m = await tg.getMessage(chatId, msgId);
-  let info = m ? mediaFile(m.content) : null;
+  return mediaStateOf(req, tg, m ? mediaFile(m.content) : null);
+}
+
+// The same for a GIF in the app's picker (1.1.17): /api/v1/gif/<file id>/
+// <unique id>, only one the picker offered this session.
+async function gifState(req, tg) {
+  const a = tg.offeredGif(parseId(req.params.file));
+  if (!a || a.animation.remote.unique_id !== req.params.uid) return { status: 404 };
+  return mediaStateOf(req, tg, mediaFile({ _: 'messageAnimation', animation: a }));
+}
+
+async function mediaStateOf(req, tg, info) {
   if (!info) return { status: 404 };
   let file = await tg.getFile(info.file.id);
   if (!file) return { status: 404 };
@@ -3405,25 +3583,26 @@ async function mediaState(req, tg) {
   return { state: 'ready', path: prepared.path, file: file, info: info };
 }
 
-app.get('/media/:chat/:msg/state', async function (req, res) {
+app.get(['/media/:chat/:msg/state', '/api/v1/gif/:file/:uid/state'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
-  const st = await mediaState(req, tg);
+  const st = req.params.uid ? await gifState(req, tg) : await mediaState(req, tg);
   if (st.status) return res.status(st.status).end();
   res.set('Cache-Control', 'no-store');
   res.json({ state: st.state, progress: st.progress, error: st.error });
 });
 
-app.get('/media/:chat/:msg', async function (req, res) {
+app.get(['/media/:chat/:msg', '/api/v1/gif/:file/:uid'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return req.query.page ? res.redirect(303, '/tg') : res.status(409).end();
-  let st = await mediaState(req, tg);
+  const stateOf = function () { return req.params.uid ? gifState(req, tg) : mediaState(req, tg); };
+  let st = await stateOf();
   if (req.query.wait) {
     const until = Date.now() + MEDIA_WAIT_MS;
     while ((st.state === 'downloading' || st.state === 'converting') && Date.now() < until) {
       if (st.state === 'converting') await media.waitFor(req.rgSession.dir, st.file.remote.unique_id, st.info.kind, 2000);
       else await new Promise(function (r) { setTimeout(r, 700); });
-      st = await mediaState(req, tg);
+      st = await stateOf();
     }
   }
   if (st.status) return res.status(st.status).end();

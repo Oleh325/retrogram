@@ -114,6 +114,9 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
 @property (nonatomic, strong) NSDictionary *rgMessage;
 @property (nonatomic, strong) UIView *rgNameTap;        // over the sender's name (0.9.8)
+@property (nonatomic, strong) UIImageView *rgSticker;   // a sticker, no bubble (1.1.17)
+@property (nonatomic, strong) UILabel *rgStickerAlt;    // its emoji, when it can't be shown
+@property (nonatomic, copy) NSString *rgStickerURL;
 @end
 
 @implementation RGMessageCell
@@ -352,6 +355,77 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     return height;
 }
 
+// A sticker (1.1.17, the website's .sticker-bubble): the picture alone,
+// fit in 150 x 150 by the server (w, h); the sender's name and a reply's
+// quote on a small bubble of their own above it; the time on a dark pill
+// on the picture; reactions under it.
+static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat width) {
+    NSDictionary *st = m[@"sticker"];
+    BOOL out = [m[@"out"] boolValue];
+    BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
+    CGFloat sw = MAX(20, MIN(150, [st[@"w"] floatValue])), sh = MAX(20, MIN(150, [st[@"h"] floatValue]));
+    CGFloat left = kSide + (withAvatar ? kAvatar + 6 : 0);
+    CGFloat maxW = width - left - kSide;
+    NSString *time = timeText(m);
+    NSInteger ticks = tickCount(m);
+    CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
+    CGFloat timeW = ceilf([time sizeWithFont:timeFont()].width) + ticksW;
+    row[@"ticks"] = @(ticks);
+    row[@"time"] = time;
+    row[@"noTail"] = @YES;
+    CGFloat top = [row[@"first"] boolValue] ? 6 : 2, y = top;
+    BOOL name = [row[@"name"] boolValue];
+    NSDictionary *reply = replyOf(m);
+    if (name || reply) {
+        CGFloat inner = MIN(kMaxBubble, maxW) - 2 * kPadX;
+        CGFloat w = name ? MIN(inner, ceilf([m[@"sender"] sizeWithFont:nameFont()].width)) : 0;
+        if (reply) w = MAX(w, quoteWidth(reply, inner));
+        CGFloat bw = MAX(w, 60) + 2 * kPadX;
+        CGFloat bx = out ? width - kSide - bw : left;
+        CGFloat h = kPadY;
+        if (name) {
+            row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(bx + kPadX, y + h, bw - 2 * kPadX, 17)];
+            h += 17 + (reply ? 2 : 0);
+        }
+        if (reply) {
+            row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(bx + kPadX, y + h, bw - 2 * kPadX, kQuoteH)];
+            h += kQuoteH;
+        }
+        h += kPadY;
+        row[@"bubble"] = [NSValue valueWithCGRect:CGRectMake(bx, y, bw, h)];
+        y += h + 4;
+    } else {
+        row[@"bare"] = @YES;
+        row[@"bubble"] = [NSValue valueWithCGRect:CGRectZero];
+    }
+    CGFloat sx = out ? width - kSide - sw : left;
+    CGRect sf = CGRectMake(sx, y, sw, sh);
+    row[@"stickerFrame"] = [NSValue valueWithCGRect:sf];
+    y += sh;
+    // The time's pill: at the picture's bottom right (beside it when the
+    // sticker is too narrow for it).
+    CGFloat pw = timeW + 14;
+    CGFloat px = sw >= pw + 8 ? CGRectGetMaxX(sf) - pw - 4 : (out ? sx - pw - 4 : CGRectGetMaxX(sf) + 4);
+    CGRect pill = CGRectMake(px, CGRectGetMaxY(sf) - 17 - 4, pw, 17);
+    row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
+    row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
+    NSArray *reacts = reactionsOf(m);
+    if (reacts) {
+        CGFloat lastEnd = 0, inner = MIN(kMaxBubble, maxW);
+        NSMutableArray *frames = [NSMutableArray array];
+        CGFloat rowsH = placePills(reacts, inner, frames, &lastEnd);
+        // Our own sit at the right, like the sticker.
+        CGFloat px0 = out ? width - kSide - MIN(inner, pillsWidth(reacts)) : left;
+        y += 4;
+        row[@"pillFrames"] = offsetFrames(frames, px0, y);
+        y += rowsH;
+    }
+    BOOL last = [row[@"last"] boolValue];
+    if (withAvatar && last)
+        row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, CGRectGetMaxY(sf) - kAvatar, kAvatar, kAvatar)];
+    return y + (last ? 4 : 0);
+}
+
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width {
     if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
     NSString *kind = row[@"kind"];
@@ -366,6 +440,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         height = h + 12;
     } else {
         NSDictionary *m = row[@"msg"];
+        if ([m[@"sticker"] isKindOfClass:[NSDictionary class]]) {
+            height = prepareSticker(row, m, width);
+            row[@"height"] = @(height);
+            row[@"width"] = @(width);
+            return height;
+        }
         if ([m[@"photo"] isKindOfClass:[NSDictionary class]]) {
             height = preparePhoto(row, m, width);
             row[@"height"] = @(height);
@@ -563,8 +643,61 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         _rgNameTap.backgroundColor = [UIColor clearColor];
         [_rgNameTap addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(senderTapped)]];
         [self.contentView addSubview:_rgNameTap];
+        _rgSticker = [[UIImageView alloc] init];
+        _rgSticker.userInteractionEnabled = YES;
+        _rgSticker.hidden = YES;
+        [_rgSticker addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(stickerTapped)]];
+        _rgStickerAlt = [self label:[UIFont systemFontOfSize:64]];
+        _rgStickerAlt.textAlignment = NSTextAlignmentCenter;
+        _rgStickerAlt.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [_rgSticker addSubview:_rgStickerAlt];
+        // Under the time's pill.
+        [self.contentView insertSubview:_rgSticker belowSubview:_rgPhotoPill];
     }
     return self;
+}
+
+// A sticker: its pack (when it has one); else the message's menu.
+- (void)stickerTapped {
+    NSDictionary *st = self.rgMessage[@"sticker"];
+    NSString *set = [st[@"set"] isKindOfClass:[NSString class]] ? st[@"set"] : @"";
+    if (set.length && [self.rgDelegate respondsToSelector:@selector(messageCell:openPack:)]) {
+        [self.rgDelegate messageCell:self openPack:set];
+        return;
+    }
+    UITableView *table = (UITableView *)self.superview;
+    while (table && ![table isKindOfClass:[UITableView class]]) table = (UITableView *)table.superview;
+    NSIndexPath *path = [table indexPathForCell:self];
+    if (path && [table.delegate respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)])
+        [table.delegate tableView:table didSelectRowAtIndexPath:path];
+}
+
+// The still picture, then (a video sticker) its animation once loaded.
+- (void)showSticker:(NSDictionary *)st frame:(CGRect)f {
+    self.rgSticker.frame = f;
+    self.rgSticker.hidden = NO;
+    NSString *still = [st[@"still"] isKindOfClass:[NSString class]] ? st[@"still"] : @"";
+    NSString *anim = [st[@"anim"] isKindOfClass:[NSString class]] ? st[@"anim"] : @"";
+    if ([self.rgStickerURL isEqualToString:still] && self.rgSticker.image) return;
+    self.rgStickerURL = still;
+    self.rgStickerAlt.text = @"";
+    UIImage *have = [RGImages cachedSticker:still size:f.size];
+    self.rgSticker.image = have;
+    __weak RGMessageCell *weakSelf = self;
+    void (^animate)(void) = ^{
+        if (!anim.length) return;
+        [RGImages animation:anim size:f.size done:^(UIImage *image) {
+            RGMessageCell *me = weakSelf;
+            if (image && me && [me.rgStickerURL isEqualToString:still]) me.rgSticker.image = image;
+        }];
+    };
+    if (have) { animate(); return; }
+    [RGImages sticker:still size:f.size done:^(UIImage *image) {
+        RGMessageCell *me = weakSelf;
+        if (!me || ![me.rgStickerURL isEqualToString:still]) return;
+        if (image) { me.rgSticker.image = image; animate(); }
+        else me.rgStickerAlt.text = [st[@"emoji"] length] ? st[@"emoji"] : @"Sticker";
+    }];
 }
 
 - (UILabel *)label:(UIFont *)font {
@@ -581,6 +714,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     self.rgMediaRow.hidden = YES;
     self.rgComments.hidden = YES;
     self.rgNameTap.hidden = YES;
+    self.rgSticker.hidden = YES;
     for (UIView *p in self.rgPills) p.hidden = YES;
     self.rgMessage = row[@"msg"];
     if (divider) {
@@ -652,6 +786,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         }
     }
     if (row[@"tiles"]) [self showTiles:row[@"tiles"]];
+    if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
+    else if (self.rgStickerURL) { self.rgStickerURL = nil; self.rgSticker.image = nil; }
     NSDictionary *reply = replyOf(m);
     if (reply && row[@"quoteFrame"]) {
         CGRect qf = [row[@"quoteFrame"] CGRectValue];
@@ -908,7 +1044,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     } completion:nil];
 }
 
-- (UIView *)rgBubbleView { return self.rgBubble; }
+- (UIView *)rgBubbleView { return self.rgBubble.hidden && !self.rgSticker.hidden ? self.rgSticker : self.rgBubble; }
 
 - (void)textView:(RGTextView *)view openLink:(NSString *)kind value:(NSString *)value {
     [self.rgDelegate messageCell:self openLink:kind value:value];
