@@ -1524,9 +1524,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     BOOL unreadPlaced = !unreadAfter;
     NSDictionary *prev = nil;
     NSMutableDictionary *prevRow = nil;
+    // The day of the last row (1.2.1): prev is cleared after service
+    // messages and the unread line, and every pin notice got a "Today".
+    NSInteger lastDay = NSIntegerMin;
     for (__strong NSDictionary *m in messages) {
         NSTimeInterval date = [m[@"date"] doubleValue];
-        if (!prev || [RGFormat dayNumber:date] != [RGFormat dayNumber:[prev[@"date"] doubleValue]]) {
+        NSInteger day = [RGFormat dayNumber:date];
+        if (day != lastDay) {
+            lastDay = day;
             // The day's last message ends its group (its avatar and tail).
             if (prevRow) prevRow[@"last"] = @YES;
             [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:date] } mutableCopy]];

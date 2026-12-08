@@ -3,6 +3,11 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.2.1
+
+- A date line no longer comes again after every service message ("You
+  pinned a message") or the "Unread messages" line on the same day
+
 ## 1.2.0
 
 Pinned messages. (Needs server 1.2.0.)

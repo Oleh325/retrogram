@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.2.0**
+**Current version: 1.2.1**
 
 ## Features
 
@@ -338,6 +338,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.2.1 | App: no "Today" line repeated after each service message (pin notices) or the unread line on the same day |
 | 1.2.0 | Pinned messages: the pinned bar steps through all of a chat's pins (closest above where you are, a tap goes there and then shows the one before it), and its pin icon opens a Pinned page of bubbles (`/chat/:id/pinned`); app too |
 | 1.1.18 | App fixes (server: `dir=older` / `newer` for the photo viewer): GIFs in chats play by themselves once downloaded, photos and videos just sent show from the phone, video messages can be dragged along their ring, less lag while scrolling past videos, a Clear Cache page with a ring of what's kept by kind, opening at the unread line in chats with 100+ unread, a themed login screen, the server address in Settings > Advanced |
 | 1.1.17 | App API for app 1.1.17 (the app and the website share one version number from now on): stickers in messages (`sticker`: still / anim pictures, set), the sticker and GIF picker (`/api/v1/stickers/tabs`, `/list`, `/pack`), favorites, My GIFs and packs (`POST /api/v1/stickers/favorite|gif|pack`) and sending them (`/api/v1/chat/:id/sticker`); My GIFs 30 at a time, and a picked GIF's file for the app to play (`/api/v1/gif/<file>/<unique id>`, only GIFs the picker offered) |
