@@ -3,6 +3,40 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 0.9.8
+
+Includes the website's 0.9.0-0.9.8 (0.9.8: a security check of the app
+and its server API). (Needs server 1.1.16.)
+
+- Send photos and videos, like the website: the camera button takes a
+  photo or video, the paperclip picks up to 10 from your albums at once.
+  Picked ones wait in a row over the box (a ✕ takes one away; videos show
+  their progress while the server prepares them). What you type becomes
+  the caption; several go as an album
+- Info: tap the chat's name or picture. A person: phone (Call or Copy),
+  @username, bio, Notifications; under "..." Send Message, Add to / Edit /
+  Delete Contact, Share Contact, Block / Unblock. A group or channel: its
+  description, link (Copy / Share Link), members; under "..." Send Message,
+  Share Link, Join / Leave. Both: shared photos and videos, voice messages,
+  files and links
+- In groups, a sender's name or picture opens their info
+- Reactions: pills under the message (a tap puts or takes back yours), and
+  a row of them on top of the message menu, with Telegram's pictures (kept
+  on the phone)
+- The message menu is the app's own now, in iOS 6's glossy, half
+  see-through look: iOS 6's own turned into a list where taps hit the wrong
+  button when it had many options. Its top row has your most used
+  reactions, and > opens all of them
+- Typed text no longer runs into the right end of the message box
+- Holding Send sends later: In 1 Hour, Tonight, Tomorrow at 9:00, or a time
+  you choose. "N scheduled messages" over the box opens them as bubbles
+  (photos and videos too), each with Send Now and Delete
+- Drafts: what you typed stays when you leave the chat (Telegram keeps it,
+  so other devices see it), and comes back with its reply. In the list only
+  "Draft:" is red, the text is gray
+- The reply trail: after jumping to a replied message, ↓ goes back to where
+  you were (step by step), then to the latest
+
 ## 0.8.2
 
 (Needs server 1.1.15.)

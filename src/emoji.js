@@ -108,10 +108,10 @@ function twemojiName(cps) {
 }
 
 // The picture of an emoji. v=tg: Telegram's pictures replaced Twemoji (the
-// phone had those cached under the old URL). A picture that can't be had
+// phone had those cached under the old URL); v=tg2: trimmed (1.1.16). A picture that can't be had
 // turns back into the emoji itself.
 function imgTag(name, alt) {
-  return '<img class="emoji" src="/emoji/' + name + '.png?v=tg" alt="' + alt +
+  return '<img class="emoji" src="/emoji/' + name + '.png?v=tg2" alt="' + alt +
     '" onerror="this.parentNode.replaceChild(document.createTextNode(this.alt),this)">';
 }
 
@@ -123,6 +123,15 @@ function emojiImage(emoji) {
   if (!plain.length) return '';
   const name = nameOf(cps) || plain.map(function (c) { return c.toString(16); }).join('-');
   return imgTag(name, String(emoji).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }));
+}
+
+// The picture's link for an emoji (app 0.9.8: reactions), or ''.
+function emojiUrl(emoji) {
+  const cps = codepoints(String(emoji));
+  const plain = cps.filter(function (c) { return c !== VS16; });
+  if (!plain.length) return '';
+  const name = nameOf(cps) || plain.map(function (c) { return c.toString(16); }).join('-');
+  return '/emoji/' + name + '.png?v=tg2';
 }
 
 // Replaces new emoji in a piece of text (already HTML-escaped: emoji are
@@ -207,6 +216,21 @@ function emojify(html) {
 const making = new Map(); // name -> Promise (one at a time per emoji)
 const RETRY_MS = 7 * 24 * 3600 * 1000;
 
+// A picture without its empty edges, PNG_SIZE square (centered). True if made.
+async function trimmedPng(file, to) {
+  const tmp = to + '.' + process.pid + '.tmp';
+  try {
+    const trimmed = await sharp(file).ensureAlpha().trim().png().toBuffer();
+    await sharp(trimmed).resize(PNG_SIZE, PNG_SIZE, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png().toFile(tmp);
+    fs.renameSync(tmp, to);
+    return true;
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    return false;
+  }
+}
+
 async function emojiPng(dataDir, name, fetchTelegram) {
   if (!/^[0-9a-f]{2,6}(-[0-9a-f]{2,6}){0,10}$/.test(name)) return null;
   // Only real emoji (Twemoji has them all): made-up names mustn't make
@@ -216,8 +240,12 @@ async function emojiPng(dataDir, name, fetchTelegram) {
   const job = (async function () {
     const dir = path.join(dataDir, 'emoji');
     fs.mkdirSync(dir, { recursive: true });
-    const tg = path.join(dir, 'tg-' + name + '.png');
-    const none = path.join(dir, 'tg-' + name + '.none');
+    // tg2- (1.1.16): trimmed to what's drawn. Some of Telegram's pictures
+    // have wide empty margins (the unicorn filled 24 of 44 px, so it looked
+    // half the size of the others).
+    const tg = path.join(dir, 'tg2-' + name + '.png');
+    const none = path.join(dir, 'tg2-' + name + '.none');
+    const old = path.join(dir, 'tg-' + name + '.png');
     if (fs.existsSync(tg)) return tg;
     let tried = false;
     try {
@@ -226,18 +254,12 @@ async function emojiPng(dataDir, name, fetchTelegram) {
     if (!tried && fetchTelegram) {
       const emoji = String.fromCodePoint.apply(null, name.split('-').map(function (h) { return parseInt(h, 16); }));
       const file = await fetchTelegram(emoji).catch(function () { return null; });
-      if (file) {
-        const tmp = tg + '.' + process.pid + '.tmp';
-        try {
-          await sharp(file).resize(PNG_SIZE, PNG_SIZE, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-            .png().toFile(tmp);
-          fs.renameSync(tmp, tg);
-          return tg;
-        } catch (err) {
-          fs.rmSync(tmp, { force: true });
-        }
-      }
-      fs.writeFileSync(none, '');
+      if (file && await trimmedPng(file, tg)) return tg;
+      // (Telegram can't be asked now: the picture made before, trimmed.)
+      if (fs.existsSync(old) && await trimmedPng(old, tg)) return tg;
+      if (!file) fs.writeFileSync(none, '');
+    } else if (fs.existsSync(old) && await trimmedPng(old, tg)) {
+      return tg;
     }
     const svg = path.join(SVG_DIR, name + '.svg');
     if (!fs.existsSync(svg)) return null;
@@ -257,4 +279,4 @@ async function emojiPng(dataDir, name, fetchTelegram) {
   }
 }
 
-module.exports = { emojify, emojiPng, emojiImage };
+module.exports = { emojify, emojiPng, emojiImage, emojiUrl };

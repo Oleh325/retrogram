@@ -39,6 +39,47 @@ static NSDictionary *rowMediaOf(NSDictionary *m) {
     return [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
 }
 static const CGFloat kMediaRowH = 44, kNoteSide = 200;
+
+// Reaction pills (0.9.8, the website's .reaction): 24 pt tall, the emoji's
+// picture (18 pt) and a bold count; 4 pt apart, wrapping into rows.
+static const CGFloat kPillH = 24, kPillGap = 4;
+static UIFont *pillCountFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
+static UIFont *pillOtherFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:14]; }); return f; }
+static NSArray *reactionsOf(NSDictionary *m) {
+    NSArray *list = [m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : nil;
+    return list.count ? list : nil;
+}
+static NSString *pillCount(NSDictionary *r) {
+    long n = [r[@"count"] longValue];
+    return n > 999 ? [NSString stringWithFormat:@"%ldK", n / 1000] : [NSString stringWithFormat:@"%ld", n];
+}
+static CGFloat pillWidth(NSDictionary *r) {
+    CGFloat icon = [r[@"other"] isKindOfClass:[NSString class]] ? ceilf([r[@"other"] sizeWithFont:pillOtherFont()].width) : 18;
+    return 6 + icon + 4 + ceilf([pillCount(r) sizeWithFont:pillCountFont()].width) + 8;
+}
+static CGFloat pillsWidth(NSArray *rs) {
+    CGFloat w = 0;
+    for (NSDictionary *r in rs) w += pillWidth(r) + kPillGap;
+    return w - kPillGap;
+}
+// Places the pills from (0, 0) within inner; adds their frames; returns the
+// rows' height, and where the last row ends.
+static CGFloat placePills(NSArray *rs, CGFloat inner, NSMutableArray *frames, CGFloat *lastEnd) {
+    CGFloat x = 0, y = 0;
+    for (NSDictionary *r in rs) {
+        CGFloat w = MIN(pillWidth(r), inner);
+        if (x > 0 && x + w > inner) { x = 0; y += kPillH + kPillGap; }
+        [frames addObject:[NSValue valueWithCGRect:CGRectMake(x, y, w, kPillH)]];
+        x += w + kPillGap;
+    }
+    *lastEnd = x - kPillGap;
+    return y + kPillH;
+}
+static NSArray *offsetFrames(NSArray *frames, CGFloat dx, CGFloat dy) {
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:frames.count];
+    for (NSValue *v in frames) [out addObject:[NSValue valueWithCGRect:CGRectOffset([v CGRectValue], dx, dy)]];
+    return out;
+}
 static UIFont *dayFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 
 static UIColor *rgb(unsigned c) {
@@ -70,6 +111,9 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, assign) long long rgCommentsId;
 @property (nonatomic, strong) UILabel *rgDivider;     // "Unread messages" (0.7.5)
 @property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
+@property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
+@property (nonatomic, strong) NSDictionary *rgMessage;
+@property (nonatomic, strong) UIView *rgNameTap;        // over the sender's name (0.9.8)
 @end
 
 @implementation RGMessageCell
@@ -179,7 +223,8 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     // Only a photo (no caption): no tail, so its corner is round like the
     // others (showRow draws such a bubble as a group's middle one).
     BOOL hasComments = commentsOf(m) >= 0;
-    BOOL noTail = [m[@"text"] length] == 0 && !hasComments;
+    NSArray *reacts = reactionsOf(m);
+    BOOL noTail = [m[@"text"] length] == 0 && !hasComments && !reacts;
     row[@"noTail"] = @(noTail);
     BOOL tailCorner = last && !noTail;
     BOOL withAvatar = [row[@"avatar"] boolValue] && !out;
@@ -244,14 +289,32 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, ceilf(textSize.width), textH)];
         CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
         BOOL beside = (single && oneLine.width + 8 + timeW <= inner) || (lastW >= 0 && lastW + 8 + timeW <= inner);
-        y += kPadY + textH + (beside ? 0 : 14) + kPadY;
-        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13, timeW, 13)];
+        if (reacts) {
+            y += kPadY + textH;   // (the time goes with the pills)
+        } else {
+            y += kPadY + textH + (beside ? 0 : 14) + kPadY;
+            row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13, timeW, 13)];
+        }
+    } else if (reacts) {
+        y += kPhotoPad;
     } else {
         y += kPhotoPad;
         // The pill: 7 pt each side, 2 above and below, 10 from the photo's corner.
         CGRect pill = CGRectMake(CGRectGetMaxX(photoFrame) - 7 - timeW - 7 - 4, CGRectGetMaxY(photoFrame) - 17 - 5, timeW + 14, 17);
         row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
+    }
+    if (reacts) {
+        // Under the photo / caption, the time at the end of the last row
+        // when it fits there.
+        CGFloat inner = bw - 2 * kPadX, lastEnd = 0;
+        NSMutableArray *frames = [NSMutableArray array];
+        y += 4;
+        CGFloat rowsH = placePills(reacts, inner, frames, &lastEnd);
+        row[@"pillFrames"] = offsetFrames(frames, x + kPadX, y);
+        BOOL beside = lastEnd + 8 + timeW <= inner;
+        y += rowsH + (beside ? 0 : 14) + kPadY;
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13 - (beside ? 5 : 0), timeW, 13)];
     }
     if (hasComments) {
         row[@"commentsFrame"] = [NSValue valueWithCGRect:CGRectMake(x, y, bw, kCommentsH)];
@@ -266,11 +329,11 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (out) { tl = in0; tr = first ? in0 : near; br = tailCorner ? 0 : (last ? in0 : near); bl = in0; }
     else     { tl = first ? in0 : near; tr = in0; br = in0; bl = tailCorner ? 0 : (last ? in0 : near); }
     if (name || reply) tl = tr = 5;
-    if (hasCaption || hasComments) br = bl = 5;
+    if (hasCaption || hasComments || reacts) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
     if (note) tl = tr = br = bl = pw / 2;
     // Nothing else on it: no bubble at all, like Telegram's.
-    row[@"bare"] = @(note && !name && !reply && !hasCaption && !hasComments);
+    row[@"bare"] = @(note && !name && !reply && !hasCaption && !hasComments && !reacts);
     // Each tile gets the area's corners where it touches them (else square).
     NSMutableArray *placed = [NSMutableArray array];
     for (NSDictionary *t in tiles) {
@@ -337,7 +400,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         if (reply) nameW = MAX(nameW, quoteWidth(reply, inner));
         CGFloat bw, bh, textW = ceilf(textSize.width), textH = ceilf(textSize.height);
         CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
-        if (single && oneLine.width + 8 + timeSize.width <= inner) {
+        NSArray *reacts = reactionsOf(m);
+        if (reacts) {
+            // Reactions (0.9.8): the time goes with the pills below.
+            bw = textW;
+            bh = textH;
+        } else if (single && oneLine.width + 8 + timeSize.width <= inner) {
             // The time fits beside the text, on the same line.
             bw = ceilf(oneLine.width) + 8 + ceilf(timeSize.width);
             bh = textH;
@@ -364,6 +432,22 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             if (bareMedia) bh = nameH + quoteH + 2 * kPadY + kMediaRowH;
             else bh += mediaH;
         }
+        NSArray *pillFrames = nil;
+        BOOL pillsBeside = NO;
+        if (reacts) {
+            // As wide as the pills and the time want (within the bubble's
+            // most), rows of pills under the content, the time at the end
+            // of the last row when there's room.
+            CGFloat want = pillsWidth(reacts) + 8 + ceilf(timeSize.width);
+            CGFloat pin = MAX(bw - 2 * kPadX, MIN(inner, want)), lastEnd = 0;
+            NSMutableArray *frames = [NSMutableArray array];
+            CGFloat rowsH = placePills(reacts, pin, frames, &lastEnd);
+            pillsBeside = lastEnd + 8 + timeSize.width <= pin;
+            pillFrames = frames;
+            bw = pin + 2 * kPadX;
+            row[@"pillsTop"] = @(bh - kPadY + 4);   // (from the bubble's top)
+            bh += 4 + rowsH + (pillsBeside ? 0 : 14);
+        }
         BOOL hasComments = commentsOf(m) >= 0;
         if (hasComments) bw = MAX(bw, MIN(kCommentsMinW, maxBubble));
         BOOL out = [m[@"out"] boolValue];
@@ -381,11 +465,12 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH + mediaH, textW, textH)];
         if (media) {
             row[@"mediaFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH, bw - 2 * kPadX + 3, kMediaRowH)];
-            row[@"mediaRoom"] = @(bareMedia ? ceilf(timeSize.width) + 8 : 0);
+            row[@"mediaRoom"] = @(bareMedia && !reacts ? ceilf(timeSize.width) + 8 : 0);
             if (bareMedia) [row removeObjectForKey:@"textFrame"];
         }
+        if (pillFrames) row[@"pillFrames"] = offsetFrames(pillFrames, x + kPadX, top + [row[@"pillsTop"] floatValue]);
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
-        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13, ceilf(timeSize.width), 13)];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13 - (pillsBeside ? 5 : 0), ceilf(timeSize.width), 13)];
         row[@"time"] = time;
         if (hasComments) {
             // The bar is the bubble's bottom part, under the time.
@@ -470,6 +555,14 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
         // Over the bubble (added before it, the bubble hid it: 0.8.1's first build).
         [self.contentView insertSubview:_rgMediaRow aboveSubview:_rgText];
+        _rgPills = [NSMutableArray array];
+        // A sender's name or picture opens their info (0.9.8).
+        _rgAvatar.userInteractionEnabled = YES;
+        [_rgAvatar addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(senderTapped)]];
+        _rgNameTap = [[UIView alloc] init];
+        _rgNameTap.backgroundColor = [UIColor clearColor];
+        [_rgNameTap addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(senderTapped)]];
+        [self.contentView addSubview:_rgNameTap];
     }
     return self;
 }
@@ -487,6 +580,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     self.rgDivider.hidden = !divider;
     self.rgMediaRow.hidden = YES;
     self.rgComments.hidden = YES;
+    self.rgNameTap.hidden = YES;
+    for (UIView *p in self.rgPills) p.hidden = YES;
+    self.rgMessage = row[@"msg"];
     if (divider) {
         self.rgDivider.text = row[@"text"];
         self.rgDivider.frame = CGRectMake(0, 4, self.contentView.bounds.size.width, kDividerH);
@@ -631,7 +727,104 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         self.rgName.text = m[@"sender"];
         self.rgName.textColor = [RGFormat accentColor:(m[@"senderColor"] ? [m[@"senderColor"] integerValue] : -1) chatId:[m[@"senderId"] longLongValue]];
         self.rgName.frame = [row[@"nameFrame"] CGRectValue];
+        // Tappable as wide as the name is (the rest of the line opens the menu).
+        CGRect nf = self.rgName.frame;
+        nf.size.width = MIN(nf.size.width, ceilf([self.rgName.text sizeWithFont:nameFont()].width) + 6);
+        self.rgNameTap.frame = CGRectInset(nf, -4, -4);
+        self.rgNameTap.hidden = NO;
     }
+    if (row[@"pillFrames"]) [self showPills:reactionsOf(m) frames:row[@"pillFrames"] out:out];
+}
+
+#pragma mark - reactions (0.9.8)
+
++ (UIImage *)pillImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(kPillH, kPillH), NO, 0);
+    [color setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, kPillH, kPillH));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image stretchableImageWithLeftCapWidth:kPillH / 2 topCapHeight:kPillH / 2]; // (no tiling: see RGFormat.h)
+}
+
+// The website's colors: blue in others' bubbles, green in ours, filled
+// when it's ours. Kept per theme.
++ (UIImage *)pillFor:(BOOL)out chosen:(BOOL)chosen {
+    static NSMutableDictionary *made;
+    if (!made) made = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d", (int)RGThemeIndex, out, chosen];
+    UIImage *have = made[key];
+    if (have) return have;
+    UIColor *c = chosen ? (out ? RGColor(0x5fa958, 0x3a84cf) : RGColor(0x4a9ae4, 0x3a84cf))
+                        : (out ? RGColor(0xcdeeb6, 0x2f4a2b) : RGColor(0xe1edf9, 0x26394d));
+    have = [self pillImage:c];
+    made[key] = have;
+    return have;
+}
+
+- (void)showPills:(NSArray *)reacts frames:(NSArray *)frames out:(BOOL)out {
+    while (self.rgPills.count < reacts.count) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.adjustsImageWhenHighlighted = NO;
+        UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(6, 3, 18, 18)];
+        icon.tag = 7;
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        [b addSubview:icon];
+        UILabel *count = [self label:pillCountFont()];
+        count.tag = 8;
+        [b addSubview:count];
+        [b addTarget:self action:@selector(pillTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:b];
+        [self.rgPills addObject:b];
+    }
+    for (NSUInteger i = 0; i < reacts.count && i < frames.count; i++) {
+        NSDictionary *r = reacts[i];
+        UIButton *b = self.rgPills[i];
+        [self.contentView bringSubviewToFront:b];
+        b.hidden = NO;
+        b.frame = [frames[i] CGRectValue];
+        b.tag = i;
+        BOOL chosen = [r[@"chosen"] boolValue];
+        BOOL other = [r[@"other"] isKindOfClass:[NSString class]];
+        [b setBackgroundImage:[RGMessageCell pillFor:out chosen:chosen] forState:UIControlStateNormal];
+        UIImageView *icon = (UIImageView *)[b viewWithTag:7];
+        UILabel *count = (UILabel *)[b viewWithTag:8];
+        CGFloat x = 6;
+        icon.image = nil;
+        icon.hidden = other;
+        if (other) {
+            count.font = pillOtherFont();
+            count.text = [NSString stringWithFormat:@"%@ %@", r[@"other"], pillCount(r)];
+            count.textColor = RGColor(0x6d7680, 0x8b96a2);
+        } else {
+            count.font = pillCountFont();
+            count.text = pillCount(r);
+            count.textColor = chosen ? [UIColor whiteColor] : out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
+            x += 18 + 4;
+            NSString *url = [r[@"pic"] isKindOfClass:[NSString class]] ? r[@"pic"] : nil;
+            __weak UIImageView *weakIcon = icon;
+            NSDictionary *mine = self.rgMessage;
+            [RGImages full:url done:^(UIImage *image) {
+                UIImageView *v = weakIcon;
+                if (v && image && self.rgMessage == mine) v.image = image;
+            }];
+        }
+        count.frame = CGRectMake(x, 0, b.bounds.size.width - x - 4, kPillH);
+        b.userInteractionEnabled = !other;
+    }
+}
+
+- (void)pillTapped:(UIButton *)b {
+    NSArray *reacts = reactionsOf(self.rgMessage);
+    if (b.tag >= (NSInteger)reacts.count) return;
+    NSDictionary *r = reacts[b.tag];
+    if (![r[@"emoji"] isKindOfClass:[NSString class]]) return;
+    long long mid = [self.rgMessage[@"reactId"] longLongValue] ?: [self.rgMessage[@"id"] longLongValue];
+    if (mid) [self.rgDelegate messageCell:self react:r[@"emoji"] message:mid on:![r[@"chosen"] boolValue]];
+}
+
+- (void)senderTapped {
+    if (self.rgMessage) [self.rgDelegate messageCell:self openSender:self.rgMessage];
 }
 
 #pragma mark - photos

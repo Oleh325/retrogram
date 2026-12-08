@@ -84,9 +84,13 @@ static const NSInteger kMaxActive = 3;
 // [A-Za-z0-9_-]; the server name keeps two servers' files apart.
 + (NSString *)diskPath:(NSString *)url {
     NSRange u = [url rangeOfString:@"?u="];
-    if (u.location == NSNotFound) return nil;
-    NSString *name = [NSString stringWithFormat:@"%lu-%@", (unsigned long)[[RGAPI shared].server hash],
-        [url substringFromIndex:u.location + 3]];
+    NSString *key;
+    if (u.location != NSNotFound) key = [url substringFromIndex:u.location + 3];
+    // Emoji pictures (reactions, 0.9.8): their link names the picture and
+    // its version (?v=), so it never changes either.
+    else if ([url hasPrefix:@"/emoji/"] && [url rangeOfString:@"?v="].location != NSNotFound) key = [@"emoji-" stringByAppendingString:[url substringFromIndex:7]];
+    else return nil;
+    NSString *name = [NSString stringWithFormat:@"%lu-%@", (unsigned long)[[RGAPI shared].server hash], key];
     NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
         @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"] invertedSet];
     name = [[name componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];

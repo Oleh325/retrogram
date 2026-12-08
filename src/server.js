@@ -29,7 +29,7 @@ const { messagePage } = require('./views/message');
 const { parseCookies } = require('./cookies');
 const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
-const { emojify, emojiPng, emojiImage } = require('./emoji');
+const { emojify, emojiPng, emojiImage, emojiUrl } = require('./emoji');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage } = require('./views/search');
 const { menuPage } = require('./views/menu');
@@ -163,7 +163,7 @@ app.use(function (req, res, next) {
   if ((req.path === '/settings/photo' || req.path === '/api/v1/settings/photo') && req.is('multipart/form-data')) return next();
   // Sending photos and videos: these check the token themselves (it's the
   // form's first field, before any file).
-  if (/^\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
+  if (/^(\/api\/v1)?\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
   const t = req.body && req.body._csrf;
   if (typeof t === 'string' && t === req.rgSession.csrf) return next();
   if (req.path.indexOf('/api/') === 0) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
@@ -678,10 +678,18 @@ app.get('/api/v1/forward-targets', async function (req, res) {
   res.json({ chats: targets.map(function (c) { return apiChat(tg, c); }) });
 });
 
+// (1.1.16) Also at most 30 an hour in all: each request without a cookie
+// is a new session, so the per-session minute alone didn't stop a flood
+// of reports into the log.
+const crashTimes = [];
 app.post('/api/v1/crash', function (req, res) {
   const last = crashReports.get(req.rgSession.key) || 0;
-  if (Date.now() - last < 60000) return res.status(429).json({ error: 'later', message: 'Try again in a minute.' });
+  while (crashTimes.length && Date.now() - crashTimes[0] > 3600 * 1000) crashTimes.shift();
+  if (Date.now() - last < 60000 || crashTimes.length >= 30) return res.status(429).json({ error: 'later', message: 'Try again in a minute.' });
+  crashTimes.push(Date.now());
   crashReports.set(req.rgSession.key, Date.now());
+  // (Only the last minute matters: the map doesn't grow with every session.)
+  if (crashReports.size > 500) crashReports.forEach(function (t, k) { if (Date.now() - t > 60000) crashReports.delete(k); });
   const text = String(req.body.report || '').slice(0, 8192).replace(/[^\x20-\x7e\n]/g, '?');
   console.log('[app crash report]\n' + text + '\n[end of report]');
   res.json({ ok: true });
@@ -750,6 +758,17 @@ function apiEntities(ft) {
     if (e.type._ === 'textEntityTypeTextUrl') out.u = String(e.type.url || '');
     if (e.type._ === 'textEntityTypeMentionName') out.user = e.type.user_id;
     return out;
+  });
+}
+
+function apiReactions(m) {
+  const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
+  if (!list || !list.length) return [];
+  return list.map(function (r) {
+    if (r.type._ === 'reactionTypeEmoji') {
+      return { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
+    }
+    return { other: r.type._ === 'reactionTypePaid' ? '⭐' : '◆', count: r.total_count };
   });
 }
 
@@ -839,6 +858,8 @@ function apiMessage(tg, chat, m, replies) {
     out: !!m.is_outgoing && !isChannel,
     sender: tg.senderName(m),
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
+    // app 0.9.8: a chat posting as itself (its info is the chat's)
+    senderChat: !!(m.sender_id && m.sender_id.chat_id),
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
     text: photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     media: playable,
@@ -854,6 +875,9 @@ function apiMessage(tg, chat, m, replies) {
     // marked read only once on screen (unread mentions / reactions: /seen).
     comments: isChannel && m.interaction_info && m.interaction_info.reply_info ? m.interaction_info.reply_info.reply_count || 0 : -1,
     unseen: !!(m.contains_unread_mention || hasUnreadReactions(m)),
+    // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
+    // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
+    reactions: apiReactions(m),
     entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption)
   };
 }
@@ -925,6 +949,10 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     mute: !!(block && block.mute),
     muted: !!tg.isMuted(chat),
     hasOlder: !since && messages.length >= limit,
+    // app 0.9.8: the chat's draft (not in topics or comments) and how many
+    // messages wait to be sent later
+    draft: thread ? null : tg.draftOf(chat),
+    scheduled: thread || peek ? 0 : (await tg.scheduledMessages(chat.id)).length,
     messages: messages.map(function (m) { return apiMessage(tg, chat, m, replies); })
   };
 }
@@ -1018,16 +1046,28 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
-  if (!text && !fwdIds.length) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
+  // app 0.9.8: photos / videos from /upload (the text is their caption),
+  // and schedule (unix time) for later
+  const tokens = String(req.body.media || '').split(',').filter(Boolean).slice(0, 10);
+  const sendAt = parseInt(req.body.schedule, 10) || 0;
+  if (!text && !fwdIds.length && !tokens.length) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
+  if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
+    return res.status(400).json({ error: 'schedule', message: 'Choose a time at least a minute from now (and within a year).' });
+  }
   // (In a topic or comments: ?topic= / ?thread= as for GET.)
   const thread = await threadOf(req.query, c.tg, c.chat);
   const block = postBlockIn(c.tg, c.chat, thread);
   if (block) return res.status(400).json({ error: 'blocked', message: block.text });
   try {
-    if (editId) {
+    if (tokens.length && !editId) {
+      if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
+      const items = readyUploads(tokens.map(function (t) { return media.upload(req.rgSession.dir, t); }));
+      await c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt);
+    } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text);
     } else {
-      if (text) await c.tg.sendText(c.chat.id, text, replyTo, thread, 0);
+      if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
+      if (text) await c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt);
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
@@ -1038,6 +1078,221 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   }
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread);
+});
+
+// ---- app 0.9.8: sending media, reactions, scheduled, info ----
+
+// One photo or video from the app (multipart, _csrf first, like the
+// page's upload): { token, kind, status (ready / processing), duration }.
+app.post('/api/v1/chat/:id/upload', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const got = await receiveUploads(req, 1);
+  if (!got.csrfOk) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
+  if (!got.files.length) return res.status(400).json({ error: 'empty', message: 'Choose a photo or video.' });
+  try {
+    const meta = (await processUploads(req, got.files))[0];
+    res.json({ token: meta.token, kind: meta.kind, status: meta.status || 'ready', duration: meta.duration || 0 });
+  } catch (err) {
+    res.status(400).json({ error: 'upload', message: err instanceof UserError ? err.message : 'The upload failed. Try again.' });
+  }
+});
+
+// The emoji a message may get as a reaction: { reactions: [{ emoji, pic }] }.
+app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  if (!mid) return res.status(404).json({ error: 'missing', message: 'No such message.' });
+  const list = await c.tg.availableReactions(c.chat.id, mid).catch(function () { return []; });
+  res.json({ reactions: list.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }) });
+});
+
+// Scheduled messages: each as a message, dated by when it will be sent.
+app.get('/api/v1/chat/:id/scheduled', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const list = await c.tg.scheduledMessages(c.chat.id);
+  res.json({
+    messages: list.map(function (m) {
+      const out = apiMessage(c.tg, c.chat, m, new Map());
+      out.date = (m.scheduling_state && m.scheduling_state.send_date) || 0;
+      out.state = 'sent';
+      out.read = false;
+      return out;
+    })
+  });
+});
+
+// Send now / delete one (ids: all of an album): { left } = how many wait still.
+app.post('/api/v1/chat/:id/scheduled/:mid/:action', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  if (!mid || (req.params.action !== 'send' && req.params.action !== 'delete')) return res.status(404).json({ error: 'missing', message: 'No such message.' });
+  const scheduled = (await c.tg.scheduledMessages(c.chat.id)).map(function (m) { return m.id; });
+  const ids = idList(req.body.ids).filter(function (x) { return scheduled.indexOf(x) !== -1; });
+  if (!ids.length && scheduled.indexOf(mid) !== -1) ids.push(mid);
+  if (!ids.length) return res.status(404).json({ error: 'missing', message: 'It isn\'t scheduled any more.' });
+  try {
+    if (req.params.action === 'send') {
+      for (const one of ids) await c.tg.sendScheduledNow(c.chat.id, one);
+    } else {
+      await c.tg.deleteMessages(c.chat.id, ids, true);
+    }
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ left: (await c.tg.scheduledMessages(c.chat.id)).length });
+});
+
+// A chat's info (the website's /chat/:id/info): a user's details, or a
+// group's / channel's description, link and members.
+app.get('/api/v1/chat/:id/info', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const tg = c.tg, chat = c.chat;
+  const info = await tg.profile(chat);
+  const saved = tg.isSavedMessages(chat);
+  const member = info.kind === 'user' ? {} : await tg.membership(chat);
+  const out = {
+    id: chat.id,
+    kind: info.kind,
+    title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    color: chat.accent_color_id,
+    saved: saved,
+    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
+    full: saved ? '' : apiFileUrl(chat.photo ? chat.photo.big : null),
+    status: tg.chatSubtitle(chat) || '',
+    muted: !!tg.isMuted(chat)
+  };
+  if (info.kind === 'user') {
+    Object.assign(out, {
+      userId: info.userId, first: info.first, last: info.last, phone: info.phone, username: info.username,
+      bio: info.bio, contact: info.isContact, bot: info.isBot, deleted: info.deleted, blocked: info.blocked, self: info.self,
+      canShare: !info.deleted && !info.self
+    });
+  } else {
+    Object.assign(out, {
+      description: info.description, username: info.username, link: info.username ? 'https://t.me/' + info.username : info.inviteLink,
+      members: info.members,
+      // app 0.9.8: Join / Leave in the info's menu
+      canJoin: member.canJoin,
+      canLeave: member.canLeave,
+      owner: member.owner,
+      memberList: info.memberList.map(function (m) {
+        return { id: m.id, name: m.name, color: Number.isInteger(m.accent) ? m.accent : -1, photo: apiFileUrl(m.photo), status: m.status, role: m.role };
+      }),
+      canShare: !!(info.username || info.inviteLink)
+    });
+  }
+  res.json(out);
+});
+
+// Shared photos and videos, voice messages, files or links (?from= for
+// more): { items (messages; links: their links), next }.
+app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  if (!profileViews.TYPES[req.params.type]) return res.status(404).json({ error: 'type', message: 'Nothing like that here.' });
+  const from = parseId(String(req.query.from || '')) || 0;
+  const found = await c.tg.sharedMedia(c.chat.id, req.params.type, from);
+  res.json({
+    next: found.next || 0,
+    items: found.messages.map(function (m) {
+      const out = apiMessage(c.tg, c.chat, m, new Map());
+      if (req.params.type === 'links') out.links = profileViews.linksOf(m);
+      return out;
+    })
+  });
+});
+
+// Leaves a group or channel (the info's menu): { ok }.
+app.post('/api/v1/chat/:id/leave', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  if (!(await c.tg.membership(c.chat)).canLeave) return res.status(400).json({ error: 'leave', message: 'You can\'t leave this chat here.' });
+  try {
+    await c.tg.leaveGroup(c.chat.id);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+// The user of a private chat, or null after answering.
+function apiInfoUser(c, res) {
+  const t = c.chat.type || {};
+  if (t._ !== 'chatTypePrivate') {
+    res.status(400).json({ error: 'user', message: 'This isn\'t a person.' });
+    return null;
+  }
+  return t.user_id;
+}
+
+app.post('/api/v1/chat/:id/info/contact', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const userId = apiInfoUser(c, res);
+  if (!userId) return;
+  const first = String(req.body.first || '').trim().slice(0, 64);
+  const last = String(req.body.last || '').trim().slice(0, 64);
+  if (!first) return res.status(400).json({ error: 'first', message: 'Enter a first name.' });
+  try {
+    await c.tg.saveContact(userId, first, last);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/chat/:id/info/contact/delete', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const userId = apiInfoUser(c, res);
+  if (!userId) return;
+  try {
+    await c.tg.deleteContact(userId);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/chat/:id/info/block', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const userId = apiInfoUser(c, res);
+  if (!userId) return;
+  try {
+    await c.tg.setBlocked(userId, req.body.on === '1');
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+// Share a person's contact card, or a group's / channel's link, with a
+// chat we can post in: { chat: where it went }.
+app.post('/api/v1/chat/:id/info/share', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const to = parseId(String(req.body.to || ''));
+  const target = to === null ? null : c.tg.getChat(to);
+  if (!target || !c.tg.canPostTo(target)) return res.status(400).json({ error: 'target', message: 'You can\'t post there.' });
+  try {
+    if ((c.chat.type || {})._ === 'chatTypePrivate') {
+      await c.tg.sendContact(target.id, c.chat.type.user_id);
+    } else {
+      const info = await c.tg.profile(c.chat);
+      const link = info.username ? 'https://t.me/' + info.username : info.inviteLink;
+      if (!link) throw new UserError('This chat has no link to share.');
+      await c.tg.sendText(target.id, link, 0);
+    }
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
+  }
+  res.json({ chat: apiChat(c.tg, target) });
 });
 
 // ---- app 0.7.5: topics, comments, folders ----
@@ -1432,7 +1687,7 @@ app.get('/chat/:id/msg/:mid/reactions', async function (req, res) {
   res.json({ reactions: list.map(function (e) { return { emoji: e, html: emojiImage(e) }; }) });
 });
 
-app.post('/chat/:id/react', async function (req, res) {
+app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const mid = parseId(String(req.body.msg || ''));
@@ -2614,7 +2869,7 @@ app.post('/chat/:id/upload', async function (req, res) {
 
 // How a video being prepared is doing: JSON { status: processing (progress
 // 0..1) | ready (duration) | error (error) }.
-app.get('/chat/:id/upload/:token/state', async function (req, res) {
+app.get(['/chat/:id/upload/:token/state', '/api/v1/chat/:id/upload/:token/state'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const u = media.upload(req.rgSession.dir, req.params.token);
@@ -2675,7 +2930,7 @@ app.post('/chat/:id/attach', async function (req, res) {
 
 // The message box's draft (0.9.7): saved by the page a moment after typing
 // and when leaving the chat (XHR, 204). Empty text clears it.
-app.post('/chat/:id/draft', async function (req, res) {
+app.post(['/chat/:id/draft', '/api/v1/chat/:id/draft'], async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const text = String(req.body.text || '').slice(0, 4096);
@@ -2683,7 +2938,7 @@ app.post('/chat/:id/draft', async function (req, res) {
   try {
     await c.tg.setDraft(c.chat.id, /\S/.test(text) ? text : '', replyTo);
   } catch (err) {
-    return res.status(400).type('text/plain').send(describeError(err));
+    return failAction(req, res, describeError(err));
   }
   res.status(204).end();
 });

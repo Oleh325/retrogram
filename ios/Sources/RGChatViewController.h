@@ -20,5 +20,7 @@
 + (void)clearMemory;
 // Opens at this message once loaded (0.5.5: search results, t.me posts).
 - (void)openAt:(long long)messageId;
+// Album items in a row become one message (albumItems, ids), as in a chat.
++ (NSArray *)mergeAlbums:(NSArray *)messages;
 - (void)startForwardFrom:(long long)chatId ids:(NSString *)ids line:(NSString *)line;
 @end

@@ -1173,6 +1173,7 @@ function create(cfg, dir) {
 
     // Sends a scheduled message now.
     async sendScheduledNow(chatId, messageId) {
+      countAction();
       await client.invoke({ _: 'editMessageSchedulingState', chat_id: chatId, message_id: messageId, scheduling_state: null });
     },
 
@@ -1312,6 +1313,7 @@ function create(cfg, dir) {
     },
 
     async deleteContact(userId) {
+      countAction();
       await client.invoke({ _: 'removeContacts', user_ids: [userId] });
     },
 
@@ -1460,6 +1462,33 @@ function create(cfg, dir) {
     async joinChat(chatId) {
       countAction();
       await client.invoke({ _: 'joinChat', chat_id: chatId });
+    },
+
+    // Leaves a group or channel (app 0.9.8's info). (leaveChat is taken:
+    // it closes the open chat.)
+    async leaveGroup(chatId) {
+      countAction();
+      await client.invoke({ _: 'leaveChat', chat_id: chatId });
+    },
+
+    // Can we join / leave this group or channel? (Unknown: neither. The
+    // owner isn't offered Leave: Telegram would want the group deleted.)
+    async membership(chat) {
+      let s = memberStatus(chat);
+      // Not known yet (no update about the group so far): ask Telegram.
+      const t = chat.type || {};
+      if (!s && t._ === 'chatTypeSupergroup') {
+        const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: t.supergroup_id }).catch(function () { return null; });
+        s = sg ? sg.status : null;
+      } else if (!s && t._ === 'chatTypeBasicGroup') {
+        const bg = await client.invoke({ _: 'getBasicGroup', basic_group_id: t.basic_group_id }).catch(function () { return null; });
+        s = bg ? bg.status : null;
+      }
+      if (!s) return { canJoin: false, canLeave: false, owner: false };
+      const inIt = s._ === 'chatMemberStatusMember' || s._ === 'chatMemberStatusAdministrator' ||
+        (s._ === 'chatMemberStatusRestricted' && s.is_member);
+      const out = s._ === 'chatMemberStatusLeft' || (s._ === 'chatMemberStatusRestricted' && !s.is_member);
+      return { canJoin: out, canLeave: inIt, owner: s._ === 'chatMemberStatusCreator' };
     },
 
     // Opens a public username (user, group, channel): the chat, or null.

@@ -14,6 +14,11 @@
 #import "RGMedia.h"
 #import "RGGifViewer.h"
 #import <MediaPlayer/MediaPlayer.h>
+#import <AVFoundation/AVFoundation.h>
+#import "RGInfoViewController.h"
+#import "RGPickers.h"
+#import "RGScheduledViewController.h"
+#import "RGAssetPicker.h"
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
 @interface UIView (RGTakesDrags)
@@ -21,7 +26,7 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -31,8 +36,26 @@ static const CGFloat kStripHeight = 40;      // reply / edit / forward strip ove
 static const CGFloat kPinnedHeight = 40;     // the pinned banner under the header (0.4.1)
 static const CGFloat kSwipeMax = 80, kSwipeReply = 55;   // swipe left to reply, like the website
 static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within 15 min
+static const CGFloat kAttachHeight = 66;     // picked photos and videos over the box (0.9.8)
+static const CGFloat kSchedHeight = 26;      // "N scheduled messages" (0.9.8)
+static const NSUInteger kMaxAttachments = 10;
 
-@interface RGChatViewController () <UIDocumentInteractionControllerDelegate>
+@interface RGChatViewController () <UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+// 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
+@property (nonatomic, strong) NSMutableArray *rgTrail;
+// 0.9.8: photos and videos to send: { thumb, kind, state (uploading /
+// processing / ready / error), token, progress, duration }
+@property (nonatomic, strong) NSMutableArray *rgAttachments;
+@property (nonatomic, strong) UIScrollView *rgAttach;
+@property (nonatomic, strong) UIButton *rgAttachButton, *rgCameraButton;
+// 0.9.8: scheduled messages
+@property (nonatomic, strong) UIButton *rgSchedLink;
+@property (nonatomic, assign) NSInteger rgScheduledCount;
+@property (nonatomic, assign) BOOL rgHeldSend;
+@property (nonatomic, strong) NSArray *rgScheduleTimes;
+// 0.9.8: the chat's draft: put in the box once; what was saved last
+@property (nonatomic, assign) BOOL rgDraftDone;
+@property (nonatomic, copy) NSString *rgDraftSaved;
 @property (nonatomic, assign) long long rgChatId;
 // 0.8.1: a file being previewed; the photo viewer and what its hold menu is about
 @property (nonatomic, strong) UIDocumentInteractionController *rgDoc;
@@ -103,8 +126,8 @@ static const NSTimeInterval kGroupGap = 900; // like Telegram: same group within
 @property (nonatomic, assign) long long rgPinnedId;
 // the message menu
 @property (nonatomic, strong) NSDictionary *rgSheetMsg;
-@property (nonatomic, strong) NSArray *rgSheetActions;
 @property (nonatomic, assign) BOOL rgDeleteSheet;
+@property (nonatomic, assign) BOOL rgMenuLoading;   // the menu's answers are on the way
 // swipe to reply
 @property (nonatomic, strong) UIPanGestureRecognizer *rgPan;
 @property (nonatomic, strong) RGMessageCell *rgSwipeCell;
@@ -221,6 +244,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         _rgUnreadAfter = [chat[@"lastRead"] longLongValue];
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
+        _rgTrail = [NSMutableArray array];
+        _rgAttachments = [NSMutableArray array];
+        _rgDraftSaved = @"|0";
         self.hidesBottomBarWhenPushed = YES;
     }
     return self;
@@ -318,7 +344,55 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgStripTitle = stripTitle;
     self.rgStripText = stripText;
 
-    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(6, 7, b.size.width - 6 - 8 - 34 - 6, 30)];
+    // Like the website's: the camera (a photo or video), and the paperclip
+    // (several photos and videos from the library) (0.9.8).
+    UIButton *camera = [UIButton buttonWithType:UIButtonTypeCustom];
+    camera.frame = CGRectMake(2, 5, 34, 34);
+    camera.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+    camera.accessibilityLabel = @"Camera";
+    [camera setImage:[self cameraImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
+    [camera setImage:[self cameraImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
+    [camera addTarget:self action:@selector(cameraTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:camera];
+    self.rgCameraButton = camera;
+    UIButton *clip = [UIButton buttonWithType:UIButtonTypeCustom];
+    clip.frame = CGRectMake(34, 5, 34, 34);
+    clip.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+    clip.accessibilityLabel = @"Attach";
+    [clip setImage:[self clipImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
+    [clip setImage:[self clipImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
+    [clip addTarget:self action:@selector(attachTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:clip];
+    self.rgAttachButton = clip;
+
+    // Picked photos and videos (0.9.8): a row of small pictures over the box.
+    UIScrollView *attach = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kAttachHeight)];
+    attach.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    attach.showsHorizontalScrollIndicator = NO;
+    attach.hidden = YES;
+    [bar addSubview:attach];
+    self.rgAttach = attach;
+
+    // "N scheduled messages" (0.9.8): opens the list.
+    UIButton *sched = [UIButton buttonWithType:UIButtonTypeCustom];
+    sched.frame = CGRectMake(0, 0, b.size.width, kSchedHeight);
+    sched.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    sched.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [sched setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
+    [sched setTitleColor:RGColor(0x9aa8bd, 0x3a5878) forState:UIControlStateHighlighted];
+    [sched addTarget:self action:@selector(openScheduled) forControlEvents:UIControlEventTouchUpInside];
+    // The text sits a little low: the box below has its own 7 pt above it,
+    // so the gaps over and under the line come out even. A clock before it.
+    sched.contentEdgeInsets = UIEdgeInsetsMake(6, 0, 0, 0);
+    sched.titleEdgeInsets = UIEdgeInsetsMake(0, 5, 0, -5);
+    sched.adjustsImageWhenHighlighted = NO;
+    [sched setImage:[self clockImage:RGColor(0x2a74c4, 0x8fc1f2)] forState:UIControlStateNormal];
+    [sched setImage:[self clockImage:RGColor(0x9aa8bd, 0x3a5878)] forState:UIControlStateHighlighted];
+    sched.hidden = YES;
+    [bar addSubview:sched];
+    self.rgSchedLink = sched;
+
+    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(70, 7, b.size.width - 70 - 8 - 34 - 6, 30)];
     input.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     if ([RGTheme dark]) {
         // iOS 6 draws a rounded field white whatever its color: the
@@ -332,6 +406,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     } else {
         input.borderStyle = UITextBorderStyleRoundedRect;
     }
+    // Room at the right end too (0.9.8): typed text ran into the box's
+    // round end (the dark picture had padding only on the left).
+    input.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, [RGTheme dark] ? 10 : 4, 30)];
+    input.rightViewMode = UITextFieldViewModeAlways;
     input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     input.font = [UIFont systemFontOfSize:16];
     input.placeholder = @"Message";
@@ -350,6 +428,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     send.showsTouchWhenHighlighted = NO;
     send.adjustsImageWhenHighlighted = YES;
     [send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
+    [send addTarget:self action:@selector(sendTouched) forControlEvents:UIControlEventTouchDown];
+    // Holding it (0.9.5 on the website): send later.
+    [send addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sendHeld:)]];
     [bar addSubview:send];
     self.rgSend = send;
 
@@ -456,12 +537,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgTitleLabel.text = self.rgTitleText;
     [titleView addSubview:self.rgTitleLabel];
     [titleView addSubview:self.rgStatusLabel];
+    // The title and the picture open the chat's info (0.9.8).
+    [titleView addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openInfo)]];
     self.navigationItem.titleView = titleView;
     [self layoutTitle];
 
     // The chat's circle on the right of the header, like the website's
     // (letters for now; pictures come in a later release).
     UIImageView *avatar = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    avatar.userInteractionEnabled = YES;
+    [avatar addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openInfo)]];
     self.rgHeaderAvatar = avatar;
     [self showHeaderAvatar];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:avatar];
@@ -545,6 +630,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)jumpTapped {
+    // Back along the reply trail first (0.9.4 on the website): 3 → 2 → 1.
+    if (self.rgTrail.count) {
+        long long back = [[self.rgTrail lastObject] longLongValue];
+        [self.rgTrail removeLastObject];
+        [self jumpTo:back];
+        return;
+    }
     if (self.rgAround) { [self goLatest]; return; }
     [self scrollToBottom:YES];
 }
@@ -559,7 +651,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // Shows the ↓ button when the latest messages are out of view.
 - (void)updateJump {
-    BOOL show = self.rgLoaded && (![self isAtBottom] || self.rgAround);
+    BOOL show = self.rgLoaded && (![self isAtBottom] || self.rgAround || self.rgTrail.count);
     if (show == !self.rgJump.hidden) return;
     self.rgJump.hidden = !show;
     [self placeButtons];
@@ -675,6 +767,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // "@" and letters at the end of the box, in a group: members with a
 // username (the server's, up to 5); a tap puts "@name " in.
 - (void)inputChanged {
+    // The draft is saved 2 s after typing stops (0.9.8).
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveDraft) object:nil];
+    [self performSelector:@selector(saveDraft) withObject:nil afterDelay:2];
     NSString *text = self.rgInput.text ?: @"";
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\s)@([A-Za-z0-9_]{0,32})$" options:0 error:NULL];
     NSTextCheckingResult *m = self.rgGroup ? [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] : nil;
@@ -725,6 +820,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // Seen recently: show it as it was at once (no loader); the load
     // below then brings it up to date.
     [nc addObserver:self selector:@selector(saveToCache) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(saveDraft) name:UIApplicationDidEnterBackgroundNotification object:nil];
     if (!self.rgLoaded && self.rgChatRow) [self showBar:self.rgChatRow];
     // The loader in the middle of the list as it really is (loadView's
     // frame is the whole screen's, before the header takes its part).
@@ -778,6 +874,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgTimer = nil;
     [self.rgInput resignFirstResponder];
     [self saveToCache];
+    [self saveDraft];
     // Back to the list: the voice message or song stops (like the website's).
     if (self.isMovingFromParentViewController) [[RGMedia shared] stopAudio];
 }
@@ -800,8 +897,32 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [UIView commitAnimations];
 }
 
+- (BOOL)showsSchedLink {
+    return self.rgScheduledCount > 0 && !self.rgInput.hidden && !self.rgThread.length;
+}
+
 - (CGFloat)barHeight {
-    return kBarHeight + (self.rgMode ? kStripHeight : 0);
+    return kBarHeight + (self.rgMode ? kStripHeight : 0) + (self.rgAttachments.count ? kAttachHeight : 0) +
+        ([self showsSchedLink] ? kSchedHeight : 0);
+}
+
+// The parts over the box, top down: scheduled, the strip, attachments.
+- (void)layoutBarParts {
+    CGFloat w = self.rgBar.bounds.size.width, y = 0;
+    BOOL sched = [self showsSchedLink];
+    self.rgSchedLink.hidden = !sched;
+    if (sched) {
+        self.rgSchedLink.frame = CGRectMake(0, y, w, kSchedHeight);
+        NSString *t = self.rgScheduledCount == 1 ? @"1 scheduled message" : [NSString stringWithFormat:@"%ld scheduled messages", (long)self.rgScheduledCount];
+        [self.rgSchedLink setTitle:t forState:UIControlStateNormal];
+        y += kSchedHeight;
+    }
+    if (self.rgMode) {
+        self.rgStrip.frame = CGRectMake(0, y, w, kStripHeight);
+        y += kStripHeight;
+    }
+    self.rgAttach.hidden = !self.rgAttachments.count;
+    if (self.rgAttachments.count) self.rgAttach.frame = CGRectMake(0, y, w, kAttachHeight);
 }
 
 - (void)layoutForKeyboard {
@@ -809,6 +930,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     CGFloat bar = [self barHeight];
     CGFloat top = self.rgPinned.hidden ? 0 : kPinnedHeight;
     self.rgBar.frame = CGRectMake(0, b.size.height - self.rgKeyboard - bar, b.size.width, bar);
+    [self layoutBarParts];
     [self placeButtons];
     [self layoutSuggestions];
     self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - self.rgKeyboard - bar - top);
@@ -881,7 +1003,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgBlock.hidden = !block || button;
     self.rgBarButton.hidden = !button;
     if (button) [self.rgBarButton setTitle:self.rgJoin ? @"Join" : (self.rgMuted ? @"Unmute" : @"Mute") forState:UIControlStateNormal];
-    self.rgInput.hidden = self.rgSend.hidden = !!block;
+    self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = self.rgCameraButton.hidden = !!block;
     if (block) [self.rgInput resignFirstResponder];
 }
 
@@ -944,6 +1066,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgGroup = [json[@"group"] boolValue];
 
     [self showBar:json];
+    if (json[@"scheduled"] && [json[@"scheduled"] integerValue] != self.rgScheduledCount) {
+        BOOL atBottomNow = [self isAtBottom];
+        self.rgScheduledCount = [json[@"scheduled"] integerValue];
+        [self layoutForKeyboard];
+        if (atBottomNow) [self scrollToBottom:NO];
+    }
+    if (fromServer) [self applyDraft:json];
 
     NSDictionary *pin = [json[@"pinned"] isKindOfClass:[NSDictionary class]] ? json[@"pinned"] : nil;
     BOOL pinChanged = (pin == nil) != self.rgPinned.hidden;
@@ -1130,7 +1259,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // message for the rows: the first's sender, the last's time / ticks /
 // state, the caption of whichever item has one, and albumItems = the
 // items' photos (each with its message id, for later releases).
-- (NSArray *)mergeAlbums:(NSArray *)messages {
++ (NSArray *)mergeAlbums:(NSArray *)messages {
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:messages.count];
     NSUInteger i = 0;
     while (i < messages.count) {
@@ -1165,6 +1294,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             }
         }
         for (NSDictionary *item in items) if ([item[@"unseen"] boolValue]) merged[@"unseen"] = @YES;
+        // Reactions (0.9.8): the album's item that has them (like the website).
+        merged[@"reactions"] = @[];
+        for (NSDictionary *item in items) {
+            if ([item[@"reactions"] isKindOfClass:[NSArray class]] && [item[@"reactions"] count]) {
+                merged[@"reactions"] = item[@"reactions"];
+                merged[@"reactId"] = item[@"id"];
+                break;
+            }
+        }
         merged[@"ids"] = [items valueForKey:@"id"];
         [out addObject:merged];
         i = j;
@@ -1188,7 +1326,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (NSMutableArray *)rowsOf:(NSArray *)messages unread:(long long)unreadAfter {
-    messages = [self mergeAlbums:messages];
+    messages = [RGChatViewController mergeAlbums:messages];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:messages.count + 8];
     BOOL unreadPlaced = !unreadAfter;
     NSDictionary *prev = nil;
@@ -1288,6 +1426,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (scrollView != self.rgTable) return;   // (the @ suggestions)
+    // Scrolled to the latest by hand: the reply trail is done.
+    if (self.rgTrail.count && !self.rgAround && (scrollView.isDragging || scrollView.isDecelerating) && [self isAtBottom])
+        [self.rgTrail removeAllObjects];
     [self updateJump];
     // Still for 150 ms (also with a finger resting on it): settled.
     self.rgScrolling = YES;
@@ -1352,18 +1493,51 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return NO; // the keyboard stays open
 }
 
+- (void)sendTouched {
+    self.rgHeldSend = NO;
+}
+
 - (void)sendTapped {
+    if (self.rgHeldSend) { self.rgHeldSend = NO; return; }   // (the end of a hold)
+    [self sendAt:0];
+}
+
+- (NSString *)typedText {
     // (An empty box's text is nil: a forward without a comment crashed 0.4.1.)
-    NSString *text = [self.rgInput.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    return [self.rgInput.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+}
+
+- (void)tell:(NSString *)message {
+    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+// when: unix time to send it at (0.9.8, scheduled), or 0 for now.
+- (void)sendAt:(NSTimeInterval)when {
+    NSString *text = [self typedText];
     NSString *mode = self.rgMode;
     BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
-    if ((!text.length && !forward) || self.rgSending) return;
+    NSArray *attachments = edit ? @[] : [self.rgAttachments copy];
+    if ((!text.length && !forward && !attachments.count) || self.rgSending) return;
+    NSMutableArray *tokens = [NSMutableArray array];
+    for (NSDictionary *a in attachments) {
+        if ([a[@"state"] isEqualToString:@"error"]) { [self tell:@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again."]; return; }
+        if (![a[@"state"] isEqualToString:@"ready"]) { [self tell:@"A photo or video is still being uploaded. Wait until it's ready."]; return; }
+        [tokens addObject:a[@"token"]];
+    }
+    if (when && forward) { [self tell:@"Forwarded messages can't be scheduled."]; return; }
+    if (tokens.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
     self.rgSending = YES;
     self.rgAround = NO;   // (the answer is the newest messages)
     self.rgInput.text = @"";
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
+    if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
+    if (when) fields[@"schedule"] = @((long long)when);
+    if (attachments.count) {
+        [self.rgAttachments removeAllObjects];
+        [self showAttachments];
+    }
     if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
     if (edit) fields[@"edit"] = @(self.rgModeId);
     if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; }
@@ -1375,7 +1549,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // Shown at once with a clock (0.1.1); the answer brings the real one.
     // (Not for edits: the message is already there.)
     NSArray *before = self.rgMessages;
-    if (text.length && !edit) {
+    if (text.length && !edit && !tokens.count && !when) {
         NSDictionary *pending = @{ @"id": @0, @"date": @([[NSDate date] timeIntervalSince1970]), @"out": @YES,
             @"sender": @"", @"senderId": [self mySenderId], @"text": text, @"service": [NSNull null], @"edited": @NO,
             @"state": @"sending", @"read": @NO };
@@ -1391,6 +1565,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             // (unless something new was typed meanwhile).
             [self showMessages:before];
             if (!self.rgInput.text.length) self.rgInput.text = text;
+            // The photos and videos too.
+            if (attachments.count && !self.rgAttachments.count) {
+                [self.rgAttachments addObjectsFromArray:attachments];
+                [self showAttachments];
+            }
             // The reply / edit / forward comes back too.
             if (!self.rgMode && modeBefore) {
                 self.rgMode = modeBefore;
@@ -1403,9 +1582,520 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             return;
         }
         [self apply:json];
-        if (!edit) [self scrollToBottom:YES];
+        // The draft saved while typing goes now (Telegram kept it after
+        // sending: the chat list said "Draft:" after leaving an empty box).
+        [self saveDraft];
+        if (!edit && !when) [self scrollToBottom:YES];
     }];
 }
+
+#pragma mark - send later (0.9.8, the website's 0.9.5)
+
+- (void)sendHeld:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan) return;
+    self.rgHeldSend = YES;
+    BOOL forward = [self.rgMode isEqualToString:@"forward"], edit = [self.rgMode isEqualToString:@"edit"];
+    if (edit || forward || self.rgSending || (![self typedText].length && !self.rgAttachments.count)) return;
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *day = [cal components:NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit | NSHourCalendarUnit fromDate:now];
+    NSInteger hour = day.hour;
+    day.hour = 20;
+    NSDate *tonight = [cal dateFromComponents:day];
+    day.hour = 9;
+    day.day += 1;
+    NSDate *tomorrow = [cal dateFromComponents:day];
+    NSMutableArray *times = [NSMutableArray array];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Send later" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    sheet.tag = kScheduleSheet;
+    [sheet addButtonWithTitle:@"In 1 Hour"];
+    [times addObject:@([now timeIntervalSince1970] + 3600)];
+    if (hour < 19) {
+        [sheet addButtonWithTitle:[@"Tonight at " stringByAppendingString:[RGFormat timeOfDay:[tonight timeIntervalSince1970]]]];
+        [times addObject:@([tonight timeIntervalSince1970])];
+    }
+    [sheet addButtonWithTitle:[@"Tomorrow at " stringByAppendingString:[RGFormat timeOfDay:[tomorrow timeIntervalSince1970]]]];
+    [times addObject:@([tomorrow timeIntervalSince1970])];
+    [sheet addButtonWithTitle:@"Choose a Time..."];
+    [times addObject:@0];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    self.rgScheduleTimes = times;
+    [sheet showInView:self.view];
+}
+
+- (void)scheduleSheetClicked:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)self.rgScheduleTimes.count) return;
+    NSTimeInterval at = [self.rgScheduleTimes[index] doubleValue];
+    if (at) { [self sendAt:at]; return; }
+    // The wheels sit where the keyboard was.
+    [self.rgInput resignFirstResponder];
+    __weak RGChatViewController *weakSelf = self;
+    [RGTimePicker showIn:self.view picked:^(NSDate *date) {
+        [weakSelf sendAt:[date timeIntervalSince1970]];
+    }];
+}
+
+- (void)openScheduled {
+    RGScheduledViewController *vc = [[RGScheduledViewController alloc] initWithChat:self.rgChatId];
+    __weak RGChatViewController *weakSelf = self;
+    vc.onChange = ^(NSInteger left) {
+        RGChatViewController *me = weakSelf;
+        if (!me || me.rgScheduledCount == left) return;
+        me.rgScheduledCount = left;
+        [me layoutForKeyboard];
+    };
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+#pragma mark - drafts (0.9.8)
+
+// The server's first answer: the chat's draft goes in the box (unless
+// something's typed already), with its reply.
+- (void)applyDraft:(NSDictionary *)json {
+    if (self.rgDraftDone) return;
+    self.rgDraftDone = YES;
+    NSDictionary *d = [json[@"draft"] isKindOfClass:[NSDictionary class]] ? json[@"draft"] : nil;
+    NSString *text = [d[@"text"] isKindOfClass:[NSString class]] ? d[@"text"] : @"";
+    if (!text.length || self.rgInput.text.length || self.rgMode || self.rgThread.length || self.rgInput.hidden) return;
+    self.rgInput.text = text;
+    long long replyTo = [d[@"replyTo"] longLongValue];
+    self.rgDraftSaved = [NSString stringWithFormat:@"%@|%lld", text, replyTo];
+    if (!replyTo) return;
+    for (NSDictionary *m in ([json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[])) {
+        if ([m[@"id"] longLongValue] != replyTo) continue;
+        // The strip without the keyboard (startReply opens it).
+        self.rgModeId = replyTo;
+        self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
+        self.rgStripText.text = [self lineOf:m];
+        self.rgMode = @"reply";
+        [self showStrip];
+        break;
+    }
+}
+
+// Saves the box as the chat's draft when it changed (not while editing or
+// forwarding, nor in topics and comments, like the website).
+- (void)saveDraft {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveDraft) object:nil];
+    if (!self.rgDraftDone || self.rgThread.length || self.rgInput.hidden) return;
+    if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) return;
+    NSString *text = self.rgInput.text ?: @"";
+    if (![text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length) text = @"";
+    long long replyTo = [self.rgMode isEqualToString:@"reply"] ? self.rgModeId : 0;
+    NSString *key = [NSString stringWithFormat:@"%@|%lld", text, text.length ? replyTo : 0];
+    if ([key isEqualToString:self.rgDraftSaved ?: @"|0"]) return;
+    self.rgDraftSaved = key;
+    [[RGAPI shared] post:[self path:@"/draft"] fields:@{ @"text": text, @"reply_to": @(text.length ? replyTo : 0) } done:^(NSInteger status, id json, NSString *error) {}];
+}
+
+#pragma mark - attaching photos and videos (0.9.8, the website's 0.9.0)
+
+// The website's clock icon: a circle with two hands, 13 pt.
+- (UIImage *)clockImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(13, 13), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(1, 1, 11, 11)];
+    [p moveToPoint:CGPointMake(6.5, 3.5)];
+    [p addLineToPoint:CGPointMake(6.5, 6.5)];
+    [p addLineToPoint:CGPointMake(8.8, 7.8)];
+    p.lineWidth = 1.4;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// The website's paperclip (icons.js: three half circles joined by lines).
+- (UIImage *)clipImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 22.0f / 24, 22.0f / 24);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(16.5, 7.5)];
+    [p addLineToPoint:CGPointMake(8.7, 15.3)];
+    [p addArcWithCenter:CGPointMake(10.1, 16.7) radius:1.98 startAngle:-3 * M_PI_4 endAngle:M_PI_4 clockwise:NO];
+    [p addLineToPoint:CGPointMake(19.6, 10)];
+    [p addArcWithCenter:CGPointMake(16.75, 7.15) radius:4.03 startAngle:M_PI_4 endAngle:-3 * M_PI_4 clockwise:NO];
+    [p addLineToPoint:CGPointMake(5.6, 12.6)];
+    [p addArcWithCenter:CGPointMake(9.85, 16.85) radius:6.01 startAngle:-3 * M_PI_4 endAngle:M_PI_4 clockwise:NO];
+    [p addLineToPoint:CGPointMake(20.5, 14.7)];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// The website's camera icon (icons.js): a body with a raised top and a lens.
+- (UIImage *)cameraImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 22.0f / 24, 22.0f / 24);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(3, 8)];
+    [p addLineToPoint:CGPointMake(7, 8)];
+    [p addLineToPoint:CGPointMake(9, 5)];
+    [p addLineToPoint:CGPointMake(15, 5)];
+    [p addLineToPoint:CGPointMake(17, 8)];
+    [p addLineToPoint:CGPointMake(21, 8)];
+    [p addLineToPoint:CGPointMake(21, 19)];
+    [p addLineToPoint:CGPointMake(3, 19)];
+    [p closePath];
+    [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(8.5, 9.5, 7, 7)]];
+    p.lineWidth = 2;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (BOOL)canAttach {
+    if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
+        [self tell:@"Photos can't be added while editing or forwarding."];
+        return NO;
+    }
+    if (self.rgAttachments.count >= kMaxAttachments) { [self tell:@"Up to 10 photos and videos at a time."]; return NO; }
+    return YES;
+}
+
+// The camera: a photo or a video (without one, a pick from the library).
+- (void)cameraTapped {
+    if (![self canAttach]) return;
+    BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    [self pickFrom:camera ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary];
+}
+
+// The paperclip: several from the library at once.
+- (void)attachTapped {
+    if (![self canAttach]) return;
+    [self.rgInput resignFirstResponder];
+    __weak RGChatViewController *weakSelf = self;
+    UINavigationController *picker = [RGAssetPicker pickerWithMax:kMaxAttachments - self.rgAttachments.count done:^(NSArray *assets) {
+        RGChatViewController *me = weakSelf;
+        for (ALAsset *a in assets) [me addAsset:a];
+    }];
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)pickFrom:(UIImagePickerControllerSourceType)source {
+    if (![UIImagePickerController isSourceTypeAvailable:source]) return;
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = source;
+    NSArray *kinds = [UIImagePickerController availableMediaTypesForSourceType:source];
+    picker.mediaTypes = [kinds filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF IN %@", @[@"public.image", @"public.movie"]]];
+    // Videos come at 640 x 480 (the server compresses them for Telegram).
+    picker.videoQuality = UIImagePickerControllerQualityType640x480;
+    picker.delegate = self;
+    [self.rgInput resignFirstResponder];
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+// Picked ones are prepared one at a time (a full-size photo takes a lot of
+// memory on the 4S), in the background.
++ (dispatch_queue_t)prepQueue {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("retrogram.attach", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+// An upright JPEG of at most 2048 px, and its little square.
++ (NSData *)jpegOf:(UIImage *)image thumb:(UIImage **)thumb {
+    CGSize s = image.size;
+    CGFloat scale = MIN(1, 2048 / MAX(s.width, s.height));
+    CGSize to = CGSizeMake(roundf(s.width * scale), roundf(s.height * scale));
+    UIGraphicsBeginImageContextWithOptions(to, YES, 1);
+    [image drawInRect:CGRectMake(0, 0, to.width, to.height)];   // (draws it upright)
+    UIImage *upright = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (thumb) *thumb = [RGChatViewController square:upright side:112];
+    return UIImageJPEGRepresentation(upright, 0.85f);
+}
+
+- (NSMutableDictionary *)newAttachment:(BOOL)video {
+    NSMutableDictionary *a = [@{ @"kind": video ? @"video" : @"photo", @"state": @"uploading" } mutableCopy];
+    [self.rgAttachments addObject:a];
+    [self showAttachments];
+    return a;
+}
+
+// Prepared: back on the main thread, then it uploads. temp: a file to
+// delete once it's sent to the server.
+- (void)prepared:(NSMutableDictionary *)a data:(NSData *)data thumb:(UIImage *)thumb duration:(long)duration video:(BOOL)video temp:(NSString *)temp {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (thumb) a[@"thumb"] = thumb;
+        if (duration > 0) a[@"duration"] = @(duration);
+        if (!data) {
+            a[@"state"] = @"error";
+            [self showAttachments];
+            if (temp) [[NSFileManager defaultManager] removeItemAtPath:temp error:NULL];
+            return;
+        }
+        [self showAttachments];
+        [self upload:a data:data type:video ? @"video/mp4" : @"image/jpeg" temp:temp];
+    });
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    [self dismissViewControllerAnimated:YES completion:nil];
+    BOOL video = [info[UIImagePickerControllerMediaType] isEqualToString:@"public.movie"];
+    NSURL *url = info[UIImagePickerControllerMediaURL];
+    UIImage *image = info[UIImagePickerControllerOriginalImage];
+    if (video ? !url : !image) return;
+    if (self.rgAttachments.count >= kMaxAttachments) return;
+    NSMutableDictionary *a = [self newAttachment:video];
+    dispatch_async([RGChatViewController prepQueue], ^{
+        UIImage *thumb = nil;
+        if (video) {
+            NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL];
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+            [self prepared:a data:data thumb:[RGChatViewController frameOf:asset] duration:(long)CMTimeGetSeconds(asset.duration) video:YES temp:nil];
+        } else {
+            NSData *data = [RGChatViewController jpegOf:image thumb:&thumb];
+            [self prepared:a data:data thumb:thumb duration:0 video:NO temp:nil];
+        }
+    });
+}
+
+// A video's first frame, as the row's square.
++ (UIImage *)frameOf:(AVAsset *)asset {
+    AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:asset];
+    gen.appliesPreferredTrackTransform = YES;
+    gen.maximumSize = CGSizeMake(240, 240);
+    CGImageRef frame = [gen copyCGImageAtTime:CMTimeMake(0, 1) actualTime:NULL error:NULL];
+    if (!frame) return nil;
+    UIImage *thumb = [RGChatViewController square:[UIImage imageWithCGImage:frame] side:112];
+    CGImageRelease(frame);
+    return thumb;
+}
+
+// One from the library picker: a photo at full size made upright, or a
+// video made into a 640 x 480 MP4 (like the camera's) in a temporary file.
+- (void)addAsset:(ALAsset *)asset {
+    if (self.rgAttachments.count >= kMaxAttachments) return;
+    BOOL video = [[asset valueForProperty:ALAssetPropertyType] isEqual:ALAssetTypeVideo];
+    NSMutableDictionary *a = [self newAttachment:video];
+    a[@"thumb"] = [RGChatViewController square:[UIImage imageWithCGImage:asset.thumbnail] side:112];
+    [self showAttachments];
+    dispatch_async([RGChatViewController prepQueue], ^{
+        ALAssetRepresentation *rep = asset.defaultRepresentation;
+        if (!video) {
+            @autoreleasepool {
+                CGImageRef full = rep.fullResolutionImage;
+                UIImage *image = full ? [UIImage imageWithCGImage:full scale:1 orientation:(UIImageOrientation)rep.orientation] : nil;
+                NSData *data = image ? [RGChatViewController jpegOf:image thumb:NULL] : nil;
+                [self prepared:a data:data thumb:nil duration:0 video:NO temp:nil];
+            }
+            return;
+        }
+        long duration = (long)[[asset valueForProperty:ALAssetPropertyDuration] doubleValue];
+        AVURLAsset *source = [AVURLAsset URLAssetWithURL:rep.url options:nil];
+        AVAssetExportSession *export = [[AVAssetExportSession alloc] initWithAsset:source presetName:AVAssetExportPreset640x480];
+        NSString *temp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"rg-%.0f-%u.mp4", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random()]];
+        export.outputURL = [NSURL fileURLWithPath:temp];
+        export.outputFileType = AVFileTypeMPEG4;
+        export.shouldOptimizeForNetworkUse = YES;
+        // (One export at a time: the queue waits for it.)
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        [export exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
+        dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+        NSData *data = export.status == AVAssetExportSessionStatusCompleted
+            ? [NSData dataWithContentsOfFile:temp options:NSDataReadingMappedIfSafe error:NULL] : nil;
+        [self prepared:a data:data thumb:nil duration:duration video:YES temp:temp];
+    });
+}
+
++ (UIImage *)square:(UIImage *)image side:(CGFloat)side {
+    CGSize s = image.size;
+    CGFloat scale = side / MIN(s.width, s.height);
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, 1);
+    [image drawInRect:CGRectMake((side - s.width * scale) / 2, (side - s.height * scale) / 2, s.width * scale, s.height * scale)];
+    UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return out;
+}
+
+- (void)upload:(NSMutableDictionary *)a data:(NSData *)data type:(NSString *)type temp:(NSString *)temp {
+    __weak RGChatViewController *weakSelf = self;
+    [[RGAPI shared] upload:[self path:@"/upload"] name:@"file" data:data type:type done:^(NSInteger status, id json, NSString *error) {
+        if (temp) [[NSFileManager defaultManager] removeItemAtPath:temp error:NULL];
+        RGChatViewController *me = weakSelf;
+        if (!me || ![me.rgAttachments containsObject:a]) return;   // (removed meanwhile)
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"token"] isKindOfClass:[NSString class]]) {
+            a[@"state"] = @"error";
+            [me showAttachments];
+            [me tell:error ?: @"The upload failed. Try again."];
+            return;
+        }
+        a[@"token"] = json[@"token"];
+        a[@"state"] = [json[@"status"] isEqual:@"processing"] ? @"processing" : @"ready";
+        [me showAttachments];
+        if ([a[@"state"] isEqualToString:@"processing"]) [me pollUpload:a];
+    }];
+}
+
+// A video being prepared on the server: its progress until it's ready.
+- (void)pollUpload:(NSMutableDictionary *)a {
+    __weak RGChatViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RGChatViewController *me = weakSelf;
+        if (!me || ![me.rgAttachments containsObject:a]) return;
+        NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/upload/%@/state", me.rgChatId, a[@"token"]];
+        [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+            RGChatViewController *again = weakSelf;
+            if (!again || ![again.rgAttachments containsObject:a]) return;
+            NSString *state = [json isKindOfClass:[NSDictionary class]] ? json[@"status"] : nil;
+            if ([state isEqual:@"ready"]) a[@"state"] = @"ready";
+            else if ([state isEqual:@"error"] || status == 404) a[@"state"] = @"error";
+            else a[@"progress"] = [json isKindOfClass:[NSDictionary class]] && json[@"progress"] ? json[@"progress"] : @0;
+            [again showAttachments];
+            if ([a[@"state"] isEqualToString:@"processing"]) [again pollUpload:a];
+            else if ([a[@"state"] isEqualToString:@"error"])
+                [again tell:[json isKindOfClass:[NSDictionary class]] && [json[@"error"] length] ? json[@"error"] : @"The video couldn't be prepared for sending."];
+        }];
+    });
+}
+
+// The row of picked ones: each with a ✕, and its state over it.
+- (void)showAttachments {
+    BOOL had = !self.rgAttach.hidden;
+    for (UIView *v in [self.rgAttach.subviews copy]) if (v.tag == 9) [v removeFromSuperview];
+    CGFloat x = 8, side = 54;
+    for (NSUInteger i = 0; i < self.rgAttachments.count; i++) {
+        NSDictionary *a = self.rgAttachments[i];
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x, 8, side + 6, side + 4)];
+        box.tag = 9;
+        UIImageView *pic = [[UIImageView alloc] initWithFrame:CGRectMake(0, 4, side, side)];
+        pic.image = a[@"thumb"];
+        pic.backgroundColor = RGColor(0xc7ced6, 0x2a323c);
+        [box addSubview:pic];
+        NSString *state = a[@"state"];
+        NSString *label = [state isEqualToString:@"uploading"] ? @"..." :
+            [state isEqualToString:@"processing"] ? [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)] :
+            [state isEqualToString:@"error"] ? @"!" : nil;
+        if (label) {
+            UILabel *l = [[UILabel alloc] initWithFrame:pic.frame];
+            l.text = label;
+            l.textAlignment = NSTextAlignmentCenter;
+            l.font = [UIFont boldSystemFontOfSize:15];
+            l.textColor = [UIColor whiteColor];
+            l.backgroundColor = [UIColor colorWithWhite:0 alpha:[state isEqualToString:@"error"] ? 0.6 : 0.45];
+            [box addSubview:l];
+        } else if ([a[@"kind"] isEqual:@"video"]) {
+            long d = [a[@"duration"] longValue];
+            UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, side - 12, side - 3, 14)];
+            l.text = [NSString stringWithFormat:@"%ld:%02ld", d / 60, d % 60];
+            l.textAlignment = NSTextAlignmentRight;
+            l.font = [UIFont boldSystemFontOfSize:11];
+            l.textColor = [UIColor whiteColor];
+            l.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
+            l.shadowOffset = CGSizeMake(0, 1);
+            l.backgroundColor = [UIColor clearColor];
+            [box addSubview:l];
+        }
+        UIButton *remove = [UIButton buttonWithType:UIButtonTypeCustom];
+        remove.frame = CGRectMake(side - 16, -4, 26, 26);
+        remove.tag = i;
+        [remove setImage:[self removeImage] forState:UIControlStateNormal];
+        [remove addTarget:self action:@selector(removeAttachment:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:remove];
+        [self.rgAttach addSubview:box];
+        x += side + 10;
+    }
+    self.rgAttach.contentSize = CGSizeMake(x, kAttachHeight);
+    if (had != (self.rgAttachments.count > 0)) {
+        BOOL atBottom = [self isAtBottom];
+        [self layoutForKeyboard];
+        if (atBottom) [self scrollToBottom:NO];
+    }
+}
+
+// A small dark circle with a white ✕.
+- (UIImage *)removeImage {
+    static UIImage *made;
+    if (made) return made;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(26, 26), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [[UIColor colorWithWhite:0 alpha:0.65] setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(5, 5, 16, 16));
+    UIBezierPath *x = [UIBezierPath bezierPath];
+    [x moveToPoint:CGPointMake(10, 10)]; [x addLineToPoint:CGPointMake(16, 16)];
+    [x moveToPoint:CGPointMake(16, 10)]; [x addLineToPoint:CGPointMake(10, 16)];
+    x.lineWidth = 1.6;
+    x.lineCapStyle = kCGLineCapRound;
+    [[UIColor whiteColor] setStroke];
+    [x stroke];
+    made = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return made;
+}
+
+- (void)removeAttachment:(UIButton *)b {
+    if (b.tag < (NSInteger)self.rgAttachments.count) [self.rgAttachments removeObjectAtIndex:b.tag];
+    [self showAttachments];
+}
+
+#pragma mark - info, senders, reactions (0.9.8)
+
+- (void)openInfo {
+    NSMutableDictionary *chat = [@{ @"id": @(self.rgChatId), @"title": self.rgTitleLabel.text ?: self.rgTitleText ?: @"",
+        @"color": @(self.rgColor), @"saved": @(self.rgSaved) } mutableCopy];
+    if (self.rgPhotoURL) chat[@"photo"] = self.rgPhotoURL;
+    [self.rgInput resignFirstResponder];
+    [self.navigationController pushViewController:[[RGInfoViewController alloc] initWithChat:chat] animated:YES];
+}
+
+- (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message {
+    [self.rgInput resignFirstResponder];
+    [RGInfoViewController openSender:message from:self];
+}
+
+- (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on {
+    [self react:@{ @"emoji": emoji } message:messageId on:on];
+}
+
+// Shown at once (ours replaces our other one, like Telegram without
+// Premium), then sent; the next answer brings Telegram's counts.
+- (void)react:(NSDictionary *)reaction message:(long long)messageId on:(BOOL)on {
+    NSString *emoji = reaction[@"emoji"];
+    NSMutableArray *messages = [self.rgMessages mutableCopy];
+    for (NSUInteger i = 0; i < messages.count; i++) {
+        NSDictionary *m = messages[i];
+        if ([m[@"id"] longLongValue] != messageId) continue;
+        NSMutableArray *list = [NSMutableArray array];
+        BOOL found = NO;
+        for (NSDictionary *r in ([m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : @[])) {
+            NSMutableDictionary *c = [r mutableCopy];
+            BOOL same = [c[@"emoji"] isEqual:emoji];
+            if (same) found = YES;
+            if ([c[@"chosen"] boolValue] && (!same || !on)) { c[@"chosen"] = @NO; c[@"count"] = @([c[@"count"] longValue] - 1); }
+            if (same && on && ![r[@"chosen"] boolValue]) { c[@"chosen"] = @YES; c[@"count"] = @([c[@"count"] longValue] + 1); }
+            if ([c[@"count"] longValue] > 0) [list addObject:c];
+        }
+        if (!found && on) [list addObject:@{ @"emoji": emoji, @"pic": reaction[@"pic"] ?: @"", @"count": @1, @"chosen": @YES }];
+        NSMutableDictionary *changed = [m mutableCopy];
+        changed[@"reactions"] = list;
+        messages[i] = changed;
+        [self showMessages:messages];
+        break;
+    }
+    [[RGAPI shared] post:[self path:@"/react"] fields:@{ @"msg": @(messageId), @"emoji": emoji, @"on": on ? @"1" : @"0" }
+        done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) [self tell:error ?: @"Couldn't react."];
+        [self load:YES];
+    }];
+}
+
 
 #pragma mark - table
 
@@ -1768,62 +2458,78 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // which the app can do, unlike Safari 6).
 - (void)openMenu:(NSDictionary *)m {
     long long mid = [m[@"id"] longLongValue];
-    if (!mid || self.rgSheetMsg) return;   // still sending
-    self.rgSheetMsg = m;
-    NSString *path = [self path:[NSString stringWithFormat:@"/msg/%lld", mid]];
-    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
-        NSDictionary *p = [json isKindOfClass:[NSDictionary class]] ? json : @{};
-        NSMutableArray *actions = [NSMutableArray array];
-        NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
-        if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
-        if (text.length) [actions addObject:@"Copy"];
-        // 0.8.1: what's on the phone can be kept (an album's items: from the viewer)
-        NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
-        NSDictionary *photo = [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"] : nil;
-        NSString *file = media ? [[RGMedia shared] fileFor:media] : nil;
-        (void)photo;
-        NSString *save = [self saveTitle:[self saveItems:m]];
-        if (save) [actions addObject:save];
-        if (file && ([media[@"kind"] isEqual:@"file"] || [media[@"kind"] isEqual:@"audio"])) [actions addObject:@"Open In..."];
-        if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
-        if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
-        if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
-        if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
-        BOOL canDelete = [p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue];
-        if (!actions.count && !canDelete) {
-            self.rgSheetMsg = nil;
-            if (error && status != 404) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
-            return;
-        }
-        self.rgSheetActions = actions;
-        self.rgDeleteSheet = NO;
-        // The message plus what the sheet's buttons need: Telegram's answer
-        // (for Delete's second step) and the full text (Edit, Copy).
-        NSMutableDictionary *keep = [m mutableCopy];
-        keep[@"_props"] = p;
-        keep[@"_text"] = [p[@"text"] isKindOfClass:[NSString class]] && [p[@"text"] length] ? p[@"text"] : text;
-        self.rgSheetMsg = keep;
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-        for (NSString *a in actions) [sheet addButtonWithTitle:a];
-        if (canDelete) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
-        [sheet showInView:self.view];
+    if (!mid || self.rgMenuLoading) return;   // (still sending)
+    self.rgMenuLoading = YES;
+    // What Telegram allows with it, and (0.9.8) the reactions it may get,
+    // asked together; the menu opens when both have answered.
+    __block NSDictionary *props = nil;
+    __block NSArray *reactions = nil;
+    __block NSString *propsError = nil;
+    __block NSInteger propsStatus = 0;
+    __block int left = 2;
+    long long reactId = [m[@"reactId"] longLongValue] ?: mid;
+    BOOL canReact = ![m[@"service"] isKindOfClass:[NSString class]];
+    void (^ready)(void) = ^{
+        if (--left) return;
+        self.rgMenuLoading = NO;
+        [self showMenu:m props:props reactions:reactions error:propsError status:propsStatus];
+    };
+    [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/msg/%lld", mid]] done:^(NSInteger status, id json, NSString *error) {
+        props = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+        propsError = error;
+        propsStatus = status;
+        ready();
+    }];
+    if (!canReact) { ready(); return; }
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", self.rgChatId, reactId] done:^(NSInteger status, id json, NSString *error) {
+        reactions = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+        ready();
     }];
 }
 
-- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
-    NSDictionary *m = self.rgSheetMsg;
-    if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; return; }
-    NSString *title = [sheet buttonTitleAtIndex:index];
-    if (self.rgDeleteSheet) {
-        self.rgSheetMsg = nil;
-        [self deleteMessage:m forAll:[title isEqualToString:@"Delete for everyone"]];
+- (void)showMenu:(NSDictionary *)m props:(NSDictionary *)p reactions:(NSArray *)reactions error:(NSString *)error status:(NSInteger)status {
+    NSMutableArray *actions = [NSMutableArray array];
+    NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+    if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
+    if (text.length) [actions addObject:@"Copy"];
+    // 0.8.1: what's on the phone can be kept (an album's items: from the viewer)
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSString *file = media ? [[RGMedia shared] fileFor:media] : nil;
+    NSString *save = [self saveTitle:[self saveItems:m]];
+    if (save) [actions addObject:save];
+    if (file && ([media[@"kind"] isEqual:@"file"] || [media[@"kind"] isEqual:@"audio"])) [actions addObject:@"Open In..."];
+    if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
+    if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
+    if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
+    if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+    BOOL canDelete = [p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue];
+    if (!actions.count && !canDelete && !reactions.count) {
+        if (error && status != 404) [self tell:error];
         return;
     }
+    // The message plus what the buttons need: Telegram's answer (for
+    // Delete's second step) and the full text (Edit, Copy).
+    NSMutableDictionary *keep = [m mutableCopy];
+    keep[@"_props"] = p;
+    keep[@"_text"] = [p[@"text"] isKindOfClass:[NSString class]] && [p[@"text"] length] ? p[@"text"] : text;
+    NSMutableSet *chosen = [NSMutableSet set];
+    for (NSDictionary *r in ([m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : @[]))
+        if ([r[@"chosen"] boolValue] && r[@"emoji"]) [chosen addObject:r[@"emoji"]];
+    long long reactId = [m[@"reactId"] longLongValue] ?: [m[@"id"] longLongValue];
+    __weak RGChatViewController *weakSelf = self;
+    [self.rgInput resignFirstResponder];
+    [RGMessageMenu showIn:self.view reactions:reactions chosen:chosen actions:actions destructive:canDelete ? @"Delete" : nil
+        picked:^(NSString *action) { [weakSelf runMenu:action message:keep]; }
+        reacted:^(NSDictionary *r) {
+            if ([r[@"emoji"] isKindOfClass:[NSString class]]) [weakSelf react:r message:reactId on:![chosen containsObject:r[@"emoji"]]];
+        }];
+}
+
+- (void)runMenu:(NSString *)title message:(NSDictionary *)m {
     if ([title isEqualToString:@"Delete"]) {
         // The second step, like the website's: for everyone and / or for me.
         NSDictionary *p = m[@"_props"];
+        self.rgSheetMsg = m;
         self.rgDeleteSheet = YES;
         UIActionSheet *next = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:@"Delete for everyone"];
@@ -1832,11 +2538,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             if (![p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = i;
         }
         next.cancelButtonIndex = [next addButtonWithTitle:@"Cancel"];
-        // After this sheet has gone (two at once confuse iOS 6).
-        dispatch_async(dispatch_get_main_queue(), ^{ [next showInView:self.view]; });
+        [next showInView:self.view];
         return;
     }
-    self.rgSheetMsg = nil;
     if ([title isEqualToString:@"Reply"]) [self startReply:m];
     else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
     else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
@@ -1849,8 +2553,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
 }
 
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
+    if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
+    // Delete's second step.
+    NSDictionary *m = self.rgSheetMsg;
+    self.rgSheetMsg = nil;
+    BOOL deleting = self.rgDeleteSheet;
+    self.rgDeleteSheet = NO;
+    if (!deleting || !m || index == sheet.cancelButtonIndex || index < 0) return;
+    [self deleteMessage:m forAll:[[sheet buttonTitleAtIndex:index] isEqualToString:@"Delete for everyone"]];
+}
+
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 
@@ -1907,6 +2623,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId {
+    // The reply is kept on the trail, for ↓ to come back to.
+    NSIndexPath *p = [self.rgTable indexPathForCell:cell];
+    long long from = p && p.row < (NSInteger)self.rgRows.count ? [self.rgRows[p.row][@"msg"][@"id"] longLongValue] : 0;
+    if (from && ![[self.rgTrail lastObject] isEqual:@(from)]) [self.rgTrail addObject:@(from)];
     [self jumpTo:messageId];
 }
 
@@ -2080,6 +2800,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 #pragma mark - links, join, mute (0.5.5)
 
 - (void)openAt:(long long)messageId {
+    // (Already open, from its info's shared media: there now.)
+    if (self.rgLoaded) { [self jumpTo:messageId animated:NO]; return; }
     self.rgOpenAt = messageId;
 }
 

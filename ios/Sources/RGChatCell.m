@@ -188,7 +188,14 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     } else {
         self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
     }
-    self.rgPreview.textColor = draft ? [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] : RGColor(0x808080, 0x8b96a2);
+    self.rgPreview.textColor = RGColor(0x808080, 0x8b96a2);
+    if (draft) {
+        // Only "Draft:" is red; the text is gray like other previews (0.9.8).
+        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:self.rgPreview.text attributes:@{
+            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: RGColor(0x808080, 0x8b96a2) }];
+        [a addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] range:NSMakeRange(0, 6)];
+        self.rgPreview.attributedText = a;
+    }
     // A search result (0.7.5): the words found in bold, like the website.
     NSString *match = [chat[@"match"] isKindOfClass:[NSString class]] ? chat[@"match"] : nil;
     if (match.length && self.rgPreview.text.length) {

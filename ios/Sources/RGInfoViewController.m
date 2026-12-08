@@ -1,0 +1,778 @@
+#import "RGInfoViewController.h"
+#import "RGChatViewController.h"
+#import "RGForwardViewController.h"
+#import "RGPhotoViewer.h"
+#import "RGAPI.h"
+#import "RGFormat.h"
+#import "RGImages.h"
+#import "RGTheme.h"
+
+static UIColor *buttonBlue(void) { return RGColor(0x385487, 0x6fb0f0); }
+static UIColor *buttonRed(void) { return RGColor(0xd9383a, 0xff6b6b); }
+
+static void showError(NSString *title, NSString *message) {
+    [[[UIAlertView alloc] initWithTitle:title message:message ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
+
+// Opens a chat row's chat at a message: back to that chat's screen when it's
+// right behind (an info opened from it), else a new one.
+static void openChatAt(UIViewController *from, NSDictionary *chat, long long msg) {
+    UINavigationController *nav = from.navigationController;
+    long long chatId = [chat[@"id"] longLongValue];
+    NSArray *stack = nav.viewControllers;
+    for (NSInteger i = (NSInteger)stack.count - 1; i >= 0; i--) {
+        UIViewController *vc = stack[i];
+        if ([vc isKindOfClass:[RGChatViewController class]] && ((RGChatViewController *)vc).rgChatId == chatId) {
+            if (msg) [(RGChatViewController *)vc openAt:msg];
+            [nav popToViewController:vc animated:YES];
+            return;
+        }
+    }
+    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat];
+    if (msg) [vc openAt:msg];
+    [nav pushViewController:vc animated:YES];
+}
+
+enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSheetMenu = 5, kSheetPhone = 6, kSheetLeave = 7 };
+
+@interface RGInfoViewController ()
+@property (nonatomic, strong) NSDictionary *rgChat;
+@property (nonatomic, strong) NSDictionary *rgInfo;
+@property (nonatomic, strong) NSArray *rgSections;   // [{ title, rows: [{ kind, ... }] }]
+@property (nonatomic, strong) UIImageView *rgAvatar;
+@property (nonatomic, strong) UILabel *rgName, *rgStatus;
+@property (nonatomic, strong) UISwitch *rgMute;
+@property (nonatomic, assign) BOOL rgBusy;
+@property (nonatomic, strong) NSArray *rgMenuActs;   // the "..." sheet's actions, by button
+@end
+
+@implementation RGInfoViewController
+
+- (id)initWithChat:(NSDictionary *)chat {
+    if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
+        _rgChat = chat;
+        _rgSections = @[];
+        self.title = @"Info";
+    }
+    return self;
+}
+
+- (void)dealloc {
+    self.tableView.delegate = nil;
+    self.tableView.dataSource = nil;
+}
+
++ (void)openSender:(NSDictionary *)m from:(UIViewController *)from {
+    long long sid = [m[@"senderId"] longLongValue];
+    if (!sid) return;
+    NSString *path = [m[@"senderChat"] boolValue] ? [NSString stringWithFormat:@"/api/v1/chat/%lld/info", sid]
+                                                  : [NSString stringWithFormat:@"/api/v1/user/%lld", sid];
+    __weak UIViewController *weakFrom = from;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        UIViewController *f = weakFrom;
+        if (!f) return;
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] isKindOfClass:[NSNumber class]]) {
+            showError(nil, error ?: @"Couldn't open it.");
+            return;
+        }
+        NSMutableDictionary *chat = [@{ @"id": json[@"id"], @"title": str(json[@"title"]) } mutableCopy];
+        if (json[@"color"]) chat[@"color"] = json[@"color"];
+        if ([json[@"photo"] isKindOfClass:[NSString class]]) chat[@"photo"] = json[@"photo"];
+        [f.navigationController pushViewController:[[RGInfoViewController alloc] initWithChat:chat] animated:YES];
+    }];
+}
+
+- (long long)chatId { return [self.rgChat[@"id"] longLongValue]; }
+
+- (NSString *)path:(NSString *)sub {
+    return [NSString stringWithFormat:@"/api/v1/chat/%lld/info%@", [self chatId], sub ?: @""];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    RGStyleGroupedTable(self.tableView);
+    self.rgMute = [[UISwitch alloc] init];
+    [self.rgMute addTarget:self action:@selector(muteChanged) forControlEvents:UIControlEventValueChanged];
+
+    // The header: the picture, the name and the status line (like iOS 6's
+    // contact card).
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
+    head.backgroundColor = [UIColor clearColor];
+    UIImageView *avatar = [[UIImageView alloc] initWithFrame:CGRectMake(18, 18, 64, 64)];
+    avatar.userInteractionEnabled = YES;
+    [avatar addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(photoTapped)]];
+    [head addSubview:avatar];
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(96, 28, head.bounds.size.width - 110, 24)];
+    name.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    name.font = [UIFont boldSystemFontOfSize:20];
+    name.backgroundColor = [UIColor clearColor];
+    name.textColor = RGColor(0x000000, 0xe8eaed);
+    name.shadowColor = [RGTheme dark] ? nil : [UIColor colorWithWhite:1 alpha:0.8];
+    name.shadowOffset = CGSizeMake(0, 1);
+    [head addSubview:name];
+    UILabel *status = [[UILabel alloc] initWithFrame:CGRectMake(96, 53, head.bounds.size.width - 110, 18)];
+    status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    status.font = [UIFont systemFontOfSize:14];
+    status.backgroundColor = [UIColor clearColor];
+    status.textColor = RGColor(0x4c566c, 0x8b96a2);
+    [head addSubview:status];
+    self.tableView.tableHeaderView = head;
+    self.rgAvatar = avatar;
+    self.rgName = name;
+    self.rgStatus = status;
+    [self showHead];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self load];
+}
+
+- (void)load {
+    __weak RGInfoViewController *weakSelf = self;
+    [[RGAPI shared] get:[self path:nil] done:^(NSInteger status, id json, NSString *error) {
+        RGInfoViewController *me = weakSelf;
+        if (!me) return;
+        if (![json isKindOfClass:[NSDictionary class]] || !json[@"kind"]) {
+            if (!me.rgInfo) showError(nil, error ?: @"Couldn't load the info.");
+            return;
+        }
+        me.rgInfo = json;
+        [me showHead];
+        [me build];
+    }];
+}
+
+- (void)showHead {
+    NSDictionary *i = self.rgInfo;
+    NSString *title = str(i[@"title"]).length ? i[@"title"] : str(self.rgChat[@"title"]);
+    self.rgName.text = title;
+    self.rgStatus.text = str(i[@"status"]);
+    NSString *url = i ? str(i[@"photo"]) : str(self.rgChat[@"photo"]);
+    NSInteger color = [(i ?: self.rgChat)[@"color"] isKindOfClass:[NSNumber class]] ? [(i ?: self.rgChat)[@"color"] integerValue] : -1;
+    BOOL saved = [(i ?: self.rgChat)[@"saved"] boolValue];
+    UIImage *pic = [RGImages cachedCircle:url side:64];
+    self.rgAvatar.image = pic ?: [RGFormat avatarForTitle:title colorId:color chatId:[self chatId] saved:saved side:64];
+    if (url.length && !pic) {
+        __weak UIImageView *weakAvatar = self.rgAvatar;
+        [RGImages circle:url side:64 done:^(UIImage *image) { if (image) weakAvatar.image = image; }];
+    }
+}
+
+- (void)photoTapped {
+    NSString *full = str(self.rgInfo[@"full"]);
+    if (!full.length) return;
+    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithItems:@[@{ @"full": full, @"src": str(self.rgInfo[@"photo"]) }] index:0];
+    [self presentViewController:viewer animated:YES completion:nil];
+}
+
+// The rows, from the answer.
+- (void)build {
+    NSDictionary *i = self.rgInfo;
+    BOOL user = [i[@"kind"] isEqual:@"user"];
+    BOOL saved = [i[@"saved"] boolValue];
+    self.rgMute.on = ![i[@"muted"] boolValue];
+    NSMutableArray *sections = [NSMutableArray array];
+    NSMutableArray *details = [NSMutableArray array];
+    if (user) {
+        if (str(i[@"phone"]).length) [details addObject:@{ @"kind": @"field", @"label": @"phone", @"value": [@"+" stringByAppendingString:i[@"phone"]], @"act": @"phone" }];
+        if (str(i[@"username"]).length) [details addObject:@{ @"kind": @"field", @"label": @"username", @"value": [@"@" stringByAppendingString:i[@"username"]], @"act": @"copy" }];
+        if (str(i[@"bio"]).length) [details addObject:@{ @"kind": @"field", @"label": @"bio", @"value": i[@"bio"] }];
+    } else {
+        if (str(i[@"description"]).length) [details addObject:@{ @"kind": @"field", @"label": @"description", @"value": i[@"description"] }];
+        if (str(i[@"link"]).length) [details addObject:@{ @"kind": @"field", @"label": @"link", @"value": i[@"link"], @"act": @"link" }];
+    }
+    if (details.count) [sections addObject:@{ @"rows": details }];
+
+    if (!saved) [sections addObject:@{ @"rows": @[@{ @"kind": @"switch", @"text": @"Notifications" }] }];
+    // The rest of the actions are under "..." in the header.
+    self.rgMenuActs = [self menuActions];
+    // (A plain picture, no button background, like the chat list's ☰.)
+    UIButton *dots = nil;
+    if (self.rgMenuActs.count) {
+        dots = [UIButton buttonWithType:UIButtonTypeCustom];
+        dots.frame = CGRectMake(0, 0, 36, 30);
+        dots.showsTouchWhenHighlighted = YES;
+        dots.accessibilityLabel = @"More";
+        [dots setImage:[RGInfoViewController dotsImage] forState:UIControlStateNormal];
+        [dots addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    self.navigationItem.rightBarButtonItem = dots ? [[UIBarButtonItem alloc] initWithCustomView:dots] : nil;
+
+    [sections addObject:@{ @"title": @"Shared", @"rows": @[
+        @{ @"kind": @"shared", @"text": @"Photos and Videos", @"type": @"photos" },
+        @{ @"kind": @"shared", @"text": @"Voice Messages", @"type": @"voice" },
+        @{ @"kind": @"shared", @"text": @"Files", @"type": @"files" },
+        @{ @"kind": @"shared", @"text": @"Links", @"type": @"links" } ] }];
+
+    NSArray *members = [i[@"memberList"] isKindOfClass:[NSArray class]] ? i[@"memberList"] : @[];
+    if (members.count) {
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *m in members) [rows addObject:@{ @"kind": @"member", @"member": m }];
+        long total = [i[@"members"] longValue];
+        [sections addObject:@{ @"title": total > (long)members.count ? [NSString stringWithFormat:@"Members (%ld)", total] : @"Members", @"rows": rows }];
+    }
+    self.rgSections = sections;
+    [self.tableView reloadData];
+}
+
+#pragma mark - table
+
+- (NSDictionary *)rowAt:(NSIndexPath *)p { return self.rgSections[p.section][@"rows"][p.row]; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.rgSections.count; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return [self.rgSections[section][@"rows"] count];
+}
+
+- (NSString *)titleOf:(NSInteger)section {
+    id t = self.rgSections[section][@"title"];
+    return [t isKindOfClass:[NSString class]] ? t : nil;
+}
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    return RGGroupTitleView([self titleOf:section], YES, NULL);
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return RGGroupTitleHeight([self titleOf:section], YES);
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *r = [self rowAt:indexPath];
+    if ([r[@"kind"] isEqual:@"field"]) {
+        CGSize s = [r[@"value"] sizeWithFont:[UIFont systemFontOfSize:16] constrainedToSize:CGSizeMake(tableView.bounds.size.width - 60, 2000)
+            lineBreakMode:NSLineBreakByWordWrapping];
+        return MAX(56, ceilf(s.height) + 34);
+    }
+    if ([r[@"kind"] isEqual:@"member"]) return 52;
+    return 44;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGStyleGroupedCell(cell);
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *r = [self rowAt:indexPath];
+    NSString *kind = r[@"kind"];
+    if ([kind isEqual:@"field"]) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        // The label small on top, the value under it (several lines).
+        cell.textLabel.text = r[@"label"];
+        cell.textLabel.font = [UIFont systemFontOfSize:13];
+        cell.textLabel.textColor = RGColor(0x5d7392, 0x8b96a2);
+        cell.detailTextLabel.text = r[@"value"];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:16];
+        cell.detailTextLabel.numberOfLines = 0;
+        cell.detailTextLabel.textColor = RGColor(0x000000, 0xe8eaed);
+        cell.selectionStyle = r[@"act"] ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if ([kind isEqual:@"member"]) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"member"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"member"];
+            cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        NSDictionary *m = r[@"member"];
+        NSString *name = str(m[@"name"]);
+        cell.textLabel.text = name;
+        NSString *role = str(m[@"role"]);
+        NSString *status = str(m[@"status"]);
+        cell.detailTextLabel.text = role.length ? [NSString stringWithFormat:@"%@ · %@", status, role] : status;
+        cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+        NSString *url = str(m[@"photo"]);
+        long long mid = [m[@"id"] longLongValue];
+        UIImage *pic = [RGImages cachedCircle:url side:36];
+        cell.imageView.image = pic ?: [RGFormat avatarForTitle:name colorId:[m[@"color"] integerValue] chatId:mid saved:NO side:36];
+        if (url.length && !pic) {
+            __weak UITableViewCell *weakCell = cell;
+            [RGImages circle:url side:36 done:^(UIImage *image) {
+                UITableViewCell *c = weakCell;
+                if (image && c && [c.textLabel.text isEqualToString:name]) c.imageView.image = image;
+            }];
+        }
+        return cell;
+    }
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.textLabel.text = r[@"text"];
+    if ([kind isEqual:@"switch"]) {
+        cell.accessoryView = self.rgMute;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if ([kind isEqual:@"shared"]) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else {
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.textLabel.textColor = [r[@"red"] boolValue] ? buttonRed() : buttonBlue();
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *r = [self rowAt:indexPath];
+    NSString *kind = r[@"kind"], *act = r[@"act"];
+    if ([kind isEqual:@"shared"]) {
+        [self.navigationController pushViewController:[[RGSharedViewController alloc] initWithChat:self.rgChat type:r[@"type"] title:r[@"text"]] animated:YES];
+    } else if ([kind isEqual:@"member"]) {
+        NSDictionary *m = r[@"member"];
+        [RGInfoViewController openSender:@{ @"senderId": m[@"id"] ?: @0 } from:self];
+    } else if ([act isEqual:@"phone"]) {
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:@"Cancel"
+            destructiveButtonTitle:nil otherButtonTitles:[@"Call " stringByAppendingString:r[@"value"]], @"Copy", nil];
+        sheet.tag = kSheetPhone;
+        [sheet showInView:self.view];
+    } else if ([act isEqual:@"copy"]) {
+        [UIPasteboard generalPasteboard].string = r[@"value"];
+        showError(nil, @"Copied.");
+    } else if ([act isEqual:@"link"]) {
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:r[@"value"] delegate:self cancelButtonTitle:@"Cancel"
+            destructiveButtonTitle:nil otherButtonTitles:@"Copy Link", @"Share Link", nil];
+        sheet.tag = kSheetLink;
+        [sheet showInView:self.view];
+    }
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (index == sheet.cancelButtonIndex || index < 0) return;
+    if (sheet.tag == kSheetMenu) {
+        if (index < (NSInteger)self.rgMenuActs.count) [self run:self.rgMenuActs[index][@"act"]];
+        return;
+    }
+    if (sheet.tag == kSheetPhone) {
+        NSString *phone = [@"+" stringByAppendingString:str(self.rgInfo[@"phone"])];
+        if (index == sheet.firstOtherButtonIndex) {
+            NSURL *url = [NSURL URLWithString:[@"tel:" stringByAppendingString:phone]];
+            if (url) [[UIApplication sharedApplication] openURL:url];
+        } else {
+            [UIPasteboard generalPasteboard].string = phone;
+        }
+        return;
+    }
+    if (sheet.tag == kSheetLeave) { [self leave]; return; }
+    if (sheet.tag == kSheetBlock) [self setBlocked:YES];
+    else if (sheet.tag == kSheetDelete) [self post:@"/contact/delete" fields:@{}];
+    else if (sheet.tag == kSheetLink) {
+        if (index == sheet.firstOtherButtonIndex) [UIPasteboard generalPasteboard].string = str(self.rgInfo[@"link"]);
+        else [self share];
+    }
+}
+
+#pragma mark - the "..." menu
+
+// Three dots for the header button, drawn like the list's ☰ (white with
+// a dark line above each: RGSidebar burgerImage).
++ (UIImage *)dotsImage {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 7), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    for (int k = 0; k < 3; k++) {
+        [[UIColor colorWithWhite:0 alpha:0.3] setFill];
+        CGContextFillEllipseInRect(c, CGRectMake(1 + k * 7.5f, 0, 5, 5));
+        [[UIColor whiteColor] setFill];
+        CGContextFillEllipseInRect(c, CGRectMake(1 + k * 7.5f, 1, 5, 5));
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// [{ title, act, red }] for the answer shown.
+- (NSArray *)menuActions {
+    NSDictionary *i = self.rgInfo;
+    NSMutableArray *a = [NSMutableArray array];
+    if ([i[@"saved"] boolValue]) return a;
+    if ([i[@"kind"] isEqual:@"user"]) {
+        if ([i[@"deleted"] boolValue]) return a;
+        [a addObject:@{ @"title": @"Send Message", @"act": @"message" }];
+        if ([i[@"self"] boolValue]) return a;
+        BOOL isContact = [i[@"contact"] boolValue];
+        [a addObject:@{ @"title": isContact ? @"Edit Contact" : @"Add to Contacts", @"act": @"contact" }];
+        if ([i[@"canShare"] boolValue]) [a addObject:@{ @"title": @"Share Contact", @"act": @"share" }];
+        if (isContact) [a addObject:@{ @"title": @"Delete Contact", @"act": @"delete" }];
+        BOOL blocked = [i[@"blocked"] boolValue];
+        [a addObject:@{ @"title": blocked ? @"Unblock User" : @"Block User", @"act": @"block", @"red": @(!blocked) }];
+        return a;
+    }
+    NSString *what = [i[@"kind"] isEqual:@"channel"] ? @"Channel" : @"Group";
+    [a addObject:@{ @"title": @"Send Message", @"act": @"message" }];
+    if ([i[@"canShare"] boolValue]) [a addObject:@{ @"title": @"Share Link", @"act": @"share" }];
+    if ([i[@"canJoin"] boolValue]) [a addObject:@{ @"title": [@"Join " stringByAppendingString:what], @"act": @"join" }];
+    if ([i[@"canLeave"] boolValue]) [a addObject:@{ @"title": [@"Leave " stringByAppendingString:what], @"act": @"leave", @"red": @YES }];
+    return a;
+}
+
+- (void)menuTapped {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    sheet.tag = kSheetMenu;
+    for (NSDictionary *m in self.rgMenuActs) {
+        NSInteger k = [sheet addButtonWithTitle:m[@"title"]];
+        if ([m[@"red"] boolValue]) sheet.destructiveButtonIndex = k;
+    }
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    [sheet showInView:self.view];
+}
+
+- (void)run:(NSString *)act {
+    if ([act isEqual:@"message"]) openChatAt(self, self.rgChat, 0);
+    else if ([act isEqual:@"contact"]) [self editContact];
+    else if ([act isEqual:@"share"]) [self share];
+    else if ([act isEqual:@"delete"]) [self confirm:@"Delete Contact" title:nil tag:kSheetDelete];
+    else if ([act isEqual:@"block"]) {
+        if ([self.rgInfo[@"blocked"] boolValue]) [self setBlocked:NO];
+        else [self confirm:@"Block User" title:@"They won't be able to message or call you." tag:kSheetBlock];
+    } else if ([act isEqual:@"join"]) {
+        [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/join", [self chatId]] fields:@{} done:^(NSInteger status, id json, NSString *error) {
+            if (error || status >= 300) showError(@"Couldn't join", error);
+            [self load];
+        }];
+    } else if ([act isEqual:@"leave"]) {
+        [self confirm:[self.rgMenuActs.lastObject[@"title"] description] title:nil tag:kSheetLeave];
+    }
+}
+
+// The second step of something that can't be undone at once.
+- (void)confirm:(NSString *)button title:(NSString *)title tag:(NSInteger)tag {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:button otherButtonTitles:nil];
+    sheet.tag = tag;
+    // (After the first sheet has gone: two at once confuse iOS 6.)
+    dispatch_async(dispatch_get_main_queue(), ^{ [sheet showInView:self.view]; });
+}
+
+- (void)leave {
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/leave", [self chatId]] fields:@{} done:^(NSInteger status, id json, NSString *error) {
+        if (error || status >= 300) { showError(nil, error); [self load]; return; }
+        // Gone from the list: back to it.
+        [self.navigationController popToRootViewControllerAnimated:YES];
+    }];
+}
+
+#pragma mark - actions
+
+// A POST to /info/...; the info loads again after it.
+- (void)post:(NSString *)sub fields:(NSDictionary *)fields {
+    if (self.rgBusy) return;
+    self.rgBusy = YES;
+    __weak RGInfoViewController *weakSelf = self;
+    [[RGAPI shared] post:[self path:sub] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        RGInfoViewController *me = weakSelf;
+        if (!me) return;
+        me.rgBusy = NO;
+        if (error || status >= 300) showError(nil, error);
+        [me load];
+    }];
+}
+
+- (void)setBlocked:(BOOL)on {
+    [self post:@"/block" fields:@{ @"on": on ? @"1" : @"0" }];
+}
+
+- (void)muteChanged {
+    BOOL mute = !self.rgMute.on;
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/mute", [self chatId]] fields:@{ @"mute": mute ? @"1" : @"0" }
+        done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) {
+            showError(nil, error);
+            self.rgMute.on = mute;
+        }
+    }];
+}
+
+// Add / Edit Contact: first and last name in an alert (iOS 6's two-field
+// style, the second field made plain).
+- (void)editContact {
+    BOOL isContact = [self.rgInfo[@"contact"] boolValue];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:isContact ? @"Edit Contact" : @"Add to Contacts" message:nil delegate:self
+        cancelButtonTitle:@"Cancel" otherButtonTitles:@"Save", nil];
+    alert.alertViewStyle = UIAlertViewStyleLoginAndPasswordInput;
+    alert.tag = kAlertContact;
+    UITextField *first = [alert textFieldAtIndex:0], *last = [alert textFieldAtIndex:1];
+    first.placeholder = @"First name";
+    last.placeholder = @"Last name";
+    last.secureTextEntry = NO;
+    first.autocapitalizationType = last.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    first.text = str(self.rgInfo[@"first"]);
+    last.text = str(self.rgInfo[@"last"]);
+    [alert show];
+}
+
+- (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
+    if (alert.tag != kAlertContact || index == alert.cancelButtonIndex) return;
+    NSString *first = [[alert textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+    NSString *last = [[alert textFieldAtIndex:1].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+    if (!first.length) { showError(nil, @"Enter a first name."); return; }
+    [self post:@"/contact" fields:@{ @"first": first, @"last": last }];
+}
+
+// Share Contact / Share Link: a chat picked like Forward's; that chat opens.
+- (void)share {
+    RGForwardViewController *picker = [[RGForwardViewController alloc] init];
+    picker.title = [self.rgInfo[@"kind"] isEqual:@"user"] ? @"Share Contact" : @"Share Link";
+    __weak RGInfoViewController *weakSelf = self;
+    picker.onPick = ^(NSDictionary *target) {
+        RGInfoViewController *me = weakSelf;
+        if (!me) return;
+        [me dismissViewControllerAnimated:YES completion:nil];
+        [[RGAPI shared] post:[me path:@"/share"] fields:@{ @"to": target[@"id"] ?: @0 } done:^(NSInteger status, id json, NSString *error) {
+            RGInfoViewController *again = weakSelf;
+            NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
+            if (![chat isKindOfClass:[NSDictionary class]]) { showError(@"Not shared", error); return; }
+            if (again) openChatAt(again, chat, 0);
+        }];
+    };
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+}
+
+@end
+
+#pragma mark - shared media
+
+static const CGFloat kGridGap = 2;
+static const NSInteger kGridColumns = 4;
+
+@interface RGSharedViewController ()
+@property (nonatomic, strong) NSDictionary *rgChat;
+@property (nonatomic, copy) NSString *rgType;
+@property (nonatomic, strong) NSMutableArray *rgItems;   // messages (links: one row per link)
+@property (nonatomic, assign) long long rgNext;
+@property (nonatomic, assign) BOOL rgLoading, rgLoaded;
+@property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
+@end
+
+@implementation RGSharedViewController
+
+- (id)initWithChat:(NSDictionary *)chat type:(NSString *)type title:(NSString *)title {
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        _rgChat = chat;
+        _rgType = [type copy];
+        _rgItems = [NSMutableArray array];
+        self.title = title;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    self.tableView.delegate = nil;
+    self.tableView.dataSource = nil;
+}
+
+- (BOOL)grid { return [self.rgType isEqualToString:@"photos"]; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
+    if ([self grid]) self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:
+        [RGTheme dark] ? UIActivityIndicatorViewStyleWhite : UIActivityIndicatorViewStyleGray];
+    spin.frame = CGRectMake(0, 0, self.view.bounds.size.width, 50);
+    spin.hidesWhenStopped = YES;
+    self.tableView.tableFooterView = spin;
+    self.rgSpinner = spin;
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    [self.tableView addGestureRecognizer:hold];
+    [self loadMore];
+}
+
+- (void)loadMore {
+    if (self.rgLoading || (self.rgLoaded && !self.rgNext)) return;
+    self.rgLoading = YES;
+    [self.rgSpinner startAnimating];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/info/%@%@", [self.rgChat[@"id"] longLongValue], self.rgType,
+        self.rgNext ? [NSString stringWithFormat:@"?from=%lld", self.rgNext] : @""];
+    __weak RGSharedViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGSharedViewController *me = weakSelf;
+        if (!me) return;
+        me.rgLoading = NO;
+        [me.rgSpinner stopAnimating];
+        NSArray *items = [json isKindOfClass:[NSDictionary class]] && [json[@"items"] isKindOfClass:[NSArray class]] ? json[@"items"] : nil;
+        if (!items) {
+            if (!me.rgLoaded) showError(nil, error ?: @"Couldn't load them.");
+            return;
+        }
+        me.rgLoaded = YES;
+        me.rgNext = [json[@"next"] longLongValue];
+        for (NSDictionary *m in items) {
+            if ([me.rgType isEqualToString:@"links"]) {
+                for (NSDictionary *l in ([m[@"links"] isKindOfClass:[NSArray class]] ? m[@"links"] : @[]))
+                    [me.rgItems addObject:@{ @"msg": m, @"link": l }];
+            } else if (![me grid] || [m[@"photo"] isKindOfClass:[NSDictionary class]]) {
+                [me.rgItems addObject:@{ @"msg": m }];
+            }
+        }
+        if (!me.rgItems.count) [me showEmpty];
+        [me.tableView reloadData];
+    }];
+}
+
+- (void)showEmpty {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 80)];
+    l.text = @"Nothing here yet.";
+    l.textAlignment = NSTextAlignmentCenter;
+    l.font = [UIFont systemFontOfSize:15];
+    l.textColor = RGColor(0x6d7884, 0x8b96a2);
+    l.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = l;
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)s {
+    if (s.contentOffset.y + s.bounds.size.height > s.contentSize.height - 600) [self loadMore];
+}
+
+- (CGFloat)tileSide {
+    return floorf((self.tableView.bounds.size.width - kGridGap * (kGridColumns - 1)) / kGridColumns);
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if ([self grid]) return (self.rgItems.count + kGridColumns - 1) / kGridColumns;
+    return self.rgItems.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [self grid] ? [self tileSide] + kGridGap : 58;
+}
+
+- (NSString *)byLine:(NSDictionary *)m {
+    NSString *who = str(m[@"sender"]);
+    NSString *when = [RGFormat listTime:[m[@"date"] doubleValue]];
+    return who.length ? [NSString stringWithFormat:@"%@ · %@", who, when] : when;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([self grid]) return [self gridCell:indexPath.row];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"row"];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+        cell.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    }
+    cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
+    cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+    NSDictionary *item = self.rgItems[indexPath.row];
+    NSDictionary *m = item[@"msg"];
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    if (item[@"link"]) {
+        cell.textLabel.text = str(item[@"link"][@"label"]);
+        cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
+    } else if ([self.rgType isEqualToString:@"voice"]) {
+        long d = [media[@"duration"] longValue];
+        cell.textLabel.text = [NSString stringWithFormat:@"Voice message · %ld:%02ld", d / 60, d % 60];
+    } else {
+        NSString *name = str(media[@"name"]);
+        cell.textLabel.text = name.length ? name : (str(m[@"text"]).length ? m[@"text"] : @"File");
+    }
+    cell.detailTextLabel.text = [self byLine:m];
+    return cell;
+}
+
+// A row of the grid: up to 4 tiles (photos, videos with their length).
+- (UITableViewCell *)gridCell:(NSInteger)row {
+    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"grid"];
+    CGFloat side = [self tileSide];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"grid"];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.backgroundColor = RGColor(0xffffff, 0x1b2128);
+        for (NSInteger k = 0; k < kGridColumns; k++) {
+            UIImageView *tile = [[UIImageView alloc] initWithFrame:CGRectMake(k * (side + kGridGap), 0, side, side)];
+            tile.tag = 10 + k;
+            tile.userInteractionEnabled = YES;
+            [tile addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tileTapped:)]];
+            UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(0, side - 18, side - 4, 16)];
+            badge.tag = 5;
+            badge.textAlignment = NSTextAlignmentRight;
+            badge.font = [UIFont boldSystemFontOfSize:11];
+            badge.textColor = [UIColor whiteColor];
+            badge.shadowColor = [UIColor colorWithWhite:0 alpha:0.7];
+            badge.shadowOffset = CGSizeMake(0, 1);
+            badge.backgroundColor = [UIColor clearColor];
+            [tile addSubview:badge];
+            [cell.contentView addSubview:tile];
+        }
+    }
+    for (NSInteger k = 0; k < kGridColumns; k++) {
+        UIImageView *tile = (UIImageView *)[cell.contentView viewWithTag:10 + k];
+        NSInteger index = row * kGridColumns + k;
+        tile.hidden = index >= (NSInteger)self.rgItems.count;
+        if (tile.hidden) continue;
+        NSDictionary *m = self.rgItems[index][@"msg"];
+        NSDictionary *p = m[@"photo"];
+        tile.accessibilityValue = [m[@"id"] description];
+        UILabel *badge = (UILabel *)[tile viewWithTag:5];
+        badge.text = [p[@"label"] isKindOfClass:[NSString class]] ? p[@"label"] : ([p[@"video"] boolValue] ? @"Video" : @"");
+        NSString *src = str(p[@"src"]);
+        CGSize size = CGSizeMake(side, side);
+        UIImage *have = [RGImages cachedPhoto:src size:size corners:UIEdgeInsetsZero];
+        tile.image = have ?: [RGImages mini:str(p[@"mini"]) size:size corners:UIEdgeInsetsZero];
+        if (!have && src.length) {
+            __weak UIImageView *weakTile = tile;
+            NSString *mid = tile.accessibilityValue;
+            [RGImages photo:src size:size corners:UIEdgeInsetsZero done:^(UIImage *image) {
+                UIImageView *t = weakTile;
+                if (image && t && [t.accessibilityValue isEqualToString:mid]) t.image = image;
+            }];
+        }
+    }
+    return cell;
+}
+
+- (NSDictionary *)itemWithId:(long long)mid {
+    for (NSDictionary *item in self.rgItems) if ([item[@"msg"][@"id"] longLongValue] == mid) return item;
+    return nil;
+}
+
+// A photo opens the viewer (swiping through the chat's photos); a video
+// opens the chat at it, where it plays.
+- (void)tileTapped:(UITapGestureRecognizer *)tap {
+    UIImageView *tile = (UIImageView *)tap.view;
+    NSDictionary *m = [self itemWithId:[tile.accessibilityValue longLongValue]][@"msg"];
+    if (!m) return;
+    NSDictionary *p = m[@"photo"];
+    if ([p[@"video"] boolValue] || [p[@"media"] isKindOfClass:[NSDictionary class]]) {
+        openChatAt(self, self.rgChat, [m[@"id"] longLongValue]);
+        return;
+    }
+    NSString *full = str(p[@"full"]).length ? p[@"full"] : str(p[@"src"]);
+    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithChat:[self.rgChat[@"id"] longLongValue] msg:[m[@"id"] longLongValue]
+        full:full placeholder:tile.image];
+    __weak RGSharedViewController *weakSelf = self;
+    viewer.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *image) {
+        // Holding a photo: to its message.
+        long long at = [item[@"id"] longLongValue];
+        if (!at) return;
+        [v close];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            RGSharedViewController *me = weakSelf;
+            if (me) openChatAt(me, me.rgChat, at);
+        });
+    };
+    [self presentViewController:viewer animated:YES completion:nil];
+}
+
+// Links open in Safari; voice messages and files open the chat at them.
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ([self grid]) return;
+    NSDictionary *item = self.rgItems[indexPath.row];
+    if (item[@"link"]) {
+        NSURL *url = [NSURL URLWithString:str(item[@"link"][@"url"])];
+        NSString *scheme = url.scheme.lowercaseString;
+        if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) [[UIApplication sharedApplication] openURL:url];
+        return;
+    }
+    openChatAt(self, self.rgChat, [item[@"msg"][@"id"] longLongValue]);
+}
+
+// Holding a link: Go to Message.
+- (void)held:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan || [self grid]) return;
+    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:[hold locationInView:self.tableView]];
+    if (!p) return;
+    openChatAt(self, self.rgChat, [self.rgItems[p.row][@"msg"][@"id"] longLongValue]);
+}
+
+@end

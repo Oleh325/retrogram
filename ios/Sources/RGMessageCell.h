@@ -22,6 +22,10 @@
 // 0.8.1: a video, GIF, video message or file that's on the phone now (a
 // tap): play or open it. (Voice and music play in the bubble.)
 - (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file;
+// 0.9.8: a tap on a reaction pill (on: put ours, else take it back), and
+// on a sender's name or picture in a group (their info).
+- (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on;
+- (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown

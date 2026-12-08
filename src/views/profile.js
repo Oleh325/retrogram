@@ -297,4 +297,4 @@ ${saved ? savedMessagesAvatar() : avatar(c.title, c.accent_color_id, c.id, '', c
   });
 }
 
-module.exports = { infoPage, mediaListPage, mediaItems, contactPage, sharePage, TYPES };
+module.exports = { infoPage, mediaListPage, mediaItems, contactPage, sharePage, TYPES, linksOf };

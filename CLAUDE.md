@@ -845,6 +845,53 @@ GitHub build and publish the IPA (`.github/workflows/app-release.yml`).
     (`{ chat, thread }`), `/api/v1/folders/:id|new?chat=` (name,
     chatIds, every chat), `POST /api/v1/folders/save` and
     `/folders/:id/delete`.
+  - 1.1.16 (app 0.9.8): `POST /api/v1/chat/:id/upload` (multipart,
+    `_csrf` first, skipped by the global check like the page's) answers
+    `{ token, kind, status }`, `/upload/<token>/state` as the page's;
+    send takes `media` (tokens; the text is the caption) and `schedule`;
+    messages carry `reactions` ([{ emoji, pic, count, chosen }] or
+    { other }) and `senderChat`; chat answers carry `draft` ({ text,
+    replyTo }, not in threads) and `scheduled` (a count); `/react`,
+    `/draft`, `/msg/:mid/reactions` ({ emoji, pic }), `/scheduled`
+    (messages dated by their send time) and `/scheduled/:mid/send|delete`
+    (`ids` limited to scheduled ones, answers `{ left }`), `/info` (a
+    person's or a group's details, `memberList`), `/info/:type` (`items`,
+    `next`; links carry `links`), `/info/contact`, `/contact/delete`,
+    `/block`, `/share` (`{ chat }`), `canJoin` / `canLeave` (`tg.membership`)
+    and `POST /api/v1/chat/:id/leave` (`tg.leaveGroup`: `tg.leaveChat`
+    closes the open chat).
+  - Emoji pictures from Telegram are trimmed of empty margins
+    (`trimmedPng`, files `tg2-*`, URLs `?v=tg2`; old `tg-*` files are
+    trimmed when Telegram can't be asked).
+- **App 0.9.8:** the camera button (`cameraTapped`, UIImagePickerController,
+  videos at 640 x 480) and the paperclip (`RGAssetPicker`, AssetsLibrary:
+  iOS 6's picker takes one item; it opens on the Camera Roll, ticks up to
+  10, the library is one shared `ALAssetsLibrary` so assets stay valid)
+  put picks in `rgAttachments` (a row over the box, `layoutBarParts`
+  stacks scheduled link / strip / attachments). They're prepared one at a
+  time on a serial queue (photos redrawn upright, at most 2048 px; library
+  videos exported to 640 x 480 MP4 in tmp, deleted after the upload) and
+  uploaded; videos polled until ready. The message menu is
+  `RGMessageMenu` (RGPickers.m: iOS 6's sheet look redrawn, `glossImage`;
+  the first 6 reactions, > opens `RGReactionGrid`; actions, Cancel): iOS 6's
+  UIActionSheet with many buttons becomes a scrolling list that hits the
+  wrong button. Only Delete's second step is still a UIActionSheet.
+  `RGInfoViewController` keeps actions under "..." (`menuActions`, a
+  plain picture like the list's ☰); Join / Leave come from
+  `tg.membership` (asks `getSupergroup` / `getBasicGroup` when no update
+  said; an owner gets neither). Holding Send
+  (`sendHeld:`) schedules (`RGTimePicker` for a chosen time; `rgHeldSend`
+  keeps the end of the hold from sending); `RGScheduledViewController`.
+  Drafts: `applyDraft:` once from the server's first answer, `saveDraft`
+  2 s after typing, on leaving and in the background (`rgDraftSaved`
+  avoids repeats; after sending it saves again, so the draft typed before
+  goes: Telegram kept it). `RGInfoViewController` (title / picture tap,
+  `openSender:from:` for a sender) and `RGSharedViewController`.
+  Reactions: pills in `RGMessageCell` (`pillFrames`, the time goes with
+  the pills), shown at once on a tap (`react:message:on:`). `RGImages`
+  keeps `/emoji/...?v=` pictures on disk too. `RGScheduledViewController`
+  draws `RGMessageCell` bubbles (`mergeAlbums:` is a class method now). The reply trail is `rgTrail` (cleared when the user
+  scrolls to the bottom). `openAt:` on an open chat jumps there.
 - **App 0.7.5:** `RGChatListViewController` has the folder tabs (under
   the search bar, `rgList` = the API's query), the Archived Chats row
   (`withArchiveRow`, not kept in RGCache; hidden per phone,
