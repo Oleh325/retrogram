@@ -15,6 +15,11 @@ const send = svg('0 0 24 24', '<path fill="currentColor" d="M2.5 20.6 22 12 2.5 
 // Pin, for pinned chats.
 const pin = svg('0 0 16 16', '<path fill="currentColor" d="M10.6 1.4 14.6 5.4 13.2 6.1 10.9 8.4 11.3 11.6 10.3 12.6 7.5 9.8 3.2 14.1 1.9 14.1 1.9 12.8 6.2 8.5 3.4 5.7 4.4 4.7 7.6 5.1 9.9 2.8z"/>', 'icon-pin');
 
+// A pin with a list beside it (1.2.0, Telegram's "pinned messages"):
+// the pinned bar's button that opens all of them. The pin leans right, so
+// the lines get longer downwards; its corners are rounded by an outline.
+const pinList = svg('0 0 24 24', '<path fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" d="M9.54 4.26 13.14 7.86 11.88 8.49 9.81 10.56 10.17 13.44 9.27 14.34 6.75 11.82 2.88 15.69 1.71 15.69 1.71 14.52 5.58 10.65 3.06 8.13 3.96 7.23 6.84 7.59 8.91 5.52z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15 7h7M12.5 12h9.5M9 17h13"/>', 'icon-pin-list');
+
 // Crossed-out speaker, for muted chats.
 const mute = svg('0 0 16 16', '<path fill="currentColor" d="M2 5.5h2.6L8 2.5v11L4.6 10.5H2z"/><path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M10.5 6l4 4M14.5 6l-4 4"/>', 'icon-mute');
 
@@ -48,4 +53,4 @@ const clock = svg('0 0 16 16', '<circle fill="none" stroke="currentColor" stroke
 // Heart, for unread reactions (white in the badge, red on the button).
 const heart = svg('0 0 16 16', '<path fill="currentColor" d="M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7 13.5 10.6 8 14 8 14z"/>', 'icon-heart');
 
-module.exports = { sticker, send, pin, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };
+module.exports = { sticker, send, pin, pinList, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };

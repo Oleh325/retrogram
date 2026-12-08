@@ -1,4 +1,5 @@
 #import "RGMessageCell.h"
+#import <CoreText/CoreText.h>
 #import "RGTheme.h"
 #import "RGFormat.h"
 #import "RGImages.h"
@@ -12,12 +13,58 @@ static const CGFloat kPadY = 6;
 static const CGFloat kSide = 12;        // bubble to screen edge (room for the 7 pt tail)
 // 0.7.5: a tall photo or video keeps at least 200 of the 230 and is cropped
 // to fit (centered, like Telegram's previews); the viewer shows it whole.
-static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 200, kPhotoPad = 3;
+static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 220, kPhotoPad = 3;
 static const CGFloat kAvatar = 32;      // a sender's circle in groups (the website's .avatar.small)
 
 // (dispatch_once: rows are also measured in the background, 0.5.6)
 static UIFont *textFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:16]; }); return f; }
 static UIFont *nameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
+// Text widths for measuring rows (1.2.0): rows are measured in the
+// background, and on iOS 6 sizeWithFont: goes through WebKit's fonts,
+// which aren't safe off the main thread (a chat with topics crashed in
+// WebCore::Font). CoreText is.
+static CTFontRef ctFontFor(UIFont *font) {
+    static NSMutableDictionary *fonts;
+    NSString *key = [NSString stringWithFormat:@"%@|%.1f", font.fontName, font.pointSize];
+    @synchronized ([RGMessageCell class]) {
+        if (!fonts) fonts = [NSMutableDictionary dictionary];
+        id have = fonts[key];
+        if (have) return (__bridge CTFontRef)have;
+        // (The system font's own name, ".HelveticaNeueUI-Bold", isn't one
+        // CoreText knows: it measured another, narrower font, and labels
+        // ended in "...". On iOS 6 it's Helvetica Neue.)
+        NSString *name = font.fontName;
+        if ([name hasPrefix:@"."]) {
+            name = [name rangeOfString:@"Bold"].location != NSNotFound ? @"HelveticaNeue-Bold"
+                 : [name rangeOfString:@"Medium"].location != NSNotFound ? @"HelveticaNeue-Medium"
+                 : [name rangeOfString:@"Italic"].location != NSNotFound ? @"HelveticaNeue-Italic" : @"HelveticaNeue";
+        }
+        CTFontRef f = CTFontCreateWithName((__bridge CFStringRef)name, font.pointSize, NULL);
+        fonts[key] = (__bridge_transfer id)f;
+        return f;
+    }
+}
+
+static NSAttributedString *ctString(NSString *text, UIFont *font) {
+    return [[NSAttributedString alloc] initWithString:text ?: @"" attributes:@{ (__bridge id)kCTFontAttributeName: (__bridge id)ctFontFor(font) }];
+}
+
+static CGFloat widthOf(NSString *text, UIFont *font) {
+    if (!text.length) return 0;
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ctString(text, font));
+    CGFloat w = (CGFloat)CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    CFRelease(line);
+    return ceilf(w) + 1;   // (UIKit's labels round up a little more)
+}
+
+static CGSize sizeOf(NSString *text, UIFont *font, CGSize box) {
+    if (!text.length) return CGSizeZero;
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)ctString(text, font));
+    CGSize s = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), NULL, CGSizeMake(box.width - 2, box.height), NULL);
+    CFRelease(setter);
+    return CGSizeMake(ceilf(s.width) + 2, ceilf(s.height) + 1);
+}
+
 static UIFont *timeFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:11]; }); return f; }
 static UIFont *quoteFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
 static UIFont *quoteNameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
@@ -54,8 +101,8 @@ static NSString *pillCount(NSDictionary *r) {
     return n > 999 ? [NSString stringWithFormat:@"%ldK", n / 1000] : [NSString stringWithFormat:@"%ld", n];
 }
 static CGFloat pillWidth(NSDictionary *r) {
-    CGFloat icon = [r[@"other"] isKindOfClass:[NSString class]] ? ceilf([r[@"other"] sizeWithFont:pillOtherFont()].width) : 18;
-    return 6 + icon + 4 + ceilf([pillCount(r) sizeWithFont:pillCountFont()].width) + 8;
+    CGFloat icon = [r[@"other"] isKindOfClass:[NSString class]] ? ceilf(widthOf(r[@"other"], pillOtherFont())) : 18;
+    return 6 + icon + 4 + ceilf(widthOf(pillCount(r), pillCountFont())) + 8;
 }
 static CGFloat pillsWidth(NSArray *rs) {
     CGFloat w = 0;
@@ -156,7 +203,7 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
 static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
     NSString *name = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
     NSString *text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
-    CGFloat w = MAX([name sizeWithFont:quoteNameFont()].width, [text sizeWithFont:quoteFont()].width);
+    CGFloat w = MAX(widthOf(name, quoteNameFont()), widthOf(text, quoteFont()));
     return MIN(inner, ceilf(w) + 10);
 }
 
@@ -244,7 +291,11 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     } else if (items.count == 1) {
         CGFloat ratio = MAX(0.2f, [photo[@"w"] floatValue] / MAX(1.0f, [photo[@"h"] floatValue]));
         pw = kPhotoW; ph = roundf(pw / ratio);
-        if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(kPhotoMinW, roundf(ph * ratio)); }
+        // A tall one is cropped to at least 220 wide; with a caption,
+        // comments or reactions (a post) to the full 230 (1.1.18: posts
+        // came out narrow).
+        CGFloat minW = [m[@"text"] length] || hasComments || reacts ? kPhotoW : kPhotoMinW;
+        if (ph > kPhotoH) { ph = kPhotoH; pw = MAX(minW, roundf(ph * ratio)); }
         if (pw > maxW) { ph = roundf(ph * maxW / pw); pw = maxW; }
         // Very wide: at least 100 tall (cropped to fill), so the download
         // button fits inside the photo.
@@ -259,7 +310,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     NSString *time = timeText(m);
     NSInteger ticks = tickCount(m);
     CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
-    CGFloat timeW = ceilf([time sizeWithFont:timeFont()].width) + ticksW;
+    CGFloat timeW = ceilf(widthOf(time, timeFont())) + ticksW;
     row[@"ticks"] = @(ticks);
     row[@"time"] = time;
 
@@ -281,6 +332,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     if (!name && !reply) y += kPhotoPad;
     CGRect photoFrame = CGRectMake(x + kPhotoPad, y, pw, ph);
     y += ph;
+    // A video message with nothing on it but reactions (1.1.18): no bubble,
+    // the pills under the circle like a sticker's.
+    BOOL bareNote = note && !name && !reply && !hasCaption && !hasComments;
     if (hasCaption) {
         CGFloat inner = bw - 2 * kPadX;
         NSDictionary *layout = textLayout(row, caption, m, inner);
@@ -298,16 +352,25 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             y += kPadY + textH + (beside ? 0 : 14) + kPadY;
             row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13, timeW, 13)];
         }
-    } else if (reacts) {
+    } else if (reacts && !bareNote) {
         y += kPhotoPad;
     } else {
         y += kPhotoPad;
         // The pill: 7 pt each side, 2 above and below, 10 from the photo's corner.
-        CGRect pill = CGRectMake(CGRectGetMaxX(photoFrame) - 7 - timeW - 7 - 4, CGRectGetMaxY(photoFrame) - 17 - 5, timeW + 14, 17);
+        // (A video message's sits lower, at the circle's edge: 1.1.18.)
+        CGRect pill = CGRectMake(CGRectGetMaxX(photoFrame) - 7 - timeW - 7 - 4, CGRectGetMaxY(photoFrame) - 17 - (note ? 0 : 5), timeW + 14, 17);
         row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
     }
-    if (reacts) {
+    if (reacts && bareNote) {
+        CGFloat lastEnd = 0, inner = MIN(kMaxBubble, maxW);
+        NSMutableArray *frames = [NSMutableArray array];
+        CGFloat rowsH = placePills(reacts, inner, frames, &lastEnd);
+        CGFloat px0 = out ? width - kSide - MIN(inner, pillsWidth(reacts)) : photoFrame.origin.x;
+        y += 4;
+        row[@"pillFrames"] = offsetFrames(frames, px0, y);
+        y += rowsH;
+    } else if (reacts) {
         // Under the photo / caption, the time at the end of the last row
         // when it fits there.
         CGFloat inner = bw - 2 * kPadX, lastEnd = 0;
@@ -336,7 +399,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
     if (note) tl = tr = br = bl = pw / 2;
     // Nothing else on it: no bubble at all, like Telegram's.
-    row[@"bare"] = @(note && !name && !reply && !hasCaption && !hasComments && !reacts);
+    row[@"bare"] = @(bareNote);
     // Each tile gets the area's corners where it touches them (else square).
     NSMutableArray *placed = [NSMutableArray array];
     for (NSDictionary *t in tiles) {
@@ -369,7 +432,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     NSString *time = timeText(m);
     NSInteger ticks = tickCount(m);
     CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
-    CGFloat timeW = ceilf([time sizeWithFont:timeFont()].width) + ticksW;
+    CGFloat timeW = ceilf(widthOf(time, timeFont())) + ticksW;
     row[@"ticks"] = @(ticks);
     row[@"time"] = time;
     row[@"noTail"] = @YES;
@@ -378,7 +441,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     NSDictionary *reply = replyOf(m);
     if (name || reply) {
         CGFloat inner = MIN(kMaxBubble, maxW) - 2 * kPadX;
-        CGFloat w = name ? MIN(inner, ceilf([m[@"sender"] sizeWithFont:nameFont()].width)) : 0;
+        CGFloat w = name ? MIN(inner, ceilf(widthOf(m[@"sender"], nameFont()))) : 0;
         if (reply) w = MAX(w, quoteWidth(reply, inner));
         CGFloat bw = MAX(w, 60) + 2 * kPadX;
         CGFloat bx = out ? width - kSide - bw : left;
@@ -434,7 +497,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         height = kDividerH + 8;
     } else if ([kind isEqualToString:@"day"] || [kind isEqualToString:@"service"]) {
         NSString *text = row[@"text"];
-        CGSize s = [text sizeWithFont:dayFont() constrainedToSize:CGSizeMake(width - 60, 200) lineBreakMode:NSLineBreakByWordWrapping];
+        CGSize s = sizeOf(text, dayFont(), CGSizeMake(width - 60, 200));
         CGFloat w = ceilf(s.width) + 16, h = ceilf(s.height) + 6;
         row[@"pill"] = [NSValue valueWithCGRect:CGRectMake(floorf((width - w) / 2), 6, w, h)];
         height = h + 12;
@@ -463,7 +526,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         // Sent messages of ours: ticks after the time (11 or 15 pt + 3).
         NSInteger ticks = [m[@"out"] boolValue] && [m[@"state"] isEqualToString:@"sent"] ? ([m[@"read"] boolValue] ? 2 : 1) : 0;
         CGFloat ticksW = ticks ? (ticks == 2 ? 15 : 11) + 3 : 0;
-        CGSize timeSize = CGSizeMake(ceilf([time sizeWithFont:timeFont()].width) + ticksW, 13);
+        CGSize timeSize = CGSizeMake(ceilf(widthOf(time, timeFont())) + ticksW, 13);
         row[@"ticks"] = @(ticks);
         NSDictionary *layout = textLayout(row, text, m, inner);
         CGSize textSize = [layout[@"size"] CGSizeValue];
@@ -473,7 +536,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         CGFloat nameH = 0, nameW = 0;
         if ([row[@"name"] boolValue]) {
             nameH = 17;
-            nameW = MIN(inner, ceilf([m[@"sender"] sizeWithFont:nameFont()].width));
+            nameW = MIN(inner, ceilf(widthOf(m[@"sender"], nameFont())));
         }
         NSDictionary *reply = replyOf(m);
         CGFloat quoteH = reply ? kQuoteH + kQuoteGap : 0;
@@ -785,7 +848,9 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
             }];
         }
     }
-    if (row[@"tiles"]) [self showTiles:row[@"tiles"]];
+    // (What's around them, for a playing video's corners: 1.1.18.)
+    if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] ? RGChatBackground()
+        : out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)];
     if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
     else if (self.rgStickerURL) { self.rgStickerURL = nil; self.rgSticker.image = nil; }
     NSDictionary *reply = replyOf(m);
@@ -865,7 +930,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         self.rgName.frame = [row[@"nameFrame"] CGRectValue];
         // Tappable as wide as the name is (the rest of the line opens the menu).
         CGRect nf = self.rgName.frame;
-        nf.size.width = MIN(nf.size.width, ceilf([self.rgName.text sizeWithFont:nameFont()].width) + 6);
+        nf.size.width = MIN(nf.size.width, ceilf(widthOf(self.rgName.text, nameFont())) + 6);
         self.rgNameTap.frame = CGRectInset(nf, -4, -4);
         self.rgNameTap.hidden = NO;
     }
@@ -965,7 +1030,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
 
 #pragma mark - photos
 
-- (void)showTiles:(NSArray *)tiles {
+- (void)showTiles:(NSArray *)tiles around:(UIColor *)around {
     while (self.rgTiles.count < tiles.count) {
         RGPhotoTile *tile = [[RGPhotoTile alloc] initWithFrame:CGRectZero];
         __weak RGMessageCell *weakSelf = self;
@@ -985,6 +1050,8 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         NSDictionary *t = tiles[i];
         RGPhotoTile *tile = self.rgTiles[i];
         tile.hidden = NO;
+        tile.aroundColor = around;
+        tile.backColor = around == RGChatBackground() ? nil : RGChatBackground();
         [tile showPhoto:t[@"photo"] frame:[t[@"frame"] CGRectValue] corners:[t[@"corners"] UIEdgeInsetsValue]];
     }
 }

@@ -11,6 +11,8 @@
 // decoder on the 4S).
 static const NSInteger kMaxInline = 3;
 static NSInteger inlineCount;
+// A playing GIF stopped (1.1.18): one waiting in view can start now.
+static NSString * const RGInlineFreed = @"RGInlineFreed";
 
 // Photos the user loaded in this run (shown again without a tap).
 static NSMutableSet *loadedPhotos(void) {
@@ -45,6 +47,12 @@ static NSMutableSet *loadedPhotos(void) {
 @property (nonatomic, strong) AVPlayerLayer *rgSoundLayer;
 @property (nonatomic, strong) CAShapeLayer *rgRing;
 @property (nonatomic, strong) RGRingControl *rgRingControl;
+@property (nonatomic, assign) BOOL rgDragging;
+@property (nonatomic, strong) CALayer *rgPlayerCover, *rgSoundCover;
+// 1.1.18: players start only while the list is still (rgMayStart, set by
+// startWhenStill), and a GIF's file is read off the main thread (rgStarting).
+@property (nonatomic, assign) BOOL rgMayStart;
+@property (nonatomic, copy) NSString *rgStarting;
 - (BOOL)onRing:(CGPoint)p;
 - (void)ringAt:(CGPoint)p;
 @end
@@ -89,6 +97,7 @@ static NSMutableSet *cancelledPhotos(void) {
         _rgBadge.hidden = YES;
         [self addSubview:_rgBadge];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaChanged:) name:RGMediaChanged object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(inlineFreed:) name:RGInlineFreed object:nil];
         _rgRingControl = [[RGRingControl alloc] init];
         _rgRingControl.tile = self;
         _rgRingControl.hidden = YES;
@@ -241,7 +250,7 @@ static NSMutableSet *cancelledPhotos(void) {
     if ([self isNote]) { [m toggle:media]; return; }   // (with sound, or paused / resumed)
     if ([media[@"kind"] isEqual:@"gif"] && !self.rgPlayer) {
         [self startInline:file];
-        if (self.rgPlayer) return;
+        if (self.rgPlayer || self.rgStarting) return;
     }
     if (self.onPlay) self.onPlay(self, media, file);   // (a GIF playing: bigger)
 }
@@ -265,20 +274,28 @@ static NSMutableSet *cancelledPhotos(void) {
         // GIFs: no play mark (the label says GIF); none while one plays.
         self.rgPlay.hidden = gif || self.rgPlayer != nil;
     }
-    // GIFs and video messages loop silently in place (0.8.1).
-    if (gif && file && !self.rgPlayer && !loading && (self.rgWantPlay || [RGMedia autoLoads:media])) {
+    // GIFs and video messages loop silently in place (0.8.1): any GIF
+    // that's on the phone, in view (1.1.18: not only with auto-download on).
+    if (gif && file && !self.rgPlayer && !loading) {
         self.rgWantPlay = NO;
-        [self startInline:file];
+        if (self.rgMayStart) [self startInline:file];
+        else [self startWhenStill];
     }
     if ([self isNote]) {
         AVPlayer *shared = [m videoPlayerFor:media];
-        if (shared) [self soundOn:shared];
-        else {
+        if (shared) {
+            if (self.rgSound && self.rgSoundLayer.player == shared) {}
+            else if (self.rgMayStart) [self soundOn:shared];
+            else [self startWhenStill];
+        } else {
             [self soundOff];
-            if (file && !self.rgPlayer && !loading) [self startInline:file];
+            if (file && !self.rgPlayer && !loading) {
+                if (self.rgMayStart) [self startInline:file];
+                else [self startWhenStill];
+            }
         }
         if (self.rgPlayer || self.rgSound) self.rgPlay.hidden = YES;
-        if (self.rgSound) {
+        if (self.rgSound && !self.rgDragging) {
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
             self.rgRing.strokeEnd = [m audioProgress];
@@ -308,10 +325,41 @@ static NSMutableSet *cancelledPhotos(void) {
     if (![[RGMedia shared] isLoading:self.media] && !file) self.rgWantPlay = NO;
 }
 
-// A GIF (as a silent MP4) looping in the tile, under its label.
+// Starting a player while the list scrolls made it lag (1.1.18): the
+// default run loop mode doesn't run while a finger moves the list or it
+// coasts, so this waits until it's still.
+- (void)startWhenStill {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startNow) object:nil];
+    [self performSelector:@selector(startNow) withObject:nil afterDelay:0.05 inModes:@[NSDefaultRunLoopMode]];
+}
+
+- (void)startNow {
+    if (!self.window || self.hidden || !self.media) return;
+    self.rgMayStart = YES;
+    [self refreshMedia];
+    self.rgMayStart = NO;
+}
+
+// A GIF (as a silent MP4) looping in the tile, under its label. The file's
+// tracks are read in the background first (they were read on the main
+// thread: a hitch whenever one came into view).
 - (void)startInline:(NSString *)file {
-    if (self.rgPlayer || inlineCount >= kMaxInline || !self.window || self.hidden) return;
+    if (self.rgPlayer || self.rgStarting || inlineCount >= kMaxInline || !self.window || self.hidden) return;
+    self.rgStarting = file;
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];
+    __weak RGPhotoTile *weakSelf = self;
+    [asset loadValuesAsynchronouslyForKeys:@[@"tracks"] completionHandler:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            RGPhotoTile *me = weakSelf;
+            if (!me || ![me.rgStarting isEqualToString:file]) return;
+            me.rgStarting = nil;
+            if (me.rgPlayer || inlineCount >= kMaxInline || !me.window || me.hidden) return;
+            [me startInlineAsset:asset];
+        });
+    }];
+}
+
+- (void)startInlineAsset:(AVURLAsset *)asset {
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
     NSArray *audio = [asset tracksWithMediaType:AVMediaTypeAudio];
     if (audio.count) {   // (silent: AVPlayer has no `muted` before iOS 7)
@@ -328,13 +376,11 @@ static NSMutableSet *cancelledPhotos(void) {
     AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
     player.actionAtItemEnd = AVPlayerActionAtItemEndNone;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(looped:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
-    AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:player];
-    layer.frame = self.bounds;
-    layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    CAShapeLayer *mask = [CAShapeLayer layer];
-    mask.path = [self cornersPath].CGPath;
-    layer.mask = mask;
-    [self.layer insertSublayer:layer atIndex:0];   // (over the picture, under the subviews)
+    AVPlayerLayer *layer = [self clippedPlayerLayer:player];
+    [self.layer insertSublayer:layer.superlayer atIndex:0];   // (over the picture, under the subviews)
+    CALayer *cover = [self cornerCover];
+    if (cover) [self.layer insertSublayer:cover above:layer.superlayer];
+    self.rgPlayerCover = cover;
     self.rgPlayer = player;
     self.rgPlayerLayer = layer;
     inlineCount++;
@@ -356,14 +402,12 @@ static NSMutableSet *cancelledPhotos(void) {
     [self soundOff];
     [self stopInline];
     self.rgSound = YES;
-    AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:shared];
-    layer.frame = self.bounds;
-    layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    CAShapeLayer *mask = [CAShapeLayer layer];
-    mask.path = [self cornersPath].CGPath;
-    layer.mask = mask;
-    [self.layer insertSublayer:layer atIndex:0];
+    AVPlayerLayer *layer = [self clippedPlayerLayer:shared];
+    [self.layer insertSublayer:layer.superlayer atIndex:0];
     self.rgSoundLayer = layer;
+    CALayer *cover = [self cornerCover];
+    if (cover) [self.layer insertSublayer:cover above:layer.superlayer];
+    self.rgSoundCover = cover;
     // The ring: from the top, clockwise, as far as it has played.
     CGSize s = self.bounds.size;
     CAShapeLayer *ring = [CAShapeLayer layer];
@@ -375,7 +419,7 @@ static NSMutableSet *cancelledPhotos(void) {
     ring.lineWidth = 3;
     ring.lineCap = kCALineCapRound;
     ring.strokeEnd = 0;
-    [self.layer insertSublayer:ring above:layer];
+    [self.layer insertSublayer:ring above:cover ?: layer.superlayer];   // (the player is in its clip layer)
     self.rgRing = ring;
     self.rgRingControl.frame = self.bounds;
     self.rgRingControl.hidden = NO;
@@ -389,8 +433,10 @@ static NSMutableSet *cancelledPhotos(void) {
 - (void)soundOff {
     if (!self.rgSound) return;
     self.rgSound = NO;
-    [self.rgSoundLayer removeFromSuperlayer];
+    [self.rgSoundLayer.superlayer removeFromSuperlayer];
     self.rgSoundLayer = nil;
+    [self.rgSoundCover removeFromSuperlayer];
+    self.rgSoundCover = nil;
     [self.rgRing removeFromSuperlayer];
     self.rgRing = nil;
     self.rgRingControl.hidden = YES;
@@ -404,13 +450,30 @@ static NSMutableSet *cancelledPhotos(void) {
     return d > r - 36 && d < r + 10;
 }
 
-// Moves in it to where the finger is along the ring.
+// Moves in it to where the finger is along the ring: the ring follows the
+// finger at once, the player catches up (RGMedia seeks one at a time).
 - (void)ringAt:(CGPoint)p {
     if (!self.rgSound) return;
     CGFloat r = self.bounds.size.width / 2;
     CGFloat angle = atan2f(p.x - r, r - p.y);   // 0 at the top, clockwise
     if (angle < 0) angle += 2 * M_PI;
-    [[RGMedia shared] seekTo:angle / (2 * M_PI)];
+    float fraction = angle / (2 * M_PI);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.rgRing.strokeEnd = fraction;
+    [CATransaction commit];
+    [[RGMedia shared] seekTo:fraction];
+}
+
+- (BOOL)ringContains:(CGPoint)p { return [self onRing:p]; }
+
+- (void)ringDrag:(UIGestureRecognizerState)state at:(CGPoint)p {
+    if (state == UIGestureRecognizerStateBegan) self.rgDragging = YES;
+    if (state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged) { [self ringAt:p]; return; }
+    // (Let go: the ring goes by the player again, once its seek is done.)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.rgDragging = NO;
+    });
 }
 
 // (A tap on the ring moves in it; elsewhere it pauses / resumes.)
@@ -420,30 +483,104 @@ static NSMutableSet *cancelledPhotos(void) {
 }
 
 - (void)stopInline {
+    self.rgStarting = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startNow) object:nil];
     if (!self.rgPlayer) return;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:self.rgPlayer.currentItem];
     [self.rgPlayer pause];
-    [self.rgPlayerLayer removeFromSuperlayer];
+    [self.rgPlayerLayer.superlayer removeFromSuperlayer];
+    [self.rgPlayerCover removeFromSuperlayer];
+    self.rgPlayerCover = nil;
     self.rgPlayer = nil;
     self.rgPlayerLayer = nil;
     inlineCount--;
+    // (After this run of the loop: tiles leaving the screen stop one by one.)
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:RGInlineFreed object:nil];
+    });
+}
+
+- (void)inlineFreed:(NSNotification *)note {
+    if (!self.rgPlayer && self.window && !self.hidden && [self.media[@"kind"] isEqual:@"gif"] && [[RGMedia shared] fileFor:self.media])
+        [self refreshMedia];
+}
+
+// A player filling the tile, in a layer that clips it to the tile (1.2.0:
+// a tall GIF cropped to 300 pt played over the rows above and below once
+// the round mask went; a plain rectangle clip costs nothing like a mask).
+// The caller adds the player's superlayer.
+- (AVPlayerLayer *)clippedPlayerLayer:(AVPlayer *)player {
+    CALayer *clip = [CALayer layer];
+    clip.frame = self.bounds;
+    clip.masksToBounds = YES;
+    AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:player];
+    layer.frame = clip.bounds;
+    layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    [clip addSublayer:layer];
+    return layer;
+}
+
+// The corners outside the tile's shape, in the color around it: a still
+// picture (one per size, corners and color), or nil without corners.
+- (CALayer *)cornerCover {
+    UIEdgeInsets k = self.rgCorners;
+    UIColor *color = self.aroundColor, *back = self.backColor;
+    CGSize s = self.bounds.size;
+    if (!color || (k.top < 0.5 && k.left < 0.5 && k.bottom < 0.5 && k.right < 0.5) || s.width < 1 || s.height < 1) return nil;
+    static NSCache *covers;
+    if (!covers) covers = [[NSCache alloc] init];
+    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f|%.1f,%.1f,%.1f,%.1f|%p|%p", s.width, s.height, k.top, k.left, k.bottom, k.right, color, back];
+    UIImage *image = [covers objectForKey:key];
+    if (!image) {
+        UIGraphicsBeginImageContextWithOptions(s, NO, 0);
+        CGContextRef c = UIGraphicsGetCurrentContext();
+        if (back) {
+            // The chat's background, then the bubble: the tile's shape grown
+            // by the bubble's 3 pt rim, its corners 3 pt wider.
+            [back setFill];
+            CGContextFillRect(c, CGRectMake(0, 0, s.width, s.height));
+            const CGFloat pad = 3;
+            UIEdgeInsets wide = UIEdgeInsetsMake(k.top > 0.5 ? k.top + pad : 0, k.left > 0.5 ? k.left + pad : 0,
+                                                 k.bottom > 0.5 ? k.bottom + pad : 0, k.right > 0.5 ? k.right + pad : 0);
+            [color setFill];
+            [[RGPhotoTile path:CGRectMake(-pad, -pad, s.width + 2 * pad, s.height + 2 * pad) corners:wide] fill];
+        } else {
+            [color setFill];
+            CGContextFillRect(c, CGRectMake(0, 0, s.width, s.height));
+        }
+        CGContextSetBlendMode(c, kCGBlendModeClear);
+        [[self cornersPath] fill];
+        image = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        [covers setObject:image forKey:key];
+    }
+    CALayer *cover = [CALayer layer];
+    cover.frame = self.bounds;
+    cover.contents = (id)image.CGImage;
+    cover.contentsScale = image.scale;
+    return cover;
 }
 
 // The tile's shape: its corners' radii (UIEdgeInsets as RGImages has them:
 // top-left, top-right, bottom-right, bottom-left).
 - (UIBezierPath *)cornersPath {
-    CGSize s = self.bounds.size;
-    UIEdgeInsets k = self.rgCorners;
+    return [RGPhotoTile path:self.bounds corners:self.rgCorners];
+}
+
+// A rect with these corner radii (top: top-left, left: top-right, bottom:
+// bottom-right, right: bottom-left, as rgCorners has them).
++ (UIBezierPath *)path:(CGRect)r corners:(UIEdgeInsets)k {
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
     UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(k.top, 0)];
-    [p addLineToPoint:CGPointMake(s.width - k.left, 0)];
-    if (k.left) [p addArcWithCenter:CGPointMake(s.width - k.left, k.left) radius:k.left startAngle:-M_PI_2 endAngle:0 clockwise:YES];
-    [p addLineToPoint:CGPointMake(s.width, s.height - k.bottom)];
-    if (k.bottom) [p addArcWithCenter:CGPointMake(s.width - k.bottom, s.height - k.bottom) radius:k.bottom startAngle:0 endAngle:M_PI_2 clockwise:YES];
-    [p addLineToPoint:CGPointMake(k.right, s.height)];
-    if (k.right) [p addArcWithCenter:CGPointMake(k.right, s.height - k.right) radius:k.right startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
-    [p addLineToPoint:CGPointMake(0, k.top)];
-    if (k.top) [p addArcWithCenter:CGPointMake(k.top, k.top) radius:k.top startAngle:M_PI endAngle:1.5 * M_PI clockwise:YES];
+    [p moveToPoint:CGPointMake(x + k.top, y)];
+    [p addLineToPoint:CGPointMake(x + w - k.left, y)];
+    if (k.left) [p addArcWithCenter:CGPointMake(x + w - k.left, y + k.left) radius:k.left startAngle:-M_PI_2 endAngle:0 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x + w, y + h - k.bottom)];
+    if (k.bottom) [p addArcWithCenter:CGPointMake(x + w - k.bottom, y + h - k.bottom) radius:k.bottom startAngle:0 endAngle:M_PI_2 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x + k.right, y + h)];
+    if (k.right) [p addArcWithCenter:CGPointMake(x + k.right, y + h - k.right) radius:k.right startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
+    [p addLineToPoint:CGPointMake(x, y + k.top)];
+    if (k.top) [p addArcWithCenter:CGPointMake(x + k.top, y + k.top) radius:k.top startAngle:M_PI endAngle:1.5 * M_PI clockwise:YES];
     [p closePath];
     return p;
 }

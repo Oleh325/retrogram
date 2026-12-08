@@ -45,7 +45,8 @@ static const CGFloat kActionsH = 40;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat right = self.contentView.bounds.size.width - 12;
-    self.rgSend.frame = CGRectMake(right - 92, 4, 92, 28);
+    CGFloat sw = MAX(92, ceilf([[self.rgSend titleForState:UIControlStateNormal] sizeWithFont:self.rgSend.titleLabel.font].width) + 28);
+    self.rgSend.frame = CGRectMake(right - sw, 4, sw, 28);
     self.rgDelete.frame = CGRectMake(right - 92 - 8 - 72, 4, 72, 28);
 }
 
@@ -55,6 +56,7 @@ static const CGFloat kActionsH = 40;
 @property (nonatomic, assign) long long rgChatId;
 @property (nonatomic, strong) NSArray *rgRows;     // day lines, bubbles and their bars
 @property (nonatomic, assign) BOOL rgBusy;
+@property (nonatomic, assign) BOOL rgPinnedList;   // 1.2.0
 @end
 
 @implementation RGScheduledViewController
@@ -64,6 +66,14 @@ static const CGFloat kActionsH = 40;
         _rgChatId = chatId;
         _rgRows = @[];
         self.title = @"Scheduled";
+    }
+    return self;
+}
+
+- (id)initPinnedInChat:(long long)chatId {
+    if ((self = [self initWithChat:chatId])) {
+        _rgPinnedList = YES;
+        self.title = @"Pinned";
     }
     return self;
 }
@@ -84,7 +94,7 @@ static const CGFloat kActionsH = 40;
 
 - (void)load {
     __weak RGScheduledViewController *weakSelf = self;
-    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/scheduled", self.rgChatId] done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/%@", self.rgChatId, self.rgPinnedList ? @"pinned" : @"scheduled"] done:^(NSInteger status, id json, NSString *error) {
         RGScheduledViewController *me = weakSelf;
         if (!me) return;
         NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
@@ -106,7 +116,7 @@ static const CGFloat kActionsH = 40;
     CGFloat width = self.tableView.bounds.size.width;
     for (NSDictionary *one in [RGChatViewController mergeAlbums:list]) {
         NSMutableDictionary *m = [one mutableCopy];
-        m[@"state"] = @"scheduled";   // (no ticks: not sent yet)
+        if (!self.rgPinnedList) m[@"state"] = @"scheduled";   // (no ticks: not sent yet)
         NSTimeInterval at = [m[@"date"] doubleValue];
         NSInteger day = [RGFormat dayNumber:at];
         if (day != lastDay) {
@@ -139,8 +149,14 @@ static const CGFloat kActionsH = 40;
         RGScheduledActionsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"a"];
         if (!cell) {
             cell = [[RGScheduledActionsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"a"];
-            [cell.rgSend addTarget:self action:@selector(sendNow:) forControlEvents:UIControlEventTouchUpInside];
-            [cell.rgDelete addTarget:self action:@selector(remove:) forControlEvents:UIControlEventTouchUpInside];
+            if (self.rgPinnedList) {
+                [cell.rgSend setTitle:@"Go to Message" forState:UIControlStateNormal];
+                [cell.rgSend addTarget:self action:@selector(goTo:) forControlEvents:UIControlEventTouchUpInside];
+                cell.rgDelete.hidden = YES;
+            } else {
+                [cell.rgSend addTarget:self action:@selector(sendNow:) forControlEvents:UIControlEventTouchUpInside];
+                [cell.rgDelete addTarget:self action:@selector(remove:) forControlEvents:UIControlEventTouchUpInside];
+            }
         }
         cell.rgSend.tag = cell.rgDelete.tag = indexPath.row;
         return cell;
@@ -155,6 +171,15 @@ static const CGFloat kActionsH = 40;
 }
 
 - (void)sendNow:(UIButton *)b { [self act:@"send" row:b.tag]; }
+
+- (void)goTo:(UIButton *)b {
+    if (b.tag >= (NSInteger)self.rgRows.count) return;
+    NSArray *ids = self.rgRows[b.tag][@"ids"];
+    long long mid = [ids.firstObject longLongValue];
+    void (^go)(long long) = self.onGoTo;
+    [self.navigationController popViewControllerAnimated:YES];
+    if (go && mid) go(mid);
+}
 - (void)remove:(UIButton *)b { [self act:@"delete" row:b.tag]; }
 
 - (void)act:(NSString *)action row:(NSInteger)row {

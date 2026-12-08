@@ -2574,6 +2574,101 @@
     }, 20);
   }
 
+  // ---- the pinned bar (1.2.0) ----
+  // It steps through the chat's pins (data-pins, newest first): it shows
+  // the closest pin above the message a third down the screen (where a
+  // jump puts a message), the latest at the bottom of a live chat. A tap
+  // goes to the pin shown and then shows the one before it, until the
+  // user scrolls by hand.
+  var pinBar = byId('pinned-bar');
+  var pins = [];
+  var pinShown = 0;
+  var pinLocked = false;
+  if (pinBar) {
+    try {
+      pins = JSON.parse(pinBar.getAttribute('data-pins') || '[]');
+    } catch (err) {
+      pins = [];
+    }
+  }
+
+  function showPin(i) {
+    if (!pins.length || i < 0 || i >= pins.length) {
+      return;
+    }
+    pinShown = i;
+    var main = byId('pinned-main');
+    var id = String(pins[i][0]);
+    main.setAttribute('data-reply', id);
+    main.href = main.href.replace(/([?&]at=)\d+/, '$1' + id).replace(/[?&]trail=[^&#]*/, '');
+    byId('pinned-text').textContent = pins[i][1];
+    byId('pinned-num').textContent = pins.length > 1 ? ' #' + (pins.length - i) : '';
+  }
+
+  // The pin closest above a message id: the newest one older than it.
+  function pinBefore(id) {
+    for (var i = 0; i < pins.length; i++) {
+      if (pins[i][0] < id) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function updatePin() {
+    if (pins.length < 2 || pinLocked) {
+      return;
+    }
+    if (!around && !newest && atBottom()) {
+      showPin(0);
+      return;
+    }
+    // The message a third down the screen (offsetTop: see showMessage).
+    var line = window.pageYOffset + window.innerHeight / 3;
+    var items = live.querySelectorAll('li[data-ids]');
+    var at = 0;
+    for (var k = 0; k < items.length; k++) {
+      if (pageTopOf(items[k]) + items[k].offsetHeight > line) {
+        at = parseInt(items[k].getAttribute('data-ids').split(',')[0], 10);
+        break;
+      }
+    }
+    if (!at) {
+      showPin(0);
+      return;
+    }
+    var i = pinBefore(at);
+    showPin(i === -1 ? 0 : i);   // (above every pin: back to the latest)
+  }
+
+  if (pins.length > 1) {
+    // Opened at a pin (a tap on the bar that left the page): the one before it next.
+    var openedAt = /[?&]at=(\d+)/.exec(window.location.search);
+    if (openedAt) {
+      for (var pi = 0; pi < pins.length; pi++) {
+        if (String(pins[pi][0]) === openedAt[1]) {
+          showPin(pi + 1 < pins.length ? pi + 1 : 0);
+          pinLocked = true;
+        }
+      }
+    }
+    document.addEventListener('touchmove', function () {
+      pinLocked = false;
+    }, false);
+    window.addEventListener('scroll', function () {
+      setTimeout(updatePin, 50);
+    }, false);
+  }
+
+  // A tap on the bar went to pin i: the one before it shows next.
+  function pinTapped() {
+    if (pins.length < 2) {
+      return;
+    }
+    showPin(pinShown + 1 < pins.length ? pinShown + 1 : 0);
+    pinLocked = true;
+  }
+
   // A reply quote or the pinned banner: go to the message if it's on the
   // page, otherwise let the link open the chat around it.
   function openReply(link, e) {
@@ -2591,6 +2686,9 @@
       e.preventDefault();
       showMessage(el);
       updateJump();
+      if (link.id === 'pinned-main') {
+        pinTapped();
+      }
     } else if (trail.length) {
       // Opens the chat at the message: take the way back along.
       link.href = link.href.replace(/#.*$/, '') + (link.href.indexOf('?') === -1 ? '?' : '&') + 'trail=' + trail.join(',');

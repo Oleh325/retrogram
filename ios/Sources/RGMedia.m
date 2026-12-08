@@ -41,6 +41,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 @property (nonatomic, strong) NSMutableDictionary *jobs;     // key -> RGMediaJob
 @property (nonatomic, strong) NSMutableDictionary *files;    // key -> path (found on disk)
 @property (nonatomic, strong) NSMutableSet *stopped;         // keys cancelled by hand
+@property (nonatomic, strong) NSMutableSet *absent;          // keys known not on the phone (1.1.18)
+@property (nonatomic, assign) NSTimeInterval rgSeekWanted;   // a video seek to do next, or -1 (1.1.18)
+@property (nonatomic, assign) BOOL rgSeeking;
 @property (nonatomic, strong) AVAudioPlayer *player;
 @property (nonatomic, strong) AVPlayer *videoPlayer;   // a video message with sound (0.8.2)
 @property (nonatomic, copy) NSString *playerKey;
@@ -58,6 +61,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         media.jobs = [NSMutableDictionary dictionary];
         media.files = [NSMutableDictionary dictionary];
         media.stopped = [NSMutableSet set];
+        media.rgSeekWanted = -1;
+        media.absent = [NSMutableSet set];
         [[NSNotificationCenter defaultCenter] addObserver:media selector:@selector(soundStarted:) name:RGMediaSoundStarted object:nil];
         [media performSelectorInBackground:@selector(cleanup) withObject:nil];
     });
@@ -100,6 +105,79 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     }
 }
 
+- (void)useLocal:(NSString *)file for:(NSDictionary *)media {
+    NSString *key = [RGMedia keyOf:media];
+    if (!key.length || !file.length || [self fileFor:media]) return;
+    NSString *dir = [RGMedia folderFor:key];
+    NSString *to = [dir stringByAppendingPathComponent:[@"local." stringByAppendingString:file.pathExtension.length ? file.pathExtension : @"mp4"]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    if (![fm copyItemAtPath:file toPath:to error:NULL]) return;
+    [RGMedia markKind:media in:dir];
+    self.files[key] = to;
+    [self.absent removeObject:key];
+    [self changed:key];
+}
+
+// What a folder holds, for the Clear Cache page: a ".kind" file beside
+// it (1.1.18; older ones: GIFs by their name, the rest "other").
++ (void)markKind:(NSDictionary *)media in:(NSString *)dir {
+    NSString *kind = [media[@"kind"] isKindOfClass:[NSString class]] ? media[@"kind"] : @"";
+    [[kind dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[dir stringByAppendingPathComponent:@".kind"] atomically:NO];
+}
+
++ (NSString *)categoryOf:(NSString *)dir fm:(NSFileManager *)fm {
+    NSString *kind = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@".kind"] encoding:NSUTF8StringEncoding error:NULL];
+    if ([kind isEqualToString:@"note"]) return @"note";
+    if ([kind isEqualToString:@"gif"] || [dir hasSuffix:@"_as_video"]) return @"gif";
+    return @"other";
+}
+
++ (NSDictionary *)usage {
+    NSFileManager *fm = [[NSFileManager alloc] init];
+    NSString *root = [self folder];
+    NSMutableDictionary *sizes = [@{ @"note": @0, @"gif": @0, @"other": @0 } mutableCopy];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+        NSString *dir = [root stringByAppendingPathComponent:name];
+        unsigned long long n = 0;
+        for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:NULL])
+            n += [[fm attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL] fileSize];
+        NSString *c = [self categoryOf:dir fm:fm];
+        sizes[c] = @([sizes[c] unsignedLongLongValue] + n);
+    }
+    return sizes;
+}
+
+- (void)clearKinds:(NSSet *)kinds {
+    if (!kinds.count) return;
+    if ([kinds containsObject:@"note"] || [kinds containsObject:@"other"]) [self stopAudio];
+    [self.files removeAllObjects];
+    [self.absent removeAllObjects];
+    NSString *root = [RGMedia folder];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+        NSString *dir = [root stringByAppendingPathComponent:name];
+        if (![kinds containsObject:[RGMedia categoryOf:dir fm:fm]]) continue;
+        BOOL busy = NO;
+        for (NSString *key in self.jobs) if ([[RGMedia folderFor:key] hasSuffix:name]) busy = YES;
+        if (!busy) [fm removeItemAtPath:dir error:NULL];
+    }
+}
+
+- (void)clearFiles {
+    [self stopAudio];
+    [self.files removeAllObjects];
+    [self.absent removeAllObjects];
+    NSString *root = [RGMedia folder];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+        // (One loading now keeps its folder: it's written to.)
+        BOOL busy = NO;
+        for (NSString *key in self.jobs) if ([[RGMedia folderFor:key] hasSuffix:name]) busy = YES;
+        if (!busy) [fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:NULL];
+    }
+}
+
 - (NSString *)fileFor:(NSDictionary *)media {
     NSString *key = [RGMedia keyOf:media];
     if (!key.length) return nil;
@@ -108,6 +186,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         if ([[NSFileManager defaultManager] fileExistsAtPath:have]) return have;
         [self.files removeObjectForKey:key];
     }
+    // (Asked again and again while scrolling and playing: a folder is
+    // listed once, files only arrive through this class.)
+    if ([self.absent containsObject:key]) return nil;
     NSString *dir = [RGMedia folderFor:key];
     for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
         if ([name hasPrefix:@"."]) continue;
@@ -115,6 +196,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         self.files[key] = path;
         return path;
     }
+    [self.absent addObject:key];
     return nil;
 }
 
@@ -271,7 +353,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         [self fail:job message:@"Couldn't keep it on this phone."];
         return;
     }
+    [RGMedia markKind:job.media in:[RGMedia folderFor:job.key]];
     self.files[job.key] = path;
+    [self.absent removeObject:job.key];
     [self.jobs removeObjectForKey:job.key];
     [self changed:job.key];
     if ([self.playWhenReady isEqualToString:job.key]) {
@@ -345,9 +429,31 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     NSTimeInterval d = [self audioDuration];
     if (d <= 0) return;
     NSTimeInterval at = MAX(0, MIN(1, fraction)) * d;
-    if (self.player) self.player.currentTime = at;
-    else [self.videoPlayer seekToTime:CMTimeMakeWithSeconds(at, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-    [self changed:self.playerKey];
+    if (self.player) { self.player.currentTime = at; [self changed:self.playerKey]; return; }
+    // A video message (1.1.18): one seek at a time, the latest wanted next
+    // (a drag asks for one on every move, and exact seeks queued up and
+    // stalled on the 4S).
+    self.rgSeekWanted = at;
+    if (self.rgSeeking) return;
+    [self seekVideo];
+}
+
+- (void)seekVideo {
+    NSTimeInterval at = self.rgSeekWanted;
+    self.rgSeekWanted = -1;
+    if (at < 0 || !self.videoPlayer) { self.rgSeeking = NO; return; }
+    self.rgSeeking = YES;
+    CMTime tol = CMTimeMakeWithSeconds(0.1, 600);
+    __weak RGMedia *weakSelf = self;
+    [self.videoPlayer seekToTime:CMTimeMakeWithSeconds(at, 600) toleranceBefore:tol toleranceAfter:tol completionHandler:^(BOOL done) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            RGMedia *me = weakSelf;
+            if (!me) return;
+            me.rgSeeking = NO;
+            if (me.rgSeekWanted >= 0) [me seekVideo];
+            else [me changed:me.playerKey];
+        });
+    }];
 }
 
 - (void)toggle:(NSDictionary *)media {

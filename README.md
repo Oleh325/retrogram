@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.1.17**
+**Current version: 1.2.0**
 
 ## Features
 
@@ -87,7 +87,7 @@ light server-rendered HTML that works in Safari 6.
   and Delete (only what Telegram allows for it); swipe left to reply; hold to
   select and copy text
 - Forward to chats you can post in, with an optional comment
-- Pinned message banner at the top of a chat
+- Pinned messages: the bar at the top of a chat steps through all the pins (the one closest above where you are; a tap goes there, then shows the one before), and its pin icon opens a page with all of them as bubbles
 - Formatted messages (bold, italic, code, spoilers...), clickable links, and
   @mentions that open the user or chat (t.me links open inside Retrogram)
 - Chats where you can't post show why instead of the message box (with
@@ -338,6 +338,8 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.2.0 | Pinned messages: the pinned bar steps through all of a chat's pins (closest above where you are, a tap goes there and then shows the one before it), and its pin icon opens a Pinned page of bubbles (`/chat/:id/pinned`); app too |
+| 1.1.18 | App fixes (server: `dir=older` / `newer` for the photo viewer): GIFs in chats play by themselves once downloaded, photos and videos just sent show from the phone, video messages can be dragged along their ring, less lag while scrolling past videos, a Clear Cache page with a ring of what's kept by kind, opening at the unread line in chats with 100+ unread, a themed login screen, the server address in Settings > Advanced |
 | 1.1.17 | App API for app 1.1.17 (the app and the website share one version number from now on): stickers in messages (`sticker`: still / anim pictures, set), the sticker and GIF picker (`/api/v1/stickers/tabs`, `/list`, `/pack`), favorites, My GIFs and packs (`POST /api/v1/stickers/favorite|gif|pack`) and sending them (`/api/v1/chat/:id/sticker`); My GIFs 30 at a time, and a picked GIF's file for the app to play (`/api/v1/gif/<file>/<unique id>`, only GIFs the picker offered) |
 | 1.1.16 | App API for app 0.9.8: sending photos and videos (`/api/v1/chat/:id/upload`, then `media` tokens on send) and scheduled sends (`schedule`), reactions on messages and `/react`, drafts (`draft` in the chat answer, `/draft`), leaving a group (`/leave`; `canJoin` / `canLeave` in the info), the scheduled list (`/scheduled`, Send now / Delete), chat info (`/api/v1/chat/:id/info`, contact, block, share) and shared media (`/info/photos|voice|files|links`). Security: sending a scheduled message now and deleting a contact count as actions; crash reports are also capped at 30 an hour in all. Emoji pictures from Telegram are trimmed to what's drawn (`?v=tg2`: the unicorn reaction was half the size of the others) |
 | 1.1.15 | App API for app 0.8.1: messages carry `media` (kind, `/media` link, ready, size, duration, name), GIFs and video messages are preview tiles too, `/media?as=video` gives a GIF as an MP4 for the app to loop; voice messages carry their `waveform` (0-31 values) for app 0.8.2 |

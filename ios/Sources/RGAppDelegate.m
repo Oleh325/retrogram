@@ -8,6 +8,9 @@
 #import "RGCache.h"
 #import "RGTheme.h"
 #import "RGSettingsViewController.h"
+#import "RGImages.h"
+#import "RGMedia.h"
+#import "RGStickers.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -105,6 +108,22 @@
 
 - (void)showChats {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
+}
+
+- (unsigned long long)clearKept {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    unsigned long long before = 0;
+    for (NSString *dir in @[@"images2", @"media", @"data", @"stickers"]) {
+        NSString *root = [caches stringByAppendingPathComponent:dir];
+        NSDirectoryEnumerator *e = [fm enumeratorAtPath:root];
+        while ([e nextObject]) before += [[e fileAttributes] fileSize];
+    }
+    [RGChatViewController clearCache];
+    [RGImages clearAll];
+    [[RGMedia shared] clearFiles];
+    [RGStickerPanel forget];
+    return before;
 }
 
 - (void)showLogin:(NSDictionary *)state {

@@ -27,6 +27,13 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 + (UIImage *)cachedPhoto:(NSString *)url size:(CGSize)size corners:(UIEdgeInsets)corners;
 + (void)photo:(NSString *)url size:(CGSize)size corners:(UIEdgeInsets)corners done:(RGImageDone)done;
 
+// Clear cache (1.1.18): everything kept, in memory and on disk.
++ (void)clearAll;
+// The Clear Cache page: bytes on disk { images, stickers } (any thread),
+// and deleting either (memory is cleared too).
++ (NSDictionary *)usage;
++ (void)clearImages:(BOOL)images stickers:(BOOL)stickers;
+
 // Is it being fetched from the server now (or waiting to be)?
 + (BOOL)isLoading:(NSString *)url;
 // Stops fetching it (0.5.6, the loader's ✕); whoever waits gets nil.
@@ -37,6 +44,11 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 
 // The plain picture, decoded (for the viewer).
 + (void)full:(NSString *)url done:(RGImageDone)done;
+
+// A picture that's already on the phone (1.1.18: a photo or video preview
+// just sent from here): url is served from this file, and kept on disk under
+// it when the link names the file (?u=).
++ (void)useLocal:(NSString *)file forURL:(NSString *)url;
 
 // Moves these (if waiting) to the front of the queue, urls[0] first
 // (1.1.17: the queue takes the newest first, so a grid loaded from the

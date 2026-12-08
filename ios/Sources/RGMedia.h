@@ -23,6 +23,17 @@ extern NSString * const RGMediaSoundStarted;
 + (RGMedia *)shared;
 + (NSString *)keyOf:(NSDictionary *)media;
 
+// A file already on the phone (1.1.18: a video just sent from here): it's
+// copied in as this media's file.
+- (void)useLocal:(NSString *)file for:(NSDictionary *)media;
+
+// Clear cache (1.1.18): stops playing and deletes the files on the phone.
+- (void)clearFiles;
+// The Clear Cache page (1.1.18): bytes per kind on the phone ("note":
+// video messages, "gif", "other"), read on any thread, and deleting kinds.
++ (NSDictionary *)usage;
+- (void)clearKinds:(NSSet *)kinds;
+
 // The file on the phone, or nil.
 - (NSString *)fileFor:(NSDictionary *)media;
 - (BOOL)isLoading:(NSDictionary *)media;

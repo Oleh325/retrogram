@@ -11,5 +11,19 @@
 // play it (a tap on a GIF playing in the bubble opens it bigger).
 @property (nonatomic, copy) void (^onPlay)(RGPhotoTile *tile, NSDictionary *media, NSString *file);
 @property (nonatomic, strong, readonly) NSDictionary *photo;
+// The color around the tile (the bubble's, or the chat's for a bare video
+// message), 1.1.18: playing videos get their round corners from a still
+// cover in this color, not a mask (iOS 6 redrew masked video offscreen on
+// every frame of a scroll: video messages lagged).
+@property (nonatomic, strong) UIColor *aroundColor;
+// The chat's background, beyond the bubble's rounded corners (1.2.0: the
+// tip of the tile's square corner is outside the bubble's wider curve, and
+// showed there in the bubble's color). nil: all aroundColor (a bare one).
+@property (nonatomic, strong) UIColor *backColor;
 - (void)showPhoto:(NSDictionary *)photo frame:(CGRect)frame corners:(UIEdgeInsets)corners;
+// A playing video message's ring (1.1.18): is p (in the tile) on it, and
+// a drag along it (the chat's recognizer, which the table's scrolling
+// waits on: touches given to the tile itself were taken for scrolling).
+- (BOOL)ringContains:(CGPoint)p;
+- (void)ringDrag:(UIGestureRecognizerState)state at:(CGPoint)p;
 @end

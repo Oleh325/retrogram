@@ -103,6 +103,9 @@ function create(cfg, dir) {
   // Messages that others reply to, for the quotes in bubbles: "chat:id" ->
   // message, or null if it's gone. Kept current by edits and deletions.
   const replyCache = new Map();
+  // Chat id -> its pinned messages, newest first (1.2.0), until a pin
+  // changes (updateMessageIsPinned) or messages are deleted.
+  const pinnedLists = new Map();
 
   function cacheReply(chatId, id, message) {
     replyCache.set(chatId + ':' + id, message);
@@ -375,6 +378,11 @@ function create(cfg, dir) {
         bumpMessages(u.chat_id);
         break;
 
+      case 'updateMessageIsPinned':
+        pinnedLists.delete(u.chat_id);
+        bumpMessages(u.chat_id);
+        break;
+
       // Reactions, views, comment counts changed: the chat refreshes.
       case 'updateMessageInteractionInfo':
         bumpMessages(u.chat_id);
@@ -386,6 +394,7 @@ function create(cfg, dir) {
           u.message_ids.forEach(function (id) {
             if (replyCache.has(u.chat_id + ':' + id)) cacheReply(u.chat_id, id, null);
           });
+          pinnedLists.delete(u.chat_id);
           bumpMessages(u.chat_id);
         }
         break;
@@ -1578,13 +1587,16 @@ function create(cfg, dir) {
 
     // Photos of a chat around a message (Telegram's photo filter): up to
     // `around` older and newer ones. Returns { total, messages } (newest first).
-    async searchChatPhotos(chatId, messageId, around) {
+    // dir (1.1.18): 'older' / 'newer' asks only that way (twice as many),
+    // for the app's viewer at an end: asked around the end, Telegram may
+    // answer with fewer, all on the other side.
+    async searchChatPhotos(chatId, messageId, around, dir) {
       const r = await client.invoke({
         _: 'searchChatMessages',
         chat_id: chatId,
         query: '',
         from_message_id: messageId,
-        offset: -around,
+        offset: dir === 'older' ? 0 : dir === 'newer' ? -around * 2 : -around,
         limit: around * 2 + 1,
         filter: { _: 'searchMessagesFilterPhoto' }
       });
@@ -2002,6 +2014,33 @@ function create(cfg, dir) {
         send_copy: false,
         remove_caption: false
       });
+    },
+
+    // All of a chat's pinned messages (1.2.0), newest first, at most 300:
+    // the pinned bar steps through them, and the Pinned page shows them.
+    async pinnedMessages(chatId) {
+      if (pinnedLists.has(chatId)) return pinnedLists.get(chatId);
+      const all = [];
+      let from = 0;
+      for (let i = 0; i < 3; i++) {
+        const r = await client.invoke({
+          _: 'searchChatMessages',
+          chat_id: chatId,
+          query: '',
+          from_message_id: from,
+          offset: 0,
+          limit: 100,
+          filter: { _: 'searchMessagesFilterPinned' }
+        });
+        const page = r.messages.filter(function (m) { return !from || m.id < from; });
+        if (!page.length) break;
+        page.forEach(function (m) { all.push(m); });
+        from = page[page.length - 1].id;
+        if (all.length >= r.total_count) break;
+      }
+      pinnedLists.set(chatId, all);
+      if (pinnedLists.size > 100) pinnedLists.delete(pinnedLists.keys().next().value);
+      return all;
     },
 
     // The newest pinned message of a chat, or null.

@@ -667,8 +667,7 @@ body.chat-page {
   right: 0;
   z-index: 15;
   display: block;
-  height: 36px;
-  padding: 3px 10px 3px 18px;
+  height: 42px;
   color: #000;
   text-decoration: none;
   background: rgba(255, 255, 255, 0.97);
@@ -683,6 +682,40 @@ body.chat-page {
   top: 6px;
   bottom: 6px;
   border-left: 2px solid #3a84cf;
+}
+
+/* 1.2.0: the pin shown (a tap goes there), and the pin icon on the right
+   that opens all of them */
+.pinned-main {
+  display: block;
+  height: 36px;
+  padding: 3px 44px 3px 18px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pinned-num {
+  font-weight: normal;
+}
+
+.pinned-all {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 42px;
+  color: #7d8a97;
+}
+
+.pinned-all .icon-pin-list {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 10px auto 0;
+}
+
+.dark .pinned-all {
+  color: #8b96a2;
 }
 
 .pinned-title {

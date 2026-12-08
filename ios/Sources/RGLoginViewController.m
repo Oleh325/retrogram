@@ -1,6 +1,7 @@
 #import "RGLoginViewController.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
+#import "RGTheme.h"
 
 @interface RGLoginViewController ()
 // (rg names: UIKit's view controllers have private methods with plain
@@ -35,6 +36,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    RGStyleGroupedTable(self.tableView);   // (1.1.18: it was light in the dark theme)
     [self setUpForState];
 }
 
@@ -67,6 +69,7 @@
         f.placeholder = @"Password";
         f.secureTextEntry = YES;
     }
+    RGStyleField(f);
     self.rgField = f;
 
     if ([self isPhone]) {
@@ -78,6 +81,7 @@
         s.autocapitalizationType = UITextAutocapitalizationTypeNone;
         s.clearButtonMode = UITextFieldViewModeWhileEditing;
         s.delegate = self;
+        RGStyleField(s);
         self.rgServerField = s;
     } else {
         self.rgServerField = nil;
@@ -86,6 +90,22 @@
 }
 
 #pragma mark - table
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGStyleGroupedCell(cell);
+}
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    return RGGroupTitleView([self tableView:tableView titleForHeaderInSection:section], YES, NULL);
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return RGGroupTitleHeight([self tableView:tableView titleForHeaderInSection:section], YES);
+}
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    return RGGroupTitleView([self tableView:tableView titleForFooterInSection:section], NO, NULL);
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    return RGGroupTitleHeight([self tableView:tableView titleForFooterInSection:section], NO);
+}
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return [self isPhone] ? 2 : [self isCode] && [self.rgState[@"canResend"] boolValue] ? 2 : 1;
@@ -127,7 +147,7 @@
         // Resend the code another way.
         cell.textLabel.text = @"Send the code another way";
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.textColor = [UIColor colorWithRed:0.22 green:0.33 blue:0.53 alpha:1];
+        cell.textLabel.textColor = [RGTheme dark] ? RGColor(0, 0x6fb0f0) : [UIColor colorWithRed:0.22 green:0.33 blue:0.53 alpha:1];
         cell.selectionStyle = UITableViewCellSelectionStyleBlue;
         return cell;
     }

@@ -20,6 +20,7 @@
 #import "RGScheduledViewController.h"
 #import "RGAssetPicker.h"
 #import "RGStickers.h"
+#import "RGPhotoTile.h"
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
 @interface UIView (RGTakesDrags)
@@ -52,6 +53,9 @@ static const NSUInteger kMaxAttachments = 10;
 @property (nonatomic, strong) UIButton *rgSmiley;              // opens the stickers (1.1.17)
 @property (nonatomic, strong) RGStickerPanel *rgStickers;
 @property (nonatomic, assign) BOOL rgStickersOpen;
+// Photos and videos just sent from here (1.1.18), until their messages
+// are found: [{ before (ids), locals: [{ kind, file, preview }], until }].
+@property (nonatomic, strong) NSMutableArray *rgSentLocal;
 // 0.9.8: scheduled messages
 @property (nonatomic, strong) UIButton *rgSchedLink;
 @property (nonatomic, assign) NSInteger rgScheduledCount;
@@ -77,6 +81,7 @@ static const NSUInteger kMaxAttachments = 10;
 // the "Unread messages" line: after this message (decided by the first answer)
 @property (nonatomic, assign) long long rgUnreadAfter;
 @property (nonatomic, assign) BOOL rgPlaced;
+@property (nonatomic, assign) BOOL rgAroundUnread;   // loading the page around the unread line (1.1.18)
 // a page around a message that doesn't reach the newest (0.7.5): not
 // live; newer batches load while scrolling down, then it goes live
 @property (nonatomic, assign) BOOL rgAround, rgLoadingAround, rgLoadingNewer, rgWantBottom;
@@ -128,12 +133,20 @@ static const NSUInteger kMaxAttachments = 10;
 @property (nonatomic, strong) UIView *rgPinned;
 @property (nonatomic, strong) UILabel *rgPinnedText;
 @property (nonatomic, assign) long long rgPinnedId;
+// 1.2.0: all the pins (newest first), the one shown, and "the user
+// tapped: keep stepping" (until a drag).
+@property (nonatomic, strong) NSArray *rgPins;
+@property (nonatomic, assign) NSInteger rgPinShown;
+@property (nonatomic, assign) BOOL rgPinLocked;
+@property (nonatomic, strong) UILabel *rgPinTitle;
 // the message menu
 @property (nonatomic, strong) NSDictionary *rgSheetMsg;
 @property (nonatomic, assign) BOOL rgDeleteSheet;
 @property (nonatomic, assign) BOOL rgMenuLoading;   // the menu's answers are on the way
 // swipe to reply
 @property (nonatomic, strong) UIPanGestureRecognizer *rgPan;
+@property (nonatomic, strong) UIPanGestureRecognizer *rgRingPan;   // along a video message's ring (1.1.18)
+@property (nonatomic, weak) RGPhotoTile *rgRingTile;
 @property (nonatomic, strong) RGMessageCell *rgSwipeCell;
 @property (nonatomic, strong) NSDictionary *rgSwipeMsg;
 @property (nonatomic, strong) UIImageView *rgSwipeArrow;
@@ -475,14 +488,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIView *pinBar = [[UIView alloc] initWithFrame:CGRectMake(10, 6, 2, kPinnedHeight - 12)];
     pinBar.backgroundColor = [RGFormat hex:0x3a84cf];
     [pinned addSubview:pinBar];
-    UILabel *pinTitle = [[UILabel alloc] initWithFrame:CGRectMake(20, 4, b.size.width - 30, 16)];
+    UILabel *pinTitle = [[UILabel alloc] initWithFrame:CGRectMake(20, 4, b.size.width - 30 - 34, 16)];
     pinTitle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     pinTitle.font = [UIFont boldSystemFontOfSize:13];
     pinTitle.textColor = [RGFormat hex:0x3a84cf];
     pinTitle.backgroundColor = [UIColor clearColor];
     pinTitle.text = @"Pinned message";
     [pinned addSubview:pinTitle];
-    UILabel *pinText = [[UILabel alloc] initWithFrame:CGRectMake(20, 20, b.size.width - 30, 16)];
+    UILabel *pinText = [[UILabel alloc] initWithFrame:CGRectMake(20, 20, b.size.width - 30 - 34, 16)];
     pinText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     pinText.font = [UIFont systemFontOfSize:13];
     pinText.textColor = RGColor(0x333333, 0xe8eaed);
@@ -493,9 +506,19 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     pinLine.backgroundColor = RGColor(0xc7c7c7, 0x0b0f14);
     [pinned addSubview:pinLine];
     [pinned addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pinnedTapped)]];
+    // The pin icon (1.2.0): all the pinned messages. (A UIButton: its tap
+    // doesn't also reach the bar's tap.)
+    UIButton *pinAll = [UIButton buttonWithType:UIButtonTypeCustom];
+    pinAll.frame = CGRectMake(b.size.width - 44, 0, 44, kPinnedHeight - 1);
+    pinAll.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [pinAll setImage:[self pinIcon:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
+    [pinAll setImage:[self pinIcon:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
+    [pinAll addTarget:self action:@selector(openPinnedList) forControlEvents:UIControlEventTouchUpInside];
+    [pinned addSubview:pinAll];
     [view addSubview:pinned];
     self.rgPinned = pinned;
     self.rgPinnedText = pinText;
+    self.rgPinTitle = pinTitle;
 
     // Swipe left to reply (0.4.1): only clearly sideways moves take over;
     // the table's scrolling waits until this one gives up.
@@ -504,6 +527,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [t addGestureRecognizer:pan];
     [t.panGestureRecognizer requireGestureRecognizerToFail:pan];
     self.rgPan = pan;
+    // Dragging along a playing video message's ring (1.1.18): the same
+    // way, so the table doesn't take the drag for scrolling.
+    UIPanGestureRecognizer *ringPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(ringDragged:)];
+    ringPan.delegate = self;
+    [t addGestureRecognizer:ringPan];
+    [t.panGestureRecognizer requireGestureRecognizerToFail:ringPan];
+    [pan requireGestureRecognizerToFail:ringPan];
+    self.rgRingPan = ringPan;
     UIImageView *arrow = [[UIImageView alloc] initWithImage:[self replyArrowImage]];
     arrow.hidden = YES;
     [t addSubview:arrow];
@@ -1195,14 +1226,21 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSDictionary *pin = [json[@"pinned"] isKindOfClass:[NSDictionary class]] ? json[@"pinned"] : nil;
     BOOL pinChanged = (pin == nil) != self.rgPinned.hidden;
     self.rgPinned.hidden = !pin;
-    self.rgPinnedId = [pin[@"id"] longLongValue];
-    self.rgPinnedText.text = [pin[@"text"] isKindOfClass:[NSString class]] ? pin[@"text"] : @"";
+    // 1.2.0: every pin (newest first); the one shown stays shown when
+    // it's still pinned.
+    NSArray *pins = [json[@"pins"] isKindOfClass:[NSArray class]] && [json[@"pins"] count] ? json[@"pins"] : (pin ? @[pin] : @[]);
+    long long shownId = self.rgPinnedId;
+    self.rgPins = pins;
+    NSInteger keep = 0;
+    for (NSUInteger i = 0; i < pins.count; i++) if ([pins[i][@"id"] longLongValue] == shownId) keep = i;
+    [self showPin:keep];
     if (pinChanged) [self layoutForKeyboard];
 
     NSArray *answer = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
     BOOL hasOlder = [json[@"hasOlder"] boolValue];
     NSArray *messages = [self merge:answer hasOlder:&hasOlder];
     self.rgHasOlder = hasOlder;
+    [self matchSent:messages];
     [self showMessages:messages anchored:NO then:^(BOOL shown) {
         if (!shown) return;
         // The middle loader goes only now, with the rows there (0.7.5): it
@@ -1212,6 +1250,23 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // (Opening at a message older than these: it stays while older
         // batches load, until jumpTo finds it.)
         BOOL waiting = place && self.rgOpenAt && [self rowOf:self.rgOpenAt] == NSNotFound;
+        // 1.1.18: the unread line is older than these (100+ unread): the
+        // messages around it, behind the loader, then newer ones while
+        // scrolling down.
+        long long oldestId = 0;
+        for (NSDictionary *m in self.rgMessages) if ([m[@"id"] longLongValue]) { oldestId = [m[@"id"] longLongValue]; break; }
+        BOOL farUnread = place && !self.rgOpenAt && self.rgUnreadAfter && self.rgHasOlder && ![self isComments] &&
+            oldestId > self.rgUnreadAfter && ![self hasUnreadLine];
+        if (farUnread) {
+            if (!self.rgSkeleton) {
+                UIView *skeleton = [self loadingView:self.rgTable.frame];
+                [self.view insertSubview:skeleton aboveSubview:self.rgTable];
+                self.rgSkeleton = skeleton;
+            }
+            self.rgAroundUnread = YES;
+            [self loadAround:self.rgUnreadAfter];
+            return;
+        }
         if (self.rgSkeleton && !waiting) [self dropSkeleton];
         [self showOlderLoader];
         if (place && self.rgOpenAt) {
@@ -1236,6 +1291,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         if (atBottom && !self.rgTable.isDragging && !self.rgTable.isDecelerating) [self scrollToBottom:NO];
         [self updateJump];
     }];
+}
+
+- (BOOL)hasUnreadLine {
+    for (NSDictionary *r in self.rgRows) if ([r[@"unread"] boolValue]) return YES;
+    return NO;
 }
 
 // Where a chat opens (0.7.5): the "Unread messages" line near the top,
@@ -1349,10 +1409,25 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     while (top < n && old[top] == rows[top]) top++;
     while (bottom < n - top && old[old.count - 1 - bottom] == rows[rows.count - 1 - bottom]) bottom++;
     if (top == old.count && top == rows.count) { self.rgRows = rows; return YES; }   // nothing changed
-    // The first row on screen, and where it is on screen.
-    NSIndexPath *first = [[t indexPathsForVisibleRows] firstObject];
-    id anchor = first && first.row < (NSInteger)old.count ? old[first.row] : nil;
-    CGFloat anchorY = anchor ? [t rectForRowAtIndexPath:first].origin.y - t.contentOffset.y : 0;
+    // A row on screen that's also in the new rows, and where it is on
+    // screen. (1.1.18: only the first was tried; when it was the "Unread
+    // messages" line or a date line, which are made anew each time, the
+    // chat jumped up as rows came above.)
+    id match = nil;
+    CGFloat anchorY = 0;
+    for (NSIndexPath *p in [t indexPathsForVisibleRows]) {
+        if (p.row >= (NSInteger)old.count) continue;
+        NSDictionary *r = old[p.row];
+        id same = [rows indexOfObjectIdenticalTo:r] != NSNotFound ? r : nil;
+        if (!same && ([r[@"kind"] isEqual:@"divider"] || [r[@"kind"] isEqual:@"day"])) {
+            for (NSDictionary *n in rows)
+                if ([n[@"kind"] isEqual:r[@"kind"]] && [n[@"text"] isEqual:r[@"text"]]) { same = n; break; }
+        }
+        if (!same) continue;
+        match = same;
+        anchorY = [t rectForRowAtIndexPath:p].origin.y - t.contentOffset.y;
+        break;
+    }
     NSMutableArray *gone = [NSMutableArray array], *added = [NSMutableArray array];
     for (NSUInteger i = top; i < old.count - bottom; i++) [gone addObject:[NSIndexPath indexPathForRow:i inSection:0]];
     for (NSUInteger i = top; i < rows.count - bottom; i++) [added addObject:[NSIndexPath indexPathForRow:i inSection:0]];
@@ -1363,7 +1438,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (added.count) [t insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
     [t endUpdates];
     [UIView setAnimationsEnabled:YES];
-    NSUInteger now = anchor ? [rows indexOfObjectIdenticalTo:anchor] : NSNotFound;
+    NSUInteger now = match ? [rows indexOfObjectIdenticalTo:match] : NSNotFound;
     if (now == NSNotFound) return NO;
     CGFloat y = [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:now inSection:0]].origin.y - anchorY;
     y = MAX(-t.contentInset.top, MIN(y, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height));
@@ -1544,6 +1619,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (scrollView != self.rgTable) return;   // (the @ suggestions)
+    // The pinned bar follows where the user scrolls (1.2.0).
+    if (scrollView.isDragging) self.rgPinLocked = NO;
+    [self updatePin];
     // Scrolled to the latest by hand: the reply trail is done.
     if (self.rgTrail.count && !self.rgAround && (scrollView.isDragging || scrollView.isDecelerating) && [self isAtBottom])
         [self.rgTrail removeAllObjects];
@@ -1656,6 +1734,18 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [self.rgAttachments removeAllObjects];
         [self showAttachments];
     }
+    NSMutableDictionary *sentLocal = nil;
+    if (tokens.count && !when) {
+        NSMutableArray *locals = [NSMutableArray array];
+        for (NSDictionary *a in attachments) {
+            NSMutableDictionary *l = [@{ @"kind": a[@"kind"] ?: @"photo" } mutableCopy];
+            if (a[@"local"]) l[@"local"] = a[@"local"];
+            if (a[@"preview"]) l[@"preview"] = a[@"preview"];
+            [locals addObject:l];
+        }
+        sentLocal = [@{ @"before": [NSSet setWithArray:[self.rgMessages valueForKey:@"id"] ?: @[]], @"locals": locals,
+            @"until": @([NSDate timeIntervalSinceReferenceDate] + 600) } mutableCopy];
+    }
     if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
     if (edit) fields[@"edit"] = @(self.rgModeId);
     if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; }
@@ -1698,6 +1788,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             }
             [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;
+        }
+        if (sentLocal) {
+            if (!self.rgSentLocal) self.rgSentLocal = [NSMutableArray array];
+            [self.rgSentLocal addObject:sentLocal];
         }
         [self apply:json];
         // The draft saved while typing goes now (Telegram kept it after
@@ -1942,8 +2036,91 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             return;
         }
         [self showAttachments];
-        [self upload:a data:data type:video ? @"video/mp4" : @"image/jpeg" temp:temp];
+        [self upload:a data:data type:video ? @"video/mp4" : @"image/jpeg" temp:nil];
+        // Kept on the phone (1.1.18): once sent, the message shows it from
+        // here instead of a download button. (A library video's export is
+        // the file itself; a photo's JPEG and a video's first frame are
+        // written now.)
+        dispatch_async([RGChatViewController prepQueue], ^{
+            NSString *stem = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"rg-%.0f-%u", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random()]];
+            NSString *file = temp, *preview = nil;
+            if (!video) {
+                file = [stem stringByAppendingString:@".jpg"];
+                if (![data writeToFile:file atomically:NO]) file = nil;
+            } else {
+                if (!file) {
+                    file = [stem stringByAppendingString:@".mp4"];
+                    if (![data writeToFile:file atomically:NO]) file = nil;
+                }
+                if (file) {
+                    AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil]];
+                    gen.appliesPreferredTrackTransform = YES;
+                    gen.maximumSize = CGSizeMake(640, 640);
+                    CGImageRef frame = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
+                    if (frame) {
+                        preview = [stem stringByAppendingString:@"-preview.jpg"];
+                        if (![UIImageJPEGRepresentation([UIImage imageWithCGImage:frame], 0.8f) writeToFile:preview atomically:NO]) preview = nil;
+                        CGImageRelease(frame);
+                    }
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (file) a[@"local"] = file;
+                if (preview) a[@"preview"] = preview;
+            });
+        });
     });
+}
+
++ (void)dropLocal:(NSDictionary *)a {
+    for (NSString *k in @[@"local", @"preview"])
+        if ([a[k] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:a[k] error:NULL];
+}
+
+// Our newest photos and videos that weren't there before sending get the
+// files from the phone (in order: an album's items as picked). Done on
+// every answer while it's sending and once it's sent (the links change);
+// dropped when they're all sent, or after 10 minutes.
+- (void)matchSent:(NSArray *)messages {
+    if (!self.rgSentLocal.count) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    for (NSDictionary *p in [self.rgSentLocal copy]) {
+        NSArray *locals = p[@"locals"];
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSDictionary *m in messages) {
+            if (![m[@"out"] boolValue] || ![m[@"photo"] isKindOfClass:[NSDictionary class]] || [p[@"before"] containsObject:m[@"id"] ?: @0]) continue;
+            [found addObject:m];
+        }
+        [found sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) { return [x[@"id"] compare:y[@"id"]]; }];
+        BOOL allSent = NO;
+        if (found.count >= locals.count) {
+            NSArray *mine = [found subarrayWithRange:NSMakeRange(found.count - locals.count, locals.count)];
+            allSent = YES;
+            for (NSUInteger i = 0; i < locals.count; i++) {
+                NSDictionary *l = locals[i], *photo = mine[i][@"photo"];
+                BOOL video = [l[@"kind"] isEqual:@"video"];
+                if (video != [photo[@"video"] boolValue]) { allSent = NO; continue; }
+                NSString *picture = video ? l[@"preview"] : l[@"local"];
+                if ([picture isKindOfClass:[NSString class]]) {
+                    if ([photo[@"src"] length]) [RGImages useLocal:picture forURL:photo[@"src"]];
+                    if ([photo[@"full"] length]) [RGImages useLocal:picture forURL:photo[@"full"]];
+                }
+                if (video && [l[@"local"] isKindOfClass:[NSString class]] && [photo[@"media"] isKindOfClass:[NSDictionary class]])
+                    [[RGMedia shared] useLocal:l[@"local"] for:photo[@"media"]];
+                NSString *src = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : @"";
+                NSRange u = [src rangeOfString:@"?u="];
+                if (![mine[i][@"state"] isEqual:@"sent"] || u.location == NSNotFound || NSMaxRange(u) >= src.length) allSent = NO;
+            }
+        }
+        if (allSent || now > [p[@"until"] doubleValue]) {
+            // (What's needed was copied in; the temporary files go.)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                for (NSDictionary *l in locals) [RGChatViewController dropLocal:l];
+            });
+            [self.rgSentLocal removeObject:p];
+        }
+    }
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
@@ -2142,7 +2319,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)removeAttachment:(UIButton *)b {
-    if (b.tag < (NSInteger)self.rgAttachments.count) [self.rgAttachments removeObjectAtIndex:b.tag];
+    if (b.tag < (NSInteger)self.rgAttachments.count) {
+        [RGChatViewController dropLocal:self.rgAttachments[b.tag]];
+        [self.rgAttachments removeObjectAtIndex:b.tag];
+    }
     [self showAttachments];
 }
 
@@ -2738,8 +2918,102 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 #pragma mark - pinned banner and jumping (0.4.1)
 
+// The pin shown on the bar (1.2.0): "Pinned message #N" (N from the
+// oldest, like the website), its line, and where a tap goes.
+- (void)showPin:(NSInteger)i {
+    NSArray *pins = self.rgPins;
+    if (i < 0 || i >= (NSInteger)pins.count) { self.rgPinnedId = 0; return; }
+    self.rgPinShown = i;
+    NSDictionary *p = pins[i];
+    self.rgPinnedId = [p[@"id"] longLongValue];
+    self.rgPinnedText.text = [p[@"text"] isKindOfClass:[NSString class]] ? p[@"text"] : @"";
+    self.rgPinTitle.text = pins.count > 1 ? [NSString stringWithFormat:@"Pinned message #%lu", (unsigned long)(pins.count - i)] : @"Pinned message";
+}
+
+// The closest pin above the middle of the screen (where a jump puts a
+// message), the latest at the bottom of a live chat; not while stepping
+// after a tap.
+- (void)updatePin {
+    if (self.rgPins.count < 2 || self.rgPinLocked || self.rgPinned.hidden) return;
+    if (!self.rgAround && [self isAtBottom]) { if (self.rgPinShown) [self showPin:0]; return; }
+    UITableView *t = self.rgTable;
+    CGFloat top = t.contentOffset.y + t.contentInset.top;
+    CGFloat visible = t.bounds.size.height - t.contentInset.top - t.contentInset.bottom;
+    NSIndexPath *path = [t indexPathForRowAtPoint:CGPointMake(10, top + visible / 2)];
+    long long at = 0;
+    // (A date line or divider there: the next message under it.)
+    for (NSInteger r = path ? path.row : (NSInteger)self.rgRows.count; r < (NSInteger)self.rgRows.count && !at; r++)
+        at = [self.rgRows[r][@"msg"][@"id"] longLongValue];
+    NSInteger shown = 0;
+    if (at) {
+        for (NSUInteger i = 0; i < self.rgPins.count; i++)
+            if ([self.rgPins[i][@"id"] longLongValue] < at) { shown = i; break; }
+        // (Above every pin: the latest again.)
+        if ([[self.rgPins lastObject][@"id"] longLongValue] >= at) shown = 0;
+    }
+    if (shown != self.rgPinShown) [self showPin:shown];
+}
+
+// A tap goes to the pin shown, and the one before it shows next.
 - (void)pinnedTapped {
-    if (self.rgPinnedId) [self jumpTo:self.rgPinnedId];
+    if (!self.rgPinnedId) return;
+    long long go = self.rgPinnedId;
+    if (self.rgPins.count > 1) {
+        [self showPin:self.rgPinShown + 1 < (NSInteger)self.rgPins.count ? self.rgPinShown + 1 : 0];
+        self.rgPinLocked = YES;
+    }
+    [self jumpTo:go];
+}
+
+- (void)openPinnedList {
+    RGScheduledViewController *vc = [[RGScheduledViewController alloc] initPinnedInChat:self.rgChatId];
+    __weak RGChatViewController *weakSelf = self;
+    vc.onGoTo = ^(long long messageId) {
+        RGChatViewController *me = weakSelf;
+        if (!me) return;
+        // (Its pin shows next on the bar's step: the one before it.)
+        for (NSUInteger i = 0; i < me.rgPins.count; i++) {
+            if ([me.rgPins[i][@"id"] longLongValue] != messageId || me.rgPins.count < 2) continue;
+            [me showPin:i + 1 < me.rgPins.count ? i + 1 : 0];
+            me.rgPinLocked = YES;
+        }
+        [me jumpTo:messageId];
+    };
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+// A pin with a list beside it (1.2.0, Telegram's "pinned messages"),
+// in the paperclip's gray: the website's pin (icons.js) full size, its
+// corners rounded by a round-joined outline, and three lines to its
+// right: it leans right, so the top line is the shortest and the bottom
+// one the longest, with a small gap to the pin.
+- (UIImage *)pinIcon:(UIColor *)color {
+    static const CGFloat pts[][2] = { {10.6, 1.4}, {14.6, 5.4}, {13.2, 6.1}, {10.9, 8.4}, {11.3, 11.6}, {10.3, 12.6},
+        {7.5, 9.8}, {3.2, 14.1}, {1.9, 14.1}, {1.9, 12.8}, {6.2, 8.5}, {3.4, 5.7}, {4.4, 4.7}, {7.6, 5.1}, {9.9, 2.8} };
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextScaleCTM(UIGraphicsGetCurrentContext(), 22.0f / 24, 22.0f / 24);
+    UIBezierPath *pin = [UIBezierPath bezierPath];
+    for (NSUInteger i = 0; i < sizeof(pts) / sizeof(pts[0]); i++) {
+        CGPoint q = CGPointMake(pts[i][0] * 0.9f, 3 + pts[i][1] * 0.9f);
+        if (i) [pin addLineToPoint:q]; else [pin moveToPoint:q];
+    }
+    [pin closePath];
+    pin.lineWidth = 1.1f;
+    pin.lineJoinStyle = kCGLineJoinRound;
+    [color setFill];
+    [color setStroke];
+    [pin fill];
+    [pin stroke];
+    UIBezierPath *lines = [UIBezierPath bezierPath];
+    [lines moveToPoint:CGPointMake(15, 7)];   [lines addLineToPoint:CGPointMake(22, 7)];
+    [lines moveToPoint:CGPointMake(12.5, 12)]; [lines addLineToPoint:CGPointMake(22, 12)];
+    [lines moveToPoint:CGPointMake(9, 17)];   [lines addLineToPoint:CGPointMake(22, 17)];
+    lines.lineWidth = 2;
+    lines.lineCapStyle = kCGLineCapRound;
+    [lines stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
 }
 
 - (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId {
@@ -2799,6 +3073,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         NSArray *page = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
         BOOL there = NO;
         for (NSDictionary *m in page) if ([m[@"id"] longLongValue] == messageId) there = YES;
+        BOOL unread = self.rgAroundUnread;
+        self.rgAroundUnread = NO;
+        if (!there && unread) {   // (the last read one is gone: the newest page as it was)
+            self.rgLoadingAround = NO;
+            if (self.rgSkeleton) { [self dropSkeleton]; [self scrollToBottom:NO]; }
+            return;
+        }
         if (!there) {
             self.rgLoadingAround = NO;
             if (self.rgSkeleton) { [self dropSkeleton]; [self scrollToBottom:NO]; }
@@ -2813,7 +3094,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             if (!shown) return;
             [self showOlderLoader];
             if (self.rgSkeleton) [self dropSkeleton];
-            [self jumpTo:messageId animated:NO];
+            if (!unread || ![self openAtPlace]) [self jumpTo:messageId animated:NO];
             [self updateJump];
         }];
     }];
@@ -2864,7 +3145,26 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return image;
 }
 
+- (void)ringDragged:(UIPanGestureRecognizer *)g {
+    RGPhotoTile *tile = self.rgRingTile;
+    if (!tile) return;
+    [tile ringDrag:g.state at:[g locationInView:tile]];
+}
+
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (g == self.rgRingPan) {
+        // Where the finger went down (the pan starts after some moving).
+        CGPoint now = [g locationInView:self.rgTable], moved = [self.rgRingPan translationInView:self.rgTable];
+        CGPoint start = CGPointMake(now.x - moved.x, now.y - moved.y);
+        for (UIView *hit = [self.rgTable hitTest:start withEvent:nil]; hit; hit = hit.superview) {
+            if (![hit isKindOfClass:[RGPhotoTile class]]) continue;
+            RGPhotoTile *tile = (RGPhotoTile *)hit;
+            if (![tile ringContains:[self.rgTable convertPoint:start toView:tile]]) return NO;
+            self.rgRingTile = tile;
+            return YES;
+        }
+        return NO;
+    }
     if (g != self.rgPan) return YES;
     CGPoint v = [self.rgPan velocityInView:self.rgTable];
     if (v.x >= 0 || fabsf(v.x) < fabsf(v.y) * 1.5f || self.rgInput.hidden) return NO;

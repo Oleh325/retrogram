@@ -322,8 +322,8 @@ static const CGFloat kGap = 20;   // between pages while swiping
     [self showCounter];
     // More near the ends.
     if (!self.rgFetching && self.rgItems.count) {
-        if (at <= 2 && !self.rgOlderDone) [self fetchAround:[self.rgItems[0][@"id"] longLongValue]];
-        else if (at >= (NSInteger)self.rgItems.count - 3 && !self.rgNewerDone) [self fetchAround:[[self.rgItems lastObject][@"id"] longLongValue]];
+        if (at <= 2 && !self.rgOlderDone) [self fetchFrom:[self.rgItems[0][@"id"] longLongValue] dir:@"older"];
+        else if (at >= (NSInteger)self.rgItems.count - 3 && !self.rgNewerDone) [self fetchFrom:[[self.rgItems lastObject][@"id"] longLongValue] dir:@"newer"];
     }
 }
 
@@ -341,39 +341,56 @@ static const CGFloat kGap = 20;   // between pages while swiping
 }
 
 - (void)fetchAround:(long long)msgId {
+    [self fetchFrom:msgId dir:nil];
+}
+
+// dir (1.1.18): "older" / "newer" at an end; that end is done only when
+// such an answer brings nothing new (asked around the end, Telegram could
+// answer with only the other side, and the viewer stopped after ~10).
+- (void)fetchFrom:(long long)msgId dir:(NSString *)dir {
     self.rgFetching = YES;
-    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/media?at=%lld", self.rgChatId, msgId];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/media?at=%lld%@", self.rgChatId, msgId,
+        dir ? [@"&dir=" stringByAppendingString:dir] : @""];
     __weak RGPhotoViewer *weakSelf = self;
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         RGPhotoViewer *me = weakSelf;
         if (!me) return;
         me.rgFetching = NO;
         NSArray *items = [json isKindOfClass:[NSDictionary class]] && [json[@"items"] isKindOfClass:[NSArray class]] ? json[@"items"] : nil;
-        if (!items) { me.rgOlderDone = me.rgNewerDone = YES; return; }
+        if (!items) return;   // (tried again on the next swipe)
         me.rgTotal = [json[@"total"] integerValue];
-        [me merge:items];
+        [me merge:items dir:dir];
     }];
 }
 
 // Adds fetched items (by id; message ids grow with time, so sorting by id
 // keeps the chat's order) and stays on the shown photo.
-- (void)merge:(NSArray *)items {
+- (void)merge:(NSArray *)items dir:(NSString *)dir {
     long long shown = [self.rgItems[self.rgIndex][@"id"] longLongValue];
     long long oldFirst = [self.rgItems[0][@"id"] longLongValue], oldLast = [[self.rgItems lastObject][@"id"] longLongValue];
     NSMutableDictionary *byId = [NSMutableDictionary dictionary];
     for (NSDictionary *i in self.rgItems) byId[i[@"id"]] = i;
     for (NSDictionary *i in items) {
         if (![i isKindOfClass:[NSDictionary class]] || ![i[@"id"] isKindOfClass:[NSNumber class]] || ![i[@"full"] isKindOfClass:[NSString class]]) continue;
-        byId[i[@"id"]] = i;   // the server's has the position and info
+        // The server's has the position and info (kept from before when
+        // this answer has none).
+        NSDictionary *had = byId[i[@"id"]], *item = i;
+        if (![i[@"pos"] isKindOfClass:[NSNumber class]] && [had[@"pos"] isKindOfClass:[NSNumber class]]) {
+            NSMutableDictionary *m = [i mutableCopy];
+            m[@"pos"] = had[@"pos"];
+            item = m;
+        }
+        byId[i[@"id"]] = item;
     }
     NSArray *ids = [[byId allKeys] sortedArrayUsingSelector:@selector(compare:)];
     NSMutableArray *merged = [NSMutableArray arrayWithCapacity:ids.count];
     for (NSNumber *k in ids) [merged addObject:byId[k]];
     BOOL grewOlder = merged.count && [merged[0][@"id"] longLongValue] < oldFirst;
     BOOL grewNewer = merged.count && [[merged lastObject][@"id"] longLongValue] > oldLast;
-    // An end that didn't grow (or holds the chat's first / last photo) is done.
-    if (!grewOlder) self.rgOlderDone = YES;
-    if (!grewNewer) self.rgNewerDone = YES;
+    // An end asked for that didn't grow (or holds the chat's first / last
+    // photo) is done.
+    if (!grewOlder && [dir isEqualToString:@"older"]) self.rgOlderDone = YES;
+    if (!grewNewer && [dir isEqualToString:@"newer"]) self.rgNewerDone = YES;
     NSNumber *firstPos = [merged[0][@"pos"] isKindOfClass:[NSNumber class]] ? merged[0][@"pos"] : nil;
     NSNumber *lastPos = [[merged lastObject][@"pos"] isKindOfClass:[NSNumber class]] ? [merged lastObject][@"pos"] : nil;
     if (firstPos && [firstPos integerValue] <= 1) self.rgOlderDone = YES;

@@ -239,14 +239,22 @@ static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
 
 @implementation RGStickerPanel
 
+static RGStickerPanel *sharedPanel;
+static int sharedTheme = -1;
+
++ (void)forget {
+    [keptLists removeAllObjects];
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"stickers"];
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
+    if (!sharedPanel.superview) sharedPanel = nil;
+}
+
 + (RGStickerPanel *)shared {
-    static RGStickerPanel *panel;
-    static int theme = -1;
-    if (!panel || theme != (int)RGThemeIndex) {
-        panel = [[RGStickerPanel alloc] initWithFrame:CGRectMake(0, 0, [UIScreen mainScreen].bounds.size.width, kPanelH)];
-        theme = (int)RGThemeIndex;
+    if (!sharedPanel || sharedTheme != (int)RGThemeIndex) {
+        sharedPanel = [[RGStickerPanel alloc] initWithFrame:CGRectMake(0, 0, [UIScreen mainScreen].bounds.size.width, kPanelH)];
+        sharedTheme = (int)RGThemeIndex;
     }
-    return panel;
+    return sharedPanel;
 }
 
 + (CGFloat)height { return kPanelH; }

@@ -21,7 +21,7 @@ const { chatsPage, chatListItems, chatRows, previewAuthor } = require('./views/c
 const { foldersPage, folderEditPage, folderDeletePage } = require('./views/folders');
 const { topicsPage, topicRows } = require('./views/topics');
 const profileViews = require('./views/profile');
-const { chatPage, attachPage, scheduledPage, messageItems, attached, mediaInfo } = require('./views/chat');
+const { chatPage, attachPage, scheduledPage, pinnedPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const apiFileUrl = require('./views/avatar').fileUrl;
 const { UserError } = require('./telegram');
 const { dayKey, dayLabel, timeOfDay } = require('./views/time');
@@ -929,6 +929,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   const block = postBlockIn(tg, chat, thread);
   const replies = await tg.replyTargets(chat.id, messages);
   const pinned = thread ? null : await tg.pinnedMessage(chat.id);
+  const pins = pinned && !peek ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : [];
   const counts = unreadCounts(chat, thread);
   let root = null, title = null, status = null;
   if (thread && thread.topic) {
@@ -956,6 +957,8 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     version: version,
     // The pinned banner (app 0.4.1): the newest pinned message.
     pinned: pinned ? { id: pinned.id, name: tg.senderName(pinned), text: quoteLine(pinned) } : null,
+    // 1.2.0: all of them, newest first (the bar steps through them).
+    pins: pins.map(function (m) { return { id: m.id, text: quoteLine(m) }; }),
     title: title || (tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account')),
     saved: tg.isSavedMessages(chat),
     color: chat.accent_color_id,
@@ -2360,6 +2363,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
   }
   const replies = await tg.replyTargets(chat.id, messages);
   const pinned = thread ? null : await tg.pinnedMessage(chat.id);
+  const pins = pinned ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : [];
   send(res, chatPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
@@ -2375,6 +2379,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     gotoId: gotoId,
     replies: replies,
     pinned: pinned,
+    pins: pins,
     forward: opts.forward,
     reply: opts.reply,
     readOnly: postBlockIn(tg, chat, thread),
@@ -2591,7 +2596,8 @@ app.get(['/chat/:id/media', '/api/v1/chat/:id/media'], async function (req, res)
   if (!chat || !at) return res.status(404).end();
   let found;
   try {
-    found = await tg.searchChatPhotos(chat.id, at, MEDIA_AROUND);
+    const dir = req.query.dir === 'older' || req.query.dir === 'newer' ? req.query.dir : '';
+    found = await tg.searchChatPhotos(chat.id, at, MEDIA_AROUND, dir);
   } catch (err) {
     return res.status(502).end();
   }
@@ -2850,6 +2856,29 @@ app.post('/chat/:id/sticker', async function (req, res) {
   if (!xhr) return res.redirect(303, chatHref(chat, thread) + '#bottom');
   const since = req.body.since ? parseId(String(req.body.since)) : null;
   await sendLiveList(res, tg, chat, since, parseId(String(req.body.unread || '')) || 0, thread);
+});
+
+// ---- Pinned messages (1.2.0) ----------------------------------------------
+// The pin icon on the pinned bar: all of a chat's pinned messages as
+// bubbles (oldest first). /api/v1/...: { messages } for the app.
+app.get(['/chat/:id/pinned', '/api/v1/chat/:id/pinned'], async function (req, res) {
+  const api = req.path.indexOf('/api/') === 0;
+  const tg = await readyClient(req);
+  if (!tg) return api ? res.status(401).json({ error: 'login', message: 'Log in first.' }) : res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return api ? res.status(404).json({ error: 'not_found', message: 'Chat not found.' }) : chatNotFound(res);
+  let list;
+  try {
+    list = await tg.pinnedMessages(chat.id);
+  } catch (err) {
+    return api ? res.status(502).json({ error: 'telegram', message: describeError(err) }) : chatNotFound(res);
+  }
+  const replies = await tg.replyTargets(chat.id, list);
+  if (api) {
+    return res.json({ messages: list.slice().reverse().map(function (m) { return apiMessage(tg, chat, m, replies); }) });
+  }
+  send(res, pinnedPage(res.locals.platform, chat, list, tg, replies));
 });
 
 // ---- Scheduled messages (0.9.5) --------------------------------------------

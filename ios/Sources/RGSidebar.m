@@ -9,6 +9,7 @@
 #import "RGFolderViewController.h"
 #import "RGChatListViewController.h"
 #import "RGCreateViewController.h"
+#import "RGStorageViewController.h"
 
 static const CGFloat kWidth = 260;
 static NSDictionary *lastMe;       // shown at once next time, then refreshed
@@ -19,6 +20,9 @@ static NSString *lastServer;
 @property (nonatomic, strong) UIView *rgPanel;
 @property (nonatomic, strong) UIImageView *rgPhoto;
 @property (nonatomic, strong) UILabel *rgName, *rgSub, *rgVersion;
+// What's on the panel, scrolling when it's taller than the screen (1.2.0:
+// the version line went under Log out on the 4S).
+@property (nonatomic, strong) UIScrollView *rgContent;
 @property (nonatomic, copy) NSString *rgPhotoURL;
 @property (nonatomic, weak) UINavigationController *rgNav;
 @end
@@ -84,6 +88,22 @@ static NSString *lastServer;
         }
         [teeth stroke];
         p = nil;
+    } else if ([name isEqualToString:@"trash"]) {
+        // A bin with a lid (1.1.18).
+        [p moveToPoint:CGPointMake(4, 6.5)];
+        [p addLineToPoint:CGPointMake(20, 6.5)];
+        [p moveToPoint:CGPointMake(9.5, 6.5)];
+        [p addLineToPoint:CGPointMake(10, 4)];
+        [p addLineToPoint:CGPointMake(14, 4)];
+        [p addLineToPoint:CGPointMake(14.5, 6.5)];
+        [p moveToPoint:CGPointMake(6, 6.5)];
+        [p addLineToPoint:CGPointMake(7, 20)];
+        [p addLineToPoint:CGPointMake(17, 20)];
+        [p addLineToPoint:CGPointMake(18, 6.5)];
+        [p moveToPoint:CGPointMake(10, 10)];
+        [p addLineToPoint:CGPointMake(10.3, 16.5)];
+        [p moveToPoint:CGPointMake(14, 10)];
+        [p addLineToPoint:CGPointMake(13.7, 16.5)];
     } else if ([name isEqualToString:@"folders"]) {
         [p moveToPoint:CGPointMake(3, 6.5)];
         [p addLineToPoint:CGPointMake(3, 19)];
@@ -130,7 +150,7 @@ static NSString *lastServer;
     l.font = font;
     l.textColor = color;
     l.backgroundColor = [UIColor clearColor];
-    [self.rgPanel addSubview:l];
+    [self.rgContent addSubview:l];
     return l;
 }
 
@@ -140,8 +160,8 @@ static NSString *lastServer;
     dark.backgroundColor = [RGFormat hex:0x1b2129];
     UIView *light = [[UIView alloc] initWithFrame:CGRectMake(0, y + 1, kWidth, 1)];
     light.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
-    [self.rgPanel addSubview:dark];
-    [self.rgPanel addSubview:light];
+    [self.rgContent addSubview:dark];
+    [self.rgContent addSubview:light];
 }
 
 - (id)initWithFrame:(CGRect)frame {
@@ -172,26 +192,36 @@ static NSString *lastServer;
         panel.layer.shadowPath = [UIBezierPath bezierPathWithRect:panel.bounds].CGPath;
         [self addSubview:panel];
         self.rgPanel = panel;
+        UIScrollView *content = [[UIScrollView alloc] initWithFrame:panel.bounds];
+        content.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+        content.backgroundColor = [UIColor clearColor];
+        content.scrollsToTop = NO;
+        content.delaysContentTouches = NO;   // (the items light up at once)
+        content.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+        [panel addSubview:content];
+        self.rgContent = content;
 
         // Profile (0.6.2): the 56 pt picture with the name, @username and
         // phone beside it, not under it, so it takes little room.
-        self.rgPhoto = [[UIImageView alloc] initWithFrame:CGRectMake(16, 26, 56, 56)];
-        [panel addSubview:self.rgPhoto];
+        self.rgPhoto = [[UIImageView alloc] initWithFrame:CGRectMake(16, 36, 56, 56)];
+        [content addSubview:self.rgPhoto];
         self.rgName = [self label:[UIFont boldSystemFontOfSize:18] color:[UIColor whiteColor]];
         self.rgName.shadowColor = [UIColor colorWithWhite:0 alpha:0.4];
         self.rgName.shadowOffset = CGSizeMake(0, -1);
         self.rgName.font = [UIFont boldSystemFontOfSize:17];
-        self.rgName.frame = CGRectMake(84, 26, kWidth - 84 - 12, 21);
+        self.rgName.frame = CGRectMake(84, 36, kWidth - 84 - 12, 21);
         self.rgSub = [self label:[UIFont systemFontOfSize:14] color:[RGFormat hex:0x9aa7b5]];
         self.rgSub.numberOfLines = 2;
-        self.rgSub.frame = CGRectMake(84, 48, kWidth - 84 - 12, 34);
-        CGFloat y = 26 + 56 + 16;
+        self.rgSub.frame = CGRectMake(84, 58, kWidth - 84 - 12, 34);
+        // (1.1.18: 16 pt above and below the picture; the status bar's
+        // 20 pt cover the top, so it was 6 above.)
+        CGFloat y = 36 + 56 + 16;
         // The profile opens Settings (a clear button over it).
         UIButton *profile = [UIButton buttonWithType:UIButtonTypeCustom];
         profile.frame = CGRectMake(0, 0, kWidth, y);
         [profile setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.06]] forState:UIControlStateHighlighted];
         [profile addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-        [panel insertSubview:profile atIndex:1];
+        [content insertSubview:profile atIndex:0];
         [self lineAt:y];
         y += 2;
 
@@ -200,6 +230,7 @@ static NSString *lastServer;
         NSMutableArray *items = [@[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
                                    @[@"Folders", @"openFolders", @"folders"]] mutableCopy];
         if ([RGChatListViewController archiveHidden]) [items addObject:@[@"Archived Chats", @"openArchive", @"archive"]];
+        [items addObject:@[@"Clear Cache", @"openStorage", @"trash"]];
         [items addObject:@[@"Settings", @"openSettings", @"settings"]];
         for (NSArray *item in items) {
             UIButton *b = [self item:item[0] y:y];
@@ -223,14 +254,16 @@ static NSString *lastServer;
         [logout setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.4] forState:UIControlStateNormal];
         [logout setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.08]] forState:UIControlStateHighlighted];
         [logout addTarget:self action:@selector(askLogOut) forControlEvents:UIControlEventTouchUpInside];
-        [panel addSubview:logout];
+        [content addSubview:logout];
         y += 48;
         [self lineAt:y];
 
         self.rgVersion = [self label:[UIFont systemFontOfSize:12] color:[RGFormat hex:0x6f7c8a]];
         self.rgVersion.numberOfLines = 2;
-        self.rgVersion.frame = CGRectMake(16, h - 14 - 32, kWidth - 32, 32);
-        self.rgVersion.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+        // At the bottom of the screen, or under Log out when that's lower.
+        CGFloat vy = MAX(h - 14 - 32, y + 14);
+        self.rgVersion.frame = CGRectMake(16, vy, kWidth - 32, 32);
+        content.contentSize = CGSizeMake(kWidth, vy + 32 + 14);
         [self showMe:lastMe ?: [RGSettingsViewController lastSettings] server:lastServer];
     }
     return self;
@@ -249,7 +282,7 @@ static NSString *lastServer;
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [b setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.4] forState:UIControlStateNormal];
     [b setBackgroundImage:[self fill:[UIColor colorWithWhite:1 alpha:0.08]] forState:UIControlStateHighlighted];
-    [self.rgPanel addSubview:b];
+    [self.rgContent addSubview:b];
     return b;
 }
 
@@ -261,6 +294,7 @@ static NSString *lastServer;
 }
 
 - (void)openSettings { [self push:[[RGSettingsViewController alloc] init]]; }
+- (void)openStorage { [self push:[[RGStorageViewController alloc] init]]; }
 - (void)openFolders { [self push:[[RGFoldersViewController alloc] init]]; }
 - (void)openArchive { [self push:[[RGChatListViewController alloc] initArchive:YES]]; }
 - (void)newGroup { [self push:[[RGCreateViewController alloc] initChannel:NO]]; }
@@ -299,7 +333,7 @@ static NSString *lastServer;
     CGRect f = self.rgSub.frame;
     f.size.height = lines.count > 1 ? 34 : 17;
     // One line under the name: the three lines centered on the picture.
-    self.rgName.frame = CGRectMake(84, lines.count > 1 ? 26 : 35, kWidth - 84 - 12, 21);
+    self.rgName.frame = CGRectMake(84, lines.count > 1 ? 36 : 45, kWidth - 84 - 12, 21);
     f.origin.y = CGRectGetMaxY(self.rgName.frame) + 1;
     self.rgSub.frame = f;
     NSInteger color = [me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5;
@@ -317,8 +351,8 @@ static NSString *lastServer;
     }
     self.rgPhotoURL = url;
     NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
-    self.rgVersion.text = server.length ? [NSString stringWithFormat:@"Retrogram %@\nServer %@", app, server]
-                                        : [NSString stringWithFormat:@"Retrogram %@", app];
+    // One number since 1.1.17: the app and the server share it.
+    self.rgVersion.text = [NSString stringWithFormat:@"Retrogram %@", app];
 }
 
 - (void)open {

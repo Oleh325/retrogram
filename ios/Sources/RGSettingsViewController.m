@@ -7,9 +7,8 @@
 #import "RGTheme.h"
 
 static NSDictionary *lastSettings;
-static NSString *lastServer;
 
-enum { kProfileSection, kThemeSection, kMediaSection, kLogOutSection, kSections };
+enum { kProfileSection, kThemeSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
 @property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch;
@@ -63,12 +62,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.tableView reloadData];   // (back from Edit profile: what it saved)
-    [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
-        if ([json isKindOfClass:[NSDictionary class]] && [json[@"server"] isKindOfClass:[NSString class]]) {
-            lastServer = json[@"server"];
-            [self.tableView reloadData];
-        }
-    }];
     [[RGAPI shared] get:@"/api/v1/settings" done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || !json[@"name"]) return;
         [RGSettingsViewController setLastSettings:json];
@@ -100,16 +93,18 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == kThemeSection) return @"Appearance";
     if (section == kMediaSection) return @"Media";
+    if (section == kAdvancedSection) return @"Advanced";
     return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == kMediaSection)
         return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. For this phone.";
+    if (section == kAdvancedSection)
+        return @"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.";
     if (section == kLogOutSection) {
         NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
-        return lastServer.length ? [NSString stringWithFormat:@"Retrogram %@ · Server %@", app, lastServer]
-                                 : [NSString stringWithFormat:@"Retrogram %@", app];
+        return [NSString stringWithFormat:@"Retrogram %@", app];   // (one number for app and server)
     }
     return nil;
 }
@@ -126,6 +121,16 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == kProfileSection) return [self profileCell];
+    if (indexPath.section == kAdvancedSection) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = @"Server";
+        NSString *server = [[RGAPI shared] server];
+        NSRange scheme = [server rangeOfString:@"://"];
+        cell.detailTextLabel.text = scheme.location != NSNotFound ? [server substringFromIndex:NSMaxRange(scheme)] : server;
+        cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
         cell.textLabel.text = @"Dark theme";
@@ -183,11 +188,43 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == kProfileSection) {
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kAdvancedSection) {
+        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:@"Changing it logs you out of this server."
+            delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Change", nil];
+        ask.alertViewStyle = UIAlertViewStylePlainTextInput;
+        UITextField *field = [ask textFieldAtIndex:0];
+        field.text = [[RGAPI shared] server];
+        field.keyboardType = UIKeyboardTypeURL;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        [ask show];
     } else if (indexPath.section == kLogOutSection) {
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Log out? Your session will be deleted from this server."
             delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:@"Log Out" otherButtonTitles:nil];
         [sheet showInView:self.view.window];
     }
+}
+
+// A new server address (1.1.18): log out of the old one (as far as it
+// answers), forget what's kept from it, then the new one's login.
+- (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
+    if (index == alert.cancelButtonIndex) return;
+    NSString *typed = [[alert textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (!typed.length) return;
+    // (setServer: tidies the address up; it also forgets the token, which
+    // the logout below still needs.)
+    NSString *old = [[RGAPI shared] server], *csrf = [RGAPI shared].csrf;
+    [[RGAPI shared] setServer:typed];
+    NSString *now = [[RGAPI shared] server];
+    [[RGAPI shared] setServer:old];
+    [RGAPI shared].csrf = csrf;
+    if ([now isEqualToString:old]) return;
+    [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
+        RGAppDelegate *app = (RGAppDelegate *)[UIApplication sharedApplication].delegate;
+        [app clearKept];
+        [[RGAPI shared] setServer:now];
+        [app showLogin:nil];
+    }];
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {

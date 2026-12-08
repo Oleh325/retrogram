@@ -5,6 +5,7 @@
 static NSCache *drawn;                 // finished pictures, by key
 static NSCache *fulls;                 // full-size pictures (big: only a few)
 static NSCache *animations;            // video stickers' frames (1.1.17)
+static NSMutableDictionary *localFiles; // url -> a file on the phone (1.1.18)
 static NSMutableDictionary *waiting;   // url -> blocks waiting for its data
 static NSMutableArray *queue;          // urls not started yet
 static NSInteger active;
@@ -101,8 +102,74 @@ static const NSInteger kMaxActive = 3;
     return [[self folder] stringByAppendingPathComponent:name];
 }
 
++ (void)useLocal:(NSString *)file forURL:(NSString *)url {
+    if (!file.length || !url.length) return;
+    if (!localFiles) localFiles = [NSMutableDictionary dictionary];
+    if ([localFiles[url] isEqualToString:file]) return;
+    localFiles[url] = file;
+    NSRange u = [url rangeOfString:@"?u="];
+    NSString *path = u.location != NSNotFound && NSMaxRange(u) < url.length ? [self diskPath:url] : nil;
+    if (path) dispatch_async(drawing, ^{
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        if (![fm fileExistsAtPath:path]) [fm copyItemAtPath:file toPath:path error:NULL];
+    });
+}
+
+// A sticker's picture: /sticker/<id>?u=<uid>&m=still|anim&s=... on disk.
++ (BOOL)isStickerFile:(NSString *)name {
+    return [name rangeOfString:@"_m_still_s_"].location != NSNotFound || [name rangeOfString:@"_m_anim_s_"].location != NSNotFound;
+}
+
+// Emoji pictures (reactions) are kept for good: never cleared (1.1.18).
++ (BOOL)isEmojiFile:(NSString *)name {
+    return [name rangeOfString:@"-emoji-"].location != NSNotFound;
+}
+
++ (NSDictionary *)usage {
+    NSFileManager *fm = [[NSFileManager alloc] init];
+    NSString *folder = [self folder];
+    unsigned long long images = 0, stickers = 0;
+    for (NSString *name in [fm contentsOfDirectoryAtPath:folder error:NULL]) {
+        if ([self isEmojiFile:name]) continue;
+        unsigned long long n = [[fm attributesOfItemAtPath:[folder stringByAppendingPathComponent:name] error:NULL] fileSize];
+        if ([self isStickerFile:name]) stickers += n; else images += n;
+    }
+    return @{ @"images": @(images), @"stickers": @(stickers) };
+}
+
++ (void)clearImages:(BOOL)images stickers:(BOOL)stickers {
+    if (!images && !stickers) return;
+    [drawn removeAllObjects];
+    [fulls removeAllObjects];
+    if (stickers) [animations removeAllObjects];
+    NSString *folder = [self folder];
+    dispatch_async(drawing, ^{
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:folder error:NULL]) {
+            if ([self isEmojiFile:name]) continue;
+            BOOL sticker = [self isStickerFile:name];
+            if ((sticker && stickers) || (!sticker && images))
+                [fm removeItemAtPath:[folder stringByAppendingPathComponent:name] error:NULL];
+        }
+    });
+}
+
++ (void)clearAll {
+    [drawn removeAllObjects];
+    [fulls removeAllObjects];
+    [animations removeAllObjects];
+    [localFiles removeAllObjects];
+    NSString *folder = [self folder];
+    dispatch_async(drawing, ^{
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:folder error:NULL])
+            if (![self isEmojiFile:name]) [fm removeItemAtPath:[folder stringByAppendingPathComponent:name] error:NULL];
+    });
+}
+
 + (BOOL)haveFile:(NSString *)url {
     if (!url.length) return NO;
+    if (localFiles[url] && [[NSFileManager defaultManager] fileExistsAtPath:localFiles[url]]) return YES;
     if ([fulls objectForKey:url]) return YES;
     NSString *path = [self diskPath:url];
     return path && [[NSFileManager defaultManager] fileExistsAtPath:path];
@@ -113,6 +180,15 @@ static const NSInteger kMaxActive = 3;
 // Gets the file's bytes (disk, else the server) and calls back on the
 // drawing queue.
 + (void)data:(NSString *)url done:(void (^)(NSData *data))done {
+    NSString *local = localFiles[url];
+    if (local) {
+        dispatch_async(drawing, ^{
+            NSData *data = [NSData dataWithContentsOfFile:local];
+            if (data.length) { done(data); return; }
+            dispatch_async(dispatch_get_main_queue(), ^{ [localFiles removeObjectForKey:url]; [self data:url done:done]; });
+        });
+        return;
+    }
     NSString *path = [self diskPath:url];
     if (path) {
         dispatch_async(drawing, ^{

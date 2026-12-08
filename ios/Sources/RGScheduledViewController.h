@@ -7,4 +7,9 @@
 @interface RGScheduledViewController : UITableViewController
 - (id)initWithChat:(long long)chatId;
 @property (nonatomic, copy) void (^onChange)(NSInteger left);   // how many wait still
+// 1.2.0: the chat's pinned messages instead (the pin icon on the pinned
+// bar, the website's /chat/:id/pinned), each with Go to Message under it,
+// which goes back to the chat at it (onGoTo).
+- (id)initPinnedInChat:(long long)chatId;
+@property (nonatomic, copy) void (^onGoTo)(long long messageId);
 @end

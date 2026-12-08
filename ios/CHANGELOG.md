@@ -3,6 +3,60 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.2.0
+
+Pinned messages. (Needs server 1.2.0.)
+
+- The pinned bar steps through all of a chat's pins: "Pinned message #N"
+  shows the pin closest above where you are (the latest at the bottom), a
+  tap goes there and then shows the one before it, and scrolling brings
+  the right one back
+- The pin icon on the bar (a pin with a list beside it) opens **Pinned**:
+  the chat's pinned messages as bubbles, each with Go to Message
+- The menu scrolls when it's taller than the screen (the version line
+  went under Log out)
+- A tall GIF or video playing in its tile no longer spills over the rows
+  above and below (it's clipped to the tile again)
+- Fixed a crash while a chat's messages were measured (it happened
+  opening a topic): text widths are measured with CoreText now
+
+## 1.1.18
+
+Fixes and housekeeping. (Server 1.1.18 for the photo viewer's paging; the rest works with 1.1.17.)
+
+- GIFs in chats play by themselves once they're on the phone and in view
+  (they waited for a tap when auto-download was off, and one coming into
+  view while 3 played never started)
+- Photos and videos you just sent show from the phone, without a download
+  button (and a sent video plays without downloading it again)
+- Video messages: dragging along the ring moves in them (the chat took the
+  drag for scrolling, and the ring jumped back), and playing ones no longer
+  make scrolling lag (their round shape is a still cover now, not a mask
+  redrawn on every frame)
+- Less lag while scrolling past videos, GIFs and video messages: players
+  start once the list stops, the file is read in the background, and the
+  phone isn't asked again and again whether a file is there
+- A video message with only reactions on it has no bubble (the reactions
+  sit under the circle, like a sticker's)
+- Clear Cache in the menu: a ring of what the phone keeps (Images,
+  Stickers, Video Messages, GIFs, Other Media), each with its size and a
+  checkmark, and Clear Selected. The chats kept for opening at once stay
+- Opening a chat with 100+ unread messages opens at the "Unread messages"
+  line (the messages around it; newer ones load while scrolling down), and
+  the chat no longer jumps up after opening at the line
+- One version number in the menu and Settings (the app's and the server's
+  are the same)
+- The photo viewer goes on past the first photos: more load at either end
+  while swiping (it stopped when Telegram answered with only one side)
+- Video messages' time sits lower, at the circle's edge; the menu's profile
+  is centered under the status bar
+- Emoji pictures are never cleared (they're the same for good)
+- The login screen follows the dark theme
+- Photo posts (with a caption, comments or reactions) are at least 230 pt
+  wide, others 220 pt
+- Settings > Advanced > Server: change the server address (it logs out of
+  the old one and deletes what's kept from it)
+
 ## 1.1.17
 
 Includes the website's 1.0.x (already the app's way: forum counts from

@@ -519,6 +519,19 @@ their own session.
   otherwise. An unknown id opens the chat normally.
 - **Pinned banner:** `getChatPinnedMessage` when the page renders, fixed
   under the header. Pinning/unpinning reloads the page.
+  1.2.0: `tg.pinnedMessages` (`searchMessagesFilterPinned`, newest first,
+  at most 300, cached per chat until `updateMessageIsPinned` or a
+  deletion, which also bump the chat) goes into the bar's `data-pins`
+  ([id, line] pairs) and the app's `pins`. The bar shows the closest pin
+  older than the message a third down the screen (the app: the middle,
+  where `jumpTo` puts it), the latest at the bottom of a live chat; a tap
+  jumps and shows the pin before it, locked until the user scrolls by
+  hand (`pinLocked` / `rgPinLocked`; a page opened `?at=<pin>` starts
+  locked on the one before). "Pinned message #N" counts from the oldest.
+  The pin icon (`.pinned-all`, the app's `openPinnedList`) opens
+  `/chat/:id/pinned` (`pinnedPage`, scheduled-page styling, Go to message
+  under each; `/api/v1/chat/:id/pinned` = { messages }, the app's
+  `RGScheduledViewController initPinnedInChat:`).
 - **Drafts** (0.9.7): the chat's draft (`chat.draft_message`, kept from
   `updateChatDraftMessage`; `tg.draftOf`) fills the message box, with its
   reply strip, when the chat opens (not in topics or comments). `app.js`
@@ -891,6 +904,45 @@ publish the IPA (`.github/workflows/app-release.yml`).
   (`offset`). GIF items carry `media` (`/api/v1/gif/<file id>/<unique
   id>`, served like `/media` from `offeredGif`), loaded by RGMedia and
   looped in view (`RGLoopView`, at most 4).
+- **1.1.18 (app fixes):** a downloaded GIF in a chat plays whenever it's
+  in view (not only with auto-download), and a stopped inline player posts
+  `RGInlineFreed` so a waiting one starts (3 at a time). Media just sent
+  from the phone: each attachment keeps its file (`local`, a video's
+  `preview` frame, in tmp); `sendAt:` records them (`rgSentLocal`) and
+  `matchSent:` (every answer, 10 minutes at most) gives our newest photo
+  messages that weren't there before the files in order, through
+  `RGImages useLocal:forURL:` (memory, and a disk copy once the link has
+  `?u=`) and `RGMedia useLocal:for:`. A video message's ring is dragged
+  with the chat's `rgRingPan` (the table's scrolling waits on it, like the
+  swipe; the tile's own touches were taken for scrolling); the ring
+  follows the finger and RGMedia seeks one at a time (`rgSeekWanted`, 0.1 s
+  tolerance). Playing videos (GIFs, video messages) aren't masked any
+  more: `cornerCover` lays a still picture in `aroundColor` (the bubble's,
+  or the chat's for a bare circle) over their corners; the player sits in
+  a plain `masksToBounds` layer (`clippedPlayerLayer`, 1.2.0), and the
+  cover paints the chat's background (`backColor`) beyond the bubble's
+  wider curve (the tile's shape grown by the 3 pt rim), else the tile's
+  square tip showed in the bubble's color; else a tall
+  GIF cropped to 300 pt played over the rows around it. Tiles start
+  players only while the list is still (`startWhenStill`: a perform in
+  `NSDefaultRunLoopMode`, which doesn't run while scrolling) and load a
+  GIF's tracks asynchronously (`rgStarting`); `RGMedia fileFor:` caches
+  misses (`absent`). A video message with only reactions is bare too
+  (pills under the circle). Clear Cache is `RGStorageViewController`
+  (a ring per kind, ticks, Clear Selected; RGCache's chats stay):
+  `RGImages usage` / `clearImages:stickers:` (sticker files by their
+  `_m_still_s_` / `_m_anim_s_` names), `RGMedia usage` / `clearKinds:`
+  (a `.kind` file in each media folder; without one, `_as_video` = GIF,
+  else other). `clearKept` (everything, also RGCache) is for a server
+  change: Settings > Advanced > Server (logs out, clears,
+  `showLogin:nil`). A chat whose unread line is older than the first
+  answer's messages loads `/around?at=<lastRead>` (`rgAroundUnread`) and
+  opens at the line. `swapRows:` anchors on the first visible row that's
+  also in the new rows (dividers and date lines match by kind and text:
+  they're made anew). The menu and Settings show one version (the app's).
+  Emoji pictures (`-emoji-` files) are never cleared. The viewer extends
+  an end with `/media?at=<end>&dir=older|newer` (`searchChatPhotos`'s
+  `dir`), and an end is done only when that brings nothing new.
 - **App 0.9.8:** the camera button (1.1.17: merged into the paperclip's
   Take Photo or Video / Choose Existing sheet, `kAttachSheet`;
   UIImagePickerController, videos at 640 x 480) and the paperclip
@@ -1096,6 +1148,14 @@ publish the IPA (`.github/workflows/app-release.yml`).
   (`saveItems:` / `saveAll:`, one at a time, videos loaded first) and
   Open In.... `RGMediaRow` must stay above the bubble picture (added
   before it, the bubble hid it).
+- **No `sizeWithFont:` in row measuring** (`RGMessageCell prepare:`,
+  anything it calls): rows are measured in the background, and on iOS 6
+  UIKit's string measuring goes through WebKit's fonts, which crashed
+  there (`WebCore::Font`, opening a topic in 1.2.0). Use CoreText
+  (`widthOf` / `sizeOf` in RGMessageCell.m, `RGTextView layout:`).
+  CoreText doesn't know the system font's private name
+  (`.HelveticaNeueUI-Bold`): `ctFontFor` maps it to Helvetica Neue, else
+  it measured a narrower font and labels ended in "...".
 - **Stretchable images: `stretchableImageWithLeftCapWidth:topCapHeight:`
   only, never `resizableImageWithCapInsets:`** (it tiles, and iOS 6
   over-releases its pre-tiled cache, `_UIImageViewPretiledImageCacheKey`,
