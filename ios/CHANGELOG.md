@@ -3,6 +3,14 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.4.1
+
+Mentions without a @username. (Needs server 1.4.1.)
+
+- The @ suggestions in groups also offer people who have no @username;
+  picking one puts their first name in, and it's sent as a mention of
+  them (it links to them and notifies them, like in Telegram)
+
 ## 1.4.0
 
 Search in a chat. (Needs server 1.4.0.)

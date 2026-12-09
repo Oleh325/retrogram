@@ -1108,12 +1108,12 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   try {
     if (tokens.length && !editId) {
       if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
-      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt); });
+      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt, idList(req.body.mentions)); });
     } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text);
     } else {
       if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
-      if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt); });
+      if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions)); });
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
@@ -2680,13 +2680,13 @@ app.post('/chat/:id/send', async function (req, res) {
     try {
       if (tokens.length && !editId) {
         const items = readyUploads(tokens.map(function (t) { return media.upload(req.rgSession.dir, t); }));
-        await tg.sendMedia(chat.id, items, text, replyTo, thread, sendAt);
+        await tg.sendMedia(chat.id, items, text, replyTo, thread, sendAt, idList(req.body.mentions));
       } else if (editId) {
         await tg.editText(chat.id, editId, text);
       } else {
         // The comment goes first, then the forwarded messages (like Telegram).
         if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
-        if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread, sendAt);
+        if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions));
         if (fwdIds.length) {
           if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
           await tg.forwardMessages(chat.id, fwdFrom, fwdIds);

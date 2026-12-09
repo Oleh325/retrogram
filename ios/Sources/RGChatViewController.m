@@ -97,6 +97,10 @@ static const NSUInteger kMaxAttachments = 10;
 @property (nonatomic, strong) UITableView *rgSuggest;
 @property (nonatomic, strong) NSArray *rgSuggestions;
 @property (nonatomic, assign) NSRange rgSuggestRange;
+// People picked without a @username (1.4.1): their first name is in the
+// box, their ids go with the message (`mentions`): the server makes the
+// names mentions of them.
+@property (nonatomic, strong) NSMutableArray *rgMentionIds;
 @property (nonatomic, assign) NSInteger rgSuggestSeq;
 @property (nonatomic, copy) NSString *rgTitleText;
 @property (nonatomic, assign) NSInteger rgColor;           // the chat's accent (its circle)
@@ -832,6 +836,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveDraft) object:nil];
     [self performSelector:@selector(saveDraft) withObject:nil afterDelay:2];
     NSString *text = self.rgInput.text ?: @"";
+    if (!text.length) [self.rgMentionIds removeAllObjects];
     // (1.4.0: any letters, so "@Богд" asks too: names match on the server.)
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\s)@([^\\s@]{0,32})$" options:0 error:NULL];
     NSTextCheckingResult *m = self.rgGroup ? [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] : nil;
@@ -867,7 +872,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSString *text = self.rgInput.text ?: @"";
     NSRange r = self.rgSuggestRange;
     if (NSMaxRange(r) > text.length) return;
-    self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[NSString stringWithFormat:@"@%@ ", member[@"username"]]];
+    NSString *username = [member[@"username"] isKindOfClass:[NSString class]] ? member[@"username"] : @"";
+    if (username.length) {
+        self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[NSString stringWithFormat:@"@%@ ", username]];
+    } else {
+        NSString *first = [member[@"first"] isKindOfClass:[NSString class]] && [member[@"first"] length] ? member[@"first"] : [member[@"name"] description];
+        if (!first.length || !member[@"id"]) return;
+        self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[first stringByAppendingString:@" "]];
+        if (!self.rgMentionIds) self.rgMentionIds = [NSMutableArray array];
+        [self.rgMentionIds addObject:[member[@"id"] description]];
+    }
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
 }
@@ -1764,6 +1778,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
+    if (self.rgMentionIds.count && !edit) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
+    [self.rgMentionIds removeAllObjects];
     if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
     if (when) fields[@"schedule"] = @((long long)when);
     if (attachments.count) {
@@ -1852,7 +1868,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     if (attachments.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
     NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
-        @"fields": @{ @"text": text }, @"attachments": attachments } mutableCopy];
+        @"fields": self.rgMentionIds.count ? @{ @"text": text, @"mentions": [self.rgMentionIds componentsJoinedByString:@","] } : @{ @"text": text },
+        @"attachments": attachments } mutableCopy];
+    [self.rgMentionIds removeAllObjects];
     self.rgInput.text = @"";
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
@@ -2531,7 +2549,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         NSDictionary *member = self.rgSuggestions[indexPath.row];
         cell.textLabel.text = [member[@"name"] isKindOfClass:[NSString class]] ? member[@"name"] : @"";
-        cell.detailTextLabel.text = [@"@" stringByAppendingString:[member[@"username"] description]];
+        NSString *username = [member[@"username"] isKindOfClass:[NSString class]] ? member[@"username"] : @"";
+        cell.detailTextLabel.text = username.length ? [@"@" stringByAppendingString:username] : @"";
         return cell;
     }
     RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"];

@@ -685,6 +685,30 @@ function create(cfg, dir) {
     }
   }
 
+  // Text with mentions by id (1.4.1): for each picked person (in order),
+  // their first name as a whole word after the previous one becomes a
+  // textEntityTypeMentionName (a link to them that notifies them, like
+  // Telegram's apps make for people without a @username). A name that was
+  // deleted from the text is skipped. Offsets are UTF-16, like JS strings.
+  function withMentions(text, ids) {
+    const entities = [];
+    let from = 0;
+    (ids || []).slice(0, 20).forEach(function (id) {
+      const u = users.get(id);
+      const name = u ? (u.first || u.name || '') : '';
+      if (!name) return;
+      for (let at = text.indexOf(name, from); at !== -1; at = text.indexOf(name, at + 1)) {
+        const before = at > 0 ? text.charAt(at - 1) : '';
+        const after = text.charAt(at + name.length);
+        if (/[\p{L}\p{N}_]/u.test(before) || /[\p{L}\p{N}_]/u.test(after)) continue;
+        entities.push({ _: 'textEntity', offset: at, length: name.length, type: { _: 'textEntityTypeMentionName', user_id: id } });
+        from = at + name.length;
+        return;
+      }
+    });
+    return entities.length ? { _: 'formattedText', text: text, entities: entities } : { _: 'formattedText', text: text };
+  }
+
   // A group's members (user ids), for @ suggestions by name (1.4.0): a
   // basic group's all, a supergroup's 200 most recent. Kept 10 minutes.
   const memberLists = new Map();
@@ -1701,7 +1725,9 @@ function create(cfg, dir) {
     // replyToId: the message this one replies to, or 0. thread: into a forum
     // topic or a message thread (comments), as for getHistory.
     // sendAt (0.9.5): a unix time to schedule it for, or 0 to send now.
-    async sendText(chatId, text, replyToId, thread, sendAt) {
+    // mentions (1.4.1): user ids picked from the @ suggestions without a
+    // @username (their first name was put in the text): see withMentions.
+    async sendText(chatId, text, replyToId, thread, sendAt, mentions) {
       checkLength(text);
       countSend();
       const request = {
@@ -1709,7 +1735,7 @@ function create(cfg, dir) {
         chat_id: chatId,
         input_message_content: {
           _: 'inputMessageText',
-          text: { _: 'formattedText', text: text }
+          text: withMentions(text, mentions)
         }
       };
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
@@ -1937,12 +1963,12 @@ function create(cfg, dir) {
       }
     },
 
-    async sendMedia(chatId, items, caption, replyToId, thread, sendAt) {
+    async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
       const contents = items.map(function (it, i) {
-        const cap = i === 0 && caption ? { _: 'formattedText', text: caption } : undefined;
+        const cap = i === 0 && caption ? withMentions(caption, mentions) : undefined;
         if (it.kind === 'photo') {
           return {
             _: 'inputMessagePhoto',
@@ -2314,20 +2340,22 @@ function create(cfg, dir) {
     // in plain text).
     // 1.4.0: also by name: "@Богд" offers Bogdan (any word of the name
     // starting with it), matched here on the chat's members (Telegram's
-    // member search missed names), then Telegram's own results.
+    // member search missed names), then Telegram's own results. 1.4.1:
+    // people without a @username too ({ id, name, first, username: '' }):
+    // picking one puts their first name in, sent as a mention by id.
     async mentionSuggestions(chatId, query) {
       const q = String(query || '').toLowerCase();
       const out = [];
       const seen = new Set();
       function matches(u) {
-        if (!q || u.username.toLowerCase().indexOf(q) === 0) return true;
+        if (!q || (u.username && u.username.toLowerCase().indexOf(q) === 0)) return true;
         return String(u.name || '').toLowerCase().split(/\s+/).some(function (w) { return w.indexOf(q) === 0; });
       }
       function add(id) {
         const u = id ? users.get(id) : null;
-        if (!u || !u.username || id === myId || seen.has(id) || out.length >= 10 || !matches(u)) return;
+        if (!u || u.deleted || u.isBot && !u.username || id === myId || seen.has(id) || out.length >= 10 || !matches(u)) return;
         seen.add(id);
-        out.push({ username: u.username, name: u.name });
+        out.push({ id: id, username: u.username || '', name: u.name, first: u.first || u.name });
       }
       (await memberIds(chatId)).forEach(add);
       try {

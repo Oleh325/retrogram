@@ -39,6 +39,10 @@
   // added to every request and link of the page.
   var thread = live.getAttribute('data-thread') || '';
   var pageUrl = chatUrl + (thread ? '?' + thread : '');
+  // People picked from the @ suggestions without a @username (1.4.1): their
+  // first name goes in the box, and their ids go with the message
+  // (`mentions`), so the server makes the names mentions of them.
+  var mentionIds = [];
   var oldest = live.getAttribute('data-oldest') || '';
   var INTERVAL = stick ? 4000 : 5000;
   var timer = null;
@@ -1984,6 +1988,7 @@
         '&fwd_ids=' + encodeURIComponent(byId('compose-fwd-ids').value) +
         '&media=' + encodeURIComponent(attachedMedia) +
         '&schedule=' + encodeURIComponent(scheduleField ? scheduleField.value : '') +
+        '&mentions=' + mentionIds.join(',') +
         (oldest ? '&since=' + encodeURIComponent(oldest) : '') +
         (unreadAfter ? '&unread=' + unreadAfter : '');
       // Empty the box now (1.0.0), so what's typed while it sends isn't
@@ -1992,9 +1997,12 @@
       // the box the focus again fixed that, but made the page twitch and
       // closed the keyboard from the Go key, so it was dropped.)
       input.value = '';
+      var sentMentions = mentionIds;
+      mentionIds = [];
       var restoreText = function () {
         if (!input.value) {
           input.value = text;
+          mentionIds = sentMentions;
         }
       };
       request('POST', form.action, body, function (xhr) {
@@ -3143,8 +3151,9 @@
     jumpButton(byId('reaction-jump'), 'reaction');
   }
 
-  // Typing "@" + letters in a group suggests members with a username; a tap
-  // puts "@username " in the box. The suggestions are a short box that
+  // Typing "@" + letters in a group suggests members (by @username or
+  // name, 1.4.0); a tap puts "@username " in the box, or the first name of
+  // someone without one (1.4.1). The suggestions are a short box that
   // scrolls by itself, so the message box stays above the keyboard. A tap
   // must not take the focus away (the keyboard would close): it's handled on
   // touchend with the default stopped, and only if the finger didn't move
@@ -3167,8 +3176,14 @@
         barResized();
       }
     };
-    var pick = function (username) {
-      input.value = input.value.replace(/@([^\s@]*)$/, '@' + username + ' ');
+    var pick = function (b) {
+      var username = b.getAttribute('data-username');
+      if (username) {
+        input.value = input.value.replace(/@([^\s@]*)$/, '@' + username + ' ');
+      } else {
+        input.value = input.value.replace(/@([^\s@]*)$/, b.getAttribute('data-first') + ' ');
+        mentionIds.push(b.getAttribute('data-id'));
+      }
       showSuggest(false);
     };
     var tapStart = null;
@@ -3182,29 +3197,32 @@
     }, false);
     suggestBox.addEventListener('touchend', function (e) {
       var b = e.target;
-      while (b && b !== suggestBox && !b.getAttribute('data-username')) {
+      while (b && b !== suggestBox && !b.getAttribute('data-id')) {
         b = b.parentNode;
       }
       e.preventDefault(); // no click: the box keeps the focus
       if (tapStart && b && b !== suggestBox) {
-        pick(b.getAttribute('data-username'));
+        pick(b);
       }
       tapStart = null;
     }, false);
     // Without touch (desktop testing).
     suggestBox.onclick = function (e) {
       var b = e.target;
-      while (b && b !== suggestBox && !b.getAttribute('data-username')) {
+      while (b && b !== suggestBox && !b.getAttribute('data-id')) {
         b = b.parentNode;
       }
       if (b && b !== suggestBox) {
-        pick(b.getAttribute('data-username'));
+        pick(b);
         input.focus();
       }
       return false;
     };
     input.addEventListener('input', function () {
       clearTimeout(suggestTimer);
+      if (!input.value) {
+        mentionIds = [];
+      }
       var m = /(?:^|\s)@([^\s@]*)$/.exec(input.value);
       if (!m) {
         showSuggest(false);
@@ -3226,10 +3244,12 @@
             var b = document.createElement('a');
             b.href = '#';
             b.className = 'suggestion';
-            b.setAttribute('data-username', u.username);
+            b.setAttribute('data-id', String(u.id));
+            b.setAttribute('data-username', u.username || '');
+            b.setAttribute('data-first', u.first || u.name);
             b.innerHTML = '<b></b> <span></span>';
             b.firstChild.textContent = u.name;
-            b.lastChild.textContent = '@' + u.username;
+            b.lastChild.textContent = u.username ? '@' + u.username : '';
             suggestBox.appendChild(b);
           });
           suggestBox.scrollTop = 0;

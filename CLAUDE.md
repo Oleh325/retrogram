@@ -712,6 +712,13 @@ their own session.
   @username's start or any word of the name on the chat's members
   (`memberIds`: a basic group's all, a supergroup's 200 recent, kept 10
   min), then adds `searchChatMembers`' results; 10 at most.
+  1.4.1: people without a @username too (`{ id, username: '', name,
+  first }`): a pick puts their first name in and remembers the id
+  (app.js `mentionIds`, the app's `rgMentionIds`, dropped when the box is
+  emptied); sends carry `mentions` (ids, in order) and `withMentions` in
+  telegram.js makes the first whole-word match of each first name, after
+  the previous one, a `textEntityTypeMentionName` (a name deleted from the
+  text is skipped). Not for edits.
 - **Topics** (forum groups, `tg.isForum`: `is_forum` from
   `updateSupergroup`): `/chat/:id` shows the topic list (`views/topics.js`,
   `getForumTopics`, live via `/chat/:id/topics` on the chat's messages

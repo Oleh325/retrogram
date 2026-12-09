@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.4.0**
+**Current version: 1.4.1**
 
 ## Features
 
@@ -62,7 +62,8 @@ light server-rendered HTML that works in Safari 6.
   post on top; you can comment without joining (unless the group requires it)
 - Mentions: "@" badge on chats that mention you, an "@" button that jumps to
   the mention, and @username suggestions while typing in groups (by @username or by
-  name: "@Bog" also offers Bogdan)
+  name: "@Bog" also offers Bogdan); people without a @username are offered
+  too, and picking one puts their first name in as a mention of them
 - The chat header shows "online" / "last seen", "typing...", or the number
   of members; an "Unread messages" line marks where you stopped reading
 - Menu (☰) with your profile photo, name, @username and phone, the version,
@@ -343,6 +344,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.4.1 | Mentions of people without a @username: the @ suggestions offer them, and their first name is sent as a mention by id (a link to them that notifies them); app too |
 | 1.4.0 | Search in a chat (`/chat/:id/search`, from the chat's info; a result opens the chat there with a strip that steps ▲ / ▼ through the matches); @ suggestions also by name (any word of it, any alphabet); app too, with a new app icon |
 | 1.3.1 | App: the chat list shows a chat's waiting message (clock / "Not sent") and places the chat by its time; sent photos and videos show from the phone also after a restart (the API's send answers `sent` ids); upload percentages; "Updating..." / "Waiting for network..." in the list's title |
 | 1.3.0 | App: offline sending (messages, replies, photos and videos, stickers wait on the phone with a clock and go in order once online, also after a restart; "Not sent" with Try Again / Delete when refused) and uploads that go on after leaving the chat or the app; the server doesn't send a repeat twice (`client_id`) |
