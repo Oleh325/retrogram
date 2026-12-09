@@ -9,6 +9,7 @@
 #import "RGSidebar.h"
 #import "RGCache.h"
 #import "RGFolderViewController.h"
+#import "RGOutbox.h"
 
 static const NSInteger kFirst = 50;    // chats shown at first
 static const NSInteger kMore = 20;     // more per batch while scrolling
@@ -20,6 +21,10 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, assign) NSInteger rgCount;
 @property (nonatomic, assign) BOOL rgHasMore;
 @property (nonatomic, assign) BOOL rgLoading;
+// 1.3.1: what's shown may be old (just opened, back from the background,
+// or the last load had no connection): the title says "Updating..." while
+// it loads, "Waiting for network..." without one, "Chats" once live.
+@property (nonatomic, assign) BOOL rgStale, rgOffline;
 @property (nonatomic, strong) NSTimer *rgTimer;
 @property (nonatomic, strong) UILabel *rgStatus;
 // search (0.5.5): chats by name, then messages in all chats
@@ -91,6 +96,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.rowHeight = 72;
+    // 1.3.1: a chat's message waiting to be sent shows as its last one.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(outboxChanged) name:RGOutboxChanged object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:RGOutboxSent object:nil];
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
     // Holding a chat (0.7.5): Pin, Archive, Add to folder...
@@ -154,8 +162,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     self.rgStatus.text = @"Loading chats...";
     self.tableView.tableFooterView = self.rgStatus;
 
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(backFromBackground)
         name:UIApplicationWillEnterForegroundNotification object:nil];
+    self.rgStale = YES;
 }
 
 // The website's magnifier (.search-icon): a 2 pt ring, 12 across, and a
@@ -238,6 +247,42 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [self load:YES];
 }
 
+- (void)backFromBackground {
+    self.rgStale = YES;
+    [self refresh];
+}
+
+// "Updating..." / "Waiting for network..." with a spinner in the title's
+// place (the title stays "Chats": it's the Back button in a chat).
+- (void)showTitle:(NSString *)text {
+    if (!text) { self.navigationItem.titleView = nil; return; }
+    UILabel *old = [self.navigationItem.titleView.subviews.lastObject isKindOfClass:[UILabel class]] ? self.navigationItem.titleView.subviews.lastObject : nil;
+    if ([old.text isEqualToString:text]) return;
+    NSDictionary *a = [UINavigationBar appearance].titleTextAttributes;
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.backgroundColor = [UIColor clearColor];
+    label.font = [UIFont boldSystemFontOfSize:17];
+    label.textColor = a[UITextAttributeTextColor] ?: [UIColor whiteColor];
+    label.shadowColor = a[UITextAttributeTextShadowColor] ?: [UIColor colorWithWhite:0 alpha:0.4];
+    NSValue *offset = a[UITextAttributeTextShadowOffset];
+    label.shadowOffset = offset ? CGSizeMake([offset UIOffsetValue].horizontal, [offset UIOffsetValue].vertical) : CGSizeMake(0, -1);
+    [label sizeToFit];
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+    [spin startAnimating];
+    CGFloat w = spin.bounds.size.width + 6 + label.bounds.size.width;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 30)];
+    spin.center = CGPointMake(spin.bounds.size.width / 2, 15);
+    label.frame = CGRectMake(spin.bounds.size.width + 6, roundf((30 - label.bounds.size.height) / 2), label.bounds.size.width, label.bounds.size.height);
+    [box addSubview:spin];
+    [box addSubview:label];
+    self.navigationItem.titleView = box;
+}
+
+- (void)showUpdating {
+    if (self.rgLoading && self.rgStale) [self showTitle:@"Updating..."];
+}
+
 // force: ask for the whole list even if the version didn't change.
 - (void)load:(BOOL)force {
     if (self.rgLoading) return;
@@ -247,8 +292,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (!force && self.rgVersion) path = [path stringByAppendingFormat:@"&v=%@", self.rgVersion];
     NSInteger asked = self.rgCount;
     NSString *list = self.rgList;
+    // (Only when it takes a moment: a load failing at once without a
+    // connection doesn't flash it.)
+    if (self.rgStale) [self performSelector:@selector(showUpdating) withObject:nil afterDelay:0.4];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgLoading = NO;
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showUpdating) object:nil];
+        if (status == 0) {
+            self.rgStale = self.rgOffline = YES;
+            [self showTitle:@"Waiting for network..."];
+        } else if (status == 204 || [json isKindOfClass:[NSDictionary class]]) {
+            self.rgStale = self.rgOffline = NO;
+            [self showTitle:nil];
+        } else if (!self.rgOffline) {
+            [self showTitle:nil];
+        }
         [self.refreshControl endRefreshing];
         if (list != self.rgList && ![list isEqual:self.rgList]) return;   // (another tab meanwhile: it has its own request)
         if (status == 401) {
@@ -565,8 +623,49 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     }
 }
 
+// The rows with each chat's newest waiting message over its last one (a
+// clock, or "Not sent"), placed by its time among the unpinned chats
+// (1.3.1). The server's row stays in "server", so it comes back once sent.
+- (NSArray *)withQueued:(NSArray *)chats {
+    NSDictionary *latest = [[RGOutbox shared] latestByChat];
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:chats.count];
+    NSMutableArray *moved = [NSMutableArray array];
+    for (NSDictionary *row in chats) {
+        NSDictionary *c = [row[@"server"] isKindOfClass:[NSDictionary class]] ? row[@"server"] : row;
+        NSDictionary *q = [c[@"id"] isKindOfClass:[NSNumber class]] ? latest[c[@"id"]] : nil;
+        if (!q || [q[@"date"] doubleValue] < [c[@"date"] doubleValue]) { [out addObject:c]; continue; }
+        NSMutableDictionary *m = [c mutableCopy];
+        m[@"server"] = c;
+        m[@"preview"] = q[@"text"];
+        m[@"who"] = [c[@"saved"] boolValue] ? @"" : @"You";
+        m[@"date"] = q[@"date"];
+        m[@"out"] = @YES;
+        m[@"queued"] = [q[@"failed"] boolValue] ? @"failed" : @"sending";
+        [m removeObjectForKey:@"thumb"];
+        [m removeObjectForKey:@"draft"];
+        if ([c[@"pinned"] boolValue]) [out addObject:m]; else [moved addObject:m];
+    }
+    for (NSDictionary *m in moved) {
+        NSUInteger at = out.count;
+        for (NSUInteger i = 0; i < out.count; i++) {
+            if ([out[i][@"pinned"] boolValue] || [out[i][@"date"] doubleValue] > [m[@"date"] doubleValue]) continue;
+            at = i;
+            break;
+        }
+        [out insertObject:m atIndex:at];
+    }
+    return out;
+}
+
+- (void)outboxChanged {
+    if (!self.isViewLoaded) return;
+    if ([self isMoving]) { [self performSelector:@selector(outboxChanged) withObject:nil afterDelay:0.3]; return; }
+    [self swapChats:[self withArchiveRow:[self chatsWithoutArchive]]];
+}
+
 // All's chats with the Archived Chats row on top (unless it's hidden).
 - (NSArray *)withArchiveRow:(NSArray *)chats {
+    chats = [self withQueued:chats];
     if (self.rgList || !self.rgArchive || [RGChatListViewController archiveHidden]) return chats;
     NSDictionary *a = self.rgArchive;
     NSDictionary *row = @{ @"id": @"archive", @"archive": @YES, @"title": @"Archived Chats",

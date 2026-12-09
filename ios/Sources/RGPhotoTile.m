@@ -260,7 +260,13 @@ static NSMutableSet *cancelledPhotos(void) {
 // The loader, the play mark and the corner label for the media's state.
 - (void)refreshMedia {
     NSDictionary *media = self.media;
-    if (!media) { self.rgBadge.hidden = YES; return; }
+    if (!media) {
+        // (A photo waiting to be sent, 1.3.1: its upload's percentage.)
+        NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+        self.rgBadge.hidden = !label.length;
+        if (label.length) [self placeBadge:label];
+        return;
+    }
     RGMedia *m = [RGMedia shared];
     [m autoLoad:media];
     BOOL loading = [m isLoading:media];
@@ -305,7 +311,10 @@ static NSMutableSet *cancelledPhotos(void) {
     NSString *label = loading ? [NSString stringWithFormat:@"%d%%", (int)roundf(100 * [m progressOf:media])]
         : [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
     self.rgBadge.hidden = !label.length || self.rgSound;   // (the ring says it then)
-    if (!label.length) return;
+    if (label.length) [self placeBadge:label];
+}
+
+- (void)placeBadge:(NSString *)label {
     self.rgBadgeText.text = label;
     CGFloat w = ceilf([label sizeWithFont:self.rgBadgeText.font].width) + 12;
     CGSize size = self.bounds.size;

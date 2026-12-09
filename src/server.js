@@ -901,11 +901,11 @@ function apiMessage(tg, chat, m, replies) {
   };
 }
 
-async function apiChatAnswer(res, tg, chat, since, v, limit, thread) {
+async function apiChatAnswer(res, tg, chat, since, v, limit, thread, extra) {
   // Version first, so changes made while fetching bring another refresh.
   const version = String(tg.getMessagesVersion(chat.id));
   if (v && v === version) return res.status(204).end();
-  res.json(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version, thread));
+  res.json(Object.assign(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version, thread), extra || {}));
 }
 
 // The chat's answer: header, bar, pinned and messages (newest `limit`, or
@@ -1104,10 +1104,11 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   if (tokens.length && !editId && uploads.some(function (u) { return !u; }) && !(req.rgSession.clientSends && req.rgSession.clientSends.has(String(req.body.client_id || '')))) {
     return res.status(400).json({ error: 'expired', message: 'An attached photo or video has expired. Attach it again.' });
   }
+  let sent = null;   // (1.3.1: the photos' and videos' message ids)
   try {
     if (tokens.length && !editId) {
       if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
-      await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt); });
+      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt); });
     } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text);
     } else {
@@ -1122,7 +1123,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
     return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
   }
   const since = req.body.since ? parseId(String(req.body.since)) : null;
-  await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread);
+  await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread, Array.isArray(sent) ? { sent: sent } : null);
 });
 
 // ---- app 0.9.8: sending media, reactions, scheduled, info ----

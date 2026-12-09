@@ -28,6 +28,42 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
 
 @implementation RGChatCell
 
++ (UIImage *)clockImage {
+    static UIImage *made[2];
+    NSUInteger i = RGThemeIndex;
+    if (made[i]) return made[i];
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(12, 12), NO, 0);
+    UIColor *color = RGColor(0x8e8e93, 0x8b96a2);
+    [color setStroke];
+    UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(1, 1, 10, 10)];
+    ring.lineWidth = 1.2f;
+    [ring stroke];
+    UIBezierPath *hands = [UIBezierPath bezierPath];
+    [hands moveToPoint:CGPointMake(6, 3.2f)];
+    [hands addLineToPoint:CGPointMake(6, 6)];
+    [hands addLineToPoint:CGPointMake(8, 7.2f)];
+    hands.lineWidth = 1.2f;
+    hands.lineCapStyle = kCGLineCapRound;
+    [hands stroke];
+    made[i] = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return made[i];
+}
+
++ (UIImage *)failedImage {
+    static UIImage *made;
+    if (made) return made;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(14, 14), NO, 0);
+    [[UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 14, 14)] fill];
+    [[UIColor whiteColor] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 2.5f, 2, 6) cornerRadius:1] fill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(6, 9.8f, 2, 2)] fill];
+    made = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return made;
+}
+
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         UIView *c = self.contentView;
@@ -153,6 +189,9 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         two = [RGFormat ticksImage:YES color:green];
     }
     self.rgTicks.image = [chat[@"out"] boolValue] ? ([chat[@"read"] boolValue] ? two : one) : nil;
+    // Waiting to be sent (1.3.1): a clock, or a red "!" when refused.
+    if ([chat[@"queued"] isEqual:@"sending"]) self.rgTicks.image = [RGChatCell clockImage];
+    else if ([chat[@"queued"] isEqual:@"failed"]) self.rgTicks.image = [RGChatCell failedImage];
 
     // Preview: "Draft: ..." in red, else "Who: text".
     NSString *draft = [chat[@"draft"] isKindOfClass:[NSString class]] ? chat[@"draft"] : nil;

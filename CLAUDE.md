@@ -929,6 +929,24 @@ publish the IPA (`.github/workflows/app-release.yml`).
   send's answer on `RGOutboxSent`. Edits, forwards and scheduled
   messages still go straight to `/send`. `showLogin:` clears the queue,
   except when it's shown only because the server couldn't be reached.
+  1.3.1: the API's send answers `sent` (the photos' / videos' message
+  ids: `waitForSent` resolves with the real id, `sendMedia` returns them
+  in order); the outbox keeps their files (`sentFiles`, in queue.json)
+  until `useSentFiles:chat:` (every chat answer) finds the messages with
+  `?u=` links and copies them into the image / media cache, where they
+  stay until the user clears it (never deleted by age: the user's
+  choice). Clear Cache counts and clears the waiting ones too (photos
+  with Images, videos with Other media: `sentFilePaths` /
+  `clearSentFiles:`). Uploads report progress (`RGAPI
+  upload:...progress:`, a delegate NSURLConnection in the common modes),
+  shown as the waiting bubble's `label` (RGPhotoTile shows a label
+  without `media` too). The chat list lays each chat's newest waiting
+  message over its row (`withQueued:` in `withArchiveRow:`, the server's
+  row kept in `server`, a clock / red ! instead of ticks) and places it by
+  its time among the unpinned. Its title is "Updating..." (after 0.4 s)
+  while a load runs on stale data (launch, foreground, after a failure),
+  "Waiting for network..." after a status 0, as a titleView (the title
+  stays "Chats": it's the chat's Back button).
 - **1.1.18 (app fixes):** a downloaded GIF in a chat plays whenever it's
   in view (not only with auto-download), and a stopped inline player posts
   `RGInlineFreed` so a waiting one starts (3 at a time). Media just sent

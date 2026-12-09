@@ -3,6 +3,59 @@
 NSString * const RGServerKey = @"RGServer";
 NSString * const RGDefaultServer = @"https://retrogram.duckdns.org";
 
+// An upload that says how far it got (1.3.1): NSURLConnection with a
+// delegate (sendAsynchronousRequest tells nothing until the end). It runs
+// in the common modes, so the percentage moves while a list scrolls.
+@interface RGUploadTask : NSObject <NSURLConnectionDataDelegate>
+@property (nonatomic, copy) void (^progress)(float sent);
+@property (nonatomic, copy) void (^finished)(NSURLResponse *response, NSData *data, NSError *error);
+@property (nonatomic, strong) NSURLResponse *response;
+@property (nonatomic, strong) NSMutableData *data;
+@property (nonatomic, strong) NSURLConnection *connection;
+@property (nonatomic, strong) RGUploadTask *keepAlive;   // (until it's done)
+@end
+
+@implementation RGUploadTask
+
+- (void)start:(NSURLRequest *)req {
+    self.data = [NSMutableData data];
+    self.keepAlive = self;
+    self.connection = [[NSURLConnection alloc] initWithRequest:req delegate:self startImmediately:NO];
+    [self.connection scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    [self.connection start];
+}
+
+- (void)connection:(NSURLConnection *)c didSendBodyData:(NSInteger)written totalBytesWritten:(NSInteger)total totalBytesExpectedToWrite:(NSInteger)expected {
+    if (self.progress && expected > 0) self.progress(MIN(1, (float)total / expected));
+}
+
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)response {
+    self.response = response;
+    self.data.length = 0;
+}
+
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)data {
+    [self.data appendData:data];
+}
+
+- (void)connectionDidFinishLoading:(NSURLConnection *)c {
+    [self end:nil];
+}
+
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)error {
+    [self end:error];
+}
+
+- (void)end:(NSError *)error {
+    if (self.finished) self.finished(self.response, self.data, error);
+    self.finished = nil;
+    self.progress = nil;
+    self.connection = nil;
+    self.keepAlive = nil;
+}
+
+@end
+
 @implementation RGAPI
 
 + (RGAPI *)shared {
@@ -141,10 +194,15 @@ static NSString *formEscape(NSString *s) {
 }
 
 - (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type done:(RGAPIDone)done {
+    [self upload:path name:name data:data type:type progress:nil done:done];
+}
+
+- (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type
+      progress:(void (^)(float sent))progress done:(RGAPIDone)done {
     if (!self.csrf) {
         [self get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
             if (!self.csrf) { done(status, json, error ?: @"Couldn't reach the server."); return; }
-            [self upload:path name:name data:data type:type done:done];
+            [self upload:path name:name data:data type:type progress:progress done:done];
         }];
         return;
     }
@@ -163,7 +221,17 @@ static NSString *formEscape(NSString *s) {
     req.HTTPBody = body;
     [req setValue:[@"multipart/form-data; boundary=" stringByAppendingString:boundary] forHTTPHeaderField:@"Content-Type"];
     req.timeoutInterval = 180;   // (a slow connection)
-    [self send:req done:done];
+    if (!progress) { [self send:req done:done]; return; }
+    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    RGUploadTask *task = [[RGUploadTask alloc] init];
+    task.progress = progress;
+    task.finished = ^(NSURLResponse *response, NSData *body, NSError *error) {
+        id parsed = body.length && !error ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
+        [self finish:response data:body error:error json:parsed done:done];
+    };
+    [task start:req];
 }
 
 @end

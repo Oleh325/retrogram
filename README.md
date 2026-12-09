@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.3.0**
+**Current version: 1.3.1**
 
 ## Features
 
@@ -339,6 +339,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.3.1 | App: the chat list shows a chat's waiting message (clock / "Not sent") and places the chat by its time; sent photos and videos show from the phone also after a restart (the API's send answers `sent` ids); upload percentages; "Updating..." / "Waiting for network..." in the list's title |
 | 1.3.0 | App: offline sending (messages, replies, photos and videos, stickers wait on the phone with a clock and go in order once online, also after a restart; "Not sent" with Try Again / Delete when refused) and uploads that go on after leaving the chat or the app; the server doesn't send a repeat twice (`client_id`) |
 | 1.2.1 | App: no "Today" line repeated after each service message (pin notices) or the unread line on the same day |
 | 1.2.0 | Pinned messages: the pinned bar steps through all of a chat's pins (closest above where you are, a tap goes there and then shows the one before it), and its pin icon opens a Pinned page of bubbles (`/chat/:id/pinned`); app too |

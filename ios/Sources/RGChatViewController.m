@@ -1253,6 +1253,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSArray *messages = [self merge:answer hasOlder:&hasOlder];
     self.rgHasOlder = hasOlder;
     [self matchSent:messages];
+    [[RGOutbox shared] useSentFiles:messages chat:self.rgChatId];   // (1.3.1)
     [self showMessages:messages anchored:NO then:^(BOOL shown) {
         if (!shown) return;
         // The middle loader goes only now, with the rows there (0.7.5): it
@@ -1912,21 +1913,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // Sent: its answer is the chat's newest messages, with it among them.
 - (void)outboxSent:(NSNotification *)n {
     if (![self outboxIsMine:n] || !self.isViewLoaded) return;
-    NSDictionary *item = n.userInfo[@"item"];
-    NSMutableArray *locals = [NSMutableArray array];
-    for (NSDictionary *a in item[@"attachments"]) {
-        NSMutableDictionary *l = [@{ @"kind": a[@"kind"] ?: @"photo" } mutableCopy];
-        if (a[@"file"]) l[@"local"] = a[@"file"];
-        if (a[@"preview"]) l[@"preview"] = a[@"preview"];
-        [locals addObject:l];
-    }
-    if (locals.count) {
-        NSMutableArray *ids = [NSMutableArray array];
-        for (NSDictionary *m in self.rgMessages) if ([m[@"id"] longLongValue]) [ids addObject:m[@"id"]];
-        if (!self.rgSentLocal) self.rgSentLocal = [NSMutableArray array];
-        [self.rgSentLocal addObject:[@{ @"before": [NSSet setWithArray:ids], @"locals": locals,
-            @"until": @([NSDate timeIntervalSinceReferenceDate] + 600) } mutableCopy]];
-    }
+    // (Its photos show from the phone: the outbox matched them already.)
     // (On a page around an older message: it stays, without the clock.)
     if (self.rgAround) { [self showMessages:self.rgMessages]; return; }
     [self apply:n.userInfo[@"answer"]];
@@ -2382,9 +2369,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         pic.backgroundColor = RGColor(0xc7ced6, 0x2a323c);
         [box addSubview:pic];
         NSString *state = a[@"state"];
-        NSString *label = [state isEqualToString:@"uploading"] || [state isEqualToString:@"preparing"] ? @"..." :
+        NSString *label = [state isEqualToString:@"preparing"] ? @"..." :
             [state isEqualToString:@"waiting"] ? @"◷" :
-            [state isEqualToString:@"processing"] ? [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)] :
+            [state isEqualToString:@"processing"] || [state isEqualToString:@"uploading"] ? [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)] :
             [state isEqualToString:@"error"] ? @"!" : nil;
         if (label) {
             UILabel *l = [[UILabel alloc] initWithFrame:pic.frame];

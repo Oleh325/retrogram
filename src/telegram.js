@@ -99,7 +99,7 @@ function create(cfg, dir) {
   // Temporary ids of sent messages that Telegram has already confirmed (or
   // rejected), for sendText's wait. The update can arrive before
   // sendMessage's own reply, so results are remembered for a short while.
-  const sendResults = new Map(); // temporary id -> true
+  const sendResults = new Map(); // temporary id -> the sent message's id
   // Messages that others reply to, for the quotes in bubbles: "chat:id" ->
   // message, or null if it's gone. Kept current by edits and deletions.
   const replyCache = new Map();
@@ -362,7 +362,7 @@ function create(cfg, dir) {
       case 'updateMessageSendSucceeded':
       case 'updateMessageSendFailed':
         bumpMessages(u.message.chat_id);
-        sendResults.set(u.old_message_id, true);
+        sendResults.set(u.old_message_id, u.message.id);
         if (sendResults.size > 50) sendResults.delete(sendResults.keys().next().value);
         events.emit('sent', u.old_message_id);
         break;
@@ -712,8 +712,10 @@ function create(cfg, dir) {
     return request;
   }
 
+  // Resolves with the sent message's id (1.3.1), or the temporary one
+  // when Telegram didn't confirm in time.
   function waitForSent(tempId) {
-    if (sendResults.has(tempId)) return Promise.resolve();
+    if (sendResults.has(tempId)) return Promise.resolve(sendResults.get(tempId));
     return new Promise(function (resolve) {
       const timer = setTimeout(done, SEND_CONFIRM_MS);
       function onSent(id) {
@@ -722,7 +724,7 @@ function create(cfg, dir) {
       function done() {
         clearTimeout(timer);
         events.off('sent', onSent);
-        resolve();
+        resolve(sendResults.has(tempId) ? sendResults.get(tempId) : tempId);
       }
       events.on('sent', onSent);
     });
@@ -1928,13 +1930,14 @@ function create(cfg, dir) {
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      // The sent messages' ids, in the items' order (1.3.1: the app shows
+      // them from the files it sent).
       if (contents.length === 1) {
         const pending = await client.invoke(Object.assign({ _: 'sendMessage', input_message_content: contents[0] }, request));
-        await waitForSent(pending.id);
-      } else {
-        const r = await client.invoke(Object.assign({ _: 'sendMessageAlbum', input_message_contents: contents }, request));
-        if (r.messages && r.messages[0]) await waitForSent(r.messages[0].id);
+        return [await waitForSent(pending.id)];
       }
+      const r = await client.invoke(Object.assign({ _: 'sendMessageAlbum', input_message_contents: contents }, request));
+      return Promise.all((r.messages || []).map(function (m) { return waitForSent(m.id); }));
     },
 
     // The messages replied to by `messages` (same chat only), as a Map

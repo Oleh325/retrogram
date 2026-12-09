@@ -3,6 +3,22 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.3.1
+
+Offline sending, better. (Needs server 1.3.1.)
+
+- The chat list shows a chat's waiting message as its last one, with a
+  clock (a red "!" when it wasn't sent), and moves the chat up by when it
+  was written, until it's sent
+- Photos and videos sent from the queue show from the phone, without a
+  download button, also when the app was closed before they went; they
+  stay in the cache like other pictures until Clear Cache
+- Photos and videos show how much is uploaded, in the row over the box
+  and on the waiting message
+- The chat list's title says "Updating..." while it catches up (after
+  opening the app or getting a connection back) and "Waiting for
+  network..." without one; "Chats" again once it's live
+
 ## 1.3.0
 
 Offline sending. (Needs server 1.3.0.)

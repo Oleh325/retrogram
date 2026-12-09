@@ -40,4 +40,14 @@ extern NSString * const RGAttachmentChanged;  // object: the attachment; userInf
 - (void)upload:(NSMutableDictionary *)attachment chat:(long long)chat;
 - (void)drop:(NSMutableDictionary *)attachment;   // removed before sending
 - (void)kick;      // try again now
+// The newest waiting message of each chat, for the chat list (1.3.1): chat
+// id -> { text, date, failed }.
+- (NSDictionary *)latestByChat;
+// Photos and videos it sent (1.3.1): once a chat's answer has them, their
+// files go into the image / media cache (no download button), also after
+// the app was closed. Until then they wait here, counted and cleared by
+// Clear Cache like the rest (photos with images, videos with other media).
+- (void)useSentFiles:(NSArray *)messages chat:(long long)chat;
+- (NSDictionary *)sentFilePaths;              // { photo: [paths], video: [paths] }
+- (void)clearSentFiles:(NSString *)kind;      // photo / video
 @end

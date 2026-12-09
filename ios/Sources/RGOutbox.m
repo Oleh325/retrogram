@@ -1,6 +1,7 @@
 #import "RGOutbox.h"
 #import "RGAPI.h"
 #import "RGImages.h"
+#import "RGMedia.h"
 #import <SystemConfiguration/SystemConfiguration.h>
 
 NSString * const RGOutboxChanged = @"RGOutboxChanged";
@@ -17,6 +18,8 @@ static NSString * const kQueueFile = @"queue.json";
 @interface RGOutbox ()
 @property (nonatomic, strong) NSMutableArray *items;
 @property (nonatomic, strong) NSMutableArray *uploads;   // attachments being (or to be) uploaded
+// Sent photos and videos: { chat, id, kind, file, preview, at }.
+@property (nonatomic, strong) NSMutableArray *sentFiles;
 @property (nonatomic, strong) NSMutableDictionary *sendingItem;
 @property (nonatomic, assign) NSTimeInterval retryDelay;
 @property (nonatomic, assign) BOOL retryScheduled;
@@ -49,6 +52,7 @@ static NSString * const kQueueFile = @"queue.json";
     if ((self = [super init])) {
         _items = [NSMutableArray array];
         _uploads = [NSMutableArray array];
+        _sentFiles = [NSMutableArray array];
         _retryDelay = 2;
         _background = UIBackgroundTaskInvalid;
         [self load];
@@ -88,7 +92,14 @@ static NSString * const kQueueFile = @"queue.json";
         kept[@"attachments"] = as;
         [out addObject:kept];
     }
-    NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+    NSMutableArray *sent = [NSMutableArray array];
+    for (NSDictionary *f in self.sentFiles) {
+        NSMutableDictionary *k = [f mutableCopy];
+        for (NSString *key in @[@"file", @"preview"])
+            if ([k[key] isKindOfClass:[NSString class]]) k[key] = [k[key] lastPathComponent];
+        [sent addObject:k];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{ @"items": out, @"sent": sent } options:0 error:NULL];
     [data writeToFile:[self queuePath] atomically:YES];
 }
 
@@ -96,8 +107,20 @@ static NSString * const kQueueFile = @"queue.json";
     NSString *folder = [RGOutbox folder];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSData *data = [NSData dataWithContentsOfFile:[self queuePath]];
-    NSArray *list = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:NULL] : nil;
+    id kept = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:NULL] : nil;
+    // (1.3.0 kept just the items.)
+    NSArray *list = [kept isKindOfClass:[NSDictionary class]] ? kept[@"items"] : kept;
+    NSArray *sent = [kept isKindOfClass:[NSDictionary class]] ? kept[@"sent"] : nil;
     NSMutableSet *used = [NSMutableSet setWithObject:kQueueFile];
+    if ([sent isKindOfClass:[NSArray class]]) for (NSMutableDictionary *f in sent) {
+        if (![f isKindOfClass:[NSMutableDictionary class]]) continue;
+        for (NSString *key in @[@"file", @"preview"]) {
+            if (![f[key] isKindOfClass:[NSString class]]) continue;
+            [used addObject:f[key]];
+            f[key] = [folder stringByAppendingPathComponent:f[key]];
+        }
+        [self.sentFiles addObject:f];
+    }
     if ([list isKindOfClass:[NSArray class]]) for (NSMutableDictionary *item in list) {
         if (![item isKindOfClass:[NSMutableDictionary class]] || ![item[@"uid"] isKindOfClass:[NSString class]]) continue;
         NSArray *had = [item[@"attachments"] isKindOfClass:[NSArray class]] ? item[@"attachments"] : @[];
@@ -194,7 +217,10 @@ static NSString *durationText(long d) {
                 CGFloat w = [a[@"w"] floatValue], h = [a[@"h"] floatValue];
                 if (w < 1 || h < 1) w = h = 230;
                 NSMutableDictionary *photo = [@{ @"w": @(w), @"h": @(h), @"src": url, @"full": url, @"cached": @YES } mutableCopy];
-                if (video && [a[@"duration"] longValue] > 0) photo[@"label"] = durationText([a[@"duration"] longValue]);
+                NSString *state = a[@"state"];
+                if ([state isEqual:@"uploading"] || [state isEqual:@"processing"])
+                    photo[@"label"] = [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)];
+                else if (video && [a[@"duration"] longValue] > 0) photo[@"label"] = durationText([a[@"duration"] longValue]);
                 m[@"photo"] = photo;
                 [out addObject:m];
             }
@@ -207,6 +233,79 @@ static NSString *durationText(long d) {
         [out addObject:base];
     }
     return out;
+}
+
+- (NSDictionary *)latestByChat {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSDictionary *item in self.items) {
+        NSDictionary *f = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"] : @{};
+        NSString *text = [f[@"text"] isKindOfClass:[NSString class]] ? f[@"text"] : @"";
+        NSArray *as = item[@"attachments"];
+        if (as.count && !text.length) {
+            BOOL video = [[as[0] objectForKey:@"kind"] isEqual:@"video"];
+            text = as.count > 1 ? @"Album" : video ? @"Video" : @"Photo";
+        } else if (!as.count && [item[@"path"] isEqual:@"/sticker"]) {
+            NSDictionary *show = [item[@"show"] isKindOfClass:[NSDictionary class]] ? item[@"show"] : @{};
+            NSString *emoji = [show[@"sticker"] isKindOfClass:[NSDictionary class]] ? show[@"sticker"][@"emoji"] : nil;
+            text = show[@"photo"] ? @"GIF" : [emoji length] ? [emoji stringByAppendingString:@" Sticker"] : @"Sticker";
+        }
+        NSMutableDictionary *entry = [@{ @"text": text, @"date": item[@"date"] ?: @0 } mutableCopy];
+        if (item[@"failed"]) entry[@"failed"] = @YES;
+        out[item[@"chat"]] = entry;   // (the newest: items are in order)
+    }
+    return out;
+}
+
+- (void)useSentFiles:(NSArray *)messages chat:(long long)chat {
+    if (!self.sentFiles.count) return;
+    BOOL changed = NO;
+    for (NSDictionary *m in messages) {
+        if (![m[@"out"] boolValue] || ![m[@"photo"] isKindOfClass:[NSDictionary class]]) continue;
+        NSMutableDictionary *f = nil;
+        for (NSMutableDictionary *s in self.sentFiles)
+            if ([s[@"chat"] longLongValue] == chat && [s[@"id"] isEqual:m[@"id"]]) { f = s; break; }
+        if (!f) continue;
+        NSDictionary *photo = m[@"photo"];
+        BOOL video = [f[@"kind"] isEqual:@"video"];
+        NSString *picture = video ? f[@"preview"] : f[@"file"];
+        if ([picture isKindOfClass:[NSString class]]) {
+            if ([photo[@"src"] length]) [RGImages useLocal:picture forURL:photo[@"src"]];
+            if ([photo[@"full"] length]) [RGImages useLocal:picture forURL:photo[@"full"]];
+        }
+        if (video && [f[@"file"] isKindOfClass:[NSString class]] && [photo[@"media"] isKindOfClass:[NSDictionary class]])
+            [[RGMedia shared] useLocal:f[@"file"] for:photo[@"media"]];
+        // Done once the links are the lasting ones (?u=: copied to disk).
+        NSString *src = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : @"";
+        NSRange u = [src rangeOfString:@"?u="];
+        if (u.location == NSNotFound || NSMaxRange(u) >= src.length) continue;
+        [self.sentFiles removeObject:f];
+        changed = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            for (NSString *key in @[@"file", @"preview"])
+                if ([f[key] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f[key] error:NULL];
+        });
+    }
+    if (changed) [self save];
+}
+
+- (NSDictionary *)sentFilePaths {
+    NSMutableArray *photos = [NSMutableArray array], *videos = [NSMutableArray array];
+    for (NSDictionary *f in self.sentFiles)
+        for (NSString *key in @[@"file", @"preview"])
+            if ([f[key] isKindOfClass:[NSString class]]) [[f[@"kind"] isEqual:@"video"] ? videos : photos addObject:f[key]];
+    return @{ @"photo": photos, @"video": videos };
+}
+
+- (void)clearSentFiles:(NSString *)kind {
+    BOOL changed = NO;
+    for (NSDictionary *f in [self.sentFiles copy]) {
+        if (![([f[@"kind"] isEqual:@"video"] ? @"video" : @"photo") isEqualToString:kind]) continue;
+        for (NSString *key in @[@"file", @"preview"])
+            if ([f[key] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f[key] error:NULL];
+        [self.sentFiles removeObject:f];
+        changed = YES;
+    }
+    if (changed) [self save];
 }
 
 - (void)retry:(NSString *)uid {
@@ -241,6 +340,10 @@ static NSString *durationText(long d) {
     for (NSMutableDictionary *a in [self.uploads copy]) [self drop:a];
     for (NSDictionary *item in self.items) for (NSMutableDictionary *a in item[@"attachments"]) [self drop:a];
     [self.items removeAllObjects];
+    for (NSDictionary *f in self.sentFiles)
+        for (NSString *key in @[@"file", @"preview"])
+            if ([f[key] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f[key] error:NULL];
+    [self.sentFiles removeAllObjects];
     self.sendingItem = nil;
     [self save];
     [self updateBackground];
@@ -341,15 +444,25 @@ static BOOL retryable(NSInteger status) {
 - (void)sent:(NSMutableDictionary *)item answer:(NSDictionary *)answer {
     self.retryDelay = 2;
     [self.items removeObject:item];
+    // The files stay until a chat shows the sent messages (useSentFiles:),
+    // by the ids the server says it sent (1.3.1), or Clear Cache.
+    NSArray *ids = [answer[@"sent"] isKindOfClass:[NSArray class]] ? answer[@"sent"] : @[];
+    NSArray *as = item[@"attachments"];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    for (NSUInteger i = 0; i < as.count; i++) {
+        NSMutableDictionary *a = as[i];
+        [self.uploads removeObject:a];
+        if (i < ids.count && a[@"file"]) {
+            NSMutableDictionary *f = [@{ @"chat": item[@"chat"], @"id": ids[i], @"kind": a[@"kind"] ?: @"photo", @"file": a[@"file"], @"at": @(now) } mutableCopy];
+            if (a[@"preview"]) f[@"preview"] = a[@"preview"];
+            [self.sentFiles addObject:f];
+        } else {
+            for (NSString *key in @[@"file", @"preview"])
+                if ([a[key] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:a[key] error:NULL];
+        }
+    }
     [self save];
-    // (The files stay a while: the chat shows the sent photos from them.)
-    NSArray *files = [item[@"attachments"] valueForKey:@"file"];
-    NSArray *previews = [item[@"attachments"] valueForKey:@"preview"];
-    for (NSMutableDictionary *a in item[@"attachments"]) [self.uploads removeObject:a];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        for (id f in [files arrayByAddingObjectsFromArray:previews])
-            if ([f isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f error:NULL];
-    });
+    [self useSentFiles:answer[@"messages"] chat:[item[@"chat"] longLongValue]];
     [[NSNotificationCenter defaultCenter] postNotificationName:RGOutboxSent object:nil
         userInfo:@{ @"chat": item[@"chat"] ?: @0, @"thread": item[@"thread"] ?: @"", @"answer": answer, @"item": item }];
 }
@@ -401,6 +514,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
 
 - (void)changedAttachment:(NSMutableDictionary *)a error:(NSString *)error {
     [[NSNotificationCenter defaultCenter] postNotificationName:RGAttachmentChanged object:a userInfo:error ? @{ @"error": error } : nil];
+    if ([a[@"queued"] boolValue]) [self changedChat:a[@"chat"]];   // (its waiting bubble's percentage)
 }
 
 - (void)upload:(NSMutableDictionary *)a chat:(long long)chat {
@@ -432,7 +546,13 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     [self updateBackground];
     BOOL video = [a[@"kind"] isEqual:@"video"];
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/upload", a[@"chat"]];
-    [[RGAPI shared] upload:path name:@"file" data:data type:video ? @"video/mp4" : @"image/jpeg" done:^(NSInteger status, id json, NSString *error) {
+    a[@"progress"] = @0;
+    [[RGAPI shared] upload:path name:@"file" data:data type:video ? @"video/mp4" : @"image/jpeg" progress:^(float sent) {
+        // (Each 2%: every change redraws the strip and the waiting bubble.)
+        if ([a[@"dropped"] boolValue] || (int)(sent * 50) == (int)([a[@"progress"] floatValue] * 50)) return;
+        a[@"progress"] = @(sent);
+        [self changedAttachment:a error:nil];
+    } done:^(NSInteger status, id json, NSString *error) {
         [a removeObjectForKey:@"busy"];
         if ([a[@"dropped"] boolValue]) { [self updateBackground]; return; }
         if ([json isKindOfClass:[NSDictionary class]] && [json[@"token"] isKindOfClass:[NSString class]]) {
@@ -440,6 +560,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
             a[@"tokenAt"] = @([[NSDate date] timeIntervalSince1970]);
             BOOL processing = [json[@"status"] isEqual:@"processing"];
             a[@"state"] = processing ? @"processing" : @"ready";
+            a[@"progress"] = @0;
             if ([a[@"queued"] boolValue]) [self save];
             [self changedAttachment:a error:nil];
             if (processing) [self poll:a];
