@@ -685,6 +685,29 @@ function create(cfg, dir) {
     }
   }
 
+  // A group's members (user ids), for @ suggestions by name (1.4.0): a
+  // basic group's all, a supergroup's 200 most recent. Kept 10 minutes.
+  const memberLists = new Map();
+  async function memberIds(chatId) {
+    const hit = memberLists.get(chatId);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ids;
+    const chat = chats.get(chatId);
+    let ids = [];
+    try {
+      if (chat && chat.type._ === 'chatTypeBasicGroup') {
+        const f = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: chat.type.basic_group_id });
+        ids = (f.members || []).map(function (m) { return m.member_id && m.member_id.user_id; }).filter(Boolean);
+      } else if (chat && chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel) {
+        const r = await client.invoke({ _: 'getSupergroupMembers', supergroup_id: chat.type.supergroup_id,
+          filter: { _: 'supergroupMembersFilterRecent' }, offset: 0, limit: 200 });
+        ids = (r.members || []).map(function (m) { return m.member_id && m.member_id.user_id; }).filter(Boolean);
+      }
+    } catch (err) { /* none: Telegram's search alone */ }
+    memberLists.set(chatId, { at: Date.now(), ids: ids });
+    while (memberLists.size > 30) memberLists.delete(memberLists.keys().next().value);
+    return ids;
+  }
+
   // Resolves when the message with this temporary id was sent or failed,
   // or after SEND_CONFIRM_MS.
   // ---- stickers and GIFs (1.1.0) ----
@@ -939,6 +962,19 @@ function create(cfg, dir) {
 
     // Messages matching `query` in all chats of the main list, newest first.
     // offset: '' for the first page, then the returned nextOffset.
+    // Search in one chat (1.4.0, `searchChatMessages`), newest first, 50 a
+    // batch from `fromId` (older than it). thread: a topic or comments.
+    // { messages, total, next } (next: the id to go on from, 0 = no more).
+    async searchChat(chatId, query, fromId, thread) {
+      const q = { _: 'searchChatMessages', chat_id: chatId, query: query, from_message_id: fromId || 0, offset: 0, limit: 50, filter: null };
+      if (thread && thread.topic) q.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+      if (thread && thread.root) q.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      const r = await client.invoke(q);
+      const messages = (r.messages || []).filter(function (m) { return !fromId || m.id < fromId; });
+      const next = r.next_from_message_id || (messages.length >= 50 ? messages[messages.length - 1].id : 0);
+      return { messages: messages, total: Math.max(r.total_count || 0, messages.length), next: messages.length ? next : 0 };
+    },
+
     async searchMessages(query, offset, limit) {
       const r = await client.invoke({
         _: 'searchMessages',
@@ -2276,19 +2312,29 @@ function create(cfg, dir) {
     // Group members matching what was typed after "@", for suggestions:
     // [{ username, name }] (only members with a username can be mentioned
     // in plain text).
+    // 1.4.0: also by name: "@Богд" offers Bogdan (any word of the name
+    // starting with it), matched here on the chat's members (Telegram's
+    // member search missed names), then Telegram's own results.
     async mentionSuggestions(chatId, query) {
+      const q = String(query || '').toLowerCase();
+      const out = [];
+      const seen = new Set();
+      function matches(u) {
+        if (!q || u.username.toLowerCase().indexOf(q) === 0) return true;
+        return String(u.name || '').toLowerCase().split(/\s+/).some(function (w) { return w.indexOf(q) === 0; });
+      }
+      function add(id) {
+        const u = id ? users.get(id) : null;
+        if (!u || !u.username || id === myId || seen.has(id) || out.length >= 10 || !matches(u)) return;
+        seen.add(id);
+        out.push({ username: u.username, name: u.name });
+      }
+      (await memberIds(chatId)).forEach(add);
       try {
         const r = await client.invoke({ _: 'searchChatMembers', chat_id: chatId, query: query, limit: 30 });
-        const out = [];
-        r.members.forEach(function (m) {
-          const id = m.member_id && m.member_id.user_id;
-          const u = id ? users.get(id) : null;
-          if (u && u.username && id !== myId && out.length < 5) out.push({ username: u.username, name: u.name });
-        });
-        return out;
-      } catch (err) {
-        return [];
-      }
+        r.members.forEach(function (m) { add(m.member_id && m.member_id.user_id); });
+      } catch (err) { /* (the members' list is enough) */ }
+      return out;
     },
 
     // Whether a chat is in a list (e.g. 'chatListArchive', 'folder:3').

@@ -86,4 +86,50 @@ function searchPage(platform, query, resultsMarkup) {
   });
 }
 
-module.exports = { searchResults, messageRows, searchPage };
+// ---- Search in one chat (1.4.0) ----
+
+// The found messages of one chat: the sender's picture and name, when, and
+// the match in bold. base: the chat's link (with its topic / thread); a
+// row opens it at the message with ?q=, so the chat can step through.
+function chatResultRows(chat, found, query, peers, base, searchBase) {
+  if (!found.messages.length) return html`<li class="empty">${query ? html`Nothing found for “${query}”.` : 'Type to search the messages here.'}</li>`;
+  const join = base.indexOf('?') === -1 ? '?' : '&';
+  const rows = found.messages.map(function (m) {
+    const who = m.is_outgoing ? 'You' : peers.senderName(m);
+    const key = m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id) : 0;
+    return html`<li class="chat result"><a href="${base + join + 'at=' + m.id + '&q=' + encodeURIComponent(query)}">
+${avatar(who, peers.senderAccent(m), key, '', m.is_outgoing ? null : peers.senderPhoto(m))}
+<span class="row-body">
+<span class="row-top"><span class="time">${shortLabel(m.date)}</span><span class="title">${who}</span></span>
+<span class="row-bottom"><span class="preview">${raw(snippet(messageLine(m), query))}</span></span>
+</span>
+</a></li>`;
+  });
+  const more = found.next
+    ? html`<li class="more-results"><a href="${searchBase + '&after=' + found.next}" id="chat-search-more" data-after="${found.next}">More results</a></li>`
+    : '';
+  return html`${rows}${more}`;
+}
+
+// The /chat/:id/search page: a search box (search as you type with
+// JavaScript, chatsearch.js) and the results. fields: the thread's query
+// (kept as hidden fields: a GET form drops its action's query).
+function chatSearchPage(platform, chat, title, query, total, rowsMarkup, back, fields) {
+  const hidden = Object.keys(fields).map(function (k) { return html`<input type="hidden" name="${k}" value="${fields[k]}">`; });
+  return layout({
+    title: 'Search',
+    subtitle: title,
+    platform: platform,
+    bodyClass: 'list-page chat-search-page',
+    back: { href: back, label: 'Back' },
+    scripts: ['/static/chatsearch.js'],
+    body: html`<form class="searchbar" action="/chat/${chat.id}/search" method="get" id="chat-search-form">
+<a href="${back}" class="search-cancel">Cancel</a>
+<div class="search-field"><span class="search-icon"></span><input type="search" name="q" id="chat-search-input" value="${query}" placeholder="Search messages" autocomplete="off" autocorrect="off" autocapitalize="off"></div>${hidden}
+</form>
+<p class="group-note" id="chat-search-total"${query ? '' : html` style="display:none"`}>${total ? total + (total === 1 ? ' message' : ' messages') : ''}</p>
+<ul class="list chats" id="chat-search-results">${rowsMarkup}</ul>`
+  });
+}
+
+module.exports = { searchResults, messageRows, searchPage, chatResultRows, chatSearchPage, messageLine };

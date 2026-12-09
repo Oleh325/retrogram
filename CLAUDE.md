@@ -565,6 +565,19 @@ their own session.
   results"). Message rows open `/chat/:id?at=<msg>`, with the match in bold
   in an escaped snippet. As you type (350 ms pause) the XHR fragment replaces
   the chat list; without JavaScript, `/search` is a page.
+  - **In a chat** (1.4.0): "Search messages" on the chat's info (under
+    Send message; the app: in its "..." menu) opens
+    `/chat/:id/search?q=` (`chatSearchPage` / `chatResultRows`,
+    `public/chatsearch.js`: as you type, the next batch near the end with
+    `&after=<next>`: `from` is taken by comments' channel). `tg.searchChat`
+    = `searchChatMessages` (50, newest first, `topic_id` from the thread).
+    A result opens `/chat/:id?at=<id>&q=<query>`: `searchStrip` takes the
+    pinned bar's place ("N of M", ▲ older, ▼ newer, ✕), app.js gets the ids
+    from `?json=1` ({ ids, total, next }) and scrolls to a loaded match,
+    else opens the chat there. A forum's `?at=` redirect keeps `q`. The
+    app: `/api/v1/chat/:id/search` ({ results: [{ id, date, who, text,
+    out }], total, next }), `RGChatSearchViewController` (in
+    RGInfoViewController.m) and the chat's `openAt:search:found:` strip.
 - **Settings** (`views/settings.js`, iOS 6 grouped tables): `/settings`
   (profile row, switches, log out, version) and `/settings/profile` (name,
   bio, @username, photo).
@@ -694,6 +707,11 @@ their own session.
   3.5 rows) that scrolls by itself; a tap picks on touchend (default
   stopped, so the keyboard stays) only if the finger didn't move. Members without one aren't offered, because a plain
   text message can't mention them.
+  1.4.0: also by name: anything but a space after "@" asks (`[^\s@]`,
+  not `\w`: ES5's is Latin-only), and `tg.mentionSuggestions` matches the
+  @username's start or any word of the name on the chat's members
+  (`memberIds`: a basic group's all, a supergroup's 200 recent, kept 10
+  min), then adds `searchChatMembers`' results; 10 at most.
 - **Topics** (forum groups, `tg.isForum`: `is_forum` from
   `updateSupergroup`): `/chat/:id` shows the topic list (`views/topics.js`,
   `getForumTopics`, live via `/chat/:id/topics` on the chat's messages
@@ -1204,6 +1222,8 @@ publish the IPA (`.github/workflows/app-release.yml`).
   over-releases its pre-tiled cache, `_UIImageViewPretiledImageCacheKey`,
   when image views are resized: that crashed the chat after sending and
   while loading older messages in app 0.1.0/0.1.1).
+- The app icon is the user's design, `ios/tools/icon.png`; `node
+  ios/tools/make-icons.js` makes `ios/Resources/Icon*.png` from it (1.4.0).
 - Crash reports (`RGCrash`, app 0.1.1): a crash writes the call stack to
   `Library/Caches/crash.txt`; the next launch offers to send it
   (`POST /api/v1/crash`, printed in the server log). Decode the

@@ -4410,3 +4410,60 @@ a.from {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
 }
+
+/* ---- In-chat search (1.4.0) ----
+   The strip in the pinned bar's place while a result is open: the query
+   and "N of M", ▲ / ▼ to step, ✕ to leave. */
+.search-strip .pinned-main {
+  padding-right: 132px;
+}
+
+.search-step,
+.search-close {
+  position: absolute;
+  top: 0;
+  width: 44px;
+  height: 42px;
+  color: #3a84cf;
+  text-align: center;
+  text-decoration: none;
+}
+
+#search-older {
+  right: 88px;
+}
+
+#search-newer {
+  right: 44px;
+}
+
+.search-step .icon-chevron {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 10px auto 0;
+}
+
+.search-step.disabled {
+  color: #c3cbd3;
+}
+
+.search-close {
+  right: 0;
+  color: #7d8a97;
+  font-size: 26px;
+  line-height: 40px;
+}
+
+.dark .search-step.disabled {
+  color: #3a4450;
+}
+
+.dark .search-close {
+  color: #8b96a2;
+}
+
+/* The search page: the total under the box */
+.chat-search-page #chat-search-total {
+  margin: 8px 10px 4px;
+}

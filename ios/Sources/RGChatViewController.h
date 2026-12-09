@@ -20,6 +20,10 @@
 + (void)clearMemory;
 // Opens at this message once loaded (0.5.5: search results, t.me posts).
 - (void)openAt:(long long)messageId;
+// A search result (1.4.0): opens at it with a strip in the pinned banner's
+// place: the query, "N of M", ▲ (older match) / ▼ (newer), ✕. found: the
+// search's answer so far ({ ids (newest first), total, next }).
+- (void)openAt:(long long)messageId search:(NSString *)query found:(NSDictionary *)found;
 // Album items in a row become one message (albumItems, ids), as in a chat.
 + (NSArray *)mergeAlbums:(NSArray *)messages;
 - (void)startForwardFrom:(long long)chatId ids:(NSString *)ids line:(NSString *)line;

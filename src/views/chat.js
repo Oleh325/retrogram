@@ -251,6 +251,17 @@ function quoteText(m) {
 // goes to the pin shown and then shows the one before it, scrolling shows
 // the closest pin above the middle of the screen. The pin icon opens
 // /chat/:id/pinned.
+// In-chat search (1.4.0), in the pinned bar's place while a search result
+// is open (?q=): "N of M" (app.js), ▲ to the older match, ▼ to the newer,
+// ✕ to leave. Without JavaScript its line opens the results again.
+function searchStrip(chat, query, q, qa) {
+  const results = '/chat/' + chat.id + '/search?q=' + encodeURIComponent(query) + qa;
+  return html`<div class="pinned-bar search-strip" id="search-strip" data-q="${query}" data-chat="${chat.id}" data-tq="${qa}">
+<a class="pinned-main" id="search-results" href="${results}"><span class="pinned-title">${query}</span><span class="pinned-text" id="search-count">Show the results</span></a>
+<a class="search-step" id="search-older" href="${results}" aria-label="Older">${icons.chevronUp}</a><a class="search-step" id="search-newer" href="${results}" aria-label="Newer">${icons.chevronDown}</a><a class="search-close" href="/chat/${chat.id}${q}" aria-label="Close">&#215;</a>
+</div>`;
+}
+
 function pinnedBar(chat, pinned, pins) {
   const list = pins.length ? pins : [pinned];
   const data = JSON.stringify(list.slice(0, 300).map(function (m) { return [m.id, quoteText(m).slice(0, 100)]; }));
@@ -655,7 +666,7 @@ function chatPage(opts) {
     title: title,
     subtitle: thread ? thread.subtitle : opts.subtitle || '',
     platform: opts.platform,
-    bodyClass: 'chat-page' + (pinned ? ' has-pinned' : '') + (strip ? ' compose-extra' : '') +
+    bodyClass: 'chat-page' + (pinned || opts.search ? ' has-pinned' : '') + (strip ? ' compose-extra' : '') +
       (opts.readOnly && opts.readOnly.join ? ' compose-tall' : ''),
     back: thread ? thread.back : { href: opts.backHref || '/chats', label: 'Chats' },
     // The title and picture open the chat's info (a topic: the group's).
@@ -664,7 +675,7 @@ function chatPage(opts) {
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
     body: html`
-${pinned ? pinnedBar(chat, pinned, opts.pins || []) : ''}
+${opts.search ? searchStrip(chat, opts.search, q, qa) : pinned ? pinnedBar(chat, pinned, opts.pins || []) : ''}
 ${thread && thread.root ? html`<ul class="messages thread-root">${thread.root}</ul><p class="thread-start" id="thread-start"${opts.messages.length ? '' : html` style="display:none"`}>Comments</p>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}${qa}" id="older">Older messages</a></p>` : ''}
 <ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId, back: '/chat/' + chat.id + q })}</ul>

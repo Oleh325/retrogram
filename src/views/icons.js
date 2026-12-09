@@ -53,4 +53,9 @@ const clock = svg('0 0 16 16', '<circle fill="none" stroke="currentColor" stroke
 // Heart, for unread reactions (white in the badge, red on the button).
 const heart = svg('0 0 16 16', '<path fill="currentColor" d="M8 14s-5.5-3.4-5.5-7.3C2.5 4.6 4 3 5.8 3 6.9 3 7.6 3.6 8 4.3 8.4 3.6 9.1 3 10.2 3 12 3 13.5 4.6 13.5 6.7 13.5 10.6 8 14 8 14z"/>', 'icon-heart');
 
-module.exports = { sticker, send, pin, pinList, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart };
+// In-chat search (1.4.0): up (older match), down (newer), a magnifier.
+const chevronUp = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5.5 15l6.5-6.5 6.5 6.5"/>', 'icon-chevron');
+const chevronDown = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5.5 9l6.5 6.5 6.5-6.5"/>', 'icon-chevron');
+const magnifier = svg('0 0 24 24', '<circle fill="none" stroke="currentColor" stroke-width="2.2" cx="10.5" cy="10.5" r="6"/><path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M15 15l5 5"/>', 'icon-magnifier');
+
+module.exports = { sticker, send, pin, pinList, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart, chevronUp, chevronDown, magnifier };

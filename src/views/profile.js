@@ -77,7 +77,8 @@ function infoPage(opts) {
   if (!user && info.description) details.push(infoRow('description', info.description));
   if (!user && link) details.push(infoRow('link', link.replace(/^https:\/\//, ''), link));
 
-  const actions = [row('/chat/' + chat.id + '#bottom', user ? 'Send message' : 'Open chat')];
+  // 1.4.0: Search messages right under it.
+  const actions = [row('/chat/' + chat.id + '#bottom', user ? 'Send message' : 'Open chat'), row('/chat/' + chat.id + '/search', 'Search messages')];
   if (!opts.saved) actions.push(muteSwitch(chat, opts.csrf, opts.muted));
   if (user && !info.self && !info.deleted && !info.isBot) {
     actions.push(row(base + '/contact' + bq, info.isContact ? 'Edit contact' : 'Add to contacts'));

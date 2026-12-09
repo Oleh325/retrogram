@@ -2574,6 +2574,102 @@
     }, 20);
   }
 
+  // ---- search in the chat (1.4.0) ----
+  // A search result opened (?q=): the strip in the pinned bar's place says
+  // "N of M" (1 = the newest match) and steps through them: ▲ the older
+  // one, ▼ the newer. One on this page is scrolled to, others open the
+  // chat there (keeping ?q=). The ids come 50 at a time (?json=1).
+  var searchStrip = byId('search-strip');
+  if (searchStrip) {
+    (function () {
+      var q = searchStrip.getAttribute('data-q');
+      var base = '/chat/' + searchStrip.getAttribute('data-chat') + '/search?q=' + encodeURIComponent(q) + (searchStrip.getAttribute('data-tq') || '');
+      var chatLink = '/chat/' + searchStrip.getAttribute('data-chat');
+      var tq = (searchStrip.getAttribute('data-tq') || '').replace(/^&/, '');
+      var found = /[?&]at=(\d+)/.exec(location.search);
+      var at = found ? found[1] : '';
+      var ids = [];
+      var total = 0;
+      var next = 0;
+      var loading = false;
+      var count = byId('search-count');
+      var older = byId('search-older');
+      var newer = byId('search-newer');
+
+      function index() {
+        return ids.indexOf(at);
+      }
+
+      function show() {
+        var i = index();
+        count.textContent = i === -1 ? (total ? total + (total === 1 ? ' match' : ' matches') : 'No matches') : (i + 1) + ' of ' + total;
+        older.className = 'search-step' + (i === -1 || (i >= ids.length - 1 && !next) ? ' disabled' : '');
+        newer.className = 'search-step' + (i <= 0 ? ' disabled' : '');
+      }
+
+      // The next 50 ids; then = after them (until the open one is among
+      // them, at most 20 batches).
+      function load(then, rounds) {
+        if (loading) {
+          return;
+        }
+        loading = true;
+        request('GET', base + '&json=1' + (next ? '&after=' + next : '') + '&t=' + now(), null, function (xhr) {
+          loading = false;
+          var data = null;
+          try { data = xhr.status === 200 ? JSON.parse(xhr.responseText) : null; } catch (e) { data = null; }
+          if (!data) {
+            return;
+          }
+          data.ids.forEach(function (id) { ids.push(String(id)); });
+          total = data.total || ids.length;
+          next = data.next || 0;
+          show();
+          if (then) {
+            then();
+          } else if (index() === -1 && next && (rounds || 0) < 20) {
+            load(null, (rounds || 0) + 1);
+          }
+        });
+      }
+
+      function go(id) {
+        at = id;
+        show();
+        var el = findMessage(id);
+        if (el) {
+          showMessage(el);
+          if (window.history && history.replaceState) {
+            history.replaceState(null, '', location.pathname + location.search.replace(/([?&]at=)\d+/, '$1' + id));
+          }
+          return;
+        }
+        location.href = chatLink + '?' + (tq ? tq + '&' : '') + 'at=' + id + '&q=' + encodeURIComponent(q);
+      }
+
+      older.onclick = function (e) {
+        e.preventDefault();
+        var i = index();
+        if (i === -1) {
+          return;
+        }
+        if (i + 1 < ids.length) {
+          go(ids[i + 1]);
+        } else if (next) {
+          load(function () { if (index() + 1 < ids.length) { go(ids[index() + 1]); } });
+        }
+      };
+      newer.onclick = function (e) {
+        e.preventDefault();
+        var i = index();
+        if (i > 0) {
+          go(ids[i - 1]);
+        }
+      };
+      load(null, 0);
+    })();
+  }
+
   // ---- the pinned bar (1.2.0) ----
   // It steps through the chat's pins (data-pins, newest first): it shows
   // the closest pin above the message a third down the screen (where a
@@ -3072,7 +3168,7 @@
       }
     };
     var pick = function (username) {
-      input.value = input.value.replace(/@(\w*)$/, '@' + username + ' ');
+      input.value = input.value.replace(/@([^\s@]*)$/, '@' + username + ' ');
       showSuggest(false);
     };
     var tapStart = null;
@@ -3109,7 +3205,7 @@
     };
     input.addEventListener('input', function () {
       clearTimeout(suggestTimer);
-      var m = /(?:^|\s)@(\w*)$/.exec(input.value);
+      var m = /(?:^|\s)@([^\s@]*)$/.exec(input.value);
       if (!m) {
         showSuggest(false);
         return;

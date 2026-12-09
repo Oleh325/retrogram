@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.4.0
+
+Search in a chat. (Needs server 1.4.0.)
+
+- Search Messages in a chat info's "..." menu: results as you type, with the match in
+  bold; a result opens the chat there
+- A strip under the header says which match it is ("3 of 12") and steps
+  to the older (▲) or newer (▼) one; ✕ closes it
+- @ suggestions in groups also match names ("@Богд" offers Bogdan's
+  @username), in any alphabet
+- A new app icon
+
 ## 1.3.1
 
 Offline sending, better. (Needs server 1.3.1.)

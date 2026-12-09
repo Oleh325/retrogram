@@ -14,6 +14,13 @@
 + (void)openSender:(NSDictionary *)message from:(UIViewController *)from;
 @end
 
+// Search in a chat's messages (1.4.0): a search box (results as you type,
+// the match in bold, more near the end); a tap opens the chat there with
+// the strip that steps through the matches. GET /api/v1/chat/:id/search.
+@interface RGChatSearchViewController : UITableViewController <UISearchBarDelegate>
+- (id)initWithChat:(NSDictionary *)chat;
+@end
+
 // Shared media of a chat (0.9.8): type photos (a grid of photos and
 // videos), voice, files or links; more load near the end.
 @interface RGSharedViewController : UITableViewController

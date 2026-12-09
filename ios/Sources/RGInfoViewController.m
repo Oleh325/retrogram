@@ -383,10 +383,13 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 - (NSArray *)menuActions {
     NSDictionary *i = self.rgInfo;
     NSMutableArray *a = [NSMutableArray array];
-    if ([i[@"saved"] boolValue]) return a;
+    // Search Messages (1.4.0) goes right after Send Message.
+    NSDictionary *search = @{ @"title": @"Search Messages", @"act": @"search" };
+    if ([i[@"saved"] boolValue]) { [a addObject:search]; return a; }
     if ([i[@"kind"] isEqual:@"user"]) {
-        if ([i[@"deleted"] boolValue]) return a;
+        if ([i[@"deleted"] boolValue]) { [a addObject:search]; return a; }
         [a addObject:@{ @"title": @"Send Message", @"act": @"message" }];
+        [a addObject:search];
         if ([i[@"self"] boolValue]) return a;
         BOOL isContact = [i[@"contact"] boolValue];
         [a addObject:@{ @"title": isContact ? @"Edit Contact" : @"Add to Contacts", @"act": @"contact" }];
@@ -398,6 +401,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     }
     NSString *what = [i[@"kind"] isEqual:@"channel"] ? @"Channel" : @"Group";
     [a addObject:@{ @"title": @"Send Message", @"act": @"message" }];
+    [a addObject:search];
     if ([i[@"canShare"] boolValue]) [a addObject:@{ @"title": @"Share Link", @"act": @"share" }];
     if ([i[@"canJoin"] boolValue]) [a addObject:@{ @"title": [@"Join " stringByAppendingString:what], @"act": @"join" }];
     if ([i[@"canLeave"] boolValue]) [a addObject:@{ @"title": [@"Leave " stringByAppendingString:what], @"act": @"leave", @"red": @YES }];
@@ -417,6 +421,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
 - (void)run:(NSString *)act {
     if ([act isEqual:@"message"]) openChatAt(self, self.rgChat, 0);
+    else if ([act isEqual:@"search"]) [self.navigationController pushViewController:[[RGChatSearchViewController alloc] initWithChat:self.rgChat] animated:YES];
     else if ([act isEqual:@"contact"]) [self editContact];
     else if ([act isEqual:@"share"]) [self share];
     else if ([act isEqual:@"delete"]) [self confirm:@"Delete Contact" title:nil tag:kSheetDelete];
@@ -773,6 +778,219 @@ static const NSInteger kGridColumns = 4;
     NSIndexPath *p = [self.tableView indexPathForRowAtPoint:[hold locationInView:self.tableView]];
     if (!p) return;
     openChatAt(self, self.rgChat, [self.rgItems[p.row][@"msg"][@"id"] longLongValue]);
+}
+
+@end
+
+
+#pragma mark - search in a chat (1.4.0)
+
+@interface RGChatSearchViewController ()
+@property (nonatomic, strong) NSDictionary *rgChat;
+@property (nonatomic, strong) UISearchBar *rgSearchBar;
+@property (nonatomic, strong) NSMutableArray *rgResults;   // { id, date, who, text, out }
+@property (nonatomic, copy) NSString *rgQuery;              // what the results are for
+@property (nonatomic, assign) NSInteger rgTotal, rgSeq;
+@property (nonatomic, assign) long long rgNext;
+@property (nonatomic, assign) BOOL rgLoading;
+@property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
+@property (nonatomic, strong) UILabel *rgNote;              // No matches / the error
+@end
+
+@implementation RGChatSearchViewController
+
+- (id)initWithChat:(NSDictionary *)chat {
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        _rgChat = chat;
+        _rgResults = [NSMutableArray array];
+        self.title = @"Search";
+    }
+    return self;
+}
+
+- (void)dealloc {
+    self.tableView.delegate = nil;
+    self.tableView.dataSource = nil;
+    self.rgSearchBar.delegate = nil;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
+    self.tableView.rowHeight = 58;
+    UISearchBar *bar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    bar.placeholder = @"Search messages";
+    bar.delegate = self;
+    bar.autocorrectionType = UITextAutocorrectionTypeNo;
+    bar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    if ([RGTheme dark]) bar.tintColor = [RGFormat hex:0x232b34];
+    self.tableView.tableHeaderView = bar;
+    self.rgSearchBar = bar;
+    UIView *foot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 60)];
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:
+        [RGTheme dark] ? UIActivityIndicatorViewStyleWhite : UIActivityIndicatorViewStyleGray];
+    spin.frame = foot.bounds;
+    spin.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    spin.hidesWhenStopped = YES;
+    [foot addSubview:spin];
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectInset(foot.bounds, 10, 0)];
+    note.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    note.textAlignment = NSTextAlignmentCenter;
+    note.numberOfLines = 2;
+    note.font = [UIFont systemFontOfSize:15];
+    note.textColor = RGColor(0x6d7884, 0x8b96a2);
+    note.backgroundColor = [UIColor clearColor];
+    [foot addSubview:note];
+    self.tableView.tableFooterView = foot;
+    self.rgSpinner = spin;
+    self.rgNote = note;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.rgQuery.length) [self.rgSearchBar becomeFirstResponder];
+}
+
+- (NSString *)trimmed {
+    return [self.rgSearchBar.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+// Searches 350 ms after the last key.
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(search) object:nil];
+    [self performSelector:@selector(search) withObject:nil afterDelay:0.35];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(search) object:nil];
+    [searchBar resignFirstResponder];
+    if (![[self trimmed] isEqualToString:self.rgQuery ?: @""]) [self search];
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [self.rgSearchBar resignFirstResponder];
+}
+
+- (void)search {
+    NSString *q = [self trimmed];
+    self.rgSeq++;
+    self.rgQuery = q;
+    [self.rgResults removeAllObjects];
+    self.rgNext = 0;
+    self.rgTotal = 0;
+    self.rgLoading = NO;
+    self.rgNote.text = @"";
+    [self.tableView reloadData];
+    if (q.length) [self load];
+    else [self.rgSpinner stopAnimating];
+}
+
+- (void)load {
+    if (self.rgLoading) return;
+    self.rgLoading = YES;
+    self.rgNote.text = @"";
+    [self.rgSpinner startAnimating];
+    NSInteger seq = self.rgSeq;
+    NSString *q = [self.rgQuery stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    q = [q stringByReplacingOccurrencesOfString:@"&" withString:@"%26"];
+    q = [q stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
+    q = [q stringByReplacingOccurrencesOfString:@"#" withString:@"%23"];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/search?q=%@%@", [self.rgChat[@"id"] longLongValue], q,
+        self.rgNext ? [NSString stringWithFormat:@"&after=%lld", self.rgNext] : @""];
+    __weak RGChatSearchViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGChatSearchViewController *me = weakSelf;
+        if (!me || seq != me.rgSeq) return;
+        me.rgLoading = NO;
+        [me.rgSpinner stopAnimating];
+        NSArray *results = [json isKindOfClass:[NSDictionary class]] && [json[@"results"] isKindOfClass:[NSArray class]] ? json[@"results"] : nil;
+        if (!results) {
+            me.rgNote.text = error ?: @"Couldn't search.";
+            return;
+        }
+        for (NSDictionary *r in results) if ([r isKindOfClass:[NSDictionary class]]) [me.rgResults addObject:r];
+        me.rgNext = [json[@"next"] longLongValue];
+        me.rgTotal = MAX([json[@"total"] integerValue], (NSInteger)me.rgResults.count);
+        if (!me.rgResults.count) me.rgNote.text = [NSString stringWithFormat:@"Nothing found for “%@”.", me.rgQuery];
+        [me.tableView reloadData];
+    }];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.rgResults.count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return self.rgResults.count ? [NSString stringWithFormat:@"%ld %@", (long)self.rgTotal, self.rgTotal == 1 ? @"message" : @"messages"] : nil;
+}
+
+// The text around the first match, the match in bold.
+- (NSAttributedString *)snippet:(NSString *)text {
+    text = [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+    NSRange r = self.rgQuery.length ? [text rangeOfString:self.rgQuery options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch] : NSMakeRange(NSNotFound, 0);
+    if (r.location != NSNotFound && r.location > 25) {
+        NSUInteger cut = r.location - 20;
+        NSRange space = [text rangeOfString:@" " options:0 range:NSMakeRange(cut, r.location - cut)];
+        if (space.location != NSNotFound) cut = space.location + 1;
+        cut = [text rangeOfComposedCharacterSequenceAtIndex:cut].location;
+        text = [@"…" stringByAppendingString:[text substringFromIndex:cut]];
+        r.location = r.location - cut + 1;
+    }
+    UIColor *gray = RGColor(0x6d7884, 0x8b96a2);
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: [UIFont systemFontOfSize:14], NSForegroundColorAttributeName: gray }];
+    if (r.location != NSNotFound && NSMaxRange(r) <= text.length)
+        [s addAttributes:@{ NSFontAttributeName: [UIFont boldSystemFontOfSize:14], NSForegroundColorAttributeName: RGColor(0x000000, 0xe8eaed) } range:r];
+    return s;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"found"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"found"];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+        cell.backgroundColor = RGColor(0xffffff, 0x1b2128);
+        UILabel *when = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 70, 20)];
+        when.textAlignment = NSTextAlignmentRight;
+        when.font = [UIFont systemFontOfSize:13];
+        when.backgroundColor = [UIColor clearColor];
+        cell.accessoryView = when;
+    }
+    NSDictionary *r = self.rgResults[indexPath.row];
+    cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
+    cell.textLabel.text = str(r[@"who"]);
+    cell.detailTextLabel.attributedText = [self snippet:str(r[@"text"])];
+    UILabel *when = (UILabel *)cell.accessoryView;
+    when.textColor = RGColor(0x6d7884, 0x8b96a2);
+    when.text = [RGFormat listTime:[r[@"date"] doubleValue]];
+    if (indexPath.row >= (NSInteger)self.rgResults.count - 10 && self.rgNext) [self load];
+    return cell;
+}
+
+// Opens the chat at the match: back to its screen when it's in the stack
+// (the info was opened from it), else a new one.
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    [self.rgSearchBar resignFirstResponder];
+    long long msg = [self.rgResults[indexPath.row][@"id"] longLongValue];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSDictionary *r in self.rgResults) if (r[@"id"]) [ids addObject:r[@"id"]];
+    NSDictionary *found = @{ @"ids": ids, @"total": @(self.rgTotal), @"next": @(self.rgNext) };
+    UINavigationController *nav = self.navigationController;
+    long long chatId = [self.rgChat[@"id"] longLongValue];
+    NSArray *stack = nav.viewControllers;
+    for (NSInteger i = (NSInteger)stack.count - 1; i >= 0; i--) {
+        UIViewController *vc = stack[i];
+        if ([vc isKindOfClass:[RGChatViewController class]] && ((RGChatViewController *)vc).rgChatId == chatId) {
+            [(RGChatViewController *)vc openAt:msg search:self.rgQuery found:found];
+            [nav popToViewController:vc animated:YES];
+            return;
+        }
+    }
+    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:self.rgChat];
+    [vc openAt:msg search:self.rgQuery found:found];
+    [nav pushViewController:vc animated:YES];
 }
 
 @end

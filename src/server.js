@@ -31,7 +31,7 @@ const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
 const { emojify, emojiPng, emojiImage, emojiUrl } = require('./emoji');
 const { forwardPage } = require('./views/forward');
-const { searchResults, messageRows, searchPage } = require('./views/search');
+const { searchResults, messageRows, searchPage, chatResultRows, chatSearchPage, messageLine } = require('./views/search');
 const { menuPage } = require('./views/menu');
 const { settingsPage, profilePage, cropPage } = require('./views/settings');
 const sharp = require('sharp');
@@ -2406,6 +2406,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
     pins: pins,
     forward: opts.forward,
     reply: opts.reply,
+    search: opts.search || '',
     readOnly: postBlockIn(tg, chat, thread),
     autoLimits: res.locals.prefs.autoPhotos ? await tg.autoDownloadLimits() : null,
     subtitle: tg.chatSubtitle(chat),
@@ -2454,7 +2455,8 @@ app.get('/chat/:id', async function (req, res) {
     // A forum opens at its topics; a message link opens its topic there.
     const m = aroundId ? await tg.getMessage(chat.id, aroundId) : null;
     if (m && m.topic_id && m.topic_id._ === 'messageTopicForum') {
-      return res.redirect(303, '/chat/' + chat.id + '?topic=' + m.topic_id.forum_topic_id + '&at=' + aroundId);
+      return res.redirect(303, '/chat/' + chat.id + '?topic=' + m.topic_id.forum_topic_id + '&at=' + aroundId +
+        (req.query.q ? '&q=' + encodeURIComponent(String(req.query.q).slice(0, 64)) : ''));
     }
     return renderTopics(req, res, tg, chat);
   }
@@ -2468,7 +2470,9 @@ app.get('/chat/:id', async function (req, res) {
   const replyMsg = replyId && !forward && !postBlockIn(tg, chat, thread) ? await tg.getMessage(chat.id, replyId) : null;
   const reply = replyMsg ? { id: replyMsg.id, title: 'Reply to ' + tg.senderName(replyMsg), text: quoteLine(replyMsg) } : null;
   await renderChat(req, res, tg, chat, { beforeId: beforeId || 0, aroundId: aroundId || 0, forward: forward, thread: thread, reply: reply,
-    latest: !!req.query.latest, draft: draft ? draft.text : '' });
+    latest: !!req.query.latest, draft: draft ? draft.text : '',
+    // A search result opened (1.4.0): the strip that steps through them.
+    search: String(req.query.q || '').replace(/\s+/g, ' ').trim().slice(0, 64) });
 });
 
 // ---- Topics (forum groups) and comments (channel posts) ----
@@ -2903,6 +2907,56 @@ app.get(['/chat/:id/pinned', '/api/v1/chat/:id/pinned'], async function (req, re
     return res.json({ messages: list.slice().reverse().map(function (m) { return apiMessage(tg, chat, m, replies); }) });
   }
   send(res, pinnedPage(res.locals.platform, chat, list, tg, replies));
+});
+
+// ---- Search in a chat (1.4.0) ----------------------------------------------
+// /chat/:id/search?q=&after=<id> (and ?topic= / ?thread=&from=&post= as
+// for the chat: `from` is the comments' channel there, so the next batch
+// starts `after`): the page; with XHR just the rows (X-Total); ?json=1 the ids
+// for stepping in the chat ({ ids, total, next }). /api/v1/...: { results:
+// [{ id, date, who, text, out }], total, next } for the app.
+app.get(['/chat/:id/search', '/api/v1/chat/:id/search'], async function (req, res) {
+  const api = req.path.indexOf('/api/') === 0;
+  const tg = await readyClient(req);
+  if (!tg) return api || isXhr(req) ? res.status(401).json({ error: 'login', message: 'Log in first.' }) : res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return api || isXhr(req) ? res.status(404).json({ error: 'not_found', message: 'Chat not found.' }) : chatNotFound(res);
+  const thread = await threadOf(req.query, tg, chat);
+  const query = String(req.query.q || '').replace(/\s+/g, ' ').trim().slice(0, 64);
+  const after = parseId(String(req.query.after || '')) || 0;
+  let found = { messages: [], total: 0, next: 0 };
+  if (query) {
+    try {
+      found = await tg.searchChat(chat.id, query, after, thread);
+    } catch (err) {
+      if (api || isXhr(req)) return res.status(502).json({ error: 'telegram', message: describeError(err) });
+    }
+  }
+  res.set('Cache-Control', 'no-store');
+  if (api) {
+    return res.json({
+      results: found.messages.map(function (m) {
+        return { id: m.id, date: m.date, out: !!m.is_outgoing, who: m.is_outgoing ? 'You' : tg.senderName(m), text: messageLine(m) };
+      }),
+      total: found.total, next: found.next
+    });
+  }
+  if (req.query.json) return res.json({ ids: found.messages.map(function (m) { return m.id; }), total: found.total, next: found.next });
+  const base = chatHref(chat, thread);
+  const searchBase = '/chat/' + chat.id + '/search?q=' + encodeURIComponent(query) + (thread ? '&' + thread.query : '');
+  const rows = chatResultRows(chat, found, query, tg, base, searchBase);
+  if (isXhr(req)) {
+    res.set('X-Total', String(found.total));
+    return send(res, rows.__raw);
+  }
+  const fields = {};
+  if (thread) thread.query.split('&').forEach(function (pair) {
+    const kv = pair.split('=');
+    if (kv[0]) fields[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+  });
+  const title = tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account');
+  send(res, chatSearchPage(res.locals.platform, chat, title, query, found.total, rows, base, fields));
 });
 
 // ---- Scheduled messages (0.9.5) --------------------------------------------
