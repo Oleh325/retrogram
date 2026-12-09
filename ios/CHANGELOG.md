@@ -3,6 +3,19 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.3.0
+
+Offline sending. (Needs server 1.3.0.)
+
+- Messages, replies, photos and videos, stickers and GIFs sent without a
+  connection wait on the phone with a clock and go in their order once
+  the server can be reached, also after the app was closed
+- Photos and videos keep uploading after leaving the chat, and for a few
+  minutes after leaving the app
+- A message the server refuses says "Not sent"; a tap offers Try Again
+  or Delete (a waiting one: Try Now or Delete)
+- A message whose answer got lost isn't sent twice when it's tried again
+
 ## 1.2.1
 
 - A date line no longer comes again after every service message ("You

@@ -904,6 +904,31 @@ publish the IPA (`.github/workflows/app-release.yml`).
   (`offset`). GIF items carry `media` (`/api/v1/gif/<file id>/<unique
   id>`, served like `/media` from `offeredGif`), loaded by RGMedia and
   looped in view (`RGLoopView`, at most 4).
+- **1.3.0 (offline sending):** new messages, replies, photos / videos
+  and stickers / GIFs go through `RGOutbox` (a queue in
+  `Library/Outbox/queue.json`, file names relative: the app's folder
+  moves on updates), not straight from the chat. One request at a time,
+  the first waiting item of each chat (later ones in a chat wait for it).
+  A status 0 / 5xx / 401 / 403 / 409 / 429 (or a non-JSON 2xx) means
+  "try again" (2 s doubling to 30 s, sooner when SCNetworkReachability
+  says the server's host is reachable, and on becoming active); other
+  4xx mark the item `failed` ("Not sent !", tap: Try Again / Delete).
+  Each POST carries `client_id` (the item's uid): the server's
+  `sendOnce` (per session, 300 kept) answers a repeat without sending
+  again. A missing upload token answers `{ error: 'expired' }` and the
+  outbox uploads again (at most twice; tokens older than 20 h too).
+  Uploads moved into the outbox as well (`upload:chat:`, state
+  preparing / uploading / waiting / processing / ready / error + `hard`),
+  posting `RGAttachmentChanged`; picked files are written straight into
+  `Library/Outbox` (`prepared:`), unreferenced ones there go after an
+  hour. While there's work the outbox holds a background task. The chat
+  shows `pendingIn:thread:` at the end of every list (`withQueued:`,
+  rows keyed by `uid`; photos through `RGImages useLocal:` on
+  `rg-local://<uid>/<i>` URLs, stickers from the panel's `_item`), skips
+  polls while the outbox sends there (`isSendingIn:`), and applies the
+  send's answer on `RGOutboxSent`. Edits, forwards and scheduled
+  messages still go straight to `/send`. `showLogin:` clears the queue,
+  except when it's shown only because the server couldn't be reached.
 - **1.1.18 (app fixes):** a downloaded GIF in a chat plays whenever it's
   in view (not only with auto-download), and a stopped inline player posts
   `RGInlineFreed` so a waiting one starts (3 at a time). Media just sent

@@ -1,0 +1,530 @@
+#import "RGOutbox.h"
+#import "RGAPI.h"
+#import "RGImages.h"
+#import <SystemConfiguration/SystemConfiguration.h>
+
+NSString * const RGOutboxChanged = @"RGOutboxChanged";
+NSString * const RGOutboxSent = @"RGOutboxSent";
+NSString * const RGOutboxFailed = @"RGOutboxFailed";
+NSString * const RGAttachmentChanged = @"RGAttachmentChanged";
+
+// The server keeps an upload for 24 hours: older tokens are uploaded again.
+static const NSTimeInterval kTokenLife = 20 * 3600;
+// What of an attachment is kept on disk (file names, not paths: the app's
+// folder moves when it's updated).
+static NSString * const kQueueFile = @"queue.json";
+
+@interface RGOutbox ()
+@property (nonatomic, strong) NSMutableArray *items;
+@property (nonatomic, strong) NSMutableArray *uploads;   // attachments being (or to be) uploaded
+@property (nonatomic, strong) NSMutableDictionary *sendingItem;
+@property (nonatomic, assign) NSTimeInterval retryDelay;
+@property (nonatomic, assign) BOOL retryScheduled;
+@property (nonatomic, assign) UIBackgroundTaskIdentifier background;
+@property (nonatomic, assign) SCNetworkReachabilityRef reach;
+@property (nonatomic, copy) NSString *reachHost;
+@end
+
+@implementation RGOutbox
+
++ (RGOutbox *)shared {
+    static RGOutbox *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[RGOutbox alloc] init]; });
+    return shared;
+}
+
++ (NSString *)folder {
+    static NSString *dir;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *lib = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
+        dir = [lib[0] stringByAppendingPathComponent:@"Outbox"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    });
+    return dir;
+}
+
+- (id)init {
+    if ((self = [super init])) {
+        _items = [NSMutableArray array];
+        _uploads = [NSMutableArray array];
+        _retryDelay = 2;
+        _background = UIBackgroundTaskInvalid;
+        [self load];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(becameActive)
+            name:UIApplicationDidBecomeActiveNotification object:nil];
+        // (After launch: the session's state is asked first.)
+        [self performSelector:@selector(kick) withObject:nil afterDelay:1.5];
+    }
+    return self;
+}
+
+- (void)becameActive {
+    self.retryDelay = 2;
+    [self kick];
+}
+
+#pragma mark - kept on disk
+
+- (NSString *)queuePath {
+    return [[RGOutbox folder] stringByAppendingPathComponent:kQueueFile];
+}
+
+- (void)save {
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:self.items.count];
+    for (NSDictionary *item in self.items) {
+        NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+        for (NSString *k in @[@"uid", @"chat", @"thread", @"path", @"fields", @"show", @"reply", @"date", @"failed"])
+            if (item[k]) kept[k] = item[k];
+        NSMutableArray *as = [NSMutableArray array];
+        for (NSDictionary *a in item[@"attachments"]) {
+            NSMutableDictionary *k = [NSMutableDictionary dictionary];
+            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h"]) if (a[key]) k[key] = a[key];
+            for (NSString *key in @[@"file", @"preview"])
+                if ([a[key] isKindOfClass:[NSString class]]) k[key] = [a[key] lastPathComponent];
+            [as addObject:k];
+        }
+        kept[@"attachments"] = as;
+        [out addObject:kept];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+    [data writeToFile:[self queuePath] atomically:YES];
+}
+
+- (void)load {
+    NSString *folder = [RGOutbox folder];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSData *data = [NSData dataWithContentsOfFile:[self queuePath]];
+    NSArray *list = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:NULL] : nil;
+    NSMutableSet *used = [NSMutableSet setWithObject:kQueueFile];
+    if ([list isKindOfClass:[NSArray class]]) for (NSMutableDictionary *item in list) {
+        if (![item isKindOfClass:[NSMutableDictionary class]] || ![item[@"uid"] isKindOfClass:[NSString class]]) continue;
+        NSArray *had = [item[@"attachments"] isKindOfClass:[NSArray class]] ? item[@"attachments"] : @[];
+        NSMutableArray *as = [NSMutableArray array];
+        for (NSMutableDictionary *a in had) {
+            if (![a isKindOfClass:[NSMutableDictionary class]] || ![a[@"file"] isKindOfClass:[NSString class]]) continue;
+            NSString *file = [folder stringByAppendingPathComponent:a[@"file"]];
+            if (![fm fileExistsAtPath:file]) continue;
+            [used addObject:a[@"file"]];
+            a[@"file"] = file;
+            if ([a[@"preview"] isKindOfClass:[NSString class]]) {
+                [used addObject:a[@"preview"]];
+                a[@"preview"] = [folder stringByAppendingPathComponent:a[@"preview"]];
+            }
+            a[@"chat"] = item[@"chat"];
+            a[@"queued"] = @YES;
+            // (An upload's state is asked again: a video may have been
+            // still being prepared on the server.)
+            a[@"state"] = a[@"token"] ? @"processing" : @"waiting";
+            [as addObject:a];
+            [self.uploads addObject:a];
+        }
+        NSString *text = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"][@"text"] : nil;
+        if (had.count && !as.count && ![text length]) continue;   // (nothing left to send)
+        item[@"attachments"] = as;
+        if (!item[@"thread"]) item[@"thread"] = @"";
+        [self.items addObject:item];
+    }
+    // Files nothing needs any more (picked and left, sent a while ago) go
+    // after an hour.
+    for (NSString *name in [fm contentsOfDirectoryAtPath:folder error:NULL]) {
+        if ([used containsObject:name]) continue;
+        NSString *path = [folder stringByAppendingPathComponent:name];
+        NSDate *changed = [[fm attributesOfItemAtPath:path error:NULL] fileModificationDate];
+        if (!changed || -[changed timeIntervalSinceNow] > 3600) [fm removeItemAtPath:path error:NULL];
+    }
+}
+
+#pragma mark - the queue
+
+- (void)add:(NSMutableDictionary *)item {
+    item[@"uid"] = [NSString stringWithFormat:@"%08x%08x-%08x", arc4random(), arc4random(), arc4random()];
+    item[@"date"] = @((long long)[[NSDate date] timeIntervalSince1970]);
+    if (!item[@"thread"]) item[@"thread"] = @"";
+    NSMutableArray *as = [NSMutableArray array];
+    for (NSMutableDictionary *a in item[@"attachments"] ?: @[]) {
+        a[@"queued"] = @YES;
+        [as addObject:a];
+        if (![self.uploads containsObject:a]) [self.uploads addObject:a];
+    }
+    item[@"attachments"] = as;
+    [self.items addObject:item];
+    [self save];
+    [self changedChat:item[@"chat"]];
+    [self pump];
+}
+
+- (NSDictionary *)itemWithId:(NSString *)uid {
+    for (NSDictionary *item in self.items) if ([item[@"uid"] isEqualToString:uid]) return item;
+    return nil;
+}
+
+- (BOOL)isSendingIn:(long long)chat {
+    return self.sendingItem && [self.sendingItem[@"chat"] longLongValue] == chat;
+}
+
+static NSString *durationText(long d) {
+    return [NSString stringWithFormat:@"%ld:%02ld", d / 60, d % 60];
+}
+
+- (NSArray *)pendingIn:(long long)chat thread:(NSString *)thread {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *item in self.items) {
+        if ([item[@"chat"] longLongValue] != chat || ![item[@"thread"] isEqualToString:thread ?: @""]) continue;
+        NSDictionary *f = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"] : @{};
+        NSString *text = [f[@"text"] isKindOfClass:[NSString class]] ? f[@"text"] : @"";
+        NSMutableDictionary *base = [@{ @"id": @0, @"uid": item[@"uid"], @"date": item[@"date"] ?: @0, @"out": @YES,
+            @"sender": @"", @"text": @"", @"service": [NSNull null], @"edited": @NO, @"read": @NO,
+            @"state": item[@"failed"] ? @"failed" : @"sending" } mutableCopy];
+        if ([item[@"reply"] isKindOfClass:[NSDictionary class]]) base[@"reply"] = item[@"reply"];
+        NSArray *as = item[@"attachments"];
+        if (as.count) {
+            // One message per photo or video (an album when there are
+            // more), each showing the file on the phone.
+            for (NSUInteger i = 0; i < as.count; i++) {
+                NSDictionary *a = as[i];
+                NSMutableDictionary *m = [base mutableCopy];
+                if (i == 0) m[@"text"] = text;
+                if (as.count > 1) m[@"album"] = item[@"uid"];
+                NSString *url = [NSString stringWithFormat:@"rg-local://%@/%u", item[@"uid"], (unsigned)i];
+                BOOL video = [a[@"kind"] isEqual:@"video"];
+                NSString *picture = video ? a[@"preview"] : a[@"file"];
+                if ([picture isKindOfClass:[NSString class]]) [RGImages useLocal:picture forURL:url];
+                CGFloat w = [a[@"w"] floatValue], h = [a[@"h"] floatValue];
+                if (w < 1 || h < 1) w = h = 230;
+                NSMutableDictionary *photo = [@{ @"w": @(w), @"h": @(h), @"src": url, @"full": url, @"cached": @YES } mutableCopy];
+                if (video && [a[@"duration"] longValue] > 0) photo[@"label"] = durationText([a[@"duration"] longValue]);
+                m[@"photo"] = photo;
+                [out addObject:m];
+            }
+            continue;
+        }
+        NSDictionary *show = [item[@"show"] isKindOfClass:[NSDictionary class]] ? item[@"show"] : nil;
+        if (show[@"sticker"]) base[@"sticker"] = show[@"sticker"];
+        else if (show[@"photo"]) base[@"photo"] = show[@"photo"];
+        else base[@"text"] = text.length ? text : @"Sticker";
+        [out addObject:base];
+    }
+    return out;
+}
+
+- (void)retry:(NSString *)uid {
+    NSMutableDictionary *item = (NSMutableDictionary *)[self itemWithId:uid];
+    if (!item) return;
+    [item removeObjectForKey:@"failed"];
+    [item removeObjectForKey:@"expiredTries"];
+    for (NSMutableDictionary *a in item[@"attachments"]) {
+        if (![a[@"hard"] boolValue]) continue;
+        [a removeObjectForKey:@"hard"];
+        [a removeObjectForKey:@"error"];
+        [a removeObjectForKey:@"token"];
+        a[@"state"] = @"waiting";
+    }
+    self.retryDelay = 2;
+    [self save];
+    [self changedChat:item[@"chat"]];
+    [self pump];
+}
+
+- (void)cancel:(NSString *)uid {
+    NSMutableDictionary *item = (NSMutableDictionary *)[self itemWithId:uid];
+    if (!item || item == self.sendingItem) return;   // (on its way: it goes)
+    for (NSMutableDictionary *a in item[@"attachments"]) [self drop:a];
+    [self.items removeObject:item];
+    [self save];
+    [self changedChat:item[@"chat"]];
+    [self pump];
+}
+
+- (void)clear {
+    for (NSMutableDictionary *a in [self.uploads copy]) [self drop:a];
+    for (NSDictionary *item in self.items) for (NSMutableDictionary *a in item[@"attachments"]) [self drop:a];
+    [self.items removeAllObjects];
+    self.sendingItem = nil;
+    [self save];
+    [self updateBackground];
+}
+
+- (void)changedChat:(NSNumber *)chat {
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGOutboxChanged object:nil userInfo:@{ @"chat": chat ?: @0 }];
+}
+
+- (void)fail:(NSMutableDictionary *)item message:(NSString *)message {
+    item[@"failed"] = message.length ? message : @"Couldn't send it.";
+    [self save];
+    [self changedChat:item[@"chat"]];
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGOutboxFailed object:nil
+        userInfo:@{ @"chat": item[@"chat"] ?: @0, @"thread": item[@"thread"] ?: @"", @"message": item[@"failed"] }];
+}
+
+// Connection trouble (or the server busy / restarting / locked): try again
+// later. Anything else the server says is a refusal.
+static BOOL retryable(NSInteger status) {
+    return status == 0 || status >= 500 || status == 401 || status == 403 || status == 408 || status == 409 || status == 429;
+}
+
+#pragma mark - sending
+
+// Sends the first item of each chat whose photos and videos are on the
+// server (one request at a time; later ones in a chat wait for it).
+- (void)pump {
+    if (!self.sendingItem) {
+        NSMutableSet *busyChats = [NSMutableSet set];
+        for (NSMutableDictionary *item in [self.items copy]) {
+            if (item[@"failed"] || [busyChats containsObject:item[@"chat"]]) continue;
+            [busyChats addObject:item[@"chat"]];
+            if (![self ready:item]) continue;
+            [self send:item];
+            break;
+        }
+    }
+    [self updateBackground];
+}
+
+- (BOOL)ready:(NSMutableDictionary *)item {
+    BOOL ok = YES;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    for (NSMutableDictionary *a in item[@"attachments"]) {
+        if ([a[@"hard"] boolValue]) {
+            [self fail:item message:a[@"error"]];
+            return NO;
+        }
+        if (a[@"token"] && now - [a[@"tokenAt"] doubleValue] > kTokenLife) {
+            [a removeObjectForKey:@"token"];
+            a[@"state"] = @"waiting";
+        }
+        if (!a[@"token"]) {
+            ok = NO;
+            if (a[@"file"] && ![a[@"busy"] boolValue]) [self startUpload:a];
+            continue;
+        }
+        if (![a[@"state"] isEqual:@"ready"]) {
+            ok = NO;
+            if (![a[@"polling"] boolValue]) [self poll:a];
+        }
+    }
+    return ok;
+}
+
+- (NSString *)pathFor:(NSDictionary *)item sub:(NSString *)sub {
+    NSString *thread = item[@"thread"];
+    return [NSString stringWithFormat:@"/api/v1/chat/%@%@%@%@", item[@"chat"], sub, thread.length ? @"?" : @"", thread ?: @""];
+}
+
+- (void)send:(NSMutableDictionary *)item {
+    self.sendingItem = item;
+    NSMutableDictionary *fields = [item[@"fields"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    fields[@"client_id"] = item[@"uid"];
+    NSMutableArray *tokens = [NSMutableArray array];
+    for (NSDictionary *a in item[@"attachments"]) [tokens addObject:a[@"token"]];
+    if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
+    [[RGAPI shared] post:[self pathFor:item sub:item[@"path"] ?: @"/send"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        self.sendingItem = nil;
+        if (status < 300 && [json isKindOfClass:[NSDictionary class]]) {
+            [self sent:item answer:json];
+        } else if ([json isKindOfClass:[NSDictionary class]] && [json[@"error"] isEqual:@"expired"] && [item[@"expiredTries"] integerValue] < 2) {
+            // The server no longer has an upload: they go again.
+            item[@"expiredTries"] = @([item[@"expiredTries"] integerValue] + 1);
+            for (NSMutableDictionary *a in item[@"attachments"]) { [a removeObjectForKey:@"token"]; a[@"state"] = @"waiting"; }
+            [self save];
+        } else if (retryable(status) || status < 300) {
+            if (status == 403) [RGAPI shared].csrf = nil;   // (a new session's token)
+            [self later];
+        } else {
+            [self fail:item message:error];
+        }
+        [self pump];
+    }];
+}
+
+- (void)sent:(NSMutableDictionary *)item answer:(NSDictionary *)answer {
+    self.retryDelay = 2;
+    [self.items removeObject:item];
+    [self save];
+    // (The files stay a while: the chat shows the sent photos from them.)
+    NSArray *files = [item[@"attachments"] valueForKey:@"file"];
+    NSArray *previews = [item[@"attachments"] valueForKey:@"preview"];
+    for (NSMutableDictionary *a in item[@"attachments"]) [self.uploads removeObject:a];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        for (id f in [files arrayByAddingObjectsFromArray:previews])
+            if ([f isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f error:NULL];
+    });
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGOutboxSent object:nil
+        userInfo:@{ @"chat": item[@"chat"] ?: @0, @"thread": item[@"thread"] ?: @"", @"answer": answer, @"item": item }];
+}
+
+// Again in 2, 4, 8... up to 30 seconds, or as soon as the network says
+// the server can be reached.
+- (void)later {
+    [self watchNetwork];
+    if (self.retryScheduled) return;
+    self.retryScheduled = YES;
+    NSTimeInterval delay = self.retryDelay;
+    self.retryDelay = MIN(30, delay * 2);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.retryScheduled = NO;
+        [self kick];
+    });
+}
+
+- (void)kick {
+    for (NSMutableDictionary *a in [self.uploads copy])
+        if ([a[@"state"] isEqual:@"waiting"] && a[@"file"] && ![a[@"busy"] boolValue]) [self startUpload:a];
+    [self pump];
+}
+
+static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityFlags flags, void *info) {
+    if (!(flags & kSCNetworkReachabilityFlagsReachable)) return;
+    RGOutbox *outbox = [RGOutbox shared];
+    outbox.retryDelay = 2;
+    [outbox kick];
+}
+
+- (void)watchNetwork {
+    NSString *host = [NSURL URLWithString:[[RGAPI shared] server]].host;
+    if (!host.length || [host isEqualToString:self.reachHost]) return;
+    if (self.reach) {
+        SCNetworkReachabilitySetCallback(self.reach, NULL, NULL);
+        SCNetworkReachabilitySetDispatchQueue(self.reach, NULL);
+        CFRelease(self.reach);
+        self.reach = NULL;
+    }
+    self.reachHost = host;
+    self.reach = SCNetworkReachabilityCreateWithName(NULL, host.UTF8String);
+    if (!self.reach) return;
+    SCNetworkReachabilitySetCallback(self.reach, reachChanged, NULL);
+    SCNetworkReachabilitySetDispatchQueue(self.reach, dispatch_get_main_queue());
+}
+
+#pragma mark - uploads
+
+- (void)changedAttachment:(NSMutableDictionary *)a error:(NSString *)error {
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGAttachmentChanged object:a userInfo:error ? @{ @"error": error } : nil];
+}
+
+- (void)upload:(NSMutableDictionary *)a chat:(long long)chat {
+    a[@"chat"] = @(chat);
+    if (![self.uploads containsObject:a]) [self.uploads addObject:a];
+    if ([a[@"queued"] boolValue]) {
+        // (Its file is known now: kept, and the waiting message shows it.)
+        [self save];
+        [self changedChat:a[@"chat"]];
+    }
+    if (a[@"file"] && !a[@"token"] && ![a[@"busy"] boolValue]) [self startUpload:a];
+    [self pump];
+}
+
+- (void)startUpload:(NSMutableDictionary *)a {
+    if ([a[@"dropped"] boolValue] || [a[@"busy"] boolValue] || [a[@"hard"] boolValue]) return;
+    NSData *data = [NSData dataWithContentsOfFile:a[@"file"] options:NSDataReadingMappedIfSafe error:NULL];
+    if (!data.length) {
+        a[@"state"] = @"error";
+        a[@"hard"] = @YES;
+        a[@"error"] = @"A photo or video isn't on the phone any more. Pick it again.";
+        [self changedAttachment:a error:a[@"error"]];
+        [self pump];
+        return;
+    }
+    a[@"busy"] = @YES;
+    a[@"state"] = @"uploading";
+    [self changedAttachment:a error:nil];
+    [self updateBackground];
+    BOOL video = [a[@"kind"] isEqual:@"video"];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/upload", a[@"chat"]];
+    [[RGAPI shared] upload:path name:@"file" data:data type:video ? @"video/mp4" : @"image/jpeg" done:^(NSInteger status, id json, NSString *error) {
+        [a removeObjectForKey:@"busy"];
+        if ([a[@"dropped"] boolValue]) { [self updateBackground]; return; }
+        if ([json isKindOfClass:[NSDictionary class]] && [json[@"token"] isKindOfClass:[NSString class]]) {
+            a[@"token"] = json[@"token"];
+            a[@"tokenAt"] = @([[NSDate date] timeIntervalSince1970]);
+            BOOL processing = [json[@"status"] isEqual:@"processing"];
+            a[@"state"] = processing ? @"processing" : @"ready";
+            if ([a[@"queued"] boolValue]) [self save];
+            [self changedAttachment:a error:nil];
+            if (processing) [self poll:a];
+            [self pump];
+            return;
+        }
+        if (retryable(status) || status < 300) {
+            if (status == 403) [RGAPI shared].csrf = nil;
+            a[@"state"] = @"waiting";
+            [self changedAttachment:a error:nil];
+            [self later];
+            [self updateBackground];
+            return;
+        }
+        a[@"state"] = @"error";
+        a[@"hard"] = @YES;
+        a[@"error"] = error ?: @"The upload failed.";
+        [self changedAttachment:a error:a[@"error"]];
+        [self pump];
+    }];
+}
+
+// A video being prepared on the server: its progress until it's ready.
+- (void)poll:(NSMutableDictionary *)a {
+    a[@"polling"] = @YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([a[@"dropped"] boolValue] || !a[@"token"]) { [a removeObjectForKey:@"polling"]; return; }
+        NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/upload/%@/state", a[@"chat"], a[@"token"]];
+        [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+            [a removeObjectForKey:@"polling"];
+            if ([a[@"dropped"] boolValue]) return;
+            NSString *state = [json isKindOfClass:[NSDictionary class]] ? json[@"status"] : nil;
+            if ([state isEqual:@"ready"]) {
+                a[@"state"] = @"ready";
+            } else if (status == 404) {
+                // (Gone from the server: it goes up again.)
+                [a removeObjectForKey:@"token"];
+                a[@"state"] = @"waiting";
+                [self startUpload:a];
+            } else if ([state isEqual:@"error"]) {
+                a[@"state"] = @"error";
+                a[@"hard"] = @YES;
+                a[@"error"] = [json[@"error"] length] ? json[@"error"] : @"The video couldn't be prepared for sending.";
+                [self changedAttachment:a error:a[@"error"]];
+                [self pump];
+                return;
+            } else {
+                if ([json isKindOfClass:[NSDictionary class]] && json[@"progress"]) a[@"progress"] = json[@"progress"];
+                [self poll:a];   // (also when the connection dropped)
+            }
+            [self changedAttachment:a error:nil];
+            [self pump];
+        }];
+    });
+}
+
+- (void)drop:(NSMutableDictionary *)a {
+    a[@"dropped"] = @YES;
+    [self.uploads removeObject:a];
+    for (NSString *k in @[@"file", @"preview"])
+        if ([a[k] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:a[k] error:NULL];
+    [self updateBackground];
+}
+
+#pragma mark - background
+
+// While something is on its way, iOS gives the app some minutes after
+// leaving it (beginBackgroundTask).
+- (BOOL)hasWork {
+    if (self.sendingItem) return YES;
+    for (NSDictionary *item in self.items) if (!item[@"failed"]) return YES;
+    for (NSDictionary *a in self.uploads) if ([a[@"busy"] boolValue] || [a[@"polling"] boolValue]) return YES;
+    return NO;
+}
+
+- (void)updateBackground {
+    if (![self hasWork]) { [self endBackground]; return; }
+    if (self.background != UIBackgroundTaskInvalid) return;
+    self.background = [[UIApplication sharedApplication] beginBackgroundTaskWithExpirationHandler:^{ [self endBackground]; }];
+}
+
+- (void)endBackground {
+    if (self.background == UIBackgroundTaskInvalid) return;
+    [[UIApplication sharedApplication] endBackgroundTask:self.background];
+    self.background = UIBackgroundTaskInvalid;
+}
+
+@end

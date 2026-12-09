@@ -701,8 +701,9 @@ static int sharedTheme = -1;
         return;
     }
     NSDictionary *fields;
-    if ([item[@"kind"] isEqual:@"gif"]) fields = str(item[@"inline"]).length ? @{ @"inline": item[@"inline"] } : @{ @"gif": item[@"file"] };
-    else fields = @{ @"sticker": item[@"file"] };
+    // (_item: how it looks while it waits to be sent, 1.3.0.)
+    if ([item[@"kind"] isEqual:@"gif"]) fields = str(item[@"inline"]).length ? @{ @"inline": item[@"inline"], @"_item": item } : @{ @"gif": item[@"file"], @"_item": item };
+    else fields = @{ @"sticker": item[@"file"], @"_item": item };
     if (self.onSend) self.onSend(fields);
 }
 
@@ -931,7 +932,7 @@ static int sharedTheme = -1;
     if ([title isEqualToString:@"Send Sticker"]) {
         RGStickerSend send = self.rgSend;
         [self close];
-        if (send) send(@{ @"sticker": item[@"file"] });
+        if (send) send(@{ @"sticker": item[@"file"], @"_item": item });
         return;
     }
     BOOL on = ![item[@"fav"] boolValue];

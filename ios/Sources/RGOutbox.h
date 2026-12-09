@@ -1,0 +1,43 @@
+#import <UIKit/UIKit.h>
+
+// Sending (1.3.0): every message (text, a reply, photos and videos, a
+// sticker or GIF) goes into this queue, kept on the phone
+// (Library/Outbox), and is sent from here one at a time, in order within
+// each chat. Without a connection it waits (a clock on the bubble) and
+// goes once the server can be reached again, also after the app was
+// closed. When the server refuses one it stays as "Not sent" (Retry /
+// Delete). Photos and videos upload here too, so leaving the chat doesn't
+// stop them, and while there's work the app asks iOS for time in the
+// background. Each send carries the item's id (client_id): the server
+// doesn't send a repeat twice when an answer got lost.
+//
+// An item: { chat, thread ("" or the chat's thread query), path ("/send"
+// or "/sticker"), fields, attachments (the chat's picked ones), show (how
+// a sticker / GIF looks while queued) }.
+
+extern NSString * const RGOutboxChanged;      // userInfo: chat
+extern NSString * const RGOutboxSent;         // userInfo: chat, thread, answer, item
+extern NSString * const RGOutboxFailed;       // userInfo: chat, thread, message
+extern NSString * const RGAttachmentChanged;  // object: the attachment; userInfo: error (refused)
+
+@interface RGOutbox : NSObject
++ (RGOutbox *)shared;
+// Where picked photos and videos are kept until they're sent.
++ (NSString *)folder;
+- (void)add:(NSMutableDictionary *)item;
+// The queued ones of a chat (or thread) as messages to show: a clock, or
+// state "failed". Each carries uid (its item).
+- (NSArray *)pendingIn:(long long)chat thread:(NSString *)thread;
+- (BOOL)isSendingIn:(long long)chat;
+- (NSDictionary *)itemWithId:(NSString *)uid;
+- (void)retry:(NSString *)uid;
+- (void)cancel:(NSString *)uid;
+- (void)clear;     // logging out, another server
+// A picked photo or video (kind, file, preview, w, h): uploaded now, so it's
+// usually ready when sent. state: preparing / uploading / waiting (no
+// connection) / processing (a video on the server, progress) / ready /
+// error (refused: hard, error).
+- (void)upload:(NSMutableDictionary *)attachment chat:(long long)chat;
+- (void)drop:(NSMutableDictionary *)attachment;   // removed before sending
+- (void)kick;      // try again now
+@end

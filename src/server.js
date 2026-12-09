@@ -1058,6 +1058,24 @@ app.get('/api/v1/chat/:id/newer', async function (req, res) {
   res.json({ hasMore: !!got.hasMore, messages: got.messages.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });
 
+// A message from the app's outbox (1.3.0) carries client_id: when its
+// answer got lost and it comes again, it isn't sent a second time (a
+// repeat waits for the first and answers the same). Failures are
+// forgotten, so a retry tries again.
+function sendOnce(req, fn) {
+  const id = String(req.body.client_id || '');
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return fn();
+  const s = req.rgSession;
+  if (!s.clientSends) s.clientSends = new Map();
+  let p = s.clientSends.get(id);
+  if (!p) {
+    p = fn().catch(function (err) { s.clientSends.delete(id); throw err; });
+    s.clientSends.set(id, p);
+    while (s.clientSends.size > 300) s.clientSends.delete(s.clientSends.keys().next().value);
+  }
+  return p;
+}
+
 app.post('/api/v1/chat/:id/send', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
@@ -1080,16 +1098,21 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   const thread = await threadOf(req.query, c.tg, c.chat);
   const block = postBlockIn(c.tg, c.chat, thread);
   if (block) return res.status(400).json({ error: 'blocked', message: block.text });
+  // (1.3.0: an upload the server no longer has says so, and the app's
+  // outbox uploads it again.)
+  const uploads = tokens.map(function (t) { return media.upload(req.rgSession.dir, t); });
+  if (tokens.length && !editId && uploads.some(function (u) { return !u; }) && !(req.rgSession.clientSends && req.rgSession.clientSends.has(String(req.body.client_id || '')))) {
+    return res.status(400).json({ error: 'expired', message: 'An attached photo or video has expired. Attach it again.' });
+  }
   try {
     if (tokens.length && !editId) {
       if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
-      const items = readyUploads(tokens.map(function (t) { return media.upload(req.rgSession.dir, t); }));
-      await c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt);
+      await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt); });
     } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text);
     } else {
       if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
-      if (text) await c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt);
+      if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt); });
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
@@ -1260,7 +1283,7 @@ app.post('/api/v1/chat/:id/sticker', async function (req, res) {
     const block = postBlockIn(c.tg, c.chat, thread);
     if (block) throw new UserError(block.text);
     if (!pick.file && !pick.inline) throw new UserError('Pick a sticker or GIF.');
-    await c.tg.sendPicked(c.chat.id, pick, parseId(String(req.body.reply_to || '')) || 0, thread);
+    await sendOnce(req, function () { return c.tg.sendPicked(c.chat.id, pick, parseId(String(req.body.reply_to || '')) || 0, thread); });
   } catch (err) {
     return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
   }

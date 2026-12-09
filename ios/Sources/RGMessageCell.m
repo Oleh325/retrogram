@@ -176,7 +176,7 @@ static NSString *timeText(NSDictionary *m) {
     if ([m[@"out"] boolValue]) {
         NSString *state = m[@"state"];
         if ([state isEqualToString:@"sending"]) t = [t stringByAppendingString:@" ◷"];
-        else if ([state isEqualToString:@"failed"]) t = [t stringByAppendingString:@" !"];
+        else if ([state isEqualToString:@"failed"]) t = @"Not sent !";   // (1.3.0: a tap says why)
     }
     return t;
 }

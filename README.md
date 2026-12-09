@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.2.1**
+**Current version: 1.3.0**
 
 ## Features
 
@@ -87,6 +87,7 @@ light server-rendered HTML that works in Safari 6.
   and Delete (only what Telegram allows for it); swipe left to reply; hold to
   select and copy text
 - Forward to chats you can post in, with an optional comment
+- In the app, messages sent without a connection wait on the phone with a clock and go once it's back (also after the app was closed), and photos and videos keep uploading after you leave the chat
 - Pinned messages: the bar at the top of a chat steps through all the pins (the one closest above where you are; a tap goes there, then shows the one before), and its pin icon opens a page with all of them as bubbles
 - Formatted messages (bold, italic, code, spoilers...), clickable links, and
   @mentions that open the user or chat (t.me links open inside Retrogram)
@@ -338,6 +339,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.3.0 | App: offline sending (messages, replies, photos and videos, stickers wait on the phone with a clock and go in order once online, also after a restart; "Not sent" with Try Again / Delete when refused) and uploads that go on after leaving the chat or the app; the server doesn't send a repeat twice (`client_id`) |
 | 1.2.1 | App: no "Today" line repeated after each service message (pin notices) or the unread line on the same day |
 | 1.2.0 | Pinned messages: the pinned bar steps through all of a chat's pins (closest above where you are, a tap goes there and then shows the one before it), and its pin icon opens a Pinned page of bubbles (`/chat/:id/pinned`); app too |
 | 1.1.18 | App fixes (server: `dir=older` / `newer` for the photo viewer): GIFs in chats play by themselves once downloaded, photos and videos just sent show from the phone, video messages can be dragged along their ring, less lag while scrolling past videos, a Clear Cache page with a ring of what's kept by kind, opening at the unread line in chats with 100+ unread, a themed login screen, the server address in Settings > Advanced |

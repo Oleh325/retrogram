@@ -4,6 +4,7 @@
 #import "RGLoginViewController.h"
 #import "RGChatListViewController.h"
 #import "RGCrash.h"
+#import "RGOutbox.h"
 #import "RGFormat.h"
 #import "RGCache.h"
 #import "RGTheme.h"
@@ -15,10 +16,14 @@
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
 
+// Showing the login screen only because the server couldn't be reached.
+static BOOL keepOutbox;
+
 @implementation RGAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RGCrash install];
+    [RGOutbox shared];   // (1.3.0: what's waiting to be sent goes on)
     [self applyAppearance];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
@@ -91,7 +96,10 @@
             [self showLogin:json];
         } else {
             // No answer: the login screen, where the server can be changed.
+            // (Messages waiting to be sent stay: nobody logged out.)
+            keepOutbox = YES;
             [self showLogin:@{ @"state": @"phone" }];
+            keepOutbox = NO;
             [[[UIAlertView alloc] initWithTitle:@"Can't reach the server"
                 message:[NSString stringWithFormat:@"%@\n%@", [[RGAPI shared] server], error ?: @""]
                 delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
@@ -128,6 +136,7 @@
 
 - (void)showLogin:(NSDictionary *)state {
     [RGChatViewController clearCache];   // (another account may log in)
+    if (!keepOutbox) [[RGOutbox shared] clear];   // (they were the old session's)
     [RGSettingsViewController setLastSettings:nil];
     if (!state) {
         [self showStart];

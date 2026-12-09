@@ -4,6 +4,7 @@
 #import "RGLoader.h"
 #import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
+#import "RGOutbox.h"
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGPhotoViewer.h"
@@ -21,6 +22,7 @@
 #import "RGAssetPicker.h"
 #import "RGStickers.h"
 #import "RGPhotoTile.h"
+#import <ImageIO/ImageIO.h>
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
 @interface UIView (RGTakesDrags)
@@ -28,7 +30,7 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -56,6 +58,7 @@ static const NSUInteger kMaxAttachments = 10;
 // Photos and videos just sent from here (1.1.18), until their messages
 // are found: [{ before (ids), locals: [{ kind, file, preview }], until }].
 @property (nonatomic, strong) NSMutableArray *rgSentLocal;
+@property (nonatomic, copy) NSString *rgQueuedUid;   // the queued message whose sheet is open (1.3.0)
 // 0.9.8: scheduled messages
 @property (nonatomic, strong) UIButton *rgSchedLink;
 @property (nonatomic, assign) NSInteger rgScheduledCount;
@@ -203,7 +206,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (NSDictionary *)answerToKeep {
     if (!self.rgLastAnswer || !self.rgMessages.count) return nil;
     NSMutableArray *keep = [NSMutableArray array];
-    for (NSDictionary *m in self.rgMessages) if (![m[@"state"] isEqual:@"sending"]) [keep addObject:m];
+    for (NSDictionary *m in self.rgMessages) if (![m[@"state"] isEqual:@"sending"] && !m[@"uid"]) [keep addObject:m];
     BOOL cut = keep.count > kCachedMessages;
     if (cut) [keep removeObjectsInRange:NSMakeRange(0, keep.count - kCachedMessages)];
     NSMutableDictionary *answer = [self.rgLastAnswer mutableCopy];
@@ -265,6 +268,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         _rgAttachments = [NSMutableArray array];
         _rgDraftSaved = @"|0";
         self.hidesBottomBarWhenPushed = YES;
+        // 1.3.0: sending goes through the outbox.
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(outboxChanged:) name:RGOutboxChanged object:nil];
+        [nc addObserver:self selector:@selector(outboxSent:) name:RGOutboxSent object:nil];
+        [nc addObserver:self selector:@selector(outboxFailed:) name:RGOutboxFailed object:nil];
+        [nc addObserver:self selector:@selector(attachmentChanged:) name:RGAttachmentChanged object:nil];
     }
     return self;
 }
@@ -274,6 +283,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // screen after it was gone and crashed the app (0.1.0).
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    // Picked but not sent: their files go.
+    for (NSMutableDictionary *a in _rgAttachments) if (![a[@"queued"] boolValue]) [[RGOutbox shared] drop:a];
     self.rgTable.delegate = nil;
     self.rgTable.dataSource = nil;
     self.rgInput.delegate = nil;
@@ -1054,27 +1065,25 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // Sends what the panel or a pack picked (fields: sticker / gif / inline),
 // answered like /send.
+// A sticker or GIF (1.3.0: queued like a message). _item: the panel's
+// item, so it shows as itself while it waits.
 - (void)sendPicked:(NSDictionary *)picked {
-    if (self.rgSending) return;
     NSMutableDictionary *fields = [picked mutableCopy];
-    if ([self.rgMode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
-    NSString *since = [self sinceQuery];
-    if (since.length) fields[@"since"] = [since substringFromIndex:6];
-    self.rgSending = YES;
-    self.rgAround = NO;
-    BOOL replying = [self.rgMode isEqualToString:@"reply"];
-    if (replying) [self setMode:nil];
-    long long replyId = [fields[@"reply_to"] longLongValue];
-    [[RGAPI shared] post:[self path:@"/sticker"] fields:fields done:^(NSInteger status, id json, NSString *error) {
-        self.rgSending = NO;
-        if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            if (replying && !self.rgMode) { self.rgMode = @"reply"; self.rgModeId = replyId; [self showStrip]; }
-            [self tell:error ?: @"Couldn't send it."];
-            return;
-        }
-        [self apply:json];
-        [self scrollToBottom:YES];
-    }];
+    NSDictionary *shown = [fields[@"_item"] isKindOfClass:[NSDictionary class]] ? fields[@"_item"] : nil;
+    [fields removeObjectForKey:@"_item"];
+    NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/sticker", @"fields": fields } mutableCopy];
+    CGFloat w = [shown[@"w"] floatValue], h = [shown[@"h"] floatValue];
+    if (w < 1 || h < 1) w = h = 512;
+    if ([shown[@"kind"] isEqual:@"gif"] && [shown[@"preview"] length]) {
+        CGFloat scale = MIN(1, 230 / w);
+        item[@"show"] = @{ @"photo": @{ @"w": @(roundf(w * scale)), @"h": @(roundf(h * scale)), @"src": shown[@"preview"],
+            @"full": shown[@"preview"], @"cached": @YES, @"label": @"GIF" } };
+    } else if ([shown[@"src"] length]) {
+        CGFloat scale = MIN(150 / w, 150 / h);
+        item[@"show"] = @{ @"sticker": @{ @"w": @(roundf(w * scale)), @"h": @(roundf(h * scale)), @"still": shown[@"src"],
+            @"anim": @"", @"emoji": shown[@"emoji"] ?: @"" } };
+    }
+    [self queueItem:item];
 }
 
 - (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set {
@@ -1112,6 +1121,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)load:(BOOL)force {
     if (self.rgFetching || self.rgSending || self.rgLoadingOlder) return;
+    // (While the outbox sends here, its answer brings the list: a poll
+    // meanwhile showed the message twice, sent and still waiting.)
+    if (self.rgLoaded && [[RGOutbox shared] isSendingIn:self.rgChatId]) return;
     if (self.rgAround || self.rgLoadingAround) return;   // (not live there)
     self.rgFetching = YES;
     NSMutableArray *query = [NSMutableArray array];
@@ -1321,6 +1333,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // newer call meanwhile wins: this one's rows are dropped (shown NO).
 // anchored: what's on screen stays put (rows were added above).
 - (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored then:(void (^)(BOOL shown))then {
+    messages = [self withQueued:messages];
     NSInteger seq = ++self.rgPrepSeq;
     NSMutableArray *rows = [self rowsFor:messages];
     CGFloat width = self.rgTable.bounds.size.width;
@@ -1580,13 +1593,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (!self.rgRows.count) return rows;
     NSMutableDictionary *old = [NSMutableDictionary dictionaryWithCapacity:self.rgRows.count];
     for (NSDictionary *r in self.rgRows) {
-        id key = [r[@"kind"] isEqualToString:@"msg"] ? r[@"msg"][@"id"] : r[@"text"];
+        id key = [r[@"kind"] isEqualToString:@"msg"] ? (r[@"msg"][@"uid"] ?: r[@"msg"][@"id"]) : r[@"text"];
         if (key) old[key] = r;
     }
     for (NSUInteger i = 0; i < rows.count; i++) {
         NSDictionary *r = rows[i];
         BOOL msg = [r[@"kind"] isEqualToString:@"msg"];
-        id key = msg ? r[@"msg"][@"id"] : r[@"text"];
+        id key = msg ? (r[@"msg"][@"uid"] ?: r[@"msg"][@"id"]) : r[@"text"];
         NSDictionary *o = key ? old[key] : nil;
         if (!o || ![o[@"kind"] isEqualToString:r[@"kind"]]) continue;
         if (msg) {
@@ -1719,6 +1732,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
     NSArray *attachments = edit ? @[] : [self.rgAttachments copy];
     if ((!text.length && !forward && !attachments.count) || self.rgSending) return;
+    // 1.3.0: new messages go through the outbox (kept while offline, sent
+    // in order); edits, forwards and scheduled ones straight to the
+    // server, as before.
+    if (!edit && !forward && !when) { [self queueText:text attachments:attachments]; return; }
     NSMutableArray *tokens = [NSMutableArray array];
     for (NSDictionary *a in attachments) {
         if ([a[@"state"] isEqualToString:@"error"]) { [self tell:@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again."]; return; }
@@ -1797,6 +1814,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         if (sentLocal) {
             if (!self.rgSentLocal) self.rgSentLocal = [NSMutableArray array];
             [self.rgSentLocal addObject:sentLocal];
+        } else {
+            for (NSMutableDictionary *a in attachments) [[RGOutbox shared] drop:a];
         }
         [self apply:json];
         // The draft saved while typing goes now (Telegram kept it after
@@ -1804,6 +1823,141 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [self saveDraft];
         if (!edit && !when) [self scrollToBottom:YES];
     }];
+}
+
+#pragma mark - the outbox (1.3.0)
+
+// A message (text, a reply, photos and videos) into the outbox: the box
+// empties at once, and the message shows with a clock until it's sent.
+- (void)queueText:(NSString *)text attachments:(NSArray *)attachments {
+    for (NSDictionary *a in attachments) {
+        if ([a[@"hard"] boolValue]) {
+            [self tell:[NSString stringWithFormat:@"%@ Remove it (the ✕) and pick it again.", a[@"error"] ?: @"A photo or video couldn't be uploaded."]];
+            return;
+        }
+    }
+    if (attachments.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
+    NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
+        @"fields": @{ @"text": text }, @"attachments": attachments } mutableCopy];
+    self.rgInput.text = @"";
+    self.rgSuggestSeq++;
+    [self showSuggestions:nil];
+    if (attachments.count) {
+        [self.rgAttachments removeAllObjects];
+        [self showAttachments];
+    }
+    [self queueItem:item];
+    // (The draft typed before goes: Telegram kept it after sending.)
+    [self saveDraft];
+}
+
+// With the reply being written, if any; then into the queue and shown.
+- (void)queueItem:(NSMutableDictionary *)item {
+    if ([self.rgMode isEqualToString:@"reply"]) {
+        NSMutableDictionary *fields = [item[@"fields"] mutableCopy];
+        fields[@"reply_to"] = @(self.rgModeId);
+        item[@"fields"] = fields;
+        NSDictionary *quote = [self quoteOf:self.rgModeId];
+        if (quote) item[@"reply"] = quote;
+        [self setMode:nil];
+    }
+    [[RGOutbox shared] add:item];
+    [self showMessages:self.rgMessages anchored:NO then:^(BOOL shown) { if (shown) [self scrollToBottom:YES]; }];
+}
+
+// A reply's quote while it waits (the server's own comes once it's sent).
+- (NSDictionary *)quoteOf:(long long)mid {
+    for (NSDictionary *m in self.rgMessages) {
+        if ([m[@"id"] longLongValue] != mid) continue;
+        NSString *name = [m[@"out"] boolValue] ? @"You" : ([m[@"sender"] isKindOfClass:[NSString class]] ? m[@"sender"] : @"");
+        return @{ @"id": @(mid), @"name": name, @"text": [self lineOf:m] ?: @"",
+            @"senderId": m[@"senderId"] ?: @0, @"color": m[@"senderColor"] ?: @0 };
+    }
+    return nil;
+}
+
+// The messages with this chat's queued ones at the end (each time: they
+// come and go as the outbox sends).
+- (NSArray *)withQueued:(NSArray *)messages {
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:messages.count + 2];
+    for (NSDictionary *m in messages) {
+        if (m[@"uid"]) continue;
+        [out addObject:m];
+    }
+    NSArray *queued = [[RGOutbox shared] pendingIn:self.rgChatId thread:self.rgThread];
+    if (!queued.count) return out;
+    // (Ours, so they join the group of our messages before them.)
+    NSNumber *me = @0;
+    for (NSDictionary *m in [out reverseObjectEnumerator]) {
+        if ([m[@"out"] boolValue] && [m[@"senderId"] isKindOfClass:[NSNumber class]]) { me = m[@"senderId"]; break; }
+    }
+    for (NSDictionary *q in queued) {
+        NSMutableDictionary *m = [q mutableCopy];
+        m[@"senderId"] = me;
+        [out addObject:m];
+    }
+    return out;
+}
+
+- (BOOL)outboxIsMine:(NSNotification *)n {
+    return [n.userInfo[@"chat"] longLongValue] == self.rgChatId && [n.userInfo[@"thread"] ?: @"" isEqualToString:self.rgThread ?: @""];
+}
+
+- (void)outboxChanged:(NSNotification *)n {
+    if ([n.userInfo[@"chat"] longLongValue] != self.rgChatId || !self.isViewLoaded) return;
+    BOOL atBottom = [self isAtBottom];
+    [self showMessages:self.rgMessages anchored:NO then:^(BOOL shown) { if (shown && atBottom) [self scrollToBottom:NO]; }];
+}
+
+// Sent: its answer is the chat's newest messages, with it among them.
+- (void)outboxSent:(NSNotification *)n {
+    if (![self outboxIsMine:n] || !self.isViewLoaded) return;
+    NSDictionary *item = n.userInfo[@"item"];
+    NSMutableArray *locals = [NSMutableArray array];
+    for (NSDictionary *a in item[@"attachments"]) {
+        NSMutableDictionary *l = [@{ @"kind": a[@"kind"] ?: @"photo" } mutableCopy];
+        if (a[@"file"]) l[@"local"] = a[@"file"];
+        if (a[@"preview"]) l[@"preview"] = a[@"preview"];
+        [locals addObject:l];
+    }
+    if (locals.count) {
+        NSMutableArray *ids = [NSMutableArray array];
+        for (NSDictionary *m in self.rgMessages) if ([m[@"id"] longLongValue]) [ids addObject:m[@"id"]];
+        if (!self.rgSentLocal) self.rgSentLocal = [NSMutableArray array];
+        [self.rgSentLocal addObject:[@{ @"before": [NSSet setWithArray:ids], @"locals": locals,
+            @"until": @([NSDate timeIntervalSinceReferenceDate] + 600) } mutableCopy]];
+    }
+    // (On a page around an older message: it stays, without the clock.)
+    if (self.rgAround) { [self showMessages:self.rgMessages]; return; }
+    [self apply:n.userInfo[@"answer"]];
+}
+
+- (void)outboxFailed:(NSNotification *)n {
+    if (![self outboxIsMine:n] || !self.view.window) return;
+    [self tell:[NSString stringWithFormat:@"A message couldn't be sent: %@\n\nTap it to try again or delete it.", n.userInfo[@"message"]]];
+}
+
+- (void)attachmentChanged:(NSNotification *)n {
+    if (![self.rgAttachments containsObject:n.object]) return;
+    [self showAttachments];
+    NSString *error = n.userInfo[@"error"];
+    if (error && self.view.window) [self tell:error];
+}
+
+// A tap on a waiting message: Delete, and Try Again when it was refused
+// (Try Now while it waits for a connection).
+- (void)openQueued:(NSString *)uid {
+    NSDictionary *item = [[RGOutbox shared] itemWithId:uid];
+    if (!item) return;
+    [self.rgInput resignFirstResponder];
+    self.rgQueuedUid = uid;
+    NSString *failed = item[@"failed"];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:failed ? [@"Not sent: " stringByAppendingString:failed] : @"Waiting to be sent."
+        delegate:self cancelButtonTitle:nil destructiveButtonTitle:@"Delete" otherButtonTitles:nil];
+    [sheet addButtonWithTitle:failed ? @"Try Again" : @"Try Now"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.tag = kQueuedSheet;
+    [sheet showInView:self.view];
 }
 
 #pragma mark - send later (0.9.8, the website's 0.9.5)
@@ -2022,59 +2176,65 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (NSMutableDictionary *)newAttachment:(BOOL)video {
-    NSMutableDictionary *a = [@{ @"kind": video ? @"video" : @"photo", @"state": @"uploading" } mutableCopy];
+    NSMutableDictionary *a = [@{ @"kind": video ? @"video" : @"photo", @"state": @"preparing" } mutableCopy];
     [self.rgAttachments addObject:a];
     [self showAttachments];
     return a;
 }
 
-// Prepared: back on the main thread, then it uploads. temp: a file to
-// delete once it's sent to the server.
+// Prepared (on the prep queue). 1.3.0: the file goes into the outbox's
+// folder, where the upload and the message shown while it waits read it,
+// also after the app was closed; a video gets its first frame there too.
+// Once sent, the message shows them instead of a download button
+// (1.1.18). temp: a library video's export, moved there.
 - (void)prepared:(NSMutableDictionary *)a data:(NSData *)data thumb:(UIImage *)thumb duration:(long)duration video:(BOOL)video temp:(NSString *)temp {
+    NSFileManager *fm = [[NSFileManager alloc] init];
+    NSString *file = nil, *preview = nil;
+    CGSize size = CGSizeZero;
+    if (data) {
+        NSString *stem = [[RGOutbox folder] stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%.0f-%u", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random()]];
+        file = [stem stringByAppendingString:video ? @".mp4" : @".jpg"];
+        if (!(temp ? [fm moveItemAtPath:temp toPath:file error:NULL] : [data writeToFile:file atomically:NO])) file = nil;
+        if (file && video) {
+            AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil]];
+            gen.appliesPreferredTrackTransform = YES;
+            gen.maximumSize = CGSizeMake(640, 640);
+            CGImageRef frame = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
+            if (frame) {
+                size = CGSizeMake(CGImageGetWidth(frame), CGImageGetHeight(frame));
+                preview = [stem stringByAppendingString:@"-preview.jpg"];
+                if (![UIImageJPEGRepresentation([UIImage imageWithCGImage:frame], 0.8f) writeToFile:preview atomically:NO]) preview = nil;
+                CGImageRelease(frame);
+            }
+        } else if (file) {
+            CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
+            if (source) {
+                NSDictionary *props = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+                size = CGSizeMake([props[(__bridge id)kCGImagePropertyPixelWidth] floatValue], [props[(__bridge id)kCGImagePropertyPixelHeight] floatValue]);
+                CFRelease(source);
+            }
+        }
+    }
+    if (temp && !file) [fm removeItemAtPath:temp error:NULL];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (thumb) a[@"thumb"] = thumb;
         if (duration > 0) a[@"duration"] = @(duration);
-        if (!data) {
+        if (!file) {
             a[@"state"] = @"error";
+            a[@"hard"] = @YES;
+            a[@"error"] = @"This photo or video couldn't be read.";
             [self showAttachments];
-            if (temp) [[NSFileManager defaultManager] removeItemAtPath:temp error:NULL];
+            [[RGOutbox shared] kick];   // (sent already: it says so)
             return;
         }
+        a[@"file"] = file;
+        a[@"local"] = file;
+        if (preview) a[@"preview"] = preview;
+        if (size.width > 0 && size.height > 0) { a[@"w"] = @(size.width); a[@"h"] = @(size.height); }
+        a[@"state"] = @"uploading";
         [self showAttachments];
-        [self upload:a data:data type:video ? @"video/mp4" : @"image/jpeg" temp:nil];
-        // Kept on the phone (1.1.18): once sent, the message shows it from
-        // here instead of a download button. (A library video's export is
-        // the file itself; a photo's JPEG and a video's first frame are
-        // written now.)
-        dispatch_async([RGChatViewController prepQueue], ^{
-            NSString *stem = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                [NSString stringWithFormat:@"rg-%.0f-%u", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random()]];
-            NSString *file = temp, *preview = nil;
-            if (!video) {
-                file = [stem stringByAppendingString:@".jpg"];
-                if (![data writeToFile:file atomically:NO]) file = nil;
-            } else {
-                if (!file) {
-                    file = [stem stringByAppendingString:@".mp4"];
-                    if (![data writeToFile:file atomically:NO]) file = nil;
-                }
-                if (file) {
-                    AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil]];
-                    gen.appliesPreferredTrackTransform = YES;
-                    gen.maximumSize = CGSizeMake(640, 640);
-                    CGImageRef frame = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
-                    if (frame) {
-                        preview = [stem stringByAppendingString:@"-preview.jpg"];
-                        if (![UIImageJPEGRepresentation([UIImage imageWithCGImage:frame], 0.8f) writeToFile:preview atomically:NO]) preview = nil;
-                        CGImageRelease(frame);
-                    }
-                }
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (file) a[@"local"] = file;
-                if (preview) a[@"preview"] = preview;
-            });
-        });
+        [[RGOutbox shared] upload:a chat:self.rgChatId];
     });
 }
 
@@ -2094,7 +2254,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         NSArray *locals = p[@"locals"];
         NSMutableArray *found = [NSMutableArray array];
         for (NSDictionary *m in messages) {
-            if (![m[@"out"] boolValue] || ![m[@"photo"] isKindOfClass:[NSDictionary class]] || [p[@"before"] containsObject:m[@"id"] ?: @0]) continue;
+            if (![m[@"out"] boolValue] || m[@"uid"] || ![m[@"photo"] isKindOfClass:[NSDictionary class]] || [p[@"before"] containsObject:m[@"id"] ?: @0]) continue;
             [found addObject:m];
         }
         [found sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) { return [x[@"id"] compare:y[@"id"]]; }];
@@ -2208,47 +2368,6 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return out;
 }
 
-- (void)upload:(NSMutableDictionary *)a data:(NSData *)data type:(NSString *)type temp:(NSString *)temp {
-    __weak RGChatViewController *weakSelf = self;
-    [[RGAPI shared] upload:[self path:@"/upload"] name:@"file" data:data type:type done:^(NSInteger status, id json, NSString *error) {
-        if (temp) [[NSFileManager defaultManager] removeItemAtPath:temp error:NULL];
-        RGChatViewController *me = weakSelf;
-        if (!me || ![me.rgAttachments containsObject:a]) return;   // (removed meanwhile)
-        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"token"] isKindOfClass:[NSString class]]) {
-            a[@"state"] = @"error";
-            [me showAttachments];
-            [me tell:error ?: @"The upload failed. Try again."];
-            return;
-        }
-        a[@"token"] = json[@"token"];
-        a[@"state"] = [json[@"status"] isEqual:@"processing"] ? @"processing" : @"ready";
-        [me showAttachments];
-        if ([a[@"state"] isEqualToString:@"processing"]) [me pollUpload:a];
-    }];
-}
-
-// A video being prepared on the server: its progress until it's ready.
-- (void)pollUpload:(NSMutableDictionary *)a {
-    __weak RGChatViewController *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        RGChatViewController *me = weakSelf;
-        if (!me || ![me.rgAttachments containsObject:a]) return;
-        NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/upload/%@/state", me.rgChatId, a[@"token"]];
-        [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
-            RGChatViewController *again = weakSelf;
-            if (!again || ![again.rgAttachments containsObject:a]) return;
-            NSString *state = [json isKindOfClass:[NSDictionary class]] ? json[@"status"] : nil;
-            if ([state isEqual:@"ready"]) a[@"state"] = @"ready";
-            else if ([state isEqual:@"error"] || status == 404) a[@"state"] = @"error";
-            else a[@"progress"] = [json isKindOfClass:[NSDictionary class]] && json[@"progress"] ? json[@"progress"] : @0;
-            [again showAttachments];
-            if ([a[@"state"] isEqualToString:@"processing"]) [again pollUpload:a];
-            else if ([a[@"state"] isEqualToString:@"error"])
-                [again tell:[json isKindOfClass:[NSDictionary class]] && [json[@"error"] length] ? json[@"error"] : @"The video couldn't be prepared for sending."];
-        }];
-    });
-}
-
 // The row of picked ones: each with a ✕, and its state over it.
 - (void)showAttachments {
     BOOL had = !self.rgAttach.hidden;
@@ -2263,7 +2382,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         pic.backgroundColor = RGColor(0xc7ced6, 0x2a323c);
         [box addSubview:pic];
         NSString *state = a[@"state"];
-        NSString *label = [state isEqualToString:@"uploading"] ? @"..." :
+        NSString *label = [state isEqualToString:@"uploading"] || [state isEqualToString:@"preparing"] ? @"..." :
+            [state isEqualToString:@"waiting"] ? @"◷" :
             [state isEqualToString:@"processing"] ? [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)] :
             [state isEqualToString:@"error"] ? @"!" : nil;
         if (label) {
@@ -2325,7 +2445,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)removeAttachment:(UIButton *)b {
     if (b.tag < (NSInteger)self.rgAttachments.count) {
-        [RGChatViewController dropLocal:self.rgAttachments[b.tag]];
+        [[RGOutbox shared] drop:self.rgAttachments[b.tag]];
         [self.rgAttachments removeObjectAtIndex:b.tag];
     }
     [self showAttachments];
@@ -2745,6 +2865,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // (/msg/:id), then an action sheet with just that (and Copy for text,
 // which the app can do, unlike Safari 6).
 - (void)openMenu:(NSDictionary *)m {
+    if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
     if (!mid || self.rgMenuLoading) return;   // (still sending)
     self.rgMenuLoading = YES;
@@ -2856,6 +2977,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
     if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
     if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
+    if (sheet.tag == kQueuedSheet) {
+        NSString *uid = self.rgQueuedUid, *title = index >= 0 ? [sheet buttonTitleAtIndex:index] : @"";
+        self.rgQueuedUid = nil;
+        if (!uid || index == sheet.cancelButtonIndex) return;
+        if ([title isEqualToString:@"Delete"]) [[RGOutbox shared] cancel:uid];
+        else if ([title isEqualToString:@"Try Again"]) [[RGOutbox shared] retry:uid];
+        else if ([title isEqualToString:@"Try Now"]) [[RGOutbox shared] retry:uid];
+        return;
+    }
     if (sheet.tag == kAttachSheet) {
         if (index == sheet.firstOtherButtonIndex) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
         else if (index == sheet.firstOtherButtonIndex + 1) [self chooseExisting];
@@ -2871,7 +3001,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 
