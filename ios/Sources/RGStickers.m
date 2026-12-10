@@ -406,14 +406,16 @@ static int sharedTheme = -1;
     [self showTabs];
 }
 
-// The pack covers first, then the grid's pictures from the top.
+// The grid's pictures from the top (Favorites and Recent first), then the
+// pack covers from the first tab (the latest added) to the last (1.4.3:
+// the covers went first, and with many packs the grid waited on them).
 - (void)loadFirst {
     NSMutableArray *urls = [NSMutableArray array];
-    for (NSDictionary *set in self.rgSets) if (str(set[@"cover"]).length) [urls addObject:set[@"cover"]];
     for (NSDictionary *item in self.rgItems) {
         NSString *u = [item[@"kind"] isEqual:@"gif"] ? str(item[@"preview"]) : str(item[@"src"]);
         if (u.length) [urls addObject:u];
     }
+    for (NSDictionary *set in self.rgSets) if (str(set[@"cover"]).length) [urls addObject:set[@"cover"]];
     [RGImages prioritize:urls];
 }
 

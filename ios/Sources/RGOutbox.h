@@ -50,4 +50,15 @@ extern NSString * const RGAttachmentChanged;  // object: the attachment; userInf
 - (void)useSentFiles:(NSArray *)messages chat:(long long)chat;
 - (NSDictionary *)sentFilePaths;              // { photo: [paths], video: [paths] }
 - (void)clearSentFiles:(NSString *)kind;      // photo / video
+// Read up to a message (1.4.4): told to the server (POST /seen with that
+// id: everything up to it is read), also later when it was read offline;
+// kept with the queue. The chat list shows it as read at once (RGChatRead).
+- (void)read:(long long)chat thread:(NSString *)thread upTo:(long long)messageId;
+// The newest message read in a chat (whole chats), what the server may
+// not show yet: chat id -> id.
+- (NSDictionary *)readUpTo;
 @end
+
+// Posted by the chat: userInfo chat, thread, upTo, left (its unread
+// messages after upTo), newest (its newest message).
+extern NSString * const RGChatRead;

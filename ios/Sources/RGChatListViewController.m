@@ -6,8 +6,11 @@
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 #import "RGChatViewController.h"
+#import "RGTopicsViewController.h"
 #import "RGSidebar.h"
 #import "RGCache.h"
+#import "RGImages.h"
+#import "RGMedia.h"
 #import "RGFolderViewController.h"
 #import "RGOutbox.h"
 
@@ -57,6 +60,7 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, assign) NSInteger rgHeldFolder;      // a held folder tab
 @property (nonatomic, strong) NSMutableDictionary *rgPreloadTried;   // chat id -> newest id asked for
 @property (nonatomic, assign) NSTimeInterval rgPreloadedAt;
+@property (nonatomic, strong) NSMutableDictionary *rgPartialReads;   // chat id -> RGChatRead's userInfo (1.4.4)
 @end
 
 // Results: a status row (Searching... / No results / an error), chats,
@@ -98,6 +102,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     self.tableView.rowHeight = 72;
     // 1.3.1: a chat's message waiting to be sent shows as its last one.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(outboxChanged) name:RGOutboxChanged object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(chatRead:) name:RGChatRead object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:RGOutboxSent object:nil];
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
@@ -224,6 +229,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [RGImages setFocus:@"list"];   // (1.4.4)
+    [[RGMedia shared] setFocus:@"list"];
     [self refresh];
     self.rgTimer = [NSTimer scheduledTimerWithTimeInterval:kPoll target:self selector:@selector(poll) userInfo:nil repeats:YES];
 }
@@ -568,10 +575,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         NSDictionary *c = self.rgChats[i];
         if (i < 15 || [c[@"pinned"] boolValue]) [order addObject:c];
     }
-    NSMutableArray *ids = [NSMutableArray array];
+    NSMutableArray *ids = [NSMutableArray array], *forums = [NSMutableArray array];
     for (NSDictionary *c in order) {
         if (ids.count >= 15) break;
-        if (![c[@"id"] isKindOfClass:[NSNumber class]] || [c[@"forum"] boolValue]) continue;   // (the archive row, forums)
+        if (![c[@"id"] isKindOfClass:[NSNumber class]]) continue;   // (the archive row)
+        if ([c[@"forum"] boolValue]) {
+            // 1.4.3: a forum's topic list and first topics, when its newest
+            // message changed (3 forums a time).
+            NSString *key = [c[@"id"] description];
+            if (forums.count < 3 && [c[@"lastId"] longLongValue] && ![self.rgPreloadTried[key] isEqual:c[@"lastId"]] && ![forums containsObject:key]) {
+                if (!self.rgPreloadTried) self.rgPreloadTried = [NSMutableDictionary dictionary];
+                self.rgPreloadTried[key] = c[@"lastId"];
+                [forums addObject:key];
+            }
+            continue;
+        }
         if ([ids containsObject:[c[@"id"] description]]) continue;
         long long last = [c[@"lastId"] longLongValue];
         NSString *key = [c[@"id"] description];
@@ -583,12 +601,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
             self.rgPreloadTried[key] = c[@"lastId"];
         }
     }
+    [RGTopicsViewController preloadForums:forums];
     if (!ids.count) return;
     self.rgPreloading = YES;
     self.rgPreloadedAt = [NSDate timeIntervalSinceReferenceDate];
     NSString *path = [@"/api/v1/preload?ids=" stringByAppendingString:[ids componentsJoinedByString:@","]];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgPreloading = NO;
+        // (1.4.4: the server was still busy with another preload: these
+        // are asked again in a while.)
+        if ([json isKindOfClass:[NSDictionary class]] && [json[@"busy"] boolValue]) {
+            for (NSString *key in ids) [self.rgPreloadTried removeObjectForKey:key];
+            self.rgPreloadedAt = 0;
+            [self performSelector:@selector(preload) withObject:nil afterDelay:10];
+            return;
+        }
         NSDictionary *chats = [json isKindOfClass:[NSDictionary class]] ? json[@"chats"] : nil;
         if (![chats isKindOfClass:[NSDictionary class]]) return;
         for (NSString *key in chats) {
@@ -626,15 +653,43 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // The rows with each chat's newest waiting message over its last one (a
 // clock, or "Not sent"), placed by its time among the unpinned chats
 // (1.3.1). The server's row stays in "server", so it comes back once sent.
+// Read in the app (1.4.4), maybe not on the server yet (offline): a chat
+// read to its newest message shows no unread count, one read partly how
+// many are left (when the list's newest is the chat's).
+- (void)chatRead:(NSNotification *)n {
+    if ([n.userInfo[@"thread"] length]) return;
+    if (!self.rgPartialReads) self.rgPartialReads = [NSMutableDictionary dictionary];
+    self.rgPartialReads[n.userInfo[@"chat"]] = n.userInfo;
+    [self outboxChanged];
+}
+
+- (NSDictionary *)withRead:(NSDictionary *)c reads:(NSDictionary *)reads {
+    NSInteger unread = [c[@"unread"] integerValue];
+    if (unread <= 0 || ![c[@"id"] isKindOfClass:[NSNumber class]]) return c;
+    long long last = [c[@"lastId"] longLongValue];
+    long long upTo = [reads[c[@"id"]] longLongValue];
+    NSDictionary *partial = self.rgPartialReads[c[@"id"]];
+    NSInteger shown = unread;
+    if (upTo && last && upTo >= last) shown = 0;
+    else if (partial && last && [partial[@"newest"] longLongValue] == last) shown = MIN(unread, [partial[@"left"] integerValue]);
+    if (shown == unread) return c;
+    NSMutableDictionary *m = [c mutableCopy];
+    m[@"unread"] = @(shown);
+    m[@"server"] = c;
+    return m;
+}
+
 - (NSArray *)withQueued:(NSArray *)chats {
     NSDictionary *latest = [[RGOutbox shared] latestByChat];
+    NSDictionary *reads = [[RGOutbox shared] readUpTo];
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:chats.count];
     NSMutableArray *moved = [NSMutableArray array];
     for (NSDictionary *row in chats) {
         NSDictionary *c = [row[@"server"] isKindOfClass:[NSDictionary class]] ? row[@"server"] : row;
+        NSDictionary *shownRow = [self withRead:c reads:reads];
         NSDictionary *q = [c[@"id"] isKindOfClass:[NSNumber class]] ? latest[c[@"id"]] : nil;
-        if (!q || [q[@"date"] doubleValue] < [c[@"date"] doubleValue]) { [out addObject:c]; continue; }
-        NSMutableDictionary *m = [c mutableCopy];
+        if (!q || [q[@"date"] doubleValue] < [c[@"date"] doubleValue]) { [out addObject:shownRow]; continue; }
+        NSMutableDictionary *m = [shownRow mutableCopy];
         m[@"server"] = c;
         m[@"preview"] = q[@"text"];
         m[@"who"] = [c[@"saved"] boolValue] ? @"" : @"You";

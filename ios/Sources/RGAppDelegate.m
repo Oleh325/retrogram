@@ -19,6 +19,107 @@
 // Showing the login screen only because the server couldn't be reached.
 static BOOL keepOutbox;
 
+// "Preparing emoji" (1.4.4): over everything the first time the chats show
+// without the emoji pack on the phone, with the download's progress.
+// Later hides it (the download goes on); it goes by itself when done.
+@interface RGPrepareView : UIView
+@property (nonatomic) UILabel *status;
+@property (nonatomic) UIProgressView *bar;
+@end
+
+@implementation RGPrepareView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        BOOL dark = [RGTheme dark];
+        self.backgroundColor = dark ? [RGFormat hex:0x1d2733] : [UIColor colorWithRed:0.86 green:0.88 blue:0.91 alpha:1];
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(20, 0, frame.size.width - 40, 210)];
+        box.center = CGPointMake(frame.size.width / 2, frame.size.height / 2 - 20);
+        box.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [self addSubview:box];
+        CGFloat w = box.bounds.size.width;
+        UIColor *text = dark ? [UIColor whiteColor] : [RGFormat hex:0x2c3e50];
+        UIColor *soft = dark ? [RGFormat hex:0x9aa8b6] : [RGFormat hex:0x5d6d7e];
+
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 28)];
+        title.text = @"Preparing emoji";
+        title.font = [UIFont boldSystemFontOfSize:20];
+        title.textColor = text;
+        title.shadowColor = dark ? [UIColor blackColor] : [UIColor whiteColor];
+        title.shadowOffset = CGSizeMake(0, dark ? -1 : 1);
+        title.backgroundColor = [UIColor clearColor];
+        title.textAlignment = NSTextAlignmentCenter;
+        [box addSubview:title];
+
+        UILabel *about = [[UILabel alloc] initWithFrame:CGRectMake(0, 36, w, 54)];
+        about.text = @"Downloading pictures of the emoji iOS 6 doesn't have. This happens only once.";
+        about.numberOfLines = 3;
+        about.font = [UIFont systemFontOfSize:14];
+        about.textColor = soft;
+        about.backgroundColor = [UIColor clearColor];
+        about.textAlignment = NSTextAlignmentCenter;
+        [box addSubview:about];
+
+        self.bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        self.bar.frame = CGRectMake(10, 104, w - 20, 9);
+        [box addSubview:self.bar];
+
+        self.status = [[UILabel alloc] initWithFrame:CGRectMake(0, 120, w, 20)];
+        self.status.font = [UIFont systemFontOfSize:13];
+        self.status.textColor = soft;
+        self.status.backgroundColor = [UIColor clearColor];
+        self.status.textAlignment = NSTextAlignmentCenter;
+        [box addSubview:self.status];
+
+        UIButton *later = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+        later.frame = CGRectMake((w - 120) / 2, 160, 120, 40);
+        [later setTitle:@"Later" forState:UIControlStateNormal];
+        [later addTarget:self action:@selector(later) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:later];
+
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(update) name:RGEmojiPackChanged object:nil];
+        [self update];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)update {
+    NSDictionary *st = [RGImages emojiPackState];
+    NSString *state = st[@"state"] ?: @"checking";
+    double got = [st[@"got"] doubleValue], total = [st[@"total"] doubleValue];
+    if ([state isEqualToString:@"downloading"]) {
+        self.bar.progress = total > 0 ? (float)MIN(got / total, 1) : 0;
+        self.status.text = total > 0
+            ? [NSString stringWithFormat:@"%.1f of %.1f MB", got / 1048576, total / 1048576]
+            : [NSString stringWithFormat:@"%.1f MB", got / 1048576];
+    } else if ([state isEqualToString:@"unpacking"]) {
+        self.bar.progress = 1;
+        self.status.text = @"Unpacking...";
+    } else if ([state isEqualToString:@"done"]) {
+        self.bar.progress = 1;
+        self.status.text = @"Done";
+        [self performSelector:@selector(later) withObject:nil afterDelay:0.4];
+    } else {
+        self.bar.progress = 0;
+        self.status.text = [state isEqualToString:@"making"] ? @"The server is making them (a minute or two)..."
+            : [state isEqualToString:@"offline"] ? @"Can't reach the server. Trying again..."
+            : [state isEqualToString:@"failed"] ? @"That didn't work. Trying again..."
+            : @"Asking the server...";
+    }
+}
+
+- (void)later {
+    if (!self.superview || self.alpha < 1) return;
+    [UIView animateWithDuration:0.3 animations:^{ self.alpha = 0; } completion:^(BOOL finished) { [self removeFromSuperview]; }];
+}
+
+@end
+
 @implementation RGAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
@@ -37,6 +138,9 @@ static BOOL keepOutbox;
         [self showStart];
     }
     [self.window makeKeyAndVisible];
+    // (1.4.4: the emoji pack on the first launch, before login too; kept.)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(emojiPackChanged) name:RGEmojiPackChanged object:nil];
+    [RGImages updateEmojiPack];
     if ([RGCrash lastReport]) {
         [[[UIAlertView alloc] initWithTitle:@"Retrogram closed unexpectedly"
             message:@"Send the crash report to the server? It says where the app stopped, not what was on screen."
@@ -89,6 +193,11 @@ static BOOL keepOutbox;
 }
 
 - (void)checkState {
+    // (1.4.4: no server yet, so nothing to ask: the login screen asks for one.)
+    if (![[[RGAPI shared] server] length]) {
+        [self showLogin:@{ @"state": @"phone" }];
+        return;
+    }
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
         if ([json isKindOfClass:[NSDictionary class]] && [json[@"state"] isEqualToString:@"ready"]) {
             [self showChats];
@@ -116,6 +225,30 @@ static BOOL keepOutbox;
 
 - (void)showChats {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
+    // (A server just chosen at login may have a pack of its own.)
+    [RGImages updateEmojiPack];
+    [self showPreparing];
+}
+
+// While the chats show: when there's no emoji pack yet, or one is being
+// downloaded (a new version: rare, the server's fingerprint of its
+// contents). Once per launch: Later is final.
+static BOOL chatsShown, preparingShown;
+- (void)showPreparing {
+    chatsShown = YES;
+    NSString *state = [RGImages emojiPackState][@"state"];
+    BOOL downloading = [state isEqualToString:@"downloading"] || [state isEqualToString:@"unpacking"];
+    if (preparingShown || ([RGImages hasEmojiPack] && !downloading)) return;
+    preparingShown = YES;
+    [self.window addSubview:[[RGPrepareView alloc] initWithFrame:self.window.bounds]];
+}
+
+- (void)emojiPackChanged {
+    if (chatsShown) [self showPreparing];
+}
+
+- (void)applicationWillEnterForeground:(UIApplication *)application {
+    [RGImages updateEmojiPack];
 }
 
 - (unsigned long long)clearKept {

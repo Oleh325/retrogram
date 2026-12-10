@@ -99,6 +99,10 @@ function load() {
     // Media (0.8.0): the largest file that may be downloaded to play or
     // open, and the ffmpeg / ffprobe programs that convert it for iOS 6.
     mediaMaxMb: int('MEDIA_MAX_MB', 200, 1),
+    // 1.4.4: 'apple' = Apple's emoji pictures (emoji-datasource-apple,
+    // downloaded by the server at start, never part of Retrogram); else
+    // Telegram's / Twemoji's.
+    emojiSet: String(process.env.EMOJI_SET || '').trim().toLowerCase() === 'apple' ? 'apple' : '',
     // The largest video that may be sent (uploaded from the phone; it's
     // compressed on the server first). Telegram's own limit is 2 GB.
     sendVideoMaxMb: int('SEND_VIDEO_MAX_MB', 2000, 1),

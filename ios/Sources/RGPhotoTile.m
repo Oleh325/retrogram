@@ -196,6 +196,12 @@ static NSMutableSet *cancelledPhotos(void) {
 }
 
 - (void)startByHand {
+    // (1.4.4: a GIF's arrow loads the GIF itself, and its preview if
+    // that isn't there yet.)
+    if ([self.media[@"kind"] isEqual:@"gif"]) {
+        [[RGMedia shared] load:self.media byHand:YES];
+        if (self.rgShown || ![self.photo[@"src"] length]) { [self refreshMedia]; return; }
+    }
     NSString *src = self.photo[@"src"];
     if (!src.length) return;
     [cancelledPhotos() removeObject:src];
@@ -276,7 +282,8 @@ static NSMutableSet *cancelledPhotos(void) {
         self.rgLoader.rgState = RGLoaderLoading;
         self.rgPlay.hidden = YES;
     } else if (self.rgShown || ![self.photo[@"src"] length]) {
-        self.rgLoader.rgState = RGLoaderHidden;
+        // (1.4.4: a GIF not on the phone yet shows the download arrow.)
+        self.rgLoader.rgState = gif && !file ? RGLoaderDownload : RGLoaderHidden;
         // GIFs: no play mark (the label says GIF); none while one plays.
         self.rgPlay.hidden = gif || self.rgPlayer != nil;
     }

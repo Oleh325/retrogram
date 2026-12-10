@@ -5,7 +5,9 @@
 #import "RGAppDelegate.h"
 #import "RGFormat.h"
 #import "RGImages.h"
+#import "RGMedia.h"
 #import "RGTheme.h"
+#import "RGCache.h"
 
 @interface RGTopicsViewController ()
 @property (nonatomic, strong) NSDictionary *rgChat;
@@ -17,6 +19,119 @@
 @end
 
 @implementation RGTopicsViewController
+
+#pragma mark - kept and preloaded (1.4.3)
+
+// Topics whose newest message was already asked for (not again and again).
+static NSMutableDictionary *topicsTried;
+// When each forum's topics were last preloaded: at most every 30 s (a busy
+// forum changes all the time, and Telegram slows down many requests).
+static NSMutableDictionary *forumsPreloadedAt;
+static NSMutableDictionary *forumListsAskedAt;   // chat id -> when its topic list was asked for (1.4.4)
+static BOOL forumsAsking;
+
++ (BOOL)mayPreload:(long long)chatId {
+    if (!forumsPreloadedAt) forumsPreloadedAt = [NSMutableDictionary dictionary];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - [forumsPreloadedAt[@(chatId)] doubleValue] < 30) return NO;
+    forumsPreloadedAt[@(chatId)] = @(now);
+    return YES;
+}
+
+// The newest messages of a forum's first topics (Telegram's order: pinned,
+// then the latest), 5 at most, the ones whose newest isn't the one kept.
+// (1.4.4) Topics whose newest message isn't the kept one, unread ones
+// first: 3 a request, then the next 3 two seconds later, up to 12 a forum
+// each time. Only the messages' data (text, previews, reactions): no
+// media is loaded ahead. The server waits while the open chat asks.
++ (void)preloadTopicsOf:(long long)chatId list:(NSDictionary *)json {
+    if (![self mayPreload:chatId]) return;
+    if (!topicsTried) topicsTried = [NSMutableDictionary dictionary];
+    NSMutableArray *unread = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (NSDictionary *t in [json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]) {
+        if (![t isKindOfClass:[NSDictionary class]]) continue;
+        long long tid = [t[@"id"] longLongValue], last = [t[@"lastId"] longLongValue];
+        NSString *thread = [NSString stringWithFormat:@"topic=%lld", tid];
+        NSString *key = [NSString stringWithFormat:@"%lld:%lld", chatId, tid];
+        if (!tid || !last || last == [RGCache newestId:chatId thread:thread] || [topicsTried[key] isEqual:t[@"lastId"]]) continue;
+        [([t[@"unread"] integerValue] > 0 ? unread : rest) addObject:@{ @"key": key, @"last": t[@"lastId"] }];
+    }
+    NSArray *all = [unread arrayByAddingObjectsFromArray:rest];
+    if (all.count > 12) all = [all subarrayWithRange:NSMakeRange(0, 12)];
+    [self preloadTopics:all];
+}
+
++ (void)preloadTopics:(NSArray *)todo {
+    if (!todo.count) return;
+    NSArray *now = [todo subarrayWithRange:NSMakeRange(0, MIN(3, todo.count))];
+    NSArray *later = [todo subarrayWithRange:NSMakeRange(now.count, todo.count - now.count)];
+    NSMutableArray *pairs = [NSMutableArray array];
+    for (NSDictionary *t in now) {
+        topicsTried[t[@"key"]] = t[@"last"];
+        [pairs addObject:t[@"key"]];
+    }
+    [[RGAPI shared] get:[@"/api/v1/preload?topics=" stringByAppendingString:[pairs componentsJoinedByString:@","]] done:^(NSInteger status, id got, NSString *error) {
+        // (The server was busy with another preload: these again in a while.)
+        if ([got isKindOfClass:[NSDictionary class]] && [got[@"busy"] boolValue]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self preloadTopics:todo]; });
+            return;
+        }
+        NSDictionary *topics = [got isKindOfClass:[NSDictionary class]] ? got[@"topics"] : nil;
+        if (![topics isKindOfClass:[NSDictionary class]]) return;
+        for (NSString *key in topics) {
+            NSMutableDictionary *answer = [topics[key] isKindOfClass:[NSDictionary class]] ? [topics[key] mutableCopy] : nil;
+            NSArray *parts = [key componentsSeparatedByString:@":"];
+            if (!answer || parts.count != 2) continue;
+            [answer removeObjectForKey:@"version"];   // (opening loads it fully)
+            [RGCache saveChat:[parts[0] longLongValue] thread:[@"topic=" stringByAppendingString:parts[1]] answer:answer];
+        }
+        // (One that came back empty is asked again next time.)
+        for (NSString *key in pairs) if (!topics[key]) [topicsTried removeObjectForKey:key];
+        if (later.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self preloadTopics:later]; });
+    }];
+}
+
++ (void)keepList:(long long)chatId json:(NSDictionary *)json {
+    NSMutableDictionary *keep = [json mutableCopy];
+    [keep removeObjectForKey:@"version"];
+    [RGCache saveTopics:chatId answer:keep];
+}
+
++ (void)preloadForums:(NSArray *)ids {
+    NSMutableArray *chatIds = [NSMutableArray array];
+    for (NSString *key in ids) {
+        if (!forumsPreloadedAt) forumsPreloadedAt = [NSMutableDictionary dictionary];
+        if ([NSDate timeIntervalSinceReferenceDate] - [forumListsAskedAt[@([key longLongValue])] doubleValue] >= 60) [chatIds addObject:key];
+    }
+    // (1.4.4: noted when asked, one request at a time: it was noted only
+    // after the answer, so every list refresh during a slow one asked again.)
+    if (!chatIds.count || forumsAsking) return;
+    if (!forumListsAskedAt) forumListsAskedAt = [NSMutableDictionary dictionary];
+    for (NSString *key in chatIds) forumListsAskedAt[@([key longLongValue])] = @([NSDate timeIntervalSinceReferenceDate]);
+    forumsAsking = YES;
+    [[RGAPI shared] get:[@"/api/v1/preload?forums=" stringByAppendingString:[chatIds componentsJoinedByString:@","]] done:^(NSInteger status, id got, NSString *error) {
+        forumsAsking = NO;
+        NSDictionary *forums = [got isKindOfClass:[NSDictionary class]] ? got[@"forums"] : nil;
+        if (![forums isKindOfClass:[NSDictionary class]]) return;
+        for (NSString *key in forums) {
+            NSDictionary *json = forums[key];
+            if (![json isKindOfClass:[NSDictionary class]]) continue;
+            [self keepList:[key longLongValue] json:json];
+            [self preloadTopicsOf:[key longLongValue] list:json];
+        }
+    }];
+}
+
+- (void)showList:(NSDictionary *)json {
+    if ([json[@"title"] isKindOfClass:[NSString class]]) self.title = json[@"title"];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *t in [json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]) {
+        if ([t isKindOfClass:[NSDictionary class]]) [rows addObject:[self rowFor:t]];
+    }
+    self.rgTopics = rows;
+    self.rgStatus.text = rows.count ? @"" : @"No topics here.";
+    [self.tableView reloadData];
+}
 
 - (id)initWithChat:(NSDictionary *)chat {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
@@ -43,6 +158,9 @@
     self.rgStatus.font = [UIFont systemFontOfSize:14];
     self.rgStatus.text = @"Loading topics...";
     self.tableView.tableFooterView = self.rgStatus;
+    // Seen before (1.4.3): the kept list at once, then brought up to date.
+    NSDictionary *kept = [RGCache topics:[self.rgChat[@"id"] longLongValue]];
+    if (kept) [self showList:kept];
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
 }
@@ -54,6 +172,8 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [RGImages setFocus:@"list"];   // (1.4.4)
+    [[RGMedia shared] setFocus:@"list"];
     [self load:YES];
     self.rgTimer = [NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(poll) userInfo:nil repeats:YES];
 }
@@ -92,14 +212,10 @@
             return;
         }
         self.rgVersion = [json[@"version"] description];
-        if ([json[@"title"] isKindOfClass:[NSString class]]) self.title = json[@"title"];
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *t in [json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]) {
-            [rows addObject:[self rowFor:t]];
-        }
-        self.rgTopics = rows;
-        self.rgStatus.text = rows.count ? @"" : @"No topics here.";
-        [self.tableView reloadData];
+        [self showList:json];
+        long long chatId = [self.rgChat[@"id"] longLongValue];
+        [RGTopicsViewController keepList:chatId json:json];
+        [RGTopicsViewController preloadTopicsOf:chatId list:json];
     }];
 }
 

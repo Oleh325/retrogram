@@ -200,7 +200,10 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     // A photo or video: its 18 pt picture first (the minithumbnail, then
     // the smallest size), and the text starts after it (spaces as wide as
     // the picture: highlighted rows keep working, unlike attributed text).
-    NSDictionary *thumb = !draft && [chat[@"thumb"] isKindOfClass:[NSDictionary class]] ? chat[@"thumb"] : nil;
+    // A forum's last message's topic (1.4.3): its own first line, so the
+    // message gets one line (and no picture: it would sit on the topic's).
+    NSString *topic = !draft && [chat[@"topic"] isKindOfClass:[NSString class]] && [chat[@"topic"] length] ? chat[@"topic"] : nil;
+    NSDictionary *thumb = !draft && !topic && [chat[@"thumb"] isKindOfClass:[NSDictionary class]] ? chat[@"thumb"] : nil;
     self.rgThumb.hidden = !thumb;
     self.rgThumbURL = nil;
     NSString *room = @"";
@@ -228,6 +231,18 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
     }
     self.rgPreview.textColor = RGColor(0x808080, 0x8b96a2);
+    if (topic) {
+        NSString *line = [[topic componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+        NSString *full = [NSString stringWithFormat:@"%@\n%@", line, self.rgPreview.text];
+        // (Each line ends in "..." on its own: the topic's and the message's.)
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:full attributes:@{
+            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: RGColor(0x808080, 0x8b96a2),
+            NSParagraphStyleAttributeName: style }];
+        [a addAttribute:NSForegroundColorAttributeName value:RGColor(0x333333, 0xd0d6dc) range:NSMakeRange(0, line.length)];
+        self.rgPreview.attributedText = a;
+    }
     if (draft) {
         // Only "Draft:" is red; the text is gray like other previews (0.9.8).
         NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:self.rgPreview.text attributes:@{

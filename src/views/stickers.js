@@ -78,7 +78,7 @@ function pickerTabs(sets, current, hrefOf) {
     return html`<a href="${hrefOf(key)}" class="sp-tab${key === current ? ' on' : ''}" data-tab="${key}" title="${title}">${body}</a>`;
   };
   return html`<div class="sp-tabs" id="sp-tabs">${tab('recent', icons.clock, 'Recent')}${tab('gifs', html`<span class="sp-gif-label">GIF</span>`, 'GIFs')}${sets.map(function (set) {
-    const cover = set.cover ? stickerSources(set.cover, false).still : '';
+    const cover = packCover(set);
     return tab(set.id, cover ? html`<img src="${cover}" width="28" height="28" alt="">` : html`<span class="sp-set-letter">${(set.title || '?').slice(0, 1)}</span>`, set.title);
   })}</div>`;
 }
@@ -166,4 +166,15 @@ function packView(pack, favs) {
   return html`<div class="pack-head"><a href="#" class="pack-close" aria-label="Close">&#215;</a><span class="pack-title">${pack.title}</span></div><div class="pack-grid sp-scroll">${stickerGrid(pack.stickers, 'This pack is empty.', favs)}</div><a href="#" class="pack-toggle${pack.installed ? ' remove' : ''}" data-pack="${pack.id}" data-on="${pack.installed ? '0' : '1'}">${pack.installed ? 'Remove ' + n + ' Stickers' : 'Add ' + n + ' Stickers'}</a>`;
 }
 
-module.exports = { fitSticker: fit, recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };
+// A pack's tab picture (1.4.3): its first sticker's, else the pack's own
+// thumbnail when it's a picture or a video (WebP, PNG, WebM), else ''
+// (a Lottie-only pack: its letter, until tg.setCover finds a sticker).
+function packCover(set) {
+  const fromSticker = set.cover ? stickerSources(set.cover, false).still : '';
+  if (fromSticker) return fromSticker;
+  const t = set.thumbnail;
+  if (t && t.file && t.format && /^thumbnailFormat(Webp|Png|Webm)$/.test(t.format._)) return stickerUrl(t.file, 'still', 128);
+  return '';
+}
+
+module.exports = { packCover, fitSticker: fit, recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };

@@ -1,5 +1,6 @@
 #import "RGLoginViewController.h"
 #import "RGAPI.h"
+#import "RGImages.h"
 #import "RGAppDelegate.h"
 #import "RGTheme.h"
 
@@ -76,6 +77,7 @@
         UITextField *s = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 280, 24)];
         s.font = [UIFont systemFontOfSize:15];
         s.text = [[RGAPI shared] server];
+        s.placeholder = @"https://your-server.example";
         s.keyboardType = UIKeyboardTypeURL;
         s.autocorrectionType = UITextAutocorrectionTypeNo;
         s.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -177,9 +179,16 @@
         [self.rgField becomeFirstResponder];
         return;
     }
+    if (self.rgServerField && ![[self.rgServerField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] length]) {
+        [[[UIAlertView alloc] initWithTitle:@"Server" message:@"Enter the address of a Retrogram server (yours, or one you were given)."
+            delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [self.rgServerField becomeFirstResponder];
+        return;
+    }
     if (self.rgServerField) {
         NSString *before = [[RGAPI shared] server];
         [[RGAPI shared] setServer:self.rgServerField.text];
+        [RGImages updateEmojiPack];
         if (![before isEqualToString:[[RGAPI shared] server]]) self.rgServerField.text = [[RGAPI shared] server];
     }
     NSString *path = [self isPhone] ? @"/api/v1/login/phone" : [self isCode] ? @"/api/v1/login/code" : @"/api/v1/login/password";

@@ -190,7 +190,7 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
     NSAttributedString *rich = row[@"rich"];
     if (!rich) {
         NSArray *entities = [m[@"entities"] isKindOfClass:[NSArray class]] ? m[@"entities"] : @[];
-        rich = [RGTextView text:text entities:entities font:textFont() color:RGColor(0x000000, 0xe8eaed)];
+        rich = [RGTextView text:text entities:entities emoji:m[@"emoji"] font:textFont() color:RGColor(0x000000, 0xe8eaed)];
         row[@"rich"] = rich;
     }
     NSDictionary *layout = [RGTextView layout:rich width:width];
@@ -963,16 +963,21 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     return have;
 }
 
+static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
+
 - (void)showPills:(NSArray *)reacts frames:(NSArray *)frames out:(BOOL)out {
     while (self.rgPills.count < reacts.count) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.adjustsImageWhenHighlighted = NO;
         UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(6, 3, 18, 18)];
-        icon.tag = 7;
+        // (Tags far from the pill's own: its tag is its index, and
+        // viewWithTag: checks the view itself first, so the 8th pill found
+        // itself as its icon and crashed, 1.4.2.)
+        icon.tag = kPillIconTag;
         icon.contentMode = UIViewContentModeScaleAspectFit;
         [b addSubview:icon];
         UILabel *count = [self label:pillCountFont()];
-        count.tag = 8;
+        count.tag = kPillCountTag;
         [b addSubview:count];
         [b addTarget:self action:@selector(pillTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.contentView addSubview:b];
@@ -988,8 +993,8 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         BOOL chosen = [r[@"chosen"] boolValue];
         BOOL other = [r[@"other"] isKindOfClass:[NSString class]];
         [b setBackgroundImage:[RGMessageCell pillFor:out chosen:chosen] forState:UIControlStateNormal];
-        UIImageView *icon = (UIImageView *)[b viewWithTag:7];
-        UILabel *count = (UILabel *)[b viewWithTag:8];
+        UIImageView *icon = (UIImageView *)[b viewWithTag:kPillIconTag];
+        UILabel *count = (UILabel *)[b viewWithTag:kPillCountTag];
         CGFloat x = 6;
         icon.image = nil;
         icon.hidden = other;

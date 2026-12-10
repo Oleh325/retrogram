@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
@@ -11,7 +12,7 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
-const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker } = require('./views/stickers');
+const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker, packCover } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -29,7 +30,7 @@ const { messagePage } = require('./views/message');
 const { parseCookies } = require('./cookies');
 const { mediaFile, fileSize } = require('./views/media');
 const { createMedia } = require('./media');
-const { emojify, emojiPng, emojiImage, emojiUrl } = require('./emoji');
+const { emojify, emojiPng, emojiImage, emojiUrl, twemojiPng, emojiRanges, allEmojiNames, prepareApple, appleSource, isNewEmoji } = require('./emoji');
 const { forwardPage } = require('./views/forward');
 const { searchResults, messageRows, searchPage, chatResultRows, chatSearchPage, messageLine } = require('./views/search');
 const { menuPage } = require('./views/menu');
@@ -49,6 +50,7 @@ const sessions = sessionsLib.create(cfg);
 const CHAT_LIMIT = 100;
 const CHAT_PAGE = 75; // messages when a chat opens (and per no-JS page)
 const OLDER_BATCH = 50; // messages per "older messages" batch (fewer round trips)
+const PRELOAD_TOPIC = 50; // messages kept ahead for a topic (1.4.4: text, previews and reactions only)
 const NEWER_BATCH = 50; // newer messages per batch when scrolling down (0.9.4)
 const LIVE_MAX = 500; // most messages a live chat page keeps after loading older ones
 const WAIT_PHONE = { _: 'authorizationStateWaitPhoneNumber' };
@@ -101,6 +103,17 @@ function loadTls() {
 
 const app = express();
 app.disable('x-powered-by');
+// Requests that took over 3 s are logged (1.4.4) by their route's pattern
+// (/api/v1/chat/:id/msg/:mid): no ids, queries or contents.
+app.use(function (req, res, next) {
+  const started = Date.now();
+  res.on('finish', function () {
+    const ms = Date.now() - started;
+    if (ms < 3000 || !req.route) return;
+    console.log('[slow] ' + req.method + ' ' + (req.baseUrl || '') + (Array.isArray(req.route.path) ? req.route.path[0] : req.route.path) + ' ' + ms + ' ms');
+  });
+  next();
+});
 // Page links carry each file's modification time (?v=), so a changed file
 // has a new URL and each version can be cached for long.
 app.use('/static', express.static(path.join(cfg.rootDir, 'public'), { maxAge: '30d' }));
@@ -156,6 +169,32 @@ if (gate) {
 
 // Everything below has a visitor session (req.rgSession) and checks CSRF on POST.
 app.use(sessions.attach);
+// The app's chat requests in flight, per session (1.4.4): a preload waits
+// while any run, so what's on screen goes first.
+const foreground = new Map();   // session key -> chat requests running
+app.use(function (req, res, next) {
+  const key = req.rgSession && req.rgSession.key;
+  if (!key || req.path.indexOf('/api/v1/chat/') !== 0) return next();
+  foreground.set(key, (foreground.get(key) || 0) + 1);
+  let done = false;
+  const end = function () {
+    if (done) return;
+    done = true;
+    const n = (foreground.get(key) || 1) - 1;
+    if (n > 0) foreground.set(key, n); else foreground.delete(key);
+  };
+  res.on('finish', end);
+  res.on('close', end);
+  next();
+});
+
+// Waits (3 s at most) until none of the session's chat requests run.
+async function whenQuiet(session) {
+  const key = session && session.key;
+  for (let i = 0; i < 15 && key && foreground.get(key) > 0; i++) {
+    await new Promise(function (resolve) { setTimeout(resolve, 200); });
+  }
+}
 app.use(function (req, res, next) {
   if (req.method !== 'POST') return next();
   // Uploads (multipart) aren't parsed here; their route checks the token
@@ -170,6 +209,7 @@ app.use(function (req, res, next) {
   send(res, messagePage(res.locals.platform, 'Expired form',
     'This form has expired. Go back, reload the page and try again.'), 403);
 });
+
 
 if (gate) {
   app.post('/lock', function (req, res) {
@@ -897,13 +937,16 @@ function apiMessage(tg, chat, m, replies) {
     // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
     reactions: apiReactions(m),
-    entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption)
+    entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
+    // 1.4.4: the text's emoji, [offset, length, picture, old] (UTF-16, like
+    // entities); the app draws them as pictures (emojiRanges in emoji.js).
+    emoji: sticker ? [] : emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''))
   };
 }
 
 async function apiChatAnswer(res, tg, chat, since, v, limit, thread, extra) {
   // Version first, so changes made while fetching bring another refresh.
-  const version = String(tg.getMessagesVersion(chat.id));
+  const version = String(tg.getMessagesVersion(chat.id, thread));
   if (v && v === version) return res.status(204).end();
   res.json(Object.assign(await apiChatData(tg, chat, since, limit || CHAT_PAGE, false, version, thread), extra || {}));
 }
@@ -922,6 +965,11 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   const messages = since
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
     : await tg.getHistory(chat.id, 0, limit, thread).catch(function () { return []; });
+  // (1.4.4) Nothing came for a chat or topic that has messages (Telegram
+  // slow or failing): no version, so the next poll asks again, instead of
+  // "unchanged" for good (a topic stayed empty, without its loader).
+  const hasLast = thread && thread.topic ? !!(thread.info && thread.info.last_message) : thread ? false : !!chat.last_message;
+  if (!messages.length && hasLast) version = null;
   if (!peek) {
     await tg.viewChat(chat.id);
     tg.markRead(chat.id, readableIds(messages.slice(-limit)), thread);
@@ -949,6 +997,9 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   }
   return {
     thread: thread ? thread.query : null,
+    // 1.4.4: Premium can have several reactions on a message (the app's
+    // instant update then doesn't take back our others).
+    premium: !!(tg.me() && tg.me().premium),
     root: root,
     mentions: counts.mentions,
     reactions: counts.reactions,
@@ -999,19 +1050,64 @@ app.get('/api/v1/preload', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
   res.set('Cache-Control', 'no-store');
+  // One preload at a time per session (1.4.4): it's only a head start, and
+  // several at once (the app asked again while a slow one ran) kept the
+  // session's TDLib busy, so reactions and older messages waited.
+  if (preloading.has(tg)) return res.json({ chats: {}, forums: {}, topics: {}, busy: true });
+  preloading.add(tg);
+  try {
+    await preloadInto(req, res, tg);
+  } finally {
+    preloading.delete(tg);
+  }
+});
+
+const preloading = new WeakSet();
+
+async function preloadInto(req, res, tg) {
   const ids = String(req.query.ids || '').split(',').map(function (x) { return parseId(x); }).filter(Boolean).slice(0, 15);
   const out = {};
+  // 1.4.3: forums' topics too. ?forums=<chat ids> (at most 3): their topic
+  // lists ({ <chat id>: /topics' answer }); ?topics=<chat>:<topic>,... (at
+  // most 3 since 1.4.4): those topics' newest 30 ({ "<chat>:<topic>": answer }).
+  const lists = {};
+  for (const id of String(req.query.forums || '').split(',').map(function (x) { return parseId(x); }).filter(Boolean).slice(0, 3)) {
+    const chat = tg.getChat(id);
+    if (!chat || !tg.isForum(chat)) continue;
+    try {
+      lists[id] = await apiTopics(tg, chat, String(tg.getMessagesVersion(id)));
+    } catch (err) {
+      console.error('[preload] topics failed:', err.message || err);
+    }
+  }
+  const topics = {};
+  for (const pair of String(req.query.topics || '').split(',').filter(Boolean).slice(0, 3)) {
+    await whenQuiet(req.rgSession);
+    const parts = pair.split(':');
+    const chat = tg.getChat(parseId(parts[0]));
+    if (!chat || !tg.isForum(chat)) continue;
+    const thread = await threadOf({ topic: parts[1] }, tg, chat);
+    if (!thread) continue;
+    try {
+      const answer = await apiChatData(tg, chat, null, PRELOAD_TOPIC, true, String(tg.getMessagesVersion(chat.id, thread)), thread);
+      if (answer.messages.length) topics[chat.id + ':' + thread.topic] = answer;
+    } catch (err) {
+      console.error('[preload] topic failed:', err.message || err);
+    }
+  }
   for (const id of ids) {
     const chat = tg.getChat(id);
     if (!chat) continue;
+    await whenQuiet(req.rgSession);
     try {
-      out[id] = await apiChatData(tg, chat, null, 30, true, String(tg.getMessagesVersion(id)));
+      const answer = await apiChatData(tg, chat, null, 30, true, String(tg.getMessagesVersion(id)));
+      if (answer.messages.length) out[id] = answer;
     } catch (err) {
       console.error('[preload] failed:', err.message || err);
     }
   }
-  res.json({ chats: out });
-});
+  res.json({ chats: out, forums: lists, topics: topics });
+}
 
 app.get('/api/v1/chat/:id/older', async function (req, res) {
   const c = await apiChatFor(req, res);
@@ -1181,7 +1277,7 @@ app.get('/api/v1/stickers/tabs', async function (req, res) {
   if (!tg) return;
   const sets = await tg.stickerSets().catch(function () { return []; });
   res.json({ sets: sets.map(function (set) {
-    return { id: set.id, title: set.title, cover: set.cover ? stickerSources(set.cover, false).still : '' };
+    return { id: set.id, title: set.title, cover: packCover(set) };
   }) });
 });
 
@@ -1499,9 +1595,14 @@ app.get('/api/v1/chat/:id/topics', async function (req, res) {
   if (!tg.isForum(chat)) return res.status(404).json({ error: 'topics', message: 'This group has no topics.' });
   const version = String(tg.getMessagesVersion(chat.id));
   if (String(req.query.v) === version) return res.status(204).end();
+  res.json(await apiTopics(tg, chat, version));
+});
+
+// A forum's topic list for the app (1.4.3: also preloaded with the chats).
+async function apiTopics(tg, chat, version) {
   const topics = await tg.forumTopics(chat.id).catch(function () { return []; });
   const muted = !!tg.isMuted(chat);
-  res.json({
+  return {
     version: version,
     title: chat.title || 'Topics',
     status: tg.chatSubtitle(chat) || '',
@@ -1524,6 +1625,7 @@ app.get('/api/v1/chat/:id/topics', async function (req, res) {
         who: msg ? previewAuthor(chat, msg, tg, false) : '',
         preview: msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : 'No messages yet',
         date: msg ? msg.date : 0,
+        lastId: msg ? msg.id : 0,
         out: !!(msg && msg.is_outgoing),
         read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),
         unread: t.unread_count || 0,
@@ -1532,8 +1634,8 @@ app.get('/api/v1/chat/:id/topics', async function (req, res) {
         muted: muted
       };
     })
-  });
-});
+  };
+}
 
 // A channel post's comments: the discussion group and the thread to open
 // there ({ chat, thread: the query for its requests }).
@@ -1632,6 +1734,8 @@ function apiChat(tg, chat, key) {
     saved: saved,
     who: msg ? previewAuthor(chat, msg, tg, saved) : '',
     preview: String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    // 1.4.3: a forum's last message's topic (a line above the preview).
+    topic: msg && tg.lastTopicName ? tg.lastTopicName(chat) : '',
     thumb: draft ? null : thumb,
     draft: draft ? String(draft.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) : null,
     date: msg ? msg.date : 0,
@@ -1887,12 +1991,25 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
   const mid = parseId(String(req.body.msg || ''));
   const emoji = String(req.body.emoji || '');
   if (!mid || !emoji || emoji.length > 16) return failAction(req, res, 'Not a reaction.');
-  try {
-    await c.tg.setReaction(c.chat.id, mid, emoji, req.body.on === '1');
-  } catch (err) {
-    return failAction(req, res, describeError(err));
-  }
-  res.status(204).end();
+  // (1.4.4: TDLib puts the reaction on the message at once; Telegram's
+  // answer can take seconds when the session is busy. After half a second
+  // the answer goes without it: a later failure only shows in the next
+  // poll, which has the message as Telegram has it.)
+  let failure = null;
+  const op = c.tg.setReaction(c.chat.id, mid, emoji, req.body.on === '1');
+  const outcome = await Promise.race([
+    op.then(function () { return 'ok'; }, function (err) { failure = err; return 'failed'; }),
+    new Promise(function (resolve) { setTimeout(resolve, 500, 'slow'); })
+  ]);
+  if (outcome === 'failed') return failAction(req, res, describeError(failure));
+  if (outcome === 'slow') op.catch(function (err) { console.error('[react] failed:', err.message || err); });
+  if (req.path.indexOf('/api/v1/') !== 0) return res.status(204).end();
+  // The app: the message's reactions now (with Premium, several of ours).
+  const m = await Promise.race([
+    c.tg.getMessage(c.chat.id, mid).catch(function () { return null; }),
+    new Promise(function (resolve) { setTimeout(resolve, 1000, null); })
+  ]);
+  res.json(m ? { ok: true, reactions: apiReactions(m) } : { ok: true });
 });
 
 // Moves a pinned chat one place up or down (dir=up|down) among the pins of a
@@ -2334,7 +2451,7 @@ async function renderChat(req, res, tg, chat, opts, status) {
   const isLatest = !opts.beforeId && !opts.aroundId;
   // Read the version before the messages, so changes made meanwhile still
   // trigger a refresh on the next poll.
-  const version = tg.getMessagesVersion(chat.id);
+  const version = tg.getMessagesVersion(chat.id, thread);
   let messages;
   // A post's comments start from the first one (0.9.4); if there are more
   // than a page, newer ones load while scrolling down (?latest=1: the
@@ -2533,7 +2650,7 @@ function isXhr(req) {
 // mentions (X-Mentions).
 async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   // Version first, so changes made while fetching trigger another refresh.
-  const version = tg.getMessagesVersion(chat.id);
+  const version = tg.getMessagesVersion(chat.id, thread);
   const messages = since
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
     : await tg.getHistory(chat.id, 0, CHAT_PAGE, thread);
@@ -2573,7 +2690,7 @@ app.get('/chat/:id/messages', async function (req, res) {
     // X-List-Version: the page goes live.
     const after = parseId(String(req.query.after));
     if (!after) return res.status(400).end();
-    const version = tg.getMessagesVersion(chat.id);
+    const version = tg.getMessagesVersion(chat.id, thread);
     const got = await tg.getHistoryAfter(chat.id, after, NEWER_BATCH, thread).catch(function () { return { messages: [], hasMore: false }; });
     const newer = got.messages;
     const prev = newer.length ? await tg.getMessage(chat.id, after) : null;
@@ -2603,7 +2720,7 @@ app.get('/chat/:id/messages', async function (req, res) {
     return send(res, older.length ? messageItems(chat, older, tg, { next: next, replies: replies, hideReplyTo: thread && thread.root, back: chatHref(chat, thread) }).__raw : '');
   }
 
-  if (String(req.query.v) === String(tg.getMessagesVersion(chat.id))) return res.status(204).end();
+  if (String(req.query.v) === String(tg.getMessagesVersion(chat.id, thread))) return res.status(204).end();
   const since = req.query.since !== undefined ? parseId(String(req.query.since)) : null;
   await sendLiveList(res, tg, chat, since, parseId(String(req.query.unread || '')) || 0, thread);
 });
@@ -3733,13 +3850,163 @@ app.get(['/media/:chat/:msg', '/api/v1/gif/:file/:uid'], async function (req, re
 // Pictures for emoji iOS 6 can't show, and for reactions (emoji.js):
 // /emoji/<codepoints>.png, the same for everyone, so the phone may keep
 // them. Telegram's pictures are fetched through this visitor's session.
+// For the app's emoji pack (1.4.4): Telegram's picture of every emoji,
+// made once through the visitor's session (one at a time, a pause
+// between), into data/emoji/ like the ones made when an emoji first
+// shows. Open it once while logged in; reload to see how far it got.
+let emojiJob = null;
+app.get('/emoji/prepare', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).type('text/plain').send('Log in first.');
+  res.set('Cache-Control', 'no-store');
+  if (!emojiJob) {
+    const names = allEmojiNames();
+    const dir = path.join(cfg.dataDir, 'emoji');
+    emojiJob = { total: names.length, done: 0, telegram: 0, none: 0, finished: false };
+    (async function () {
+      for (const name of names) {
+        if (!tg.isReady()) break;
+        const had = fs.existsSync(path.join(dir, 'tg2-' + name + '.png')) || fs.existsSync(path.join(dir, 'tg2-' + name + '.none'));
+        if (!had) {
+          await emojiPng(cfg.dataDir, name, function (e) { return tg.emojiPicture(e); }).catch(function () { return null; });
+          await new Promise(function (resolve) { setTimeout(resolve, 150); });
+        }
+        if (fs.existsSync(path.join(dir, 'tg2-' + name + '.png'))) emojiJob.telegram++; else emojiJob.none++;
+        emojiJob.done++;
+        if (emojiJob.done % 200 === 0) console.log('[emoji] ' + emojiJob.done + ' of ' + emojiJob.total + ' (Telegram had ' + emojiJob.telegram + ')');
+      }
+      emojiJob.finished = emojiJob.done === emojiJob.total;
+      console.log('[emoji] ' + (emojiJob.finished ? 'done' : 'stopped') + ': ' + emojiJob.telegram + ' from Telegram, ' + emojiJob.none + ' Twemoji');
+      if (!emojiJob.finished) emojiJob = null;   // (asked again: goes on where it stopped)
+    })();
+  }
+  const j = emojiJob;
+  res.type('text/plain').send(j.finished
+    ? 'Done: ' + j.telegram + ' of ' + j.total + ' emoji from Telegram (the rest stay Twemoji). The app picks them up by itself.'
+    : 'Making emoji pictures: ' + j.done + ' of ' + j.total + ' (Telegram had ' + j.telegram + '). Reload to see how far it got.');
+});
+
+// The app's emoji pack (1.4.4): a picture of every emoji iOS 6 lacks
+// (`isNewEmoji`; the app draws the others with its own font): Apple's
+// with EMOJI_SET=apple, else Telegram's this server made
+// (data/emoji/tg2-*.png), each compressed to a 256-color palette once
+// (app-* / tgp-*), in one file the app downloads once per version and
+// keeps. Built when the server starts, no session needed. Never in the
+// app's published build: the pictures are Apple's / Telegram's.
+// Format: "RGEP1\n", then per picture a 1-byte name length, the name
+// (codepoints, e.g. 1f970), a 4-byte big-endian length and the PNG.
+let emojiPack = null;   // { version, file, count, bytes }
+let packing = null;
+const PALETTE = { palette: true, quality: 90, effort: 10, compressionLevel: 9 };
+function packVersion() {
+  const dir = path.join(cfg.dataDir, 'emoji');
+  let n = 0, newest = 0;
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!/^tg2-[0-9a-f-]+\.png$/.test(f)) continue;
+    n++;
+    newest = Math.max(newest, Math.floor(fs.statSync(path.join(dir, f)).mtimeMs / 1000));
+  }
+  return { version: (appleSource('1f970') ? 'a16.' : '') + n + '-' + newest };
+}
+// A palette copy of `src` at `small`, made when missing or older.
+async function paletteCopy(src, small, resize) {
+  if (fs.existsSync(small) && fs.statSync(small).mtimeMs >= fs.statSync(src).mtimeMs) return fs.readFileSync(small);
+  let img = sharp(src);
+  if (resize) img = img.resize(resize, resize, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } });
+  const png = await img.png(PALETTE).toBuffer();
+  fs.writeFileSync(small, png);
+  return png;
+}
+async function currentPack() {
+  const want = packVersion();
+  if (emojiPack && emojiPack.from === want.version) return emojiPack;
+  if (packing) return packing;
+  packing = (async function () {
+    const dir = path.join(cfg.dataDir, 'emoji');
+    fs.mkdirSync(dir, { recursive: true });
+    const parts = [Buffer.from('RGEP1\n')];
+    let count = 0, apple = 0;
+    for (const name of allEmojiNames()) {
+      if (!isNewEmoji(name)) continue;
+      const ap = appleSource(name);
+      const tg = path.join(dir, 'tg2-' + name + '.png');
+      let data = null;
+      if (ap) { data = await paletteCopy(ap, path.join(dir, 'app-' + name + '.png'), 44); apple++; }
+      else if (fs.existsSync(tg)) data = await paletteCopy(tg, path.join(dir, 'tgp-' + name + '.png'));
+      if (!data) continue;
+      const head = Buffer.alloc(1 + name.length + 4);
+      head.writeUInt8(name.length, 0);
+      head.write(name, 1, 'ascii');
+      head.writeUInt32BE(data.length, 1 + name.length);
+      parts.push(head, data);
+      count++;
+    }
+    const file = path.join(dir, 'pack.bin');
+    const all = Buffer.concat(parts);
+    fs.writeFileSync(file + '.tmp', all);
+    fs.renameSync(file + '.tmp', file);
+    // (The version phones see is the contents' fingerprint: a new Telegram
+    // picture that doesn't end up in the pack changes nothing for them.)
+    const version = crypto.createHash('sha1').update(all).digest('hex').slice(0, 16);
+    emojiPack = { version: version, from: want.version, file: file, count: count, bytes: all.length };
+    console.log('[emoji] pack ready: ' + count + ' pictures (' + apple + ' Apple), ' + Math.round(emojiPack.bytes / 1024) + ' KB');
+    return emojiPack;
+  })().finally(function () { packing = null; });
+  return packing;
+}
+// At start: Apple's pictures (EMOJI_SET=apple), then the pack. Until
+// Apple's are there the pack answers 503 (the app asks again), so phones
+// don't download a pack about to be replaced.
+let packStarting = cfg.emojiSet === 'apple';
+(async function () {
+  if (cfg.emojiSet === 'apple') {
+    await prepareApple(cfg.dataDir).catch(function (err) {
+      console.error('[emoji] Apple\'s emoji failed (using Telegram\'s / Twemoji):', err.message || err);
+    });
+  }
+  packStarting = false;
+  await currentPack();
+})().catch(function (err) { packStarting = false; console.error('[emoji] pack failed:', err.message || err); });
+
+// (No login needed: the app gets it on its first launch, before login.)
+app.get('/api/v1/emoji/pack', async function (req, res) {
+  res.set('Cache-Control', 'no-store');
+  const making = { error: 'making', message: 'The server is making the emoji pack.' };
+  if (packStarting) return res.status(503).json(making);
+  // (Building takes a minute or more: answered at once, the app asks
+  // again; a pack made before is served meanwhile.)
+  const job = currentPack().catch(function (err) {
+    console.error('[emoji] pack failed:', err.message || err);
+    return null;
+  });
+  const pack = packing ? emojiPack : await job;
+  if (!pack) return res.status(503).json(packing ? making : { error: 'pack', message: 'No emoji pack yet.' });
+  // ?info=1: just which version there is (the app asks on launch).
+  if (req.query.info) return res.json({ version: pack.version, count: pack.count, bytes: pack.bytes });
+  res.set('X-Pack-Version', pack.version);
+  res.type('application/octet-stream').sendFile(pack.file);
+});
+
 app.get('/emoji/:file', async function (req, res) {
   const m = /^([0-9a-f-]+)\.png$/.exec(String(req.params.file));
   const tg = await currentClient(req).catch(function () { return null; });
   const fetchTelegram = tg && tg.isReady() ? function (e) { return tg.emojiPicture(e); } : null;
-  const png = m ? await emojiPng(cfg.dataDir, m[1], fetchTelegram).catch(function () { return null; }) : null;
+  // Telegram's picture can take long the first time (a download per
+  // emoji): after 5 s Twemoji's stands in, not to be kept (no-store), and
+  // Telegram's is made meanwhile for the next time. (1.4.2: a topic full of
+  // new emoji held the app's picture downloads for a minute.)
+  const job = m ? emojiPng(cfg.dataDir, m[1], fetchTelegram).catch(function () { return null; }) : null;
+  let timer = null;
+  const slow = new Promise(function (resolve) { timer = setTimeout(function () { resolve('slow'); }, 5000); });
+  let png = job ? await Promise.race([job, slow]) : null;
+  clearTimeout(timer);
+  let temporary = false;
+  if (png === 'slow') {
+    png = await twemojiPng(cfg.dataDir, m[1]).catch(function () { return null; });
+    temporary = true;
+  }
   if (!png) return res.status(404).end();
-  res.set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.set('Cache-Control', temporary ? 'no-store' : 'public, max-age=31536000, immutable');
   res.type('image/png').sendFile(png);
 });
 

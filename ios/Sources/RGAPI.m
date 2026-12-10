@@ -1,7 +1,9 @@
 #import "RGAPI.h"
 
 NSString * const RGServerKey = @"RGServer";
-NSString * const RGDefaultServer = @"https://retrogram.duckdns.org";
+// (No default since 1.4.4: everyone runs their own server, or uses one
+// they were given; the login screen asks for it.)
+NSString * const RGDefaultServer = @"";
 
 // An upload that says how far it got (1.3.1): NSURLConnection with a
 // delegate (sendAsynchronousRequest tells nothing until the end). It runs

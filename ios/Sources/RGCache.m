@@ -1,6 +1,6 @@
 #import "RGCache.h"
 
-static const NSUInteger kMaxChats = 60;
+static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
 
 @implementation RGCache
 
@@ -62,6 +62,46 @@ static const NSUInteger kMaxChats = 60;
 + (NSString *)chatName:(long long)chatId { return [NSString stringWithFormat:@"chat-%lld.json", chatId]; }
 + (NSDictionary *)chat:(long long)chatId { return [self read:[self chatName:chatId]]; }
 
+// "topic=5" -> "5"; anything else (comments) isn't kept.
++ (NSString *)topicOf:(NSString *)thread {
+    if (![thread hasPrefix:@"topic="]) return nil;
+    long long t = [[thread substringFromIndex:6] longLongValue];
+    return t > 0 ? [NSString stringWithFormat:@"%lld", t] : nil;
+}
+
++ (NSString *)chatKey:(long long)chatId thread:(NSString *)thread {
+    if (!thread.length) return [NSString stringWithFormat:@"%lld", chatId];
+    NSString *t = [self topicOf:thread];
+    return t ? [NSString stringWithFormat:@"%lld-t%@", chatId, t] : nil;
+}
+
++ (NSDictionary *)chat:(long long)chatId thread:(NSString *)thread {
+    NSString *key = [self chatKey:chatId thread:thread];
+    return key ? [self read:[NSString stringWithFormat:@"chat-%@.json", key]] : nil;
+}
+
++ (void)saveChat:(long long)chatId thread:(NSString *)thread answer:(NSDictionary *)json {
+    NSString *key = [self chatKey:chatId thread:thread];
+    if (!key) return;
+    [self write:json name:[NSString stringWithFormat:@"chat-%@.json", key] prune:YES];
+    NSArray *ms = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
+    NSNumber *newest = [ms.lastObject isKindOfClass:[NSDictionary class]] ? ms.lastObject[@"id"] : nil;
+    if ([newest isKindOfClass:[NSNumber class]]) {
+        [self index][key] = newest;
+        [self write:[[self index] copy] name:@"index.json" prune:NO];
+    }
+}
+
++ (long long)newestId:(long long)chatId thread:(NSString *)thread {
+    NSString *key = [self chatKey:chatId thread:thread];
+    return key ? [[self index][key] longLongValue] : 0;
+}
+
++ (NSDictionary *)topics:(long long)chatId { return [self read:[NSString stringWithFormat:@"topics-%lld.json", chatId]]; }
++ (void)saveTopics:(long long)chatId answer:(NSDictionary *)json {
+    [self write:json name:[NSString stringWithFormat:@"topics-%lld.json", chatId] prune:NO];
+}
+
 // Each kept chat's newest message id (index.json), so the list knows which
 // chats have something new to preload without reading their files.
 + (NSMutableDictionary *)index {
@@ -78,13 +118,7 @@ static const NSUInteger kMaxChats = 60;
 }
 
 + (void)saveChat:(long long)chatId answer:(NSDictionary *)json {
-    [self write:json name:[self chatName:chatId] prune:YES];
-    NSArray *ms = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
-    NSNumber *newest = [ms.lastObject isKindOfClass:[NSDictionary class]] ? ms.lastObject[@"id"] : nil;
-    if ([newest isKindOfClass:[NSNumber class]]) {
-        [self index][[NSString stringWithFormat:@"%lld", chatId]] = newest;
-        [self write:[[self index] copy] name:@"index.json" prune:NO];
-    }
+    [self saveChat:chatId thread:nil answer:json];
 }
 
 + (void)clear {

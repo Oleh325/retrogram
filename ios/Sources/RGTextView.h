@@ -29,6 +29,11 @@
 
 // The text with its entities, in the bubble's font and color.
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities font:(UIFont *)font color:(UIColor *)color;
+// 1.4.4: with the API's emoji ([offset, length, picture, old]): new ones
+// (and in texts with more than 8 emoji, all) are drawn as pictures, in a
+// placeholder character's room. iOS 6's text engine took ~30 ms to measure
+// each emoji (a message of 140 took 5 s) and shows new ones as boxes.
++ (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities emoji:(NSArray *)emoji font:(UIFont *)font color:(UIColor *)color;
 // Its layout within width, made once and kept with the row: size (CGSize,
 // whole points), single (one line's width, else -1), lastW (the last
 // line's width), decor, and frame (CoreText's, which the view draws).

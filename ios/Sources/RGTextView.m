@@ -1,5 +1,6 @@
 #import "RGTextView.h"
 #import "RGTheme.h"
+#import "RGImages.h"
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
 
@@ -8,6 +9,66 @@ static NSString * const RGLinkValue = @"RGLinkValue";
 static NSString * const RGSpoiler = @"RGSpoiler";     // its offset, as NSNumber
 static NSString * const RGStrike = @"RGStrike";
 static NSString * const RGQuote = @"RGQuote";
+static NSString * const RGEmojiPic = @"RGEmojiPic";   // an emoji drawn as a picture (1.4.4): its link
+static NSString * const RGEmojiNative = @"RGEmojiNative";   // one iOS 6 has: drawn with its own font, as a picture
+
+// An emoji iOS 6 has, drawn once with the phone's Apple Color Emoji into a
+// picture (1.4.4): measuring many in a text took ~30 ms each, drawing one
+// picture is cheap. Kept per emoji and size.
+static UIImage *nativeEmoji(NSString *emoji, CGFloat side) {
+    static NSCache *made;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ made = [[NSCache alloc] init]; made.countLimit = 400; });
+    NSString *key = [NSString stringWithFormat:@"%@|%.0f", emoji, side];
+    UIImage *have = [made objectForKey:key];
+    if (have) return have;
+    CTFontRef font = CTFontCreateWithName(CFSTR("AppleColorEmoji"), roundf(side * 0.84f), NULL);
+    NSAttributedString *a = [[NSAttributedString alloc] initWithString:emoji attributes:@{ (NSString *)kCTFontAttributeName: (__bridge id)font }];
+    CFRelease(font);
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)a);
+    CGFloat ascent = 0, descent = 0;
+    CGFloat w = CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextSetTextMatrix(c, CGAffineTransformIdentity);
+    CGContextTranslateCTM(c, 0, side);
+    CGContextScaleCTM(c, 1, -1);
+    CGContextSetTextPosition(c, roundf((side - w) / 2), roundf((side - ascent - descent) / 2 + descent));
+    CTLineDraw(line, c);
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    CFRelease(line);
+    if (image) [made setObject:image forKey:key];
+    return image;
+}
+
+// An emoji picture's room: a square a bit bigger than the text, sitting on
+// the baseline like a letter (most of it above).
+static CGFloat emojiSide(CGFloat pointSize) { return roundf(pointSize * 1.25f); }
+static CGFloat emojiAscent(void *ref) { return roundf(*(CGFloat *)ref * 0.8f); }
+static CGFloat emojiDescent(void *ref) { CGFloat s = *(CGFloat *)ref; return s - roundf(s * 0.8f); }
+static CGFloat emojiWidth(void *ref) { return *(CGFloat *)ref + 1; }
+
+static CTRunDelegateRef emojiDelegate(CGFloat side) {
+    // One per size, kept for good (there are only a few sizes).
+    static NSMutableDictionary *made;
+    @synchronized ([RGTextView class]) {
+        if (!made) made = [NSMutableDictionary dictionary];
+        id have = made[@(side)];
+        if (have) return (__bridge CTRunDelegateRef)have;
+        CGFloat *ref = malloc(sizeof(CGFloat));
+        *ref = side;
+        CTRunDelegateCallbacks cb;
+        memset(&cb, 0, sizeof(cb));
+        cb.version = kCTRunDelegateVersion1;
+        cb.getAscent = emojiAscent;
+        cb.getDescent = emojiDescent;
+        cb.getWidth = emojiWidth;
+        CTRunDelegateRef d = CTRunDelegateCreate(&cb, ref);
+        made[@(side)] = (__bridge_transfer id)d;
+        return d;
+    }
+}
 
 static UIColor *linkColor(void) {
     return RGColor(0x2481cc, 0x6fb0f0);
@@ -16,6 +77,7 @@ static UIColor *linkColor(void) {
 @interface RGTextView ()
 @property (nonatomic, assign) CTFrameRef rgFrame;
 @property (nonatomic, assign) BOOL rgDecor;
+@property (nonatomic, assign) BOOL rgHasEmoji;
 @end
 
 @implementation RGTextView
@@ -47,6 +109,34 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
     else if (!mono && italic) name = @"Helvetica-Oblique";
     else if (mono && bold) name = @"Courier-Bold";
     return CTFontCreateWithName((__bridge CFStringRef)name, font.pointSize - (mono ? 1 : 0), NULL);
+}
+
++ (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities emoji:(NSArray *)emoji font:(UIFont *)font color:(UIColor *)color {
+    NSAttributedString *plain = [self text:text entities:entities font:font color:color];
+    if (![emoji isKindOfClass:[NSArray class]] || !emoji.count) return plain;
+    BOOL all = emoji.count > 8;
+    NSMutableAttributedString *s = [plain mutableCopy];
+    CGFloat side = emojiSide(font.pointSize);
+    CTRunDelegateRef delegate = emojiDelegate(side);
+    // From the end, so earlier offsets stay right.
+    for (NSArray *e in [emoji reverseObjectEnumerator]) {
+        if (![e isKindOfClass:[NSArray class]] || e.count < 4) continue;
+        NSUInteger o = [e[0] unsignedIntegerValue], l = [e[1] unsignedIntegerValue];
+        NSString *pic = [e[2] isKindOfClass:[NSString class]] ? e[2] : nil;
+        if (!pic || !l || o + l > s.length) continue;   // (trimmed off the end)
+        if ([e[3] boolValue] && !all) continue;          // (iOS 6 draws it, and there are few)
+        NSMutableDictionary *attrs = [[s attributesAtIndex:o effectiveRange:NULL] mutableCopy];
+        attrs[(NSString *)kCTRunDelegateAttributeName] = (__bridge id)delegate;
+        // (iOS 6's fonts have no glyph for U+FFFC: CoreText drew its
+        // missing-character box under the picture. Clear, it isn't seen.)
+        attrs[(NSString *)kCTForegroundColorAttributeName] = (__bridge id)[UIColor clearColor].CGColor;
+        // (One iOS 6 has: its own Apple emoji, drawn as a picture.)
+        if ([e[3] boolValue]) attrs[RGEmojiNative] = [s.string substringWithRange:NSMakeRange(o, l)];
+        else attrs[RGEmojiPic] = pic;
+        // (U+FFFC: the object replacement character, room for the picture.)
+        [s replaceCharactersInRange:NSMakeRange(o, l) withAttributedString:[[NSAttributedString alloc] initWithString:@"\uFFFC" attributes:attrs]];
+    }
+    return s;
 }
 
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities font:(UIFont *)font color:(UIColor *)color {
@@ -179,6 +269,12 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     id frame = layout[@"frame"];
     _rgFrame = frame ? (CTFrameRef)CFRetain((__bridge CFTypeRef)frame) : NULL;
     _rgDecor = [layout[@"decor"] boolValue];
+    __block BOOL pics = NO;
+    if (text.length) [text enumerateAttribute:RGEmojiPic inRange:NSMakeRange(0, text.length) options:0
+        usingBlock:^(id value, NSRange range, BOOL *stop) { if (value) { pics = YES; *stop = YES; } }];
+    if (!pics && text.length) [text enumerateAttribute:RGEmojiNative inRange:NSMakeRange(0, text.length) options:0
+        usingBlock:^(id value, NSRange range, BOOL *stop) { if (value) { pics = YES; *stop = YES; } }];
+    _rgHasEmoji = pics;
     [self setNeedsDisplay];
 }
 
@@ -216,6 +312,7 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     CGContextScaleCTM(c, 1, -1);
     CTFrameDraw(frame, c);
     CGContextRestoreGState(c);
+    [self drawEmoji];
     // Strike lines and spoiler blocks over the text.
     if (decor) [self eachRun:^(CTRunRef run, NSDictionary *attrs, CGRect box) {
         if (attrs[RGStrike]) {
@@ -227,6 +324,44 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
         if (spoiler && ![self.revealed containsObject:spoiler]) {
             CGContextSetFillColorWithColor(c, RGColor(0xb3bfcc, 0x3a4654).CGColor);
             CGContextFillRect(c, CGRectInset(box, -1, 0));
+        }
+    }];
+}
+
+// Emoji pictures in their rooms (1.4.4); one not loaded yet is asked for,
+// and the text is drawn again when it comes.
+- (void)drawEmoji {
+    if (!self.rgHasEmoji) return;
+    [self eachLine:^(CTLineRef line, CGPoint origin) {
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        for (CFIndex k = 0; k < CFArrayGetCount(runs); k++) {
+            CTRunRef run = CFArrayGetValueAtIndex(runs, k);
+            NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(run);
+            NSString *pic = attrs[RGEmojiPic];
+            NSString *native = attrs[RGEmojiNative];
+            if (!pic && !native) continue;
+            CTFontRef font = (__bridge CTFontRef)attrs[(NSString *)kCTFontAttributeName];
+            CGFloat side = emojiSide(font ? CTFontGetSize(font) : 16);
+            CFRange r = CTRunGetStringRange(run);
+            for (CFIndex i = 0; i < r.length; i++) {
+                CGFloat x = CTLineGetOffsetForStringIndex(line, r.location + i, NULL);
+                CGRect box = CGRectMake(origin.x + x, origin.y - roundf(side * 0.8f), side, side);
+                CGSize size = CGSizeMake(side, side);
+                if (native) {
+                    [nativeEmoji(native, side) drawInRect:box];
+                    continue;
+                }
+                UIImage *image = [RGImages cachedSticker:pic size:size];
+                if (image) { [image drawInRect:box]; continue; }
+                __weak RGTextView *weakSelf = self;
+                NSAttributedString *mine = self.text;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [RGImages sticker:pic size:size done:^(UIImage *got) {
+                        RGTextView *me = weakSelf;
+                        if (got && me && me.text == mine) [me setNeedsDisplay];
+                    }];
+                });
+            }
         }
     }];
 }

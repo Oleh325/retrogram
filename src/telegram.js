@@ -222,10 +222,60 @@ function create(cfg, dir) {
     };
     const next = { unread: sum('unread_count'), mentions: sum('unread_mention_count'), reactions: sum('unread_reaction_count') };
     const old = forumUnread.get(chatId);
+    // (1.4.3: the topics' names, for the list's "which topic" line; a new
+    // one shows with the next refresh.)
+    let named = false;
+    topics.forEach(function (t) {
+      const key = chatId + ':' + t.info.forum_topic_id;
+      if (topicNames.get(key) !== t.info.name) named = true;
+      topicNames.set(key, t.info.name);
+    });
+    if (named) bump();
     if (!old || old.unread !== next.unread || old.mentions !== next.mentions || old.reactions !== next.reactions) {
       forumUnread.set(chatId, next);
       bump();
     }
+  }
+
+  // ---- Topics (1.4.3) ----
+  // An open topic polls every few seconds. With the chat's version, any
+  // change anywhere in a big forum made every poll fetch the topic's
+  // history (and getForumTopic) from Telegram's servers again, and
+  // Telegram slowed them down: topics took a minute to open. So each topic
+  // has its own version (bumped by its own messages, known from the
+  // messages seen: `msgTopics`), plus one for changes every topic sees
+  // (`topicsAll`: read ticks); topics and the topic list are kept briefly.
+  const msgTopics = new Map();     // 'chat:msg' -> forum topic id
+  const topicVersions = new Map(); // 'chat:topic' -> version
+  const topicsAll = new Map();     // chat id -> version
+  const topicCache = new Map();    // 'chat:topic' -> { at, job } (getForumTopic)
+  const topicLists = new Map();    // chat id -> { at, job } (getForumTopics)
+  const topicNames = new Map();    // 'chat:topic' -> name (the chat list's line)
+
+  function topicIdOf(m) {
+    return m && m.topic_id && m.topic_id._ === 'messageTopicForum' ? m.topic_id.forum_topic_id : 0;
+  }
+
+  function noteTopics(chatId, messages) {
+    (messages || []).forEach(function (m) {
+      const t = topicIdOf(m);
+      if (!t) return;
+      msgTopics.set(chatId + ':' + m.id, t);
+      if (msgTopics.size > 30000) msgTopics.delete(msgTopics.keys().next().value);
+    });
+  }
+
+  function bumpTopic(chatId, topicId) {
+    if (!topicId) return;
+    topicVersions.set(chatId + ':' + topicId, nextVersion());
+    // (1.4.4: marked stale, not dropped: every change asked getForumTopic
+    // again, and Telegram made those wait up to half a minute.)
+    const hit = topicCache.get(chatId + ':' + topicId);
+    if (hit) hit.stale = true;
+  }
+
+  function bumpTopicOf(chatId, messageId) {
+    bumpTopic(chatId, msgTopics.get(chatId + ':' + messageId) || 0);
   }
 
   function refreshForumUnread(chatId) {
@@ -240,7 +290,7 @@ function create(cfg, dir) {
       }, function () {
         forumTimers.delete(chatId);
       });
-    }, 2000));
+    }, 6000));   // (1.4.3: was 2 s; busy forums change all the time)
   }
 
   function onUpdate(u) {
@@ -298,6 +348,7 @@ function create(cfg, dir) {
           isContact: !!u.user.is_contact,
           deleted: !!(u.user.type && u.user.type._ === 'userTypeDeleted'),
           accent: u.user.accent_color_id,
+          premium: !!u.user.is_premium,
           photo: u.user.profile_photo ? u.user.profile_photo.small : null
         });
         break;
@@ -315,10 +366,13 @@ function create(cfg, dir) {
       // through the chat's messages version.
       case 'updateForumTopicInfo':
         bumpMessages(u.info.chat_id);
+        bumpTopic(u.info.chat_id, u.info.forum_topic_id);
+        if (u.info.name) topicNames.set(u.info.chat_id + ':' + u.info.forum_topic_id, u.info.name);
         break;
 
       case 'updateForumTopic':
         bumpMessages(u.chat_id);
+        bumpTopic(u.chat_id, u.forum_topic_id);
         if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
         break;
 
@@ -353,15 +407,20 @@ function create(cfg, dir) {
         // Our messages up to this id were read: ticks change in the list and the chat.
         patch(u.chat_id, function (c) { c.last_read_outbox_message_id = u.last_read_outbox_message_id; });
         bumpMessages(u.chat_id);
+        topicsAll.set(u.chat_id, nextVersion());
         break;
 
       case 'updateNewMessage':
         bumpMessages(u.message.chat_id);
+        noteTopics(u.message.chat_id, [u.message]);
+        bumpTopic(u.message.chat_id, topicIdOf(u.message));
         break;
 
       case 'updateMessageSendSucceeded':
       case 'updateMessageSendFailed':
         bumpMessages(u.message.chat_id);
+        noteTopics(u.message.chat_id, [u.message]);
+        bumpTopic(u.message.chat_id, topicIdOf(u.message));
         sendResults.set(u.old_message_id, u.message.id);
         if (sendResults.size > 50) sendResults.delete(sendResults.keys().next().value);
         events.emit('sent', u.old_message_id);
@@ -371,21 +430,25 @@ function create(cfg, dir) {
         const cached = replyCache.get(u.chat_id + ':' + u.message_id);
         if (cached) cached.content = u.new_content;
         bumpMessages(u.chat_id);
+        bumpTopicOf(u.chat_id, u.message_id);
         break;
       }
 
       case 'updateMessageEdited':
         bumpMessages(u.chat_id);
+        bumpTopicOf(u.chat_id, u.message_id);
         break;
 
       case 'updateMessageIsPinned':
         pinnedLists.delete(u.chat_id);
         bumpMessages(u.chat_id);
+        bumpTopicOf(u.chat_id, u.message_id);
         break;
 
       // Reactions, views, comment counts changed: the chat refreshes.
       case 'updateMessageInteractionInfo':
         bumpMessages(u.chat_id);
+        bumpTopicOf(u.chat_id, u.message_id);
         break;
 
       case 'updateDeleteMessages':
@@ -393,6 +456,7 @@ function create(cfg, dir) {
         if (u.is_permanent || !u.from_cache) {
           u.message_ids.forEach(function (id) {
             if (replyCache.has(u.chat_id + ':' + id)) cacheReply(u.chat_id, id, null);
+            bumpTopicOf(u.chat_id, id);
           });
           pinnedLists.delete(u.chat_id);
           bumpMessages(u.chat_id);
@@ -440,6 +504,7 @@ function create(cfg, dir) {
           acts.set(key, { action: u.action._, sender: u.sender_id, until: Date.now() + 6000 });
         }
         bumpMessages(u.chat_id);
+        bumpTopic(u.chat_id, topicIdOf(u));
         break;
       }
 
@@ -659,6 +724,13 @@ function create(cfg, dir) {
   // (thread.topic: forum_topic_id) or of a message thread (thread.root: the
   // thread's first message, e.g. a channel post's comments). TDLib's three
   // calls take the same paging arguments.
+  // A history request; the messages' topics are noted (1.4.3).
+  async function historyInvoke(chatId, thread, from, offset, limit) {
+    const r = await client.invoke(historyRequest(chatId, thread, from, offset, limit));
+    noteTopics(chatId, r.messages);
+    return r;
+  }
+
   function historyRequest(chatId, thread, from, offset, limit) {
     if (thread && thread.topic) {
       return { _: 'getForumTopicHistory', chat_id: chatId, forum_topic_id: thread.topic, from_message_id: from, offset: offset, limit: limit };
@@ -676,7 +748,7 @@ function create(cfg, dir) {
   async function completeAlbum(chatId, page, thread) {
     const oldest = page[page.length - 1];
     if (!oldest || !oldest.media_album_id || oldest.media_album_id === '0') return;
-    const r = await client.invoke(historyRequest(chatId, thread, oldest.id, 0, 11))
+    const r = await historyInvoke(chatId, thread, oldest.id, 0, 11)
       .catch(function () { return { messages: [] }; });
     for (const m of r.messages) {
       if (m.id >= oldest.id) continue;
@@ -707,6 +779,31 @@ function create(cfg, dir) {
       }
     });
     return entities.length ? { _: 'formattedText', text: text, entities: entities } : { _: 'formattedText', text: text };
+  }
+
+  const reactionLists = new Map();   // chat id -> { at, list } (availableReactions)
+
+  // Pack covers asked for (1.4.4): set id -> a sticker whose picture can be
+  // drawn (one with an image thumbnail, else the first), or null.
+  const setCovers = new Map();
+  let fetchingCovers = false;
+  async function fetchSetCovers(ids) {
+    if (fetchingCovers || !ids.length) return;
+    fetchingCovers = true;
+    try {
+      for (const id of ids.slice(0, 40)) {
+        if (closed) break;
+        const s = await client.invoke({ _: 'getStickerSet', set_id: id }).catch(function () { return null; });
+        const list = s && s.stickers ? s.stickers : [];
+        const drawable = list.find(function (st) {
+          return st.format._ !== 'stickerFormatTgs' || (st.thumbnail && /^thumbnailFormat(Webp|Jpeg|Png)$/.test(st.thumbnail.format._));
+        });
+        setCovers.set(id, drawable || null);
+      }
+      bump();
+    } finally {
+      fetchingCovers = false;
+    }
   }
 
   // A group's members (user ids), for @ suggestions by name (1.4.0): a
@@ -874,7 +971,7 @@ function create(cfg, dir) {
       return {
         id: myId, name: u.name, first: u.first, last: u.last, username: u.username,
         editableUsername: u.editableUsername || '', phone: u.phone, photo: u.photo, accent: u.accent,
-        bioMax: bioMax
+        bioMax: bioMax, premium: !!u.premium
       };
     },
 
@@ -1253,10 +1350,18 @@ function create(cfg, dir) {
     // The regular-emoji reactions we may put on a message, in Telegram's
     // order (top, recent, popular), without Premium-only ones: [emoji].
     // Custom-emoji reactions are left out (they can't be shown yet).
+    // (1.4.4: kept per chat for 10 minutes, and at most 4 s waited for:
+    // the message menu waited on it, up to half a minute in topics.)
     async availableReactions(chatId, messageId) {
+      const hit = reactionLists.get(chatId);
+      if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.list;
       let r;
       try {
-        r = await client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 });
+        let timer = null;
+        r = await Promise.race([
+          client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 }),
+          new Promise(function (resolve, reject) { timer = setTimeout(function () { reject(new Error('slow')); }, 4000); })
+        ]).finally(function () { clearTimeout(timer); });
       } catch (err) {
         return [];
       }
@@ -1267,7 +1372,12 @@ function create(cfg, dir) {
           if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
         });
       });
-      return out.slice(0, 40);
+      const list = out.slice(0, 40);
+      if (list.length) {
+        reactionLists.set(chatId, { at: Date.now(), list: list });
+        if (reactionLists.size > 100) reactionLists.delete(reactionLists.keys().next().value);
+      }
+      return list;
     },
 
     // Telegram's own picture of an emoji (0.9.2): the reaction's static icon
@@ -1416,13 +1526,30 @@ function create(cfg, dir) {
 
     // A forum's topics (TDLib forumTopic), in Telegram's order: pinned first,
     // then the most recent. Up to 100.
+    // (1.4.3: kept 4 s, one request at a time: the topic list polls.)
     async forumTopics(chatId) {
-      const r = await client.invoke({
+      const hit = topicLists.get(chatId);
+      if (hit && Date.now() - hit.at < 4000) return hit.job;
+      const job = client.invoke({
         _: 'getForumTopics', chat_id: chatId, query: '', offset_date: 0, offset_message_id: 0,
         offset_forum_topic_id: 0, limit: 100
+      }).then(function (r) {
+        setForumUnread(chatId, r.topics);
+        const now = Date.now();
+        r.topics.forEach(function (t) {
+          topicNames.set(chatId + ':' + t.info.forum_topic_id, t.info.name);
+          // (1.4.4: the list has each topic whole, so opening or preloading
+          // one needs no getForumTopic of its own.)
+          const key = chatId + ':' + t.info.forum_topic_id;
+          const had = topicCache.get(key);
+          if (!had || now - had.at > 2000) topicCache.set(key, { at: now, job: Promise.resolve(t), value: t });
+          if (t.last_message) noteTopics(chatId, [t.last_message]);
+        });
+        return r.topics;
       });
-      setForumUnread(chatId, r.topics);
-      return r.topics;
+      topicLists.set(chatId, { at: Date.now(), job: job });
+      job.catch(function () { topicLists.delete(chatId); });
+      return job;
     },
 
     // The counts a chat's row shows: { unread, mentions, reactions }. A
@@ -1443,12 +1570,37 @@ function create(cfg, dir) {
       return this.listCounts(chat).unread;
     },
 
+    // (1.4.3: kept until the topic changes, at most a minute: every
+    // request in a topic asks for it.)
     async forumTopic(chatId, topicId) {
-      try {
-        return await client.invoke({ _: 'getForumTopic', chat_id: chatId, forum_topic_id: topicId });
-      } catch (err) {
-        return null;
+      const key = chatId + ':' + topicId;
+      const hit = topicCache.get(key);
+      const age = hit ? Date.now() - hit.at : Infinity;
+      if (hit && !hit.stale && age < 60000) return hit.job;
+      // Known: answered at once, refreshed in the background (30 s apart
+      // at most); only a topic never seen is waited for.
+      if (hit && hit.value) {
+        if (age > 30000 && !hit.refreshing) {
+          hit.refreshing = true;
+          client.invoke({ _: 'getForumTopic', chat_id: chatId, forum_topic_id: topicId }).then(function (t) {
+            if (t && t.info) topicNames.set(key, t.info.name);
+            if (t) topicCache.set(key, { at: Date.now(), job: Promise.resolve(t), value: t });
+            else hit.refreshing = false;
+          }, function () { hit.refreshing = false; hit.at = Date.now(); });
+        }
+        return hit.value;
       }
+      const job = client.invoke({ _: 'getForumTopic', chat_id: chatId, forum_topic_id: topicId }).then(function (t) {
+        if (t && t.info) topicNames.set(key, t.info.name);
+        const entry = topicCache.get(key);
+        if (entry && entry.job === job) entry.value = t;
+        return t;
+      }, function () {
+        topicCache.delete(key);
+        return null;
+      });
+      topicCache.set(key, { at: Date.now(), job: job });
+      return job;
     },
 
     // Why we can't post in a topic ({ text, join } like postBlock), or null:
@@ -1585,9 +1737,34 @@ function create(cfg, dir) {
       return !!myId && chat.type && chat.type._ === 'chatTypePrivate' && chat.type.user_id === myId;
     },
 
-    getMessagesVersion(chatId) {
+    // thread: a topic has its own (1.4.3, see msgTopics).
+    getMessagesVersion(chatId, thread) {
+      if (thread && thread.topic) {
+        const key = chatId + ':' + thread.topic;
+        if (!topicVersions.has(key)) topicVersions.set(key, nextVersion());
+        if (!topicsAll.has(chatId)) topicsAll.set(chatId, nextVersion());
+        return topicsAll.get(chatId) + '-' + topicVersions.get(key);
+      }
       if (!messageVersions.has(chatId)) messageVersions.set(chatId, nextVersion());
       return messageVersions.get(chatId);
+    },
+
+    // The forum topic a message is in (0: none known), and a topic's name.
+    topicOf(chatId, messageId) {
+      return msgTopics.get(chatId + ':' + messageId) || 0;
+    },
+    topicName(chatId, topicId) {
+      return topicNames.get(chatId + ':' + topicId) || '';
+    },
+
+    // The topic a forum's last message is in, for its list row (1.4.3);
+    // '' while not known (the topics are fetched then).
+    lastTopicName(chat) {
+      const t = topicIdOf(chat.last_message);
+      if (!t || !isForumChat(chat.id)) return '';
+      const name = topicNames.get(chat.id + ':' + t);
+      if (!name) refreshForumUnread(chat.id);
+      return name || '';
     },
 
     // Up to `limit` messages, oldest first. beforeId = 0 for the newest ones,
@@ -1601,8 +1778,8 @@ function create(cfg, dir) {
       const seen = new Set();
       let from = beforeId || 0;
       for (let i = 0; i < HISTORY_MAX_CALLS && out.length < limit; i++) {
-        const r = await client.invoke(historyRequest(chatId, thread, from, 0,
-          Math.min(100, limit - out.length + (from ? 1 : 0))));
+        const r = await historyInvoke(chatId, thread, from, 0,
+          Math.min(100, limit - out.length + (from ? 1 : 0)));
         let added = 0;
         for (const m of r.messages) {
           // offset 0 includes from_message_id itself; skip it and repeats.
@@ -1628,7 +1805,7 @@ function create(cfg, dir) {
       let from = 0;
       const maxCalls = Math.ceil(cap / 50) + HISTORY_MAX_CALLS;
       for (let i = 0; i < maxCalls && out.length < cap; i++) {
-        const r = await client.invoke(historyRequest(chatId, thread, from, 0, 100));
+        const r = await historyInvoke(chatId, thread, from, 0, 100);
         let added = 0;
         let reached = false;
         for (const m of r.messages) {
@@ -1757,9 +1934,24 @@ function create(cfg, dir) {
     // Installed sticker sets: [{ id, title, cover (a sticker for the tab) }].
     async stickerSets() {
       const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
-      return r.sets.map(function (set) {
-        return { id: String(set.id), title: set.title, cover: set.covers && set.covers[0] ? set.covers[0] : null, thumbnail: set.thumbnail || null };
+      // (Archived packs stay out, 1.4.3.)
+      const sets = r.sets.filter(function (set) { return !set.is_archived; });
+      // A pack listed without stickers (covers) or a drawable thumbnail
+      // showed its letter for good: its stickers are asked for once in
+      // the background (`setCovers`), for the next time (1.4.4).
+      const missing = [];
+      const out = sets.map(function (set) {
+        const id = String(set.id);
+        let cover = set.covers && set.covers[0] ? set.covers[0] : null;
+        if (setCovers.has(id) && setCovers.get(id)) cover = setCovers.get(id);
+        const t = set.thumbnail;
+        const thumbOk = t && t.format && /^thumbnailFormat(Webp|Png|Webm)$/.test(t.format._);
+        const coverOk = cover && (cover.format._ !== 'stickerFormatTgs' || (cover.thumbnail && /^thumbnailFormat(Webp|Jpeg|Png)$/.test(cover.thumbnail.format._)));
+        if (!coverOk && !thumbOk && !setCovers.has(id)) missing.push(id);
+        return { id: id, title: set.title, cover: coverOk ? cover : null, thumbnail: thumbOk ? t : null };
       });
+      fetchSetCovers(missing);
+      return out;
     },
 
     // The stickers of a tab: 'recent' (favorites, then recently used) or a
@@ -2123,7 +2315,7 @@ function create(cfg, dir) {
     // An album at the newest end that may go on is left for the next batch,
     // so a batch never splits one.
     async getHistoryAfter(chatId, afterId, limit, thread) {
-      const r = await client.invoke(historyRequest(chatId, thread, afterId, -limit, limit + 1));
+      const r = await historyInvoke(chatId, thread, afterId, -limit, limit + 1);
       let page = r.messages.filter(function (m) { return m.id > afterId; })
         .sort(function (a, b) { return a.id - b.id; }).slice(0, limit);
       const chat = chats.get(chatId);
@@ -2142,7 +2334,7 @@ function create(cfg, dir) {
     // About AROUND_LIMIT messages around messageId (oldest first), for
     // opening a chat at a message (replies, the pinned banner).
     async getHistoryAround(chatId, messageId, thread) {
-      const r = await client.invoke(historyRequest(chatId, thread, messageId, -Math.floor(AROUND_LIMIT / 2), AROUND_LIMIT));
+      const r = await historyInvoke(chatId, thread, messageId, -Math.floor(AROUND_LIMIT / 2), AROUND_LIMIT);
       const page = r.messages.slice();
       await completeAlbum(chatId, page, thread);
       return page.reverse();

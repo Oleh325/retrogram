@@ -3,6 +3,94 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.4.4
+
+Fixes. (Needs server 1.4.4.)
+
+- The message menu opens as soon as the message's options arrive; the
+  reactions row waits 0.8 s at most (in topics it held the menu up to
+  half a minute). The server keeps each chat's reaction list for 10
+  minutes.
+- Sticker packs that showed their first letter get a picture: the pack's
+  own thumbnail, else one of its stickers (the server asks for the pack
+  once).
+- Reading is local first: the newest message on screen, once the list is
+  still, counts as read; the chat list's count drops at once, and the
+  server is told through the outbox (`/seen`, kept in queue.json), also
+  later when it was read offline.
+- Reactions: the POST answers within half a second with the message's
+  reactions (all of ours with Premium), which the app shows; reactions
+  still on their way are laid over polls (`withPendingReactions:`), so
+  one no longer shows, goes and comes back.
+- Preloads don't pile up: the forum preload is noted when it's sent and
+  only one runs at a time (several 30 s ones ran at once); the server
+  runs one preload per session (`busy` answers retry later), at most 3
+  topics; the app preloads 3 topics a forum, not 5.
+- The open chat's pictures and media go first (`setFocus:` on RGImages
+  and RGMedia): another screen's picture download is put back in the
+  queue when the shown one needs its slot, other screens' automatic
+  media downloads stop (they start again when shown), and at most 2
+  automatic ones download at once.
+- Emoji pictures come as one pack from the server (`GET
+  /api/v1/emoji/pack`, `?info=1` for its version, no login needed;
+  `[RGImages updateEmojiPack]` on the first launch, before login too,
+  after login and on coming back; asked again a minute later while the
+  server is still making it), kept for good in Application
+  Support/RGEmoji (Clear Cache leaves it). It holds the ~3,050 emoji
+  iOS 6 lacks (and its people, 👍 🙏 💪...: iOS 6 drew them with pale
+  skin, Telegram's are yellow) (about 6 MB): Apple's with the server's `EMOJI_SET=apple`,
+  else Telegram's pictures the server made (`/emoji/prepare`). Not in
+  the app itself: they're Apple's / Telegram's artwork. Whenever the chats show without it or while one downloads (its version
+  is a fingerprint of its contents, so that's rare), a "Preparing emoji" screen
+  (`RGPrepareView` in RGAppDelegate) shows the download (MB, a bar;
+  waiting for the server / unpacking / can't reach the server) and goes
+  when it's done; Later hides it and the download goes on. Emoji iOS 6 has are drawn with the phone's
+  Apple Color Emoji (`nativeEmoji` in RGTextView, once per emoji).
+- A GIF that isn't on the phone shows the download arrow (a tap loads
+  the GIF, and its preview if needed).
+- A topic no longer opens empty without its loader: a kept answer
+  without messages isn't shown, and an empty answer without a version
+  (Telegram didn't give the messages) keeps the loader and asks again.
+- Reactions are laid over answers for 10 s (in topics Telegram's answers
+  lagged behind); an earlier one a newer tap replaced is dropped.
+- Topics preload in rounds: unread ones first, 3 per request, up to 12 a
+  forum, 50 messages each (data only, no media); the server takes each
+  topic's details from the topic list and waits while the open chat
+  asks for something.
+- Emoji in message text are drawn as pictures (`RGTextView text:
+  entities:emoji:font:color:`, a run delegate's room per emoji, drawn in
+  `drawEmoji`): the ones iOS 6 lacks always, all of them in texts with
+  more than 8. iOS 6's text engine took ~30 ms to measure each emoji, so
+  a topic with a 140-emoji message never showed (every refresh started
+  measuring again). Messages carry `emoji` ([offset, length, picture,
+  old], `emojiRanges` in emoji.js).
+- Rows measured in the background go into a pool later runs take from;
+  a run overtaken by a newer list stops, unless nothing is shown yet.
+- With Premium, tapping someone else's reaction no longer takes ours
+  back for a moment (chat answers carry `premium`).
+- No default server: a fresh install opens on the login screen, which
+  asks for the address. Phones that logged in before keep theirs.
+
+## 1.4.3
+
+Topics, faster. (Needs server 1.4.3.)
+
+- Topics in big groups open in a moment: they no longer take up to a
+  minute
+- Topics and topic lists are kept and preloaded like chats, so they open
+  at once
+- The chat list shows which topic a group's last message is in
+- Fixed: photos and videos showed 0% until sent when picked from the
+  photo library; they show their upload again
+- The sticker panel loads Favorites and Recent first, then the pack
+  covers from the newest pack; archived packs aren't listed
+- Fixed: a chat with a message that has 8 or more different reactions
+  crashed the app when it showed that message
+- Emoji pictures load on their own, so a chat full of new emoji no longer
+  holds up photos and other pictures 
+- A chat whose pinned banner shows up after it opened stays at the last
+  message instead of ending up a little above it
+
 ## 1.4.1
 
 Mentions without a @username. (Needs server 1.4.1.)

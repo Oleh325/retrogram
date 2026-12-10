@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.4.1**
+**Current version: 1.4.4**
 
 ## Features
 
@@ -302,6 +302,7 @@ All settings go in `.env` (see `.env.example`):
 | `LOGINS_PER_IP_HOUR` | `10` | New sign-ins per IP per hour |
 | `FILES_MAX_MB` | `500` | Downloaded files kept per session; files unused for 7 days are deleted |
 | `MEDIA_MAX_MB` | `200` | Largest video, audio or file that can be played or opened |
+| `EMOJI_SET` | (empty) | `apple`: emoji pictures are Apple's, downloaded by the server once at start (npm's `emoji-datasource-apple`, ~100 MB; Apple's artwork, not part of Retrogram: serving it is your choice). Empty: Telegram's where it has them, else Twemoji's |
 | `SEND_VIDEO_MAX_MB` | `2000` | Largest video that can be sent from the phone (big ones are compressed on the server first) |
 | `FFMPEG` / `FFPROBE` | `ffmpeg` / `ffprobe` | The programs that convert media for iOS 6, if they aren't on the PATH |
 
@@ -329,9 +330,15 @@ All settings go in `.env` (see `.env.example`):
 
 ## Credits
 
-Emoji pictures: Telegram's own where Telegram has them (fetched through
-your session); otherwise [Twemoji](https://github.com/jdecked/twemoji)
-(graphics licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Emoji pictures: Apple's when the server's operator sets `EMOJI_SET=apple`
+(the server downloads [emoji-datasource-apple](https://github.com/iamcal/emoji-data)
+itself; Apple's artwork is not part of Retrogram), else Telegram's own
+where Telegram has them (fetched through your session); otherwise
+[Twemoji](https://github.com/jdecked/twemoji) (graphics licensed under
+[CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The app
+downloads the pictures from your server once as one pack (never in the
+published app) and keeps them, and draws emoji iOS 6 has with the
+phone's own font.
 
 ## Roadmap
 
@@ -344,6 +351,8 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.4.4 | The app downloads the server's emoji pictures once as one pack on its first launch and keeps them (Apple's with `EMOJI_SET=apple`, else Telegram's: `/emoji/prepare` makes them for all) and draws emoji iOS 6 has with the phone's own Apple emoji, so nothing waits for one; topics full of emoji open (the app draws emoji as pictures; iOS 6 took 30 ms per emoji to measure text); the open chat's pictures and media load first; the standard reactions' pictures come with the app; GIFs not loaded yet show the download arrow; a topic no longer opens empty; topics preload in rounds (unread first, data only); reactions show at once and stay (no more on-off-on while Telegram answers); preloads no longer pile up and Telegram's emoji pictures are fetched one at a time, so a topic full of new emoji doesn't hold up everything else; message options open at once in topics (the reaction list is kept per chat and no longer holds up the menu); sticker packs whose covers stayed letters show a picture (the pack's own thumbnail, else one of its stickers, asked for once); app: reading updates the chat list's unread count at once, also offline, and the server is told when it can be reached; no default server any more (the login screen asks for one: run your own); the server logs requests slower than 3 s by route |
+| 1.4.3 | Topics open fast: each topic has its own version, so a busy forum no longer makes every poll fetch the topic from Telegram again (which got slowed down to a minute); the app keeps and preloads topics and topic lists like chats; the chat list shows which topic a forum's last message is in; app: upload percentages after the photo picker (they stayed at 0%), a message with 8 or more reactions no longer crashes the chat, emoji pictures don't hold up photos (the server sends Twemoji's after 5 s while Telegram's is coming), the sticker panel loads Favorites / Recent before the pack covers, archived packs are left out |
 | 1.4.1 | Mentions of people without a @username: the @ suggestions offer them, and their first name is sent as a mention by id (a link to them that notifies them); app too |
 | 1.4.0 | Search in a chat (`/chat/:id/search`, from the chat's info; a result opens the chat there with a strip that steps ▲ / ▼ through the matches); @ suggestions also by name (any word of it, any alphabet); app too, with a new app icon |
 | 1.3.1 | App: the chat list shows a chat's waiting message (clock / "Not sent") and places the chat by its time; sent photos and videos show from the phone also after a restart (the API's send answers `sent` ids); upload percentages; "Updating..." / "Waiting for network..." in the list's title |

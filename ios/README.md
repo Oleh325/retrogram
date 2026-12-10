@@ -4,7 +4,7 @@ A native UIKit app for iOS 6 (armv7, iPhone 3GS to 5), sideloaded on
 jailbroken phones. It talks to a Retrogram server, which does the Telegram
 work as it does for the website.
 
-Status: 1.4.1 (the same version as the website), search in a chat, mentions, offline sending, pinned messages, stickers and GIFs, sending photos and videos, chat info, reactions, scheduled messages, drafts, videos, GIFs, voice messages, music and files, folders and the archive, mentions, topics and comments, settings, photos and albums, replies and the message menu, search, the menu, formatted text and links, Join / Mute.
+Status: 1.4.4 (the same version as the website), search in a chat, mentions, offline sending, pinned messages, stickers and GIFs, sending photos and videos, chat info, reactions, scheduled messages, drafts, videos, GIFs, voice messages, music and files, folders and the archive, mentions, topics and comments, settings, photos and albums, replies and the message menu, search, the menu, formatted text and links, Join / Mute.
 
 ## Building (Linux / WSL)
 
@@ -33,5 +33,6 @@ server's.
 ## Server
 
 The app needs a Retrogram server with the app API (`/api/v1`, server
-1.1.3 and later). The login screen has the server's address
-(`https://retrogram.duckdns.org` by default).
+1.1.3 and later). The login screen asks for the server's address: there
+is no default (1.4.4), so run your own (see the main README) or use one
+you were given.

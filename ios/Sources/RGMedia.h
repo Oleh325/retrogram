@@ -42,6 +42,11 @@ extern NSString * const RGMediaSoundStarted;
 // byHand: a failure is shown (else quiet, for auto-download).
 - (void)load:(NSDictionary *)media byHand:(BOOL)byHand;
 - (void)cancel:(NSDictionary *)media;
+// The screen on screen (1.4.4: a chat's key, or "list"): downloads started
+// by hand always go, automatic ones of other screens are stopped (they
+// start again when shown), and at most 2 automatic ones download at once,
+// this screen's first.
+- (void)setFocus:(NSString *)focus;
 
 // Voice, music and (0.8.2) video messages with sound: one at a time, here
 // (so they go on off screen). Plays it (loading it first), or pauses /

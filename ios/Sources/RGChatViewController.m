@@ -44,6 +44,8 @@ static const CGFloat kAttachHeight = 66;     // picked photos and videos over th
 static const CGFloat kSchedHeight = 26;      // "N scheduled messages" (0.9.8)
 static const NSUInteger kMaxAttachments = 10;
 
+static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
+
 @interface RGChatViewController () <UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
@@ -83,6 +85,8 @@ static const NSUInteger kMaxAttachments = 10;
 @property (nonatomic, strong) NSSet *rgRootIds;
 // the "Unread messages" line: after this message (decided by the first answer)
 @property (nonatomic, assign) long long rgUnreadAfter;
+@property (nonatomic, assign) long long rgReadTop;
+@property (nonatomic, strong) NSMutableDictionary *rgPendingReactions;   // 1.4.4   // the newest read here (1.4.4)
 @property (nonatomic, assign) BOOL rgPlaced;
 @property (nonatomic, assign) BOOL rgAroundUnread;   // loading the page around the unread line (1.1.18)
 // a page around a message that doesn't reach the newest (0.7.5): not
@@ -175,6 +179,7 @@ static const NSUInteger kMaxAttachments = 10;
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
 @property (nonatomic, strong) NSDictionary *rgChatRow;      // the list's row: the bar before the first answer
 @property (nonatomic, assign) NSInteger rgPrepSeq;          // newest rows being measured
+@property (nonatomic, strong) NSMutableDictionary *rgMeasured;   // message key -> a measured row (1.4.4)
 @property (nonatomic, strong) NSMutableArray *rgSettled;    // row changes waiting for the list to settle
 @property (nonatomic, assign) BOOL rgScrolling;             // moved within the last 150 ms
 // placeholder bubbles until the first answer (0.5.5)
@@ -194,7 +199,7 @@ static const NSUInteger kMaxAttachments = 10;
 // refreshes. The last few chats also keep their measured rows in memory,
 // so reopening one needs no measuring at all. Memory goes on a memory
 // warning; both go at log out.
-static NSMutableDictionary *rowsCache;   // chat id -> rows
+static NSMutableDictionary *rowsCache;   // chat id (or "id-topic=5") -> rows
 static NSMutableArray *rowsCacheOrder;
 static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
@@ -230,13 +235,22 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return answer;
 }
 
+// Kept: whole chats and (1.4.3) topics, not comments.
+- (BOOL)keepable {
+    return !self.rgThread.length || [self.rgThread hasPrefix:@"topic="];
+}
+
+- (id)rowsKey {
+    return self.rgThread.length ? [NSString stringWithFormat:@"%lld-%@", self.rgChatId, self.rgThread] : @(self.rgChatId);
+}
+
 - (void)saveToCache {
-    if (self.rgThread || self.rgAround) return;   // (only whole chats' newest are kept)
+    if (![self keepable] || self.rgAround) return;   // (only newest messages are kept)
     NSDictionary *answer = [self answerToKeep];
     if (!answer) return;
-    [RGCache saveChat:self.rgChatId answer:answer];
+    [RGCache saveChat:self.rgChatId thread:self.rgThread answer:answer];
     self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
-    NSNumber *key = @(self.rgChatId);
+    id key = [self rowsKey];
     rowsCache[key] = self.rgRows;
     [rowsCacheOrder removeObject:key];
     [rowsCacheOrder addObject:key];
@@ -268,6 +282,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (id)initWithChat:(NSDictionary *)chat {
     if ((self = [super init])) {
         _rgChatId = [chat[@"id"] longLongValue];
+        _rgMeasured = [NSMutableDictionary dictionary];
         _rgTitleText = [chat[@"title"] copy];
         _rgColor = chat[@"color"] && chat[@"color"] != [NSNull null] ? [chat[@"color"] integerValue] : -1;
         _rgSaved = [chat[@"saved"] boolValue];
@@ -330,12 +345,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgTable = t;
 
     // Seen before: its kept answer (and rows) instead of the loader.
-    self.rgCachedAnswer = self.rgThread ? nil : [RGCache chat:self.rgChatId];
+    self.rgCachedAnswer = [self keepable] ? [RGCache chat:self.rgChatId thread:self.rgThread] : nil;
     // Kept messages that end before the unread ones can't show the line:
     // the loader instead, and the chat opens at it with the answer.
     NSArray *keptMessages = self.rgCachedAnswer[@"messages"];
     if (self.rgUnreadAfter && [keptMessages isKindOfClass:[NSArray class]] &&
         [[keptMessages lastObject][@"id"] longLongValue] <= self.rgUnreadAfter) self.rgCachedAnswer = nil;
+    // (1.4.4: a kept answer without messages, Telegram's slow moment, isn't
+    // something to show: the loader until a real one comes.)
+    if (![keptMessages isKindOfClass:[NSArray class]] || !keptMessages.count) self.rgCachedAnswer = nil;
     if (!self.rgCachedAnswer) {
         UIView *skeleton = [self loadingView:t.frame];
         [view addSubview:skeleton];
@@ -888,6 +906,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    // (1.4.4: this chat's pictures and media go first.)
+    NSString *focus = [NSString stringWithFormat:@"chat:%lld|%@", self.rgChatId, self.rgThread ?: @""];
+    [RGImages setFocus:focus];
+    [[RGMedia shared] setFocus:focus];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillShowNotification object:nil];
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillHideNotification object:nil];
@@ -919,7 +941,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     if (cached && !placing) {
         [self.view layoutIfNeeded];
-        NSArray *rows = rowsCache[@(self.rgChatId)];
+        NSArray *rows = rowsCache[[self rowsKey]];
         NSArray *kept = [cached[@"messages"] isKindOfClass:[NSArray class]] ? cached[@"messages"] : @[];
         if (rows) {
             self.rgRows = [rows mutableCopy];   // (reused: nothing to measure)
@@ -944,7 +966,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    // Only what viewWillAppear adds (1.4.3): the outbox's notifications
+    // (from init) must stay, else after the photo picker (which makes this
+    // screen disappear) an attachment's progress and "ready" never came,
+    // and it showed 0% until sent.
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    for (NSString *name in @[UIKeyboardWillShowNotification, UIKeyboardWillHideNotification, UIApplicationWillEnterForegroundNotification,
+                             RGMediaFinished, UIApplicationDidEnterBackgroundNotification])
+        [nc removeObserver:self name:name object:nil];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
     [self.rgTimer invalidate];
     self.rgTimer = nil;
@@ -1173,6 +1202,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         // (A page around a message came meanwhile: it isn't replaced.)
         if (self.rgAround || self.rgLoadingAround) return;
+        // (1.4.4: no messages and no version: Telegram didn't give them
+        // this time. Nothing shown yet: the loader stays, asked again.)
+        NSArray *got = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
+        if (!got.count && ![json[@"version"] isKindOfClass:[NSString class]] && !self.rgMessages.count && self.rgSkeleton) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                if (self.view.window) [self load:YES];
+            });
+            return;
+        }
         [self apply:json];
     }];
 }
@@ -1243,7 +1281,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
         [self performSelector:@selector(saveToCache) withObject:nil afterDelay:0];
     }
-    self.rgVersion = [json[@"version"] description];
+    self.rgVersion = [json[@"version"] isKindOfClass:[NSString class]] ? json[@"version"] : nil;
+    if (json[@"premium"]) rgPremium = [json[@"premium"] boolValue];   // (none: asked in full again, 1.4.4)
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.rgTitleLabel.text = json[@"title"];
     if (json[@"saved"]) self.rgSaved = [json[@"saved"] boolValue];
     if ([json[@"color"] isKindOfClass:[NSNumber class]]) self.rgColor = [json[@"color"] integerValue];
@@ -1273,7 +1312,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSInteger keep = 0;
     for (NSUInteger i = 0; i < pins.count; i++) if ([pins[i][@"id"] longLongValue] == shownId) keep = i;
     [self showPin:keep];
-    if (pinChanged) [self layoutForKeyboard];
+    if (pinChanged) {
+        // (1.4.2: the banner coming or going changes the list's height; at
+        // the bottom it stays there, else the chat opened a little above
+        // the last message and snapped down at the next answer.)
+        BOOL atBottomNow = [self isAtBottom];
+        [self layoutForKeyboard];
+        if (atBottomNow) [self scrollToBottom:NO];
+    }
 
     NSArray *answer = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
     BOOL hasOlder = [json[@"hasOlder"] boolValue];
@@ -1283,6 +1329,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [[RGOutbox shared] useSentFiles:messages chat:self.rgChatId];   // (1.3.1)
     [self showMessages:messages anchored:NO then:^(BOOL shown) {
         if (!shown) return;
+        // (What's on screen now counts as read, 1.4.4, also kept offline.)
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(readVisible) object:nil];
+        [self performSelector:@selector(readVisible) withObject:nil afterDelay:0.5];
         // The middle loader goes only now, with the rows there (0.7.5): it
         // went with the answer, while the rows were still being measured,
         // and the empty list's "older messages" loader at the top looked
@@ -1361,6 +1410,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // newer call meanwhile wins: this one's rows are dropped (shown NO).
 // anchored: what's on screen stays put (rows were added above).
 - (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored then:(void (^)(BOOL shown))then {
+    messages = [self withPendingReactions:messages];
     messages = [self withQueued:messages];
     NSInteger seq = ++self.rgPrepSeq;
     NSMutableArray *rows = [self rowsFor:messages];
@@ -1368,7 +1418,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSUInteger todo = 0;
     for (NSDictionary *r in rows) if (!r[@"height"] || [r[@"width"] floatValue] != width) todo++;
     void (^put)(void) = ^{
-        if (seq != self.rgPrepSeq) {
+        // (Nothing shown yet: these go in anyway, the newer list follows.)
+        if (seq != self.rgPrepSeq && self.rgRows.count) {
             if (then) then(NO);
             return;
         }
@@ -1393,10 +1444,49 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         show();
         return;
     }
+    // (1.4.4) Rows measured by any run go into a pool the next runs take
+    // from, and a run that a newer list overtook stops (unless nothing is
+    // shown yet): a topic whose list changed every 10 s, with rows slow to
+    // measure, threw every finished run away and never showed anything.
+    NSMutableDictionary *pool = self.rgMeasured;
+    BOOL empty = !self.rgRows.count;
+    __weak RGChatViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
+        for (NSUInteger i = 0; i < rows.count; i++) {
+            if (!empty && seq != weakSelf.rgPrepSeq) {
+                dispatch_async(dispatch_get_main_queue(), ^{ if (then) then(NO); });
+                return;
+            }
+            NSMutableDictionary *r = rows[i];
+            if (r[@"height"] && [r[@"width"] floatValue] == width) continue;
+            id key = [RGChatViewController poolKey:r];
+            NSMutableDictionary *had = nil;
+            if (key) @synchronized (pool) { had = pool[key]; }
+            if (had && [RGChatViewController row:had sameAs:r] && [had[@"width"] floatValue] == width) {
+                rows[i] = had;
+                continue;
+            }
+            [RGMessageCell prepare:r width:width];
+            if (key) @synchronized (pool) {
+                pool[key] = r;
+                if (pool.count > 600) [pool removeAllObjects];
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), show);
     });
+}
+
++ (id)poolKey:(NSDictionary *)r {
+    if (![r[@"kind"] isEqualToString:@"msg"]) return nil;
+    return r[@"msg"][@"uid"] ?: r[@"msg"][@"id"];
+}
+
+// The same message in the same place in its group (reuseRows:' test).
++ (BOOL)row:(NSDictionary *)o sameAs:(NSDictionary *)r {
+    if (![o[@"kind"] isEqualToString:r[@"kind"]]) return NO;
+    if (![o[@"first"] isEqual:r[@"first"]] || ![o[@"last"] isEqual:r[@"last"]] ||
+        ![o[@"name"] isEqual:r[@"name"]] || ![o[@"avatar"] isEqual:r[@"avatar"]]) return NO;
+    return o[@"msg"] == r[@"msg"] || [o[@"msg"] isEqual:r[@"msg"]];
 }
 
 // Row changes held while the list moves run once it settles: when the
@@ -1417,6 +1507,35 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgScrolling = NO;
     [self runSettled];
     [self markSeen];
+    [self readVisible];
+}
+
+// Read (1.4.4): up to the newest message on screen, once the list is
+// still. The chat list shows it at once (RGChatRead), and the server is
+// told through the outbox (also later, when it was read offline).
+- (void)readVisible {
+    if (!self.rgRows.count || self.rgSkeleton || !self.view.window) return;
+    long long top = 0;
+    for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
+        if (p.row >= (NSInteger)self.rgRows.count) continue;
+        NSDictionary *m = self.rgRows[p.row][@"msg"];
+        if (![m isKindOfClass:[NSDictionary class]] || m[@"uid"] || [m[@"state"] isEqual:@"sending"]) continue;
+        NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
+        for (NSNumber *n in ids) top = MAX(top, [n longLongValue]);
+    }
+    if (top <= MAX(self.rgUnreadAfter, self.rgReadTop)) return;
+    self.rgReadTop = top;
+    NSInteger left = 0;
+    long long newest = 0;
+    for (NSDictionary *m in self.rgMessages) {
+        long long mid = [m[@"id"] longLongValue];
+        if (m[@"uid"] || !mid) continue;
+        newest = MAX(newest, mid);
+        if (mid > top && ![m[@"out"] boolValue] && ![m[@"service"] isKindOfClass:[NSString class]]) left++;
+    }
+    [[RGOutbox shared] read:self.rgChatId thread:self.rgThread upTo:top];
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGChatRead object:nil userInfo:@{
+        @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"upTo": @(top), @"left": @(left), @"newest": @(newest) }];
 }
 
 - (void)runSettled {
@@ -2490,8 +2609,68 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // Shown at once (ours replaces our other one, like Telegram without
 // Premium), then sent; the next answer brings Telegram's counts.
+// Reactions just set (1.4.4): message id -> { emoji, pic, on, at }. They're
+// laid over every answer until the server's shows them (10 s at most): an
+// answer that came while the reaction was still on its way took it off
+// for a moment, and it came back with the next one.
+- (NSArray *)withPendingReactions:(NSArray *)messages {
+    if (!self.rgPendingReactions.count) return messages;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSMutableDictionary *byMessage = [NSMutableDictionary dictionary];
+    for (NSString *key in [self.rgPendingReactions allKeys]) {
+        NSDictionary *p = self.rgPendingReactions[key];
+        if (now - [p[@"at"] doubleValue] > 10) { [self.rgPendingReactions removeObjectForKey:key]; continue; }
+        if (!byMessage[p[@"msg"]]) byMessage[p[@"msg"]] = [NSMutableArray array];
+        [byMessage[p[@"msg"]] addObject:key];
+    }
+    NSMutableArray *out = nil;
+    for (NSUInteger i = 0; i < messages.count; i++) {
+        NSDictionary *m = messages[i];
+        if (![m isKindOfClass:[NSDictionary class]] || ![m[@"id"] isKindOfClass:[NSNumber class]]) continue;
+        NSArray *keys = byMessage[m[@"id"]];
+        if (!keys) continue;
+        NSArray *list = [m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : @[];
+        BOOL changedAny = NO;
+        for (NSString *key in keys) {
+            NSDictionary *p = self.rgPendingReactions[key];
+            BOOL on = [p[@"on"] boolValue];
+            BOOL already = NO;
+            for (NSDictionary *r in list) if ([r[@"emoji"] isEqual:p[@"emoji"]] && [r[@"chosen"] boolValue]) already = YES;
+            // (Kept for its 10 s even when an answer shows it: in topics a
+            // later answer could come without it again.)
+            if (already == on) continue;
+            NSMutableArray *next = [NSMutableArray array];
+            BOOL found = NO;
+            for (NSDictionary *r in list) {
+                NSMutableDictionary *c = [r mutableCopy];
+                if ([c[@"emoji"] isEqual:p[@"emoji"]]) {
+                    found = YES;
+                    c[@"chosen"] = @(on);
+                    c[@"count"] = @(MAX(0, [c[@"count"] longValue] + (on ? 1 : -1)));
+                    if ([c[@"count"] longValue] <= 0) continue;
+                }
+                [next addObject:c];
+            }
+            if (!found && on) [next addObject:@{ @"emoji": p[@"emoji"], @"pic": p[@"pic"] ?: @"", @"count": @1, @"chosen": @YES }];
+            list = next;
+            changedAny = YES;
+        }
+        if (!changedAny) continue;
+        if (!out) out = [messages mutableCopy];
+        NSMutableDictionary *changed = [m mutableCopy];
+        changed[@"reactions"] = list;
+        out[i] = changed;
+    }
+    return out ?: messages;
+}
+
 - (void)react:(NSDictionary *)reaction message:(long long)messageId on:(BOOL)on {
     NSString *emoji = reaction[@"emoji"];
+    if (!self.rgPendingReactions) self.rgPendingReactions = [NSMutableDictionary dictionary];
+    // (Premium can have several: each is laid over on its own.)
+    NSString *pendingKey = [NSString stringWithFormat:@"%lld|%@", messageId, emoji ?: @""];
+    self.rgPendingReactions[pendingKey] = @{ @"msg": @(messageId), @"emoji": emoji ?: @"", @"pic": reaction[@"pic"] ?: @"", @"on": @(on),
+        @"at": @([NSDate timeIntervalSinceReferenceDate]) };
     NSMutableArray *messages = [self.rgMessages mutableCopy];
     for (NSUInteger i = 0; i < messages.count; i++) {
         NSDictionary *m = messages[i];
@@ -2502,7 +2681,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             NSMutableDictionary *c = [r mutableCopy];
             BOOL same = [c[@"emoji"] isEqual:emoji];
             if (same) found = YES;
-            if ([c[@"chosen"] boolValue] && (!same || !on)) { c[@"chosen"] = @NO; c[@"count"] = @([c[@"count"] longValue] - 1); }
+            // (Without Premium one reaction each: a new one takes ours back.
+            // With it, only this one changes, 1.4.4.)
+            if ([c[@"chosen"] boolValue] && (same ? !on : !rgPremium)) { c[@"chosen"] = @NO; c[@"count"] = @([c[@"count"] longValue] - 1); }
             if (same && on && ![r[@"chosen"] boolValue]) { c[@"chosen"] = @YES; c[@"count"] = @([c[@"count"] longValue] + 1); }
             if ([c[@"count"] longValue] > 0) [list addObject:c];
         }
@@ -2515,7 +2696,37 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     [[RGAPI shared] post:[self path:@"/react"] fields:@{ @"msg": @(messageId), @"emoji": emoji, @"on": on ? @"1" : @"0" }
         done:^(NSInteger status, id json, NSString *error) {
-        if (status >= 300 || status == 0) [self tell:error ?: @"Couldn't react."];
+        NSMutableDictionary *p = [self.rgPendingReactions[pendingKey] mutableCopy];
+        if (p && [p[@"on"] boolValue] == on) {
+            if (status >= 300 || status == 0) [self.rgPendingReactions removeObjectForKey:pendingKey];
+            else { p[@"sent"] = @YES; self.rgPendingReactions[pendingKey] = p; }
+        }
+        if (status >= 300 || status == 0) { [self tell:error ?: @"Couldn't react."]; [self load:YES]; return; }
+        // (1.4.4: the answer has the message's reactions as Telegram's
+        // library has them now, ours with Premium included; ours still not
+        // in them are laid over until an answer has them, or 10 s pass:
+        // in topics Telegram can take a while.)
+        NSArray *now = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+        if (now) {
+            // Our earlier ones this answer doesn't show were replaced (one
+            // reaction without Premium): not laid over any more.
+            for (NSString *key in [self.rgPendingReactions allKeys]) {
+                NSDictionary *q = self.rgPendingReactions[key];
+                if ([key isEqual:pendingKey] || [q[@"msg"] longLongValue] != messageId || ![q[@"sent"] boolValue]) continue;
+                BOOL shown = NO;
+                for (NSDictionary *r in now) if ([r[@"emoji"] isEqual:q[@"emoji"]] && [r[@"chosen"] boolValue]) shown = YES;
+                if (shown != [q[@"on"] boolValue]) [self.rgPendingReactions removeObjectForKey:key];
+            }
+            NSMutableArray *list = [self.rgMessages mutableCopy];
+            for (NSUInteger i = 0; i < list.count; i++) {
+                if (![list[i] isKindOfClass:[NSDictionary class]] || [list[i][@"id"] longLongValue] != messageId) continue;
+                NSMutableDictionary *changed = [list[i] mutableCopy];
+                changed[@"reactions"] = now;
+                list[i] = changed;
+                [self showMessages:list];
+                break;
+            }
+        }
         [self load:YES];
     }];
 }
@@ -2895,18 +3106,27 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     __block NSString *propsError = nil;
     __block NSInteger propsStatus = 0;
     __block int left = 2;
+    __block BOOL shown = NO;
     long long reactId = [m[@"reactId"] longLongValue] ?: mid;
     BOOL canReact = ![m[@"service"] isKindOfClass:[NSString class]];
-    void (^ready)(void) = ^{
-        if (--left) return;
+    void (^show)(void) = ^{
+        if (shown || !props) return;
+        shown = YES;
         self.rgMenuLoading = NO;
         [self showMenu:m props:props reactions:reactions error:propsError status:propsStatus];
+    };
+    void (^ready)(void) = ^{
+        if (--left) return;
+        show();
     };
     [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/msg/%lld", mid]] done:^(NSInteger status, id json, NSString *error) {
         props = [json isKindOfClass:[NSDictionary class]] ? json : @{};
         propsError = error;
         propsStatus = status;
         ready();
+        // (1.4.4: the reactions get 0.8 s more at most; the menu doesn't
+        // wait on them: in topics they took up to half a minute.)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), show);
     }];
     if (!canReact) { ready(); return; }
     [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", self.rgChatId, reactId] done:^(NSInteger status, id json, NSString *error) {

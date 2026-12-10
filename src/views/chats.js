@@ -93,6 +93,12 @@ function badgeGroup(count, muted, mention, reaction, pinned) {
 // peers: the session's Telegram client (isMuted, isSavedMessages, senderName,
 // isPinnedIn). key: the list shown, for its pins (each list has its own;
 // default the main list).
+// A forum's last message's topic (1.4.3): its own line above "Who: text".
+function topicLine(chat, peers) {
+  const name = peers.lastTopicName ? peers.lastTopicName(chat) : '';
+  return name ? html`<span class="topic-name">${name}</span><br>` : '';
+}
+
 function chatRow(chat, peers, key) {
   const msg = chat.last_message;
   const saved = peers.isSavedMessages(chat);
@@ -114,7 +120,7 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 <span class="row-top"><span class="time">${ticks(chat, msg, saved)}${shortLabel(msg && msg.date)}</span><span class="title">${title}${muted ? icons.mute : ''}</span></span>
 ${badges.markup}<span class="row-bottom"><span class="preview"${badges.room ? html` style="padding-right:${badges.room}px"` : ''}>${draft
     ? html`<span class="draft">Draft: </span>${shorten(draft.text)}`
-    : msg ? html`${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}`
+    : msg ? html`${topicLine(chat, peers)}${who ? html`<span class="who">${who}: </span>` : ''}${previewBody(msg, peers)}`
       // No last message (1.1.1: e.g. a public group found by search that
       // we haven't joined): its header line instead (members, last seen).
       : peers.chatSubtitle ? peers.chatSubtitle(chat) : ''}</span></span>

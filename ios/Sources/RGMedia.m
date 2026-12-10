@@ -13,7 +13,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 @interface RGMediaJob : NSObject <NSURLConnectionDataDelegate>
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, strong) NSDictionary *media;
-@property (nonatomic, assign) BOOL byHand, cancelled, serverWaited;
+@property (nonatomic, assign) BOOL byHand, cancelled, serverWaited, downloading;
+@property (nonatomic, copy) NSString *owner;   // the screen it was asked for (1.4.4)
 @property (nonatomic, assign) float progress;
 @property (nonatomic, strong) NSURLConnection *connection;
 @property (nonatomic, strong) NSFileHandle *out;
@@ -42,6 +43,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 @property (nonatomic, strong) NSMutableDictionary *files;    // key -> path (found on disk)
 @property (nonatomic, strong) NSMutableSet *stopped;         // keys cancelled by hand
 @property (nonatomic, strong) NSMutableSet *absent;          // keys known not on the phone (1.1.18)
+@property (nonatomic, copy) NSString *focus;                 // 1.4.4
+@property (nonatomic, strong) NSMutableArray *waitingAuto;   // automatic jobs ready on the server, waiting for a slot
 @property (nonatomic, assign) NSTimeInterval rgSeekWanted;   // a video seek to do next, or -1 (1.1.18)
 @property (nonatomic, assign) BOOL rgSeeking;
 @property (nonatomic, strong) AVAudioPlayer *player;
@@ -234,8 +237,13 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     if (!key.length || [self fileFor:media]) return;
     if (byHand) [self.stopped removeObject:key];
     RGMediaJob *job = self.jobs[key];
-    if (job) { job.byHand = job.byHand || byHand; return; }
+    if (job) {
+        job.byHand = job.byHand || byHand;
+        if (byHand && [self.waitingAuto containsObject:job]) { [self.waitingAuto removeObject:job]; [self download:job]; }
+        return;
+    }
     job = [[RGMediaJob alloc] init];
+    job.owner = self.focus;
     job.key = key;
     job.media = media;
     job.byHand = byHand;
@@ -253,7 +261,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     job.connection = nil;   // (it holds the job as its delegate)
     [self.stopped addObject:key];
     [self dropTemp:job];
+    [self.waitingAuto removeObject:job];
     [self.jobs removeObjectForKey:key];
+    [self nextDownload];
     if ([self.playWhenReady isEqualToString:key]) self.playWhenReady = nil;
     [self changed:key];
 }
@@ -270,7 +280,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         if (job.cancelled) return;
         NSString *state = [json isKindOfClass:[NSDictionary class]] ? json[@"state"] : nil;
         if ([state isEqual:@"ready"]) {
-            [self download:job];
+            [self startDownload:job];
             return;
         }
         if ([state isEqual:@"downloading"] || [state isEqual:@"converting"]) {
@@ -289,8 +299,52 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     }];
 }
 
+// (1.4.4) Automatic downloads take turns, 2 at a time, the shown
+// screen's first; by hand they go at once.
+- (void)startDownload:(RGMediaJob *)job {
+    if (job.byHand || [self autoDownloads] < 2) { [self download:job]; return; }
+    if (!self.waitingAuto) self.waitingAuto = [NSMutableArray array];
+    if (![self.waitingAuto containsObject:job]) [self.waitingAuto addObject:job];
+}
+
+- (NSInteger)autoDownloads {
+    NSInteger n = 0;
+    for (RGMediaJob *j in [self.jobs allValues]) if (j.downloading && !j.byHand) n++;
+    return n;
+}
+
+- (void)nextDownload {
+    while (self.waitingAuto.count && [self autoDownloads] < 2) {
+        RGMediaJob *pick = nil;
+        for (RGMediaJob *j in self.waitingAuto) if ([j.owner isEqual:self.focus]) { pick = j; break; }
+        if (!pick) pick = self.waitingAuto[0];
+        [self.waitingAuto removeObject:pick];
+        if (pick.cancelled || self.jobs[pick.key] != pick) continue;
+        [self download:pick];
+    }
+}
+
+- (void)setFocus:(NSString *)focus {
+    if ([focus isEqual:_focus]) return;
+    _focus = [focus copy];
+    for (RGMediaJob *job in [[self.jobs allValues] copy]) {
+        if (job.byHand || [job.owner isEqual:focus]) continue;
+        // (Not "stopped": it loads again when it's shown again.)
+        job.cancelled = YES;
+        [job.connection cancel];
+        job.connection = nil;
+        [self dropTemp:job];
+        [self.waitingAuto removeObject:job];
+        [self.jobs removeObjectForKey:job.key];
+        if ([self.playWhenReady isEqualToString:job.key]) self.playWhenReady = nil;
+        [self changed:job.key];
+    }
+    [self nextDownload];
+}
+
 // The phone's step, into a temporary file (videos can be big).
 - (void)download:(RGMediaJob *)job {
+    job.downloading = YES;
     NSURL *url = [NSURL URLWithString:[[[RGAPI shared] server] stringByAppendingString:job.key]];
     if (!url) { [self fail:job message:@"The server address isn't valid."]; return; }
     NSString *dir = [RGMedia folderFor:job.key];
@@ -358,6 +412,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [self.absent removeObject:job.key];
     [self.jobs removeObjectForKey:job.key];
     [self changed:job.key];
+    [self nextDownload];
     if ([self.playWhenReady isEqualToString:job.key]) {
         self.playWhenReady = nil;
         [self startAudio:job.media];
@@ -387,7 +442,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 
 - (void)fail:(RGMediaJob *)job message:(NSString *)message {
     [self dropTemp:job];
+    [self.waitingAuto removeObject:job];
     [self.jobs removeObjectForKey:job.key];
+    [self nextDownload];
     if ([self.playWhenReady isEqualToString:job.key]) self.playWhenReady = nil;
     [self changed:job.key];
     if (job.byHand) [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];

@@ -28,6 +28,12 @@ const PNG_SIZE = 44; // shown at about 20 px, sharp on a Retina screen
 // Emoji 1.0 (with emoji from Unicode 7 and 8 that iOS 6 doesn't have).
 const IOS6_EXTRA = [0x1f600, 0x1f617, 0x1f619, 0x1f61b, 0x1f61f, 0x1f626, 0x1f627, 0x1f62c, 0x1f62e, 0x1f62f, 0x1f634, 0x1f636];
 
+// People iOS 6 has but drew with pale skin (Apple's yellow came with skin
+// tones in iOS 8.3): those with skin-tone variants, and these families /
+// couples. Treated as missing, so they're Apple's / Telegram's pictures
+// (1.4.4: Telegram shows them yellow).
+const PALE_PEOPLE = [0x1f46a, 0x1f46c, 0x1f46d];
+
 function codepoints(s) {
   return Array.from(s).map(function (c) { return c.codePointAt(0); });
 }
@@ -49,7 +55,8 @@ Object.keys(byEmoji).forEach(function (e) {
   node.set('end', true);
   canonical.set(cps.join('-'), e);
   const info = byEmoji[e];
-  if (info.emoji_version === '0.6' || (cps.length === 1 && IOS6_EXTRA.indexOf(cps[0]) !== -1)) {
+  const pale = info.skin_tone_support || (cps.length === 1 && PALE_PEOPLE.indexOf(cps[0]) !== -1);
+  if (!pale && (info.emoji_version === '0.6' || (cps.length === 1 && IOS6_EXTRA.indexOf(cps[0]) !== -1))) {
     oldOnes.add(cps.join('-'));
   }
 });
@@ -189,6 +196,43 @@ function emojifyText(text) {
   return out;
 }
 
+// The app's text (1.4.4): every emoji in a text as [offset, length, picture,
+// old], offsets in UTF-16 like entities; old = iOS 6 has it. The app draws
+// the new ones as pictures (they'd be boxes), and in emoji-heavy texts the
+// old ones too: iOS 6's text engine took 30 ms per emoji to measure, and a
+// message of 140 of them held a topic up for minutes.
+function emojiRanges(text) {
+  const out = [];
+  if (!text || !/[\u2000-\u3300\ud83c-\ud83e]/.test(text)) return out;
+  const cps = codepoints(text);
+  const units = [];   // UTF-16 offset of each code point
+  let u = 0;
+  for (const c of cps) { units.push(u); u += c > 0xffff ? 2 : 1; }
+  units.push(u);
+  let i = 0;
+  while (i < cps.length && out.length < 300) {
+    if (cps[i] < 0x2000) { i++; continue; }
+    const m = matchOne(cps, i);
+    if (!m) { i++; continue; }
+    const seq = m.cps.slice();
+    let end = m.end;
+    while (end < cps.length - 1 && cps[end] === ZWJ) {
+      const more = matchOne(cps, end + 1);
+      if (!more) break;
+      seq.push(ZWJ);
+      Array.prototype.push.apply(seq, more.cps);
+      end = more.end;
+    }
+    const zwj = seq.indexOf(ZWJ) !== -1;
+    const old = !zwj && !seq.some(isTone) && oldOnes.has(seq.join('-'));
+    const name = nameOf(cps.slice(i, end)) ||
+      (seq.length > 1 && isTone(seq[seq.length - 1]) ? twemojiName(seq.slice(0, -1)) : null);
+    if (name) out.push([units[i], units[end] - units[i], '/emoji/' + name + '.png?v=tg2', old ? 1 : 0]);
+    i = end;
+  }
+  return out;
+}
+
 // Runs over a whole HTML page or fragment: text between tags only, and not
 // inside <title>, <textarea>, <script> or <style> (an <img> there would
 // show as text or break the page).
@@ -231,6 +275,34 @@ async function trimmedPng(file, to) {
   }
 }
 
+// Twemoji's picture as a PNG (made once). Also the stand-in while
+// Telegram's is slow to come (1.4.2).
+async function twemojiPng(dataDir, name) {
+  if (!/^[0-9a-f]{2,6}(-[0-9a-f]{2,6}){0,10}$/.test(name)) return null;
+  const svg = path.join(SVG_DIR, name + '.svg');
+  if (!fs.existsSync(svg)) return null;
+  const dir = path.join(dataDir, 'emoji');
+  fs.mkdirSync(dir, { recursive: true });
+  const tw = path.join(dir, 'tw-' + name + '.png');
+  if (!fs.existsSync(tw)) {
+    const tmp = tw + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
+    await sharp(svg, { density: 300 }).resize(PNG_SIZE, PNG_SIZE).png().toFile(tmp);
+    fs.renameSync(tmp, tw);
+  }
+  return tw;
+}
+
+// Telegram's emoji pictures are asked for one at a time (1.4.4): each is a
+// few TDLib requests and a download on the visitor's session, and a topic
+// full of new emoji started dozens at once, which held up everything else
+// that session asked (reactions took 3 s, older messages much longer).
+let telegramChain = Promise.resolve();
+function oneAtATime(fn) {
+  const run = telegramChain.then(fn, fn);
+  telegramChain = run.catch(function () {});
+  return run;
+}
+
 async function emojiPng(dataDir, name, fetchTelegram) {
   if (!/^[0-9a-f]{2,6}(-[0-9a-f]{2,6}){0,10}$/.test(name)) return null;
   // Only real emoji (Twemoji has them all): made-up names mustn't make
@@ -238,6 +310,9 @@ async function emojiPng(dataDir, name, fetchTelegram) {
   if (!fs.existsSync(path.join(SVG_DIR, name + '.svg'))) return null;
   if (making.has(name)) return making.get(name);
   const job = (async function () {
+    // (EMOJI_SET=apple: Apple's, when it has this one.)
+    const apple = await applePng(dataDir, name).catch(function () { return null; });
+    if (apple) return apple;
     const dir = path.join(dataDir, 'emoji');
     fs.mkdirSync(dir, { recursive: true });
     // tg2- (1.1.16): trimmed to what's drawn. Some of Telegram's pictures
@@ -253,7 +328,7 @@ async function emojiPng(dataDir, name, fetchTelegram) {
     } catch (err) { /* ask again */ }
     if (!tried && fetchTelegram) {
       const emoji = String.fromCodePoint.apply(null, name.split('-').map(function (h) { return parseInt(h, 16); }));
-      const file = await fetchTelegram(emoji).catch(function () { return null; });
+      const file = await oneAtATime(function () { return fetchTelegram(emoji); }).catch(function () { return null; });
       if (file && await trimmedPng(file, tg)) return tg;
       // (Telegram can't be asked now: the picture made before, trimmed.)
       if (fs.existsSync(old) && await trimmedPng(old, tg)) return tg;
@@ -261,15 +336,7 @@ async function emojiPng(dataDir, name, fetchTelegram) {
     } else if (fs.existsSync(old) && await trimmedPng(old, tg)) {
       return tg;
     }
-    const svg = path.join(SVG_DIR, name + '.svg');
-    if (!fs.existsSync(svg)) return null;
-    const tw = path.join(dir, 'tw-' + name + '.png');
-    if (!fs.existsSync(tw)) {
-      const tmp = tw + '.' + process.pid + '.tmp';
-      await sharp(svg, { density: 300 }).resize(PNG_SIZE, PNG_SIZE).png().toFile(tmp);
-      fs.renameSync(tmp, tw);
-    }
-    return tw;
+    return twemojiPng(dataDir, name);
   })();
   making.set(name, job);
   try {
@@ -279,4 +346,107 @@ async function emojiPng(dataDir, name, fetchTelegram) {
   }
 }
 
-module.exports = { emojify, emojiPng, emojiImage, emojiUrl };
+// ---- Apple's pictures (1.4.4, EMOJI_SET=apple) ----
+// npm's emoji-datasource-apple, downloaded by the server itself the first
+// time it starts with the setting (never part of Retrogram: Apple's
+// artwork, and serving it is the operator's choice). The tarball is
+// checked against npm's published SHA-512 before anything is unpacked;
+// only its 64 px pictures are kept (data/emoji-apple/).
+const https = require('node:https');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const APPLE_URL = 'https://registry.npmjs.org/emoji-datasource-apple/-/emoji-datasource-apple-16.0.0.tgz';
+const APPLE_SHA512 = 'dVYjsK0FnCry9F+PBtnivhG2K0xdwlmqYaSgiUtztUdAGPYiHYhZcVKvNBqC791g2qyEcFNTBO6utg4eQ3uLTw==';
+let appleDir = null;              // set once the pictures are there
+let appleByKey = null;            // codepoints without fe0f -> file name
+
+function stripVs(name) {
+  return name.split('-').filter(function (c) { return c !== 'fe0f'; }).join('-');
+}
+
+function loadApple(dir) {
+  appleByKey = new Map();
+  for (const f of fs.readdirSync(dir)) {
+    if (/^[0-9a-f-]+\.png$/.test(f)) appleByKey.set(stripVs(f.slice(0, -4)), f);
+  }
+  appleDir = dir;
+}
+
+function download(url, file, redirects) {
+  return new Promise(function (resolve, reject) {
+    https.get(url, function (res) {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (redirects || 0) < 3) {
+        res.resume();
+        return download(new URL(res.headers.location, url).toString(), file, (redirects || 0) + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const hash = crypto.createHash('sha512');
+      const out = fs.createWriteStream(file);
+      res.on('data', function (chunk) { hash.update(chunk); });
+      res.pipe(out);
+      out.on('finish', function () { resolve(hash.digest('base64')); });
+      out.on('error', reject);
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+}
+
+// At start: the pictures when they're there, else downloaded (once).
+async function prepareApple(dataDir) {
+  const dir = path.join(dataDir, 'emoji-apple');
+  if (fs.existsSync(path.join(dir, '.done'))) { loadApple(dir); return true; }
+  fs.mkdirSync(dir, { recursive: true });
+  const tgz = path.join(dataDir, 'emoji-apple.tgz');
+  console.log('[emoji] downloading Apple\'s emoji (EMOJI_SET=apple, ~100 MB, once)...');
+  const sum = await download(APPLE_URL, tgz);
+  if (sum !== APPLE_SHA512) {
+    fs.rmSync(tgz, { force: true });
+    throw new Error('the download doesn\'t match npm\'s checksum');
+  }
+  await new Promise(function (resolve, reject) {
+    const tar = spawn('tar', ['-xzf', tgz, '-C', dir, '--strip-components=4', '--wildcards', 'package/img/apple/64/*.png']);
+    tar.on('error', reject);
+    tar.on('close', function (code) { code === 0 ? resolve() : reject(new Error('tar exited with ' + code)); });
+  });
+  fs.rmSync(tgz, { force: true });
+  fs.writeFileSync(path.join(dir, '.done'), '');
+  loadApple(dir);
+  console.log('[emoji] Apple\'s emoji ready: ' + appleByKey.size);
+  return true;
+}
+
+// Apple's 64 px picture for a name, or null.
+function appleSource(name) {
+  if (!appleDir) return null;
+  const f = appleByKey.get(stripVs(name));
+  return f ? path.join(appleDir, f) : null;
+}
+
+// Apple's picture at the size the others have (44 px), made once.
+async function applePng(dataDir, name) {
+  const src = appleSource(name);
+  if (!src) return null;
+  const out = path.join(dataDir, 'emoji', 'ap-' + name + '.png');
+  if (fs.existsSync(out)) return out;
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  await sharp(src).resize(PNG_SIZE, PNG_SIZE, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(out + '.tmp');
+  fs.renameSync(out + '.tmp', out);
+  return out;
+}
+
+// Whether iOS 6 lacks an emoji (by its picture name): the app's pack
+// holds only those (it draws the others with its own font).
+function isNewEmoji(name) {
+  const cps = name.split('-').map(function (h) { return parseInt(h, 16); });
+  if (cps.indexOf(0x200d) !== -1 || cps.some(isTone)) return true;
+  return !oldOnes.has(cps.filter(function (c) { return c !== VS16; }).join('-'));
+}
+
+// Every emoji's picture name (Twemoji's files: 3,720, tones, combined
+// emoji and flags included), for the app's bundle (1.4.4).
+function allEmojiNames() {
+  return fs.readdirSync(SVG_DIR).filter(function (f) { return /^[0-9a-f-]+\.svg$/.test(f); })
+    .map(function (f) { return f.slice(0, -4); }).sort();
+}
+
+module.exports = { emojify, emojiPng, emojiImage, emojiUrl, twemojiPng, emojiRanges, allEmojiNames, prepareApple, appleSource, applePng, isNewEmoji };

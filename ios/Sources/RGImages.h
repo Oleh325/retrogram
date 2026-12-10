@@ -13,6 +13,8 @@
 
 typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 
+extern NSString * const RGEmojiPackChanged;
+
 @interface RGImages : NSObject
 
 // A finished picture from memory, or nil.
@@ -54,6 +56,19 @@ typedef void (^RGImageDone)(UIImage *image);   // nil when it failed
 // (1.1.17: the queue takes the newest first, so a grid loaded from the
 // bottom up and the panel's pack covers came last).
 + (void)prioritize:(NSArray *)urls;
+// The screen on screen (1.4.4: a chat's key, or "list"): its pictures go
+// first, and other screens' downloads that are running go back in the
+// queue (not dropped: they finish once this screen's are done).
++ (void)setFocus:(NSString *)focus;
+// Downloads this server's emoji pack when it has a new one (1.4.4): its
+// /emoji/ pictures are then never asked for.
++ (void)updateEmojiPack;
+// Is a pack on the phone (any version)? And how its download goes:
+// { state: checking | making | downloading | unpacking | done | offline |
+// failed, got, total (bytes) }, nil before the first ask; changes post
+// RGEmojiPackChanged (main thread).
++ (BOOL)hasEmojiPack;
++ (NSDictionary *)emojiPackState;
 
 // Stickers (1.1.17): the picture fitted in size, transparency kept.
 + (UIImage *)cachedSticker:(NSString *)url size:(CGSize)size;

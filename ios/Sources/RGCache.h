@@ -12,5 +12,12 @@
 + (void)saveChat:(long long)chatId answer:(NSDictionary *)json;
 // The newest message id kept for a chat (0 if none).
 + (long long)newestId:(long long)chatId;
+// A forum's topics (1.4.3): each topic's answer (thread "topic=5"; other
+// threads aren't kept) and the topic list (the API's /topics answer).
++ (NSDictionary *)chat:(long long)chatId thread:(NSString *)thread;
++ (void)saveChat:(long long)chatId thread:(NSString *)thread answer:(NSDictionary *)json;
++ (long long)newestId:(long long)chatId thread:(NSString *)thread;
++ (NSDictionary *)topics:(long long)chatId;
++ (void)saveTopics:(long long)chatId answer:(NSDictionary *)json;
 + (void)clear;
 @end

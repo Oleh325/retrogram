@@ -12,6 +12,12 @@ static NSInteger active;
 static NSMutableDictionary *running;   // url -> its RGImageFetch (0.5.6: can be cancelled)
 static dispatch_queue_t drawing;
 static const NSInteger kMaxActive = 3;
+// Emoji pictures (/emoji/...) have their own 1 (1.4.2): the server can take
+// seconds for a new one, and a chat full of them held every photo back.
+static const NSInteger kMaxEmoji = 1;   // (iOS opens only a few connections to one server: uploads and polls need theirs)
+static NSInteger activeEmoji = 0;
+static NSMutableDictionary *owners;    // url -> the screen it was asked for (1.4.4)
+static NSString *focusKey;
 
 // One download that can be stopped (sendAsynchronousRequest can't be).
 @interface RGImageFetch : NSObject <NSURLConnectionDataDelegate>
@@ -59,6 +65,48 @@ static const NSInteger kMaxActive = 3;
 }
 @end
 
+// ---- The emoji pack's download (1.4.4) ----
+NSString * const RGEmojiPackChanged = @"RGEmojiPackChanged";
+static NSDictionary *packState;   // { state, got, total, count } for the preparing screen
+
+static void setPackState(NSString *state, long long got, long long total) {
+    packState = @{ @"state": state, @"got": @(got), @"total": @(total) };
+    [[NSNotificationCenter defaultCenter] postNotificationName:RGEmojiPackChanged object:nil];
+}
+
+// The pack's download, with progress (sendAsynchronousRequest has none).
+@interface RGPackDownload : NSObject <NSURLConnectionDataDelegate>
+@property (nonatomic) NSMutableData *data;
+@property (nonatomic) long long expected;
+@property (nonatomic) NSInteger code;
+@property (nonatomic, copy) NSString *version;
+@property (nonatomic, copy) void (^done)(NSInteger code, NSData *data, NSString *version);
+@property (nonatomic) NSURLConnection *connection;
+@end
+
+@implementation RGPackDownload
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)response {
+    NSHTTPURLResponse *r = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+    self.code = r.statusCode;
+    if (r.allHeaderFields[@"X-Pack-Version"]) self.version = r.allHeaderFields[@"X-Pack-Version"];
+    if (response.expectedContentLength > 0) self.expected = response.expectedContentLength;
+    self.data = [NSMutableData dataWithCapacity:(NSUInteger)MAX(self.expected, 0)];
+}
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)data {
+    [self.data appendData:data];
+    if (self.code == 200) setPackState(@"downloading", self.data.length, self.expected);
+}
+- (void)connectionDidFinishLoading:(NSURLConnection *)c {
+    self.done(self.code, self.data, self.version);
+    self.connection = nil;
+}
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)error {
+    self.done(0, nil, nil);
+    self.connection = nil;
+}
+@end
+
+
 @implementation RGImages
 
 + (void)initialize {
@@ -71,6 +119,7 @@ static const NSInteger kMaxActive = 3;
     animations.countLimit = 3;
     waiting = [NSMutableDictionary dictionary];
     queue = [NSMutableArray array];
+    owners = [NSMutableDictionary dictionary];
     running = [NSMutableDictionary dictionary];
     drawing = dispatch_queue_create("retrogram.images", DISPATCH_QUEUE_SERIAL);
     [[NSFileManager defaultManager] createDirectoryAtPath:[self folder] withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -179,8 +228,138 @@ static const NSInteger kMaxActive = 3;
 
 // Gets the file's bytes (disk, else the server) and calls back on the
 // drawing queue.
+// The emoji pack (1.4.4): Telegram's emoji pictures from this server,
+// downloaded at once (GET /api/v1/emoji/pack) when the server has a new
+// version, kept in Application Support/RGEmoji. An /emoji/ picture in it
+// is never asked for.
+static NSMutableSet *packNames;
+
+static NSString *packFolder(void) {
+    static NSString *dir;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *base = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
+        dir = [base stringByAppendingPathComponent:@"RGEmoji"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    });
+    return dir;
+}
+
+static NSString *bundledEmoji(NSString *url) {
+    if (![url hasPrefix:@"/emoji/"]) return nil;
+    NSString *name = [[url substringFromIndex:7] componentsSeparatedByString:@"?"][0];
+    if (![name hasSuffix:@".png"]) return nil;
+    name = [name stringByDeletingPathExtension];
+    if (!packNames) {
+        packNames = [NSMutableSet set];
+        for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:packFolder() error:NULL])
+            if ([f hasSuffix:@".png"]) [packNames addObject:[f stringByDeletingPathExtension]];
+    }
+    if (![packNames containsObject:name]) return nil;
+    return [packFolder() stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+}
+
+static NSString * const RGEmojiPackKey = @"RGEmojiPackVersion";
+static BOOL packBusy;
+static RGPackDownload *packDownload;
+
++ (BOOL)hasEmojiPack {
+    return [[[NSUserDefaults standardUserDefaults] stringForKey:RGEmojiPackKey] length] > 0;
+}
+
++ (NSDictionary *)emojiPackState {
+    return packState;
+}
+
+// (Asked at launch, before login too, and on coming back; a server still
+// making its pack, or no network, is asked again: every 10 s while the
+// phone has none, then every minute.)
+static int packRetries;
++ (void)retryEmojiPack:(NSString *)state {
+    packBusy = NO;
+    setPackState(state, 0, 0);
+    if (++packRetries > 120) return;
+    int64_t wait = [self hasEmojiPack] ? 60 : 10;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self updateEmojiPack]; });
+}
+
++ (void)updateEmojiPack {
+    if (packBusy || ![[[RGAPI shared] server] length]) return;
+    packBusy = YES;
+    if (!packState || [packState[@"state"] isEqualToString:@"done"]) setPackState(@"checking", 0, 0);
+    [[RGAPI shared] get:@"/api/v1/emoji/pack?info=1" done:^(NSInteger status, id json, NSString *error) {
+        NSString *version = [json isKindOfClass:[NSDictionary class]] && [json[@"version"] isKindOfClass:[NSString class]] ? json[@"version"] : nil;
+        NSString *have = [[NSUserDefaults standardUserDefaults] stringForKey:RGEmojiPackKey];
+        if (!version) {
+            BOOL making = [json isKindOfClass:[NSDictionary class]] && [json[@"error"] isEqual:@"making"];
+            [self retryEmojiPack:making ? @"making" : status == 0 ? @"offline" : @"failed"];
+            return;
+        }
+        if ([version isEqualToString:have]) { packBusy = NO; packRetries = 0; setPackState(@"done", 0, 0); return; }
+        long long bytes = [json[@"bytes"] respondsToSelector:@selector(longLongValue)] ? [json[@"bytes"] longLongValue] : 0;
+        setPackState(@"downloading", 0, bytes);
+        NSURL *u = [NSURL URLWithString:[[RGAPI shared].server stringByAppendingString:@"/api/v1/emoji/pack"]];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
+        req.timeoutInterval = 60;
+        req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        packDownload = [[RGPackDownload alloc] init];
+        packDownload.expected = bytes;
+        packDownload.version = version;
+        packDownload.done = ^(NSInteger code, NSData *data, NSString *got) {
+            packDownload = nil;
+            if (code != 200 || data.length < 6) { [self retryEmojiPack:code == 0 ? @"offline" : @"failed"]; return; }
+            setPackState(@"unpacking", 0, 0);
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                NSMutableSet *names = [self unpackEmoji:data];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    packBusy = NO;
+                    if (!names) { [self retryEmojiPack:@"failed"]; return; }
+                    packRetries = 0;
+                    // (Kept for good: a new version only adds or replaces.)
+                    if (packNames) [packNames unionSet:names]; else packNames = names;
+                    [drawn removeAllObjects];   // (pictures fetched before give way)
+                    [[NSUserDefaults standardUserDefaults] setObject:got ?: version forKey:RGEmojiPackKey];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                    setPackState(@"done", 0, 0);
+                });
+            });
+        };
+        // (Common modes: it goes on while a list scrolls.)
+        NSURLConnection *c = [[NSURLConnection alloc] initWithRequest:req delegate:packDownload startImmediately:NO];
+        [c scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        packDownload.connection = c;
+        [c start];
+    }];
+}
+
+// "RGEP1\n", then per picture: name length (1 byte), name, length (4
+// bytes, big-endian), PNG. nil when it isn't one.
++ (NSMutableSet *)unpackEmoji:(NSData *)data {
+    const uint8_t *b = data.bytes;
+    NSUInteger n = data.length, i = 6;
+    if (memcmp(b, "RGEP1\n", 6) != 0) return nil;
+    NSMutableSet *names = [NSMutableSet set];
+    NSString *dir = packFolder();
+    while (i < n) {
+        NSUInteger nameLen = b[i++];
+        if (i + nameLen + 4 > n) break;
+        NSString *name = [[NSString alloc] initWithBytes:b + i length:nameLen encoding:NSASCIIStringEncoding];
+        i += nameLen;
+        NSUInteger len = ((NSUInteger)b[i] << 24) | ((NSUInteger)b[i + 1] << 16) | ((NSUInteger)b[i + 2] << 8) | b[i + 3];
+        i += 4;
+        if (i + len > n) break;
+        // (Names are codepoints and dashes only: nothing else becomes a path.)
+        if (name.length && [name rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef-"] invertedSet]].location == NSNotFound) {
+            [[data subdataWithRange:NSMakeRange(i, len)] writeToFile:[dir stringByAppendingPathComponent:[name stringByAppendingString:@".png"]] atomically:YES];
+            [names addObject:name];
+        }
+        i += len;
+    }
+    return names;
+}
+
 + (void)data:(NSString *)url done:(void (^)(NSData *data))done {
-    NSString *local = localFiles[url];
+    NSString *local = localFiles[url] ?: bundledEmoji(url);
     if (local) {
         dispatch_async(drawing, ^{
             NSData *data = [NSData dataWithContentsOfFile:local];
@@ -202,8 +381,13 @@ static const NSInteger kMaxActive = 3;
 }
 
 + (void)fetch:(NSString *)url done:(void (^)(NSData *data))done {
+    owners[url] = focusKey ?: @"";   // (asked again: wanted by this screen now)
     NSMutableArray *blocks = waiting[url];
-    if (blocks) { [blocks addObject:[done copy]]; return; }
+    if (blocks) {
+        [blocks addObject:[done copy]];
+        if ([queue containsObject:url]) { [queue removeObject:url]; [queue addObject:url]; }
+        return;
+    }
     waiting[url] = [NSMutableArray arrayWithObject:[done copy]];
     [queue addObject:url];
     [self next];
@@ -219,11 +403,25 @@ static const NSInteger kMaxActive = 3;
 }
 
 + (void)next {
-    while (active < kMaxActive && queue.count) {
-        // Newest first: what was just scrolled to matters most.
-        NSString *url = [queue lastObject];
-        [queue removeLastObject];
-        active++;
+    for (;;) {
+        // Newest first: what was just scrolled to matters most; an emoji
+        // only while one of its own slots is free, others likewise.
+        // (1.4.4: the shown screen's first.)
+        NSString *url = nil;
+        for (int pass = 0; pass < 2 && !url; pass++) {
+            for (NSString *u in [queue reverseObjectEnumerator]) {
+                if (pass == 0 && ![owners[u] isEqual:focusKey ?: @""]) continue;
+                BOOL emoji = [u hasPrefix:@"/emoji/"];
+                if (emoji ? activeEmoji < kMaxEmoji : active < kMaxActive) { url = u; break; }
+            }
+        }
+        if (!url) {
+            if ([self makeRoom]) continue;
+            break;
+        }
+        BOOL isEmoji = [url hasPrefix:@"/emoji/"];
+        [queue removeObject:url];
+        if (isEmoji) activeEmoji++; else active++;
         NSURL *u = [NSURL URLWithString:[[RGAPI shared].server stringByAppendingString:url]];
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
         req.timeoutInterval = 60;
@@ -231,7 +429,7 @@ static const NSInteger kMaxActive = 3;
         running[url] = fetch;
         __weak RGImageFetch *weakFetch = fetch;
         fetch.done = ^(NSData *ok) {
-            active--;
+            if (isEmoji) activeEmoji--; else active--;
             [running removeObjectForKey:url];
             if (!ok && weakFetch.offline) {
                 // Offline (0.5.7): the loader keeps turning, and it's asked
@@ -247,6 +445,7 @@ static const NSInteger kMaxActive = 3;
             }
             NSArray *blocks = waiting[url];
             [waiting removeObjectForKey:url];
+            [owners removeObjectForKey:url];
             NSString *path = weakFetch.keepable ? [self diskPath:url] : nil;
             dispatch_async(drawing, ^{
                 if (ok && path) [ok writeToFile:path atomically:YES];
@@ -256,6 +455,34 @@ static const NSInteger kMaxActive = 3;
         };
         [fetch start:req];
     }
+}
+
++ (void)setFocus:(NSString *)focus {
+    focus = focus ?: @"";
+    if ([focus isEqual:focusKey]) return;
+    focusKey = [focus copy];
+    [self next];
+}
+
+// The shown screen has a picture waiting and every slot is taken: one of
+// another screen's goes back in the queue (behind; its waiters keep
+// waiting, and it starts over later).
++ (BOOL)makeRoom {
+    BOOL wanted = NO;
+    for (NSString *u in queue) if (![u hasPrefix:@"/emoji/"] && [owners[u] isEqual:focusKey ?: @""]) { wanted = YES; break; }
+    if (!wanted || active < kMaxActive) return NO;
+    for (NSString *url in [running allKeys]) {
+        if ([url hasPrefix:@"/emoji/"] || [owners[url] isEqual:focusKey ?: @""]) continue;
+        RGImageFetch *fetch = running[url];
+        fetch.done = nil;
+        [fetch.connection cancel];
+        fetch.connection = nil;
+        [running removeObjectForKey:url];
+        active--;
+        [queue insertObject:url atIndex:0];
+        return YES;
+    }
+    return NO;
 }
 
 + (BOOL)isLoading:(NSString *)url {
@@ -272,6 +499,7 @@ static const NSInteger kMaxActive = 3;
     [queue removeObject:url];
     NSArray *blocks = waiting[url];
     [waiting removeObjectForKey:url];
+    [owners removeObjectForKey:url];
     dispatch_async(drawing, ^{
         for (void (^b)(NSData *) in blocks) b(nil);
     });

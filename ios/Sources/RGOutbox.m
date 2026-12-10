@@ -8,6 +8,7 @@ NSString * const RGOutboxChanged = @"RGOutboxChanged";
 NSString * const RGOutboxSent = @"RGOutboxSent";
 NSString * const RGOutboxFailed = @"RGOutboxFailed";
 NSString * const RGAttachmentChanged = @"RGAttachmentChanged";
+NSString * const RGChatRead = @"RGChatRead";
 
 // The server keeps an upload for 24 hours: older tokens are uploaded again.
 static const NSTimeInterval kTokenLife = 20 * 3600;
@@ -20,6 +21,9 @@ static NSString * const kQueueFile = @"queue.json";
 @property (nonatomic, strong) NSMutableArray *uploads;   // attachments being (or to be) uploaded
 // Sent photos and videos: { chat, id, kind, file, preview, at }.
 @property (nonatomic, strong) NSMutableArray *sentFiles;
+@property (nonatomic, strong) NSMutableDictionary *reads;   // "chat|thread" -> { chat, thread, upTo }
+@property (nonatomic, assign) BOOL readBusy;
+@property (nonatomic, strong) NSMutableDictionary *readDone; // "chat|thread" -> newest read (this run)
 @property (nonatomic, strong) NSMutableDictionary *sendingItem;
 @property (nonatomic, assign) NSTimeInterval retryDelay;
 @property (nonatomic, assign) BOOL retryScheduled;
@@ -53,6 +57,8 @@ static NSString * const kQueueFile = @"queue.json";
         _items = [NSMutableArray array];
         _uploads = [NSMutableArray array];
         _sentFiles = [NSMutableArray array];
+        _reads = [NSMutableDictionary dictionary];
+        _readDone = [NSMutableDictionary dictionary];
         _retryDelay = 2;
         _background = UIBackgroundTaskInvalid;
         [self load];
@@ -99,7 +105,7 @@ static NSString * const kQueueFile = @"queue.json";
             if ([k[key] isKindOfClass:[NSString class]]) k[key] = [k[key] lastPathComponent];
         [sent addObject:k];
     }
-    NSData *data = [NSJSONSerialization dataWithJSONObject:@{ @"items": out, @"sent": sent } options:0 error:NULL];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{ @"items": out, @"sent": sent, @"reads": [self.reads allValues] ?: @[] } options:0 error:NULL];
     [data writeToFile:[self queuePath] atomically:YES];
 }
 
@@ -111,6 +117,11 @@ static NSString * const kQueueFile = @"queue.json";
     // (1.3.0 kept just the items.)
     NSArray *list = [kept isKindOfClass:[NSDictionary class]] ? kept[@"items"] : kept;
     NSArray *sent = [kept isKindOfClass:[NSDictionary class]] ? kept[@"sent"] : nil;
+    NSArray *reads = [kept isKindOfClass:[NSDictionary class]] ? kept[@"reads"] : nil;
+    if ([reads isKindOfClass:[NSArray class]]) for (NSDictionary *r in reads) {
+        if (![r isKindOfClass:[NSDictionary class]] || ![r[@"chat"] isKindOfClass:[NSNumber class]]) continue;
+        self.reads[[NSString stringWithFormat:@"%@|%@", r[@"chat"], r[@"thread"] ?: @""]] = r;
+    }
     NSMutableSet *used = [NSMutableSet setWithObject:kQueueFile];
     if ([sent isKindOfClass:[NSArray class]]) for (NSMutableDictionary *f in sent) {
         if (![f isKindOfClass:[NSMutableDictionary class]]) continue;
@@ -344,6 +355,8 @@ static NSString *durationText(long d) {
         for (NSString *key in @[@"file", @"preview"])
             if ([f[key] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f[key] error:NULL];
     [self.sentFiles removeAllObjects];
+    [self.reads removeAllObjects];
+    [self.readDone removeAllObjects];
     self.sendingItem = nil;
     [self save];
     [self updateBackground];
@@ -382,7 +395,53 @@ static BOOL retryable(NSInteger status) {
             break;
         }
     }
+    [self sendRead];
     [self updateBackground];
+}
+
+#pragma mark - reads (1.4.4)
+
+- (void)read:(long long)chat thread:(NSString *)thread upTo:(long long)messageId {
+    if (!chat || messageId <= 0) return;
+    thread = thread ?: @"";
+    NSString *key = [NSString stringWithFormat:@"%lld|%@", chat, thread];
+    if ([self.reads[key][@"upTo"] longLongValue] >= messageId || [self.readDone[key] longLongValue] >= messageId) return;
+    self.readDone[key] = @(messageId);
+    self.reads[key] = @{ @"chat": @(chat), @"thread": thread, @"upTo": @(messageId) };
+    [self save];
+    [self sendRead];
+}
+
+- (NSDictionary *)readUpTo {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    // (Also the ones still waiting from before a restart.)
+    for (NSDictionary *r in [self.reads allValues])
+        if (![r[@"thread"] length]) out[r[@"chat"]] = r[@"upTo"];
+    for (NSString *key in self.readDone) {
+        if (![key hasSuffix:@"|"]) continue;   // (whole chats)
+        if ([self.readDone[key] longLongValue] > [out[@([key longLongValue])] longLongValue]) out[@([key longLongValue])] = self.readDone[key];
+    }
+    return out;
+}
+
+// One at a time; a read the server can't take now waits like a message.
+- (void)sendRead {
+    if (self.readBusy || !self.reads.count) return;
+    NSString *key = [[self.reads allKeys] firstObject];
+    NSDictionary *r = self.reads[key];
+    self.readBusy = YES;
+    NSString *thread = r[@"thread"];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/seen%@%@", r[@"chat"], [thread length] ? @"?" : @"", thread ?: @""];
+    [[RGAPI shared] post:path fields:@{ @"ids": [r[@"upTo"] description] } done:^(NSInteger status, id json, NSString *error) {
+        self.readBusy = NO;
+        if (retryable(status)) { [self later]; return; }
+        // Done (or refused for good): unless a newer read came meanwhile.
+        if ([self.reads[key][@"upTo"] isEqual:r[@"upTo"]]) {
+            [self.reads removeObjectForKey:key];
+            [self save];
+        }
+        [self sendRead];
+    }];
 }
 
 - (BOOL)ready:(NSMutableDictionary *)item {

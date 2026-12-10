@@ -302,7 +302,10 @@ their own session.
   credited in the README); made into 44 px PNGs by sharp once and cached
   for everyone in `data/emoji/` (`tg-*.png`, `tg-*.none` = Telegram had
   none, asked again after a week, `tw-*.png`). Only names Twemoji knows are
-  served (no files for made-up names). A picture that fails to load turns
+  served (no files for made-up names). Telegram's picture can take long the
+  first time: after 5 s `/emoji/` answers Twemoji's (`twemojiPng`) with
+  `no-store` and Telegram's is made meanwhile (1.4.3); the app's RGImages
+  gives `/emoji/` its own download slot (`kMaxEmoji`). A picture that fails to load turns
   back into the emoji (`onerror`). `emojify()` runs in
   `send()` over every page and fragment: text between tags only, never
   inside `<title>`, `<textarea>`, `<script>`, `<style>` or attributes
@@ -752,6 +755,76 @@ their own session.
   there (`gotoId` / `data-goto`), not an "around" page with "Latest
   messages". Commenting doesn't need joining unless the group
   has `join_to_send_messages` (`tg.commentBlock`).
+- **Topic versions** (1.4.3): a topic's polls compare
+  `tg.getMessagesVersion(chat, thread)` = the chat's `topicsAll` (read
+  ticks) + the topic's own version, bumped only by its own messages
+  (`msgTopics`: every history call goes through `historyInvoke`, which
+  notes the messages' `topic_id`) and `updateForumTopic(Info)`. With the
+  chat's version, any change in a big forum made every poll fetch the
+  topic's history and `getForumTopic` from Telegram again, which Telegram
+  slowed down (topics took a minute to open). `tg.forumTopic` is kept
+  until the topic changes (a minute at most), `tg.forumTopics` 4 s, and
+  the forum unread refresh waits 6 s. Never poll Telegram's servers per
+  request in a thread: keep what can be kept. The chat list's topic line
+  is `tg.lastTopicName` (`topic` in `apiChat`). The app keeps topics in
+  RGCache (`chat:thread:`, `topics:`) and preloads them
+  (`/api/v1/preload?forums=&topics=`, `RGTopicsViewController
+  preloadForums:`, each forum at most every 30 s).
+- **1.4.4:** the message menu doesn't wait on reactions
+  (`tg.availableReactions`: kept per chat 10 min, 4 s at most; the app
+  shows the menu 0.8 s after `/msg/:mid` at the latest). Pack covers:
+  `packCover` (views/stickers.js) falls back to the pack's thumbnail
+  (WebP/PNG/WebM); packs with neither get one `getStickerSet` in the
+  background (`setCovers`, then a bump). Reads in the app are local
+  first: `readVisible` (RGChatViewController, when the list settles)
+  hands the newest visible id to `RGOutbox read:thread:upTo:` (queued in
+  queue.json's `reads`, POST `/seen` with retries like a send) and posts
+  `RGChatRead` (left / newest), which the list applies in `withRead:`.
+  Telegram's emoji pictures are fetched one at a time (`oneAtATime` in
+  emoji.js: dozens at once held up the session's TDLib); one
+  `/api/v1/preload` per session at a time (`preloading`, else `{ busy }`),
+  at most 3 topics. `/react` waits 0.5 s for Telegram at most and answers
+  the app with the message's reactions; the app lays reactions still on
+  their way over polls (`rgPendingReactions`).
+  Downloads follow the shown screen (`[RGImages setFocus:]`,
+  `[[RGMedia shared] setFocus:]`, set in viewWillAppear: `chat:<id>|<thread>`
+  or `list`): RGImages' `makeRoom` puts another screen's running fetch
+  back in the queue; RGMedia drops other screens' automatic jobs and runs
+  2 automatic downloads at a time (`waitingAuto`). Emoji pictures
+  are never put in the app (Apple's and Telegram's artwork can't be
+  published with it): the server's pack (`/api/v1/emoji/pack`, no login,
+  built at start: every emoji iOS 6 lacks, `isNewEmoji`, which counts
+  iOS 6's people as lacking: it drew them with pale skin, Telegram's are
+  yellow (`skin_tone_support`, `PALE_PEOPLE`; the website shows them as
+  pictures too); Apple's with
+  `EMOJI_SET=apple` (`prepareApple`: npm's emoji-datasource-apple 16.0.0,
+  SHA-512 checked, its 64 px pictures into `data/emoji-apple/`, `ap-*`
+  at 44 px for `/emoji/`, palette `app-*` for the pack; 503 until ready),
+  else `data/emoji/tg2-*` (palette `tgp-*`; `/emoji/prepare` makes
+  Telegram's for all through the visitor's session)) is downloaded by
+  `[RGImages updateEmojiPack]` (launch, login, foreground; retried every
+  minute) into Application Support/RGEmoji, kept for good
+  (`bundledEmoji`; progress: `emojiPackState` / `RGEmojiPackChanged`,
+  shown by `RGPrepareView` the first time the chats show without a pack;
+  the server answers 503 `making` at once while it builds); emoji iOS 6 has are drawn with its Apple Color Emoji
+  (`nativeEmoji` in RGTextView). A chat
+  answer with no messages for a chat / topic that has some carries no
+  version (polls ask again; the app keeps its loader). `forumTopics`
+  fills `topicCache`, so topics need no `getForumTopic` each. Preloads
+  wait while the session's `/api/v1/chat/` requests run (`foreground`,
+  `whenQuiet`).
+  Message text emoji are pictures in the app (`emoji` on apiMessage from
+  `emojiRanges`; RGTextView run delegates + `drawEmoji`): iOS 6's
+  CoreText needs ~30 ms per emoji. Measured rows are pooled per chat
+  (`rgMeasured`). `forumTopic` keeps a topic's details when it changes
+  (stale, refreshed in the background at most every 30 s): asking
+  `getForumTopic` on each change got flood-waited up to 30 s.
+  The server logs requests over 3 s as `[slow] METHOD <route pattern>`
+  (no ids). The app has no default server (`RGDefaultServer` is empty):
+  launch without one goes to login, which asks for it.
+- An observer added in `init` must not be removed in `viewWillDisappear`
+  (remove only the names `viewWillAppear` adds): the photo picker makes
+  the chat disappear, and 1.4.3's upload percentages never came back.
 - **Threads in general** (`threadOf` in server.js): `{ topic }` or
   `{ root }`, passed to every history call (`historyRequest` in
   telegram.js picks `getChatHistory` / `getForumTopicHistory` /

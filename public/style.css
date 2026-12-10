@@ -4467,3 +4467,13 @@ a.from {
 .chat-search-page #chat-search-total {
   margin: 8px 10px 4px;
 }
+
+/* A forum's last message's topic in the chat list (1.4.3), above the
+   preview's "Who: text" */
+.chats .topic-name {
+  color: #333;
+}
+
+.dark .chats .topic-name {
+  color: #d0d6dc;
+}
