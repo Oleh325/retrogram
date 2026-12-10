@@ -714,7 +714,11 @@ app.get('/api/v1/forward-targets', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
   res.set('Cache-Control', 'no-store');
-  const targets = tg.getMainChats(CHAT_LIMIT).filter(function (c) { return tg.canPostTo(c); });
+  // ?q= (1.6.1): chats by name (Telegram's search: also archived ones and
+  // chats not loaded yet).
+  const q = String(req.query.q || '').trim().slice(0, 64);
+  const list = q ? await tg.searchChats(q, 50).catch(function () { return []; }) : tg.getMainChats(CHAT_LIMIT);
+  const targets = list.filter(function (c) { return tg.canPostTo(c); });
   res.json({ chats: targets.map(function (c) { return apiChat(tg, c); }) });
 });
 
@@ -3789,6 +3793,7 @@ app.post(['/chat/:id/delete', '/api/v1/chat/:id/delete'], async function (req, r
   const ids = idList(req.body.ids);
   if (!ids.length) return res.status(400).end();
   try {
+    if (req.body.revoke === '1') await c.tg.keepAlbumCaption(c.chat.id, ids);   // (1.6.1)
     await c.tg.deleteMessages(c.chat.id, ids, req.body.revoke === '1');
   } catch (err) {
     return failAction(req, res, describeError(err));
@@ -4017,8 +4022,10 @@ async function currentPack() {
     const parts = [Buffer.from('RGEP1\n')];
     let count = 0, apple = 0;
     for (const name of allEmojiNames()) {
-      if (!isNewEmoji(name)) continue;
+      // (1.6.1: with Apple's, every emoji: iOS 6's own look older, e.g.
+      // its 🔥; Telegram's only for those iOS 6 lacks.)
       const ap = appleSource(name);
+      if (!ap && !isNewEmoji(name)) continue;
       const tg = path.join(dir, 'tg2-' + name + '.png');
       let data = null;
       if (ap) { data = await paletteCopy(ap, path.join(dir, 'app-' + name + '.png'), 44); apple++; }

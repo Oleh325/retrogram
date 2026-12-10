@@ -124,14 +124,17 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         NSUInteger o = [e[0] unsignedIntegerValue], l = [e[1] unsignedIntegerValue];
         NSString *pic = [e[2] isKindOfClass:[NSString class]] ? e[2] : nil;
         if (!pic || !l || o + l > s.length) continue;   // (trimmed off the end)
-        if ([e[3] boolValue] && !all) continue;          // (iOS 6 draws it, and there are few)
+        // One iOS 6 has: the pack's picture when it has one (1.6.1: Apple's
+        // current look, e.g. 🔥 changed since iOS 6); else iOS 6 draws it.
+        BOOL native = [e[3] boolValue] && ![RGImages packHas:pic];
+        if (native && !all) continue;          // (and there are few)
         NSMutableDictionary *attrs = [[s attributesAtIndex:o effectiveRange:NULL] mutableCopy];
         attrs[(NSString *)kCTRunDelegateAttributeName] = (__bridge id)delegate;
         // (iOS 6's fonts have no glyph for U+FFFC: CoreText drew its
         // missing-character box under the picture. Clear, it isn't seen.)
         attrs[(NSString *)kCTForegroundColorAttributeName] = (__bridge id)[UIColor clearColor].CGColor;
         // (One iOS 6 has: its own Apple emoji, drawn as a picture.)
-        if ([e[3] boolValue]) attrs[RGEmojiNative] = [s.string substringWithRange:NSMakeRange(o, l)];
+        if (native) attrs[RGEmojiNative] = [s.string substringWithRange:NSMakeRange(o, l)];
         else attrs[RGEmojiPic] = pic;
         // (U+FFFC: the object replacement character, room for the picture.)
         [s replaceCharactersInRange:NSMakeRange(o, l) withAttributedString:[[NSAttributedString alloc] initWithString:@"\uFFFC" attributes:attrs]];

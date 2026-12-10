@@ -824,7 +824,7 @@ static const NSInteger kGridColumns = 4;
     bar.delegate = self;
     bar.autocorrectionType = UITextAutocorrectionTypeNo;
     bar.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    if ([RGTheme dark]) bar.tintColor = [RGFormat hex:0x232b34];
+    RGStyleSearchBar(bar);   // (1.6.1: the chat list's look)
     self.tableView.tableHeaderView = bar;
     self.rgSearchBar = bar;
     UIView *foot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 60)];

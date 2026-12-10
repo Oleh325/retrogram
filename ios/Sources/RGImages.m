@@ -245,18 +245,26 @@ static NSString *packFolder(void) {
     return dir;
 }
 
+// (Also asked from the background, where rows are measured: 1.6.1.)
 static NSString *bundledEmoji(NSString *url) {
     if (![url hasPrefix:@"/emoji/"]) return nil;
     NSString *name = [[url substringFromIndex:7] componentsSeparatedByString:@"?"][0];
     if (![name hasSuffix:@".png"]) return nil;
     name = [name stringByDeletingPathExtension];
-    if (!packNames) {
-        packNames = [NSMutableSet set];
-        for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:packFolder() error:NULL])
-            if ([f hasSuffix:@".png"]) [packNames addObject:[f stringByDeletingPathExtension]];
+    @synchronized ([RGImages class]) {
+        if (!packNames) {
+            NSMutableSet *names = [NSMutableSet set];
+            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:packFolder() error:NULL])
+                if ([f hasSuffix:@".png"]) [names addObject:[f stringByDeletingPathExtension]];
+            packNames = names;
+        }
+        if (![packNames containsObject:name]) return nil;
     }
-    if (![packNames containsObject:name]) return nil;
     return [packFolder() stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+}
+
++ (BOOL)packHas:(NSString *)url {
+    return bundledEmoji(url) != nil;
 }
 
 static NSString * const RGEmojiPackKey = @"RGEmojiPackVersion";
@@ -316,7 +324,7 @@ static int packRetries;
                     if (!names) { [self retryEmojiPack:@"failed"]; return; }
                     packRetries = 0;
                     // (Kept for good: a new version only adds or replaces.)
-                    if (packNames) [packNames unionSet:names]; else packNames = names;
+                    @synchronized ([RGImages class]) { if (packNames) [packNames unionSet:names]; else packNames = names; }
                     [drawn removeAllObjects];   // (pictures fetched before give way)
                     [[NSUserDefaults standardUserDefaults] setObject:got ?: version forKey:RGEmojiPackKey];
                     [[NSUserDefaults standardUserDefaults] synchronize];
@@ -393,13 +401,34 @@ static int packRetries;
     [self next];
 }
 
+// (1.6.1: kept as a ranking, so pictures asked for later still go in
+// this order: most are first looked for on disk, and only then queued,
+// after this was called, so the sticker panel loaded from the bottom up.)
+static NSDictionary *ranks;   // url -> its place (NSNumber)
+
 + (void)prioritize:(NSArray *)urls {
-    // (The queue is taken from its end.)
-    for (NSString *url in [urls reverseObjectEnumerator]) {
-        if (![url isKindOfClass:[NSString class]] || ![queue containsObject:url]) continue;
-        [queue removeObject:url];
-        [queue addObject:url];
+    NSMutableDictionary *r = [NSMutableDictionary dictionary];
+    for (NSString *url in urls) {
+        if ([url isKindOfClass:[NSString class]] && !r[url]) r[url] = @(r.count);
     }
+    ranks = r;
+    [self next];
+}
+
+// The ranked url to fetch first (that a slot is free for), or nil.
++ (NSString *)rankedNext {
+    if (!ranks.count) return nil;
+    NSString *best = nil;
+    NSInteger bestRank = NSIntegerMax;
+    for (NSString *u in queue) {
+        NSNumber *r = ranks[u];
+        if (!r || [r integerValue] >= bestRank) continue;
+        BOOL emoji = [u hasPrefix:@"/emoji/"];
+        if (emoji ? activeEmoji >= kMaxEmoji : active >= kMaxActive) continue;
+        best = u;
+        bestRank = [r integerValue];
+    }
+    return best;
 }
 
 + (void)next {
@@ -407,7 +436,7 @@ static int packRetries;
         // Newest first: what was just scrolled to matters most; an emoji
         // only while one of its own slots is free, others likewise.
         // (1.4.4: the shown screen's first.)
-        NSString *url = nil;
+        NSString *url = [self rankedNext];
         for (int pass = 0; pass < 2 && !url; pass++) {
             for (NSString *u in [queue reverseObjectEnumerator]) {
                 if (pass == 0 && ![owners[u] isEqual:focusKey ?: @""]) continue;

@@ -130,6 +130,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgSending;
 @property (nonatomic, assign) BOOL rgOlderLoaded;      // since= from now on
 @property (nonatomic, assign) NSTimeInterval rgLastOlder;
+@property (nonatomic, assign) BOOL rgOlderWanted;      // asked while busy (1.6.1)
 @property (nonatomic, assign) CGFloat rgKeyboard;       // keyboard height over the view
 @property (nonatomic, strong) NSTimer *rgTimer;
 @property (nonatomic, strong) UIButton *rgJump;         // round ↓: back to the latest
@@ -153,6 +154,14 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
 @property (nonatomic, strong) UIBarButtonItem *rgHeaderItem;
 @property (nonatomic, assign) BOOL rgSelectBusy;
+// Selecting by sliding (1.6.1): the row the hold started on, whether the
+// slide selects or unselects, the selection before it, the finger (in
+// the view) and the timer scrolling the list near its edges.
+@property (nonatomic, assign) NSInteger rgDragAnchor;
+@property (nonatomic, assign) BOOL rgDragSelects;
+@property (nonatomic, strong) NSOrderedSet *rgDragBase;
+@property (nonatomic, assign) CGPoint rgDragPoint;
+@property (nonatomic, strong) NSTimer *rgDragTimer;
 // the pinned banner
 @property (nonatomic, strong) UIView *rgPinned;
 @property (nonatomic, strong) UILabel *rgPinnedText;
@@ -1024,6 +1033,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
     [self.rgTimer invalidate];
     self.rgTimer = nil;
+    [self.rgDragTimer invalidate];   // (1.6.1: it keeps this screen)
+    self.rgDragTimer = nil;
     [self.rgInput resignFirstResponder];
     [self closeStickers:NO];
     [self saveToCache];
@@ -1896,16 +1907,39 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         if (bottom && bottom.row >= (NSInteger)self.rgRows.count - 25) [self loadNewer];
     }
     // Near the top while the user scrolls: the next older batch.
-    if (!self.rgLoaded || !self.rgHasOlder || self.rgLoadingOlder || (!scrollView.isDragging && !scrollView.isDecelerating)) return;
+    if (!self.rgLoaded || !self.rgHasOlder || (!scrollView.isDragging && !scrollView.isDecelerating)) return;
     // 25 rows left above the screen (0.5.6, the website's LOAD_WHEN_LEFT).
     NSIndexPath *top = [[self.rgTable indexPathsForVisibleRows] firstObject];
     if (!top || top.row > 25) return;
-    if ([NSDate timeIntervalSinceReferenceDate] - self.rgLastOlder < 1) return;
+    // (1.6.1: a batch still being put in, or one a second ago: asked again
+    // once that's done. Until then the scroll could stop at the loader
+    // with nothing asked for, until the user scrolled away and back.)
+    if (self.rgLoadingOlder || [NSDate timeIntervalSinceReferenceDate] - self.rgLastOlder < 1) {
+        self.rgOlderWanted = YES;
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(olderIfWanted) object:nil];
+        [self performSelector:@selector(olderIfWanted) withObject:nil afterDelay:1.05 inModes:@[NSRunLoopCommonModes]];
+        return;
+    }
     [self loadOlder];
+}
+
+// The user reached the top while a batch was busy: once it's done, if
+// they're still up there.
+- (void)olderIfWanted {
+    if (!self.rgOlderWanted || !self.rgLoaded || !self.rgHasOlder) return;
+    if (self.rgLoadingOlder || [NSDate timeIntervalSinceReferenceDate] - self.rgLastOlder < 1) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(olderIfWanted) object:nil];
+        [self performSelector:@selector(olderIfWanted) withObject:nil afterDelay:0.5 inModes:@[NSRunLoopCommonModes]];
+        return;
+    }
+    self.rgOlderWanted = NO;
+    NSIndexPath *top = [[self.rgTable indexPathsForVisibleRows] firstObject];
+    if (top && top.row <= 25) [self loadOlder];
 }
 
 - (void)loadOlder {
     if (!self.rgMessages.count) return;
+    self.rgOlderWanted = NO;
     self.rgLoadingOlder = YES;
     self.rgLastOlder = [NSDate timeIntervalSinceReferenceDate];
     NSString *before = [self.rgMessages[0][@"id"] description];
@@ -1927,6 +1961,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         self.rgLoadingOlder = YES;
         [self showMessages:[older arrayByAddingObjectsFromArray:self.rgMessages] anchored:YES then:^(BOOL shown) {
             self.rgLoadingOlder = NO;
+            if (self.rgOlderWanted) [self olderIfWanted];
             if (jump) [self jumpTo:jump];   // looking for a replied / pinned message
         }];
     }];
@@ -3422,17 +3457,97 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [UIView animateWithDuration:0.2 animations:^{ [self layoutForKeyboard]; }];
 }
 
+// Holding a message starts selecting with it; while selecting, holding
+// and sliding (1.6.1) selects every message slid over (or unselects, when
+// the first one was selected), scrolling slowly near the list's edges.
 - (void)messageHeld:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan || self.rgSelecting || self.rgSwipeCell) return;
-    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
-    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
-    NSDictionary *row = self.rgRows[path.row];
-    if (![RGMessageCell selectableIds:row].count) return;
-    [self startSelecting:row[@"msg"]];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        if (self.rgSwipeCell) return;
+        NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
+        if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+        NSDictionary *row = self.rgRows[path.row];
+        NSArray *ids = [RGMessageCell selectableIds:row];
+        if (!ids.count) return;
+        if (!self.rgSelecting) {
+            [self startSelecting:row[@"msg"]];
+            self.rgDragSelects = YES;
+        } else {
+            BOOL all = YES;
+            for (id n in ids) if (![self.rgSelected containsObject:@([n longLongValue])]) all = NO;
+            self.rgDragSelects = !all;
+        }
+        self.rgDragAnchor = path.row;
+        self.rgDragBase = [self.rgSelected copy];
+        self.rgDragPoint = [g locationInView:self.view];
+        [self dragTo:path.row];
+        return;
+    }
+    if (!self.rgSelecting || !self.rgDragBase) return;
+    if (g.state == UIGestureRecognizerStateChanged) {
+        self.rgDragPoint = [g locationInView:self.view];
+        [self dragMoved];
+        if (!self.rgDragTimer) {
+            self.rgDragTimer = [NSTimer timerWithTimeInterval:1.0 / 30 target:self selector:@selector(dragScroll) userInfo:nil repeats:YES];
+            [[NSRunLoop mainRunLoop] addTimer:self.rgDragTimer forMode:NSRunLoopCommonModes];
+        }
+        return;
+    }
+    // Lifted: done.
+    [self.rgDragTimer invalidate];
+    self.rgDragTimer = nil;
+    self.rgDragBase = nil;
+}
+
+// The row under the finger (above the list: the top one shown, below:
+// the bottom one).
+- (void)dragMoved {
+    CGPoint p = [self.view convertPoint:self.rgDragPoint toView:self.rgTable];
+    CGRect shown = self.rgTable.bounds;
+    p.y = MIN(MAX(p.y, CGRectGetMinY(shown) + 1), CGRectGetMaxY(shown) - 1);
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
+    if (path) [self dragTo:path.row];
+}
+
+// Everything between the first row and this one selected (or unselected),
+// on top of what was selected before the slide; 100 at most.
+- (void)dragTo:(NSInteger)rowIndex {
+    NSInteger from = MIN(self.rgDragAnchor, rowIndex), to = MAX(self.rgDragAnchor, rowIndex);
+    NSMutableOrderedSet *next = [self.rgDragBase mutableCopy] ?: [NSMutableOrderedSet orderedSet];
+    for (NSInteger i = from; i <= to && i < (NSInteger)self.rgRows.count; i++) {
+        for (id n in [RGMessageCell selectableIds:self.rgRows[i]]) {
+            NSNumber *num = @([n longLongValue]);
+            if (!self.rgDragSelects) { [next removeObject:num]; continue; }
+            if ([next containsObject:num]) continue;
+            if (next.count >= 100) break;
+            [next addObject:num];
+        }
+    }
+    if ([next isEqual:self.rgSelected]) return;
+    self.rgSelected = next;
+    [self updateSelection:NO];
+}
+
+// The finger near the list's top or bottom edge (or past it): the list
+// scrolls that way, faster the closer, and the slide goes on selecting.
+- (void)dragScroll {
+    CGRect list = self.rgTable.frame;
+    CGFloat y = self.rgDragPoint.y, edge = 50, speed = 0;
+    if (y < CGRectGetMinY(list) + edge) speed = -MIN(edge, CGRectGetMinY(list) + edge - y) / edge * 12;
+    else if (y > CGRectGetMaxY(list) - edge) speed = MIN(edge, y - (CGRectGetMaxY(list) - edge)) / edge * 12;
+    if (!speed) return;
+    CGFloat most = MAX(self.rgTable.contentSize.height - self.rgTable.bounds.size.height, 0);
+    CGPoint o = self.rgTable.contentOffset;
+    CGFloat ny = MIN(MAX(o.y + speed, 0), most);
+    if (ny == o.y) return;
+    self.rgTable.contentOffset = CGPointMake(o.x, ny);
+    [self dragMoved];
 }
 
 - (void)endSelecting {
     if (!self.rgSelecting) return;
+    [self.rgDragTimer invalidate];
+    self.rgDragTimer = nil;
+    self.rgDragBase = nil;
     self.rgSelecting = NO;
     [self.rgSelected removeAllObjects];
     self.rgSelectTap.enabled = NO;

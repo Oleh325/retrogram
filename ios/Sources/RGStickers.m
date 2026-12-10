@@ -383,6 +383,7 @@ static int sharedTheme = -1;
 - (void)closed {
     self.rgOpen = NO;
     [self stopGifs];
+    [RGImages prioritize:@[]];   // (the chat's pictures come first again)
 }
 
 - (void)endSearch {

@@ -324,6 +324,50 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     CGFloat y = top;
     BOOL name = [row[@"name"] boolValue];
     NSDictionary *reply = replyOf(m);
+    // A video message with only a name or a reply's quote over it (1.6.1:
+    // in groups and topics it had a bubble around it): the circle stays
+    // bare, the name and quote go on a small bubble above, like a sticker's.
+    if (note && !hasCaption && !hasComments && (name || reply)) {
+        CGFloat left = kSide + (withAvatar ? kAvatar + 6 : 0);
+        CGFloat inner = MIN(kMaxBubble, maxW + 2 * kPhotoPad) - 2 * kPadX;
+        CGFloat w = name ? MIN(inner, ceilf(widthOf(m[@"sender"], nameFont()))) : 0;
+        if (reply) w = MAX(w, quoteWidth(reply, inner));
+        CGFloat hbw = MAX(w, 60) + 2 * kPadX;
+        CGFloat hx = out ? width - kSide - hbw : left;
+        CGFloat h = kPadY;
+        if (name) {
+            row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(hx + kPadX, y + h, hbw - 2 * kPadX, 17)];
+            h += 17 + (reply ? 2 : 0);
+        }
+        if (reply) {
+            row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(hx + kPadX, y + h, hbw - 2 * kPadX, kQuoteH)];
+            h += kQuoteH;
+        }
+        h += kPadY;
+        row[@"bubble"] = [NSValue valueWithCGRect:CGRectMake(hx, y, hbw, h)];
+        row[@"noTail"] = @YES;
+        row[@"looseNote"] = @YES;
+        y += h + 4;
+        CGRect circle = CGRectMake(out ? width - kSide - pw : left, y, pw, ph);
+        row[@"tiles"] = @[@{ @"photo": photo, @"frame": [NSValue valueWithCGRect:circle],
+            @"corners": [NSValue valueWithUIEdgeInsets:UIEdgeInsetsMake(pw / 2, pw / 2, pw / 2, pw / 2)] }];
+        CGRect pill = CGRectMake(CGRectGetMaxX(circle) - 7 - timeW - 7 - 4, CGRectGetMaxY(circle) - 17, timeW + 14, 17);
+        row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
+        y = CGRectGetMaxY(circle);
+        if (reacts) {
+            CGFloat lastEnd = 0, pin = MIN(kMaxBubble, maxW);
+            NSMutableArray *frames = [NSMutableArray array];
+            CGFloat rowsH = placePills(reacts, pin, frames, &lastEnd);
+            CGFloat px0 = out ? width - kSide - MIN(pin, pillsWidth(reacts)) : left;
+            y += 4;
+            row[@"pillFrames"] = offsetFrames(frames, px0, y);
+            y += rowsH;
+        }
+        if (withAvatar && last)
+            row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, CGRectGetMaxY(circle) - kAvatar, kAvatar, kAvatar)];
+        return y + (last ? 4 : 0);
+    }
     if (name) {
         row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, bw - 2 * kPadX, 17)];
         y += kPadY + 17 + 2;
@@ -876,7 +920,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         }
     }
     // (What's around them, for a playing video's corners: 1.1.18.)
-    if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] ? RGChatBackground()
+    if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] || [row[@"looseNote"] boolValue] ? RGChatBackground()
         : out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)];
     if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
     else if (self.rgStickerURL) {

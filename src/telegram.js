@@ -2254,6 +2254,29 @@ function create(cfg, dir) {
       await client.invoke({ _: 'deleteMessages', chat_id: chatId, message_ids: messageIds, revoke: !!revoke });
     },
 
+    // Deleting (for everyone) the photo of an album that carries the
+    // caption (1.6.1): the caption moves to the first photo that stays,
+    // when we may edit it and it has none; only deleting the whole album
+    // takes the caption away.
+    async keepAlbumCaption(chatId, messageIds) {
+      const gone = new Set(messageIds);
+      for (const id of messageIds.slice(0, 10)) {
+        const m = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: id }).catch(function () { return null; });
+        const caption = m && m.media_album_id && m.media_album_id !== '0' && m.content && m.content.caption;
+        if (!caption || !caption.text) continue;
+        const r = await historyInvoke(chatId, null, id, -10, 20).catch(function () { return null; });
+        const stay = (r ? r.messages : []).filter(function (x) {
+          return x.media_album_id === m.media_album_id && !gone.has(x.id);
+        }).sort(function (a, b) { return a.id - b.id; })[0];
+        if (!stay || (stay.content.caption && stay.content.caption.text)) continue;
+        const p = await client.invoke({ _: 'getMessageProperties', chat_id: chatId, message_id: stay.id }).catch(function () { return null; });
+        if (!p || !p.can_be_edited) continue;
+        await client.invoke({ _: 'editMessageCaption', chat_id: chatId, message_id: stay.id, caption: caption }).catch(function (err) {
+          console.error('[tdl] editMessageCaption failed:', err.message || err);
+        });
+      }
+    },
+
     async setPinned(chatId, messageId, pinned) {
       countAction();
       if (pinned) {

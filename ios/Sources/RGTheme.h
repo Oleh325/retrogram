@@ -30,6 +30,10 @@ void RGStyleField(UITextField *field);
 // The dark theme's text box: #12171d, a #3a444f edge, round ends (iOS 6
 // draws a rounded field white whatever its color). Stretchable.
 UIImage *RGDarkFieldImage(CGFloat height);
+// The chat list's search bar look (1.6.1: shared with Forward to... and
+// Search messages): its tint and magnifier; in the dark theme the drawn
+// bar and field, light text and the dark keyboard.
+void RGStyleSearchBar(UISearchBar *bar);
 // A plain circle while there's no picture or name yet (no "?").
 UIImage *RGBlankCircle(CGFloat side, UIColor *color);
 // Section titles drawn by the app (0.6.2), for grouped tables: iOS 6's

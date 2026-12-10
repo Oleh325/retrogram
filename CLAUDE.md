@@ -874,6 +874,18 @@ their own session.
   contentView's bounds), `rgSelectBar` in the send bar's place;
   `GET /api/v1/chat/:id/props?ids=` says what all of them allow.
   `idList` takes up to 100 ids.
+- **1.6.1:** `/api/v1/forward-targets?q=` (`tg.searchChats`), the
+  picker's search bar filters at once, then asks. Sliding in Select:
+  `messageHeld:` (the table's long press) keeps `rgDragAnchor` /
+  `rgDragBase` and selects the rows between (`dragTo:`), `dragScroll`
+  (a 30 / s timer in the common modes) scrolls near the edges. The
+  server's `/delete` with revoke calls `tg.keepAlbumCaption` first
+  (`editMessageCaption` on the first photo that stays). With Apple's
+  emoji the pack holds every emoji, and RGTextView uses a pack picture
+  also for emoji iOS 6 has (`[RGImages packHas:]`, any thread). A video
+  message with a name / quote is laid out like a sticker (`looseNote`).
+  `[RGImages prioritize:]` is a ranking (`ranks`, `rankedNext`) that
+  outlives the call, cleared when the sticker panel closes.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

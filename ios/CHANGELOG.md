@@ -3,6 +3,34 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.6.1
+
+Fixes, search in Forward, selecting by sliding. (Needs server 1.6.1.)
+
+- "Forward to..." and Search messages have the chat list's search bar
+  (`RGStyleSearchBar`; dark: the drawn bar and field).
+- "Forward to..." has a search box: the list filtered at once, then
+  Telegram's search (archived chats and ones not loaded yet too).
+- In Select, hold and slide: every message slid over is selected (or
+  unselected, when the first one was), up to 100; with the finger near
+  the list's top or bottom it scrolls slowly that way and goes on.
+  Holding a message outside Select starts it and slides the same way.
+- Deleting (for everyone) the album photo that carries the caption moves
+  the caption to a photo that stays (the server edits it); only deleting
+  the whole album removes it.
+- Emoji are all the pack's pictures, also those iOS 6 has (with a server
+  that has Apple's: their current look, e.g. 🔥; the pack downloads
+  again once, bigger).
+- A video message with the sender's name or a reply over it (groups,
+  topics) is a bare circle with the name / quote on a small bubble above,
+  like a sticker's.
+- Older messages always load at the top: reaching it while the previous
+  batch was still being put in (or within a second of it) asked for
+  nothing, and the loader stayed until scrolling away and back.
+- The sticker panel's pictures load from the top of the grid down, then
+  the pack covers (they came in no order: most were first looked for on
+  disk and queued after the order was set).
+
 ## 1.6.0
 
 Selecting messages, a box of several lines, formatting. (Needs server 1.6.0.)

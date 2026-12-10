@@ -68,6 +68,8 @@ extern NSString * const RGEmojiPackChanged;
 // failed, got, total (bytes) }, nil before the first ask; changes post
 // RGEmojiPackChanged (main thread).
 + (BOOL)hasEmojiPack;
+// Is this /emoji/ picture in the pack? (Any thread.)
++ (BOOL)packHas:(NSString *)url;
 + (NSDictionary *)emojiPackState;
 
 // Stickers (1.1.17): the picture fitted in size, transparency kept.

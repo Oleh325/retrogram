@@ -133,10 +133,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     // the list, and results show in the search controller's own table.
     UISearchBar *bar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     bar.placeholder = @"Search";
-    bar.tintColor = [RGTheme dark] ? RGColor(0, 0x2a333d) : [UIColor colorWithRed:0.75 green:0.79 blue:0.84 alpha:1];
     bar.autocorrectionType = UITextAutocorrectionTypeNo;
-    if ([RGTheme dark]) [self darkSearchBar:bar];
-    [bar setImage:[self magnifier] forSearchBarIcon:UISearchBarIconSearch state:UIControlStateNormal];
+    RGStyleSearchBar(bar);
     UISearchDisplayController *search = [[UISearchDisplayController alloc] initWithSearchBar:bar contentsController:self];
     search.delegate = self;
     search.searchResultsDataSource = self;
@@ -170,51 +168,6 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(backFromBackground)
         name:UIApplicationWillEnterForegroundNotification object:nil];
     self.rgStale = YES;
-}
-
-// The website's magnifier (.search-icon): a 2 pt ring, 12 across, and a
-// handle, #8a939c, so it matches the browser's (iOS 6's is darker).
-- (UIImage *)magnifier {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(15, 15), NO, 0);
-    [[RGFormat hex:0x8a939c] setStroke];
-    UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(1, 1, 10, 10)];
-    ring.lineWidth = 2;
-    [ring stroke];
-    UIBezierPath *handle = [UIBezierPath bezierPath];
-    [handle moveToPoint:CGPointMake(9.6, 9.6)];
-    [handle addLineToPoint:CGPointMake(13.5, 13.5)];
-    handle.lineWidth = 2;
-    handle.lineCapStyle = kCGLineCapRound;
-    [handle stroke];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
-// The website's dark search bar (0.6.2): iOS 6 only tints the bar's
-// gradient and keeps its field white, so both are drawn, and the field's
-// text and keyboard made dark.
-- (void)darkSearchBar:(UISearchBar *)bar {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, 44), YES, 0);
-    CGContextRef c = UIGraphicsGetCurrentContext();
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[] = { 0x2a / 255.0, 0x33 / 255.0, 0x3d / 255.0, 1, 0x1f / 255.0, 0x26 / 255.0, 0x2e / 255.0, 1 };
-    CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-    CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, 43), 0);
-    CGGradientRelease(g);
-    CGColorSpaceRelease(space);
-    [RGColor(0, 0x0b0f14) setFill];
-    UIRectFill(CGRectMake(0, 43, 1, 1));
-    UIImage *back = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:0 topCapHeight:0];
-    UIGraphicsEndImageContext();
-    bar.backgroundImage = back;
-    [bar setSearchFieldBackgroundImage:RGDarkFieldImage(30) forState:UIControlStateNormal];
-    for (UIView *v in bar.subviews) {
-        if (![v isKindOfClass:[UITextField class]]) continue;
-        UITextField *field = (UITextField *)v;
-        field.textColor = RGColor(0, 0xe8eaed);
-        field.keyboardAppearance = UIKeyboardAppearanceAlert;
-    }
 }
 
 - (void)dealloc {
