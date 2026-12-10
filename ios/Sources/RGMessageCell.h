@@ -41,6 +41,14 @@
 - (void)showRow:(NSDictionary *)row;
 // Lights the row up and fades (it was jumped to).
 - (void)flash;
+// Select mode (1.6.0): a check circle at the left (ticked when all the
+// row's ids are in `selected`), bubbles on the left moved over for it, a
+// circle on each photo of an album; taps go to the list, not the bubble.
+- (void)showSelecting:(BOOL)on selected:(NSSet *)selected animated:(BOOL)animated;
+// The album photo at a point of the cell (its message id), or 0.
+- (long long)tileMessageAt:(CGPoint)point;
+// The message ids a row stands for (an album: all), none for other rows.
++ (NSArray *)selectableIds:(NSDictionary *)row;
 // The row's place: its bubble, for the swipe and the menu.
 @property (nonatomic, readonly) UIView *rgBubbleView;
 @end

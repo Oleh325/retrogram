@@ -22,6 +22,7 @@
 #import "RGAssetPicker.h"
 #import "RGStickers.h"
 #import "RGPhotoTile.h"
+#import "RGCompose.h"
 #import <ImageIO/ImageIO.h>
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
@@ -30,7 +31,7 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -113,7 +114,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UIImageView *rgHeaderAvatar; // right of the header (0.2.1)
 @property (nonatomic, strong) UITableView *rgTable;
 @property (nonatomic, strong) UIView *rgBar;
-@property (nonatomic, strong) UITextField *rgInput;
+@property (nonatomic, strong) RGComposeBox *rgInput;     // (1.6.0: several lines, formatting)
 @property (nonatomic, strong) UIButton *rgSend;
 @property (nonatomic, strong) UILabel *rgBlock;          // why you can't post here
 @property (nonatomic, strong) UILabel *rgTitleLabel;
@@ -140,6 +141,18 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) long long rgFwdFrom;
 @property (nonatomic, copy) NSString *rgFwdIds;         // comma-separated
 @property (nonatomic, copy) NSString *rgTextBeforeEdit;
+@property (nonatomic, strong) NSArray *rgFormatBeforeEdit;   // (1.6.0)
+// Select mode (1.6.0): the picked message ids (an album's photos one by
+// one), the bar with Delete / Forward in the send bar's place, the tap
+// that picks, the header's picture while Cancel is there.
+@property (nonatomic, assign) BOOL rgSelecting;
+@property (nonatomic, strong) NSMutableOrderedSet *rgSelected;
+@property (nonatomic, strong) UIView *rgSelectBar;
+@property (nonatomic, strong) UILabel *rgSelectCount;
+@property (nonatomic, strong) UIButton *rgSelectDelete, *rgSelectForward;
+@property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
+@property (nonatomic, strong) UIBarButtonItem *rgHeaderItem;
+@property (nonatomic, assign) BOOL rgSelectBusy;
 // the pinned banner
 @property (nonatomic, strong) UIView *rgPinned;
 @property (nonatomic, strong) UILabel *rgPinnedText;
@@ -316,7 +329,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     for (NSMutableDictionary *a in _rgAttachments) if (![a[@"queued"] boolValue]) [[RGOutbox shared] drop:a];
     self.rgTable.delegate = nil;
     self.rgTable.dataSource = nil;
-    self.rgInput.delegate = nil;
+    self.rgInput.onChange = nil;
+    self.rgInput.onHeight = nil;
 }
 
 // (In a thread, every request names it.)
@@ -343,6 +357,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     t.contentInset = UIEdgeInsetsMake(4, 0, 6, 0);
     [view addSubview:t];
     self.rgTable = t;
+    // A tap picks a message while selecting (1.6.0; off otherwise).
+    UITapGestureRecognizer *selectTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectTapped:)];
+    selectTap.enabled = NO;
+    [t addGestureRecognizer:selectTap];
+    self.rgSelectTap = selectTap;
+    // Holding a message starts selecting with it (1.6.0, like Telegram).
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(messageHeld:)];
+    hold.minimumPressDuration = 0.45;
+    [t addGestureRecognizer:hold];
 
     // Seen before: its kept answer (and rows) instead of the loader.
     self.rgCachedAnswer = [self keepable] ? [RGCache chat:self.rgChatId thread:self.rgThread] : nil;
@@ -443,24 +466,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [bar addSubview:sched];
     self.rgSchedLink = sched;
 
-    // The box between the paperclip and the smiley (1.1.17).
-    UITextField *input = [[UITextField alloc] initWithFrame:CGRectMake(40, 7, b.size.width - 40 - 4 - 32 - 4 - 34 - 6, 30)];
+    // The box between the paperclip and the smiley (1.1.17). 1.6.0: it
+    // grows with the text (Return adds a line, Send sends) and takes
+    // formatting (RGCompose).
+    RGComposeBox *input = [[RGComposeBox alloc] initWithFrame:CGRectMake(40, 7, b.size.width - 40 - 4 - 32 - 4 - 34 - 6, [RGComposeBox minHeight])];
     input.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    if ([RGTheme dark]) {
-        // iOS 6 draws a rounded field white whatever its color: the
-        // website's dark box as a picture, and the dark keyboard.
-        input.borderStyle = UITextBorderStyleNone;
-        input.background = RGDarkFieldImage(30);
-        input.textColor = RGColor(0, 0xe8eaed);
-        input.keyboardAppearance = UIKeyboardAppearanceAlert;
-        input.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 30)];
-        input.leftViewMode = UITextFieldViewModeAlways;
-    } else {
-        input.borderStyle = UITextBorderStyleRoundedRect;
-    }
-    // Room at the right end (0.9.8): typed text ran into the box's round end.
-    input.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, [RGTheme dark] ? 10 : 4, 30)];
-    input.rightViewMode = UITextFieldViewModeAlways;
     // The smiley between the box and Send (1.1.17): stickers and GIFs.
     UIButton *smiley = [UIButton buttonWithType:UIButtonTypeCustom];
     smiley.frame = CGRectMake(b.size.width - 6 - 34 - 4 - 32, 6, 32, 32);
@@ -472,12 +482,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateSelected];
     [smiley addTarget:self action:@selector(smileyTapped) forControlEvents:UIControlEventTouchUpInside];
     self.rgSmiley = smiley;
-    input.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
-    input.font = [UIFont systemFontOfSize:16];
     input.placeholder = @"Message";
-    input.returnKeyType = UIReturnKeySend;
-    input.enablesReturnKeyAutomatically = YES;
-    input.delegate = self;
     [bar addSubview:input];
     self.rgInput = input;
     [bar addSubview:smiley];
@@ -522,6 +527,46 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
     [view addSubview:bar];
     self.rgBar = bar;
+
+    // Select mode's bar (1.6.0): Delete, how many, Forward.
+    UIView *selectBar = [[UIView alloc] initWithFrame:bar.frame];
+    selectBar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    UIImageView *selectBack = [[UIImageView alloc] initWithFrame:selectBar.bounds];
+    selectBack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    selectBack.image = [self barImage];
+    [selectBar addSubview:selectBack];
+    UIButton *selDelete = [UIButton buttonWithType:UIButtonTypeCustom];
+    selDelete.frame = CGRectMake(0, 0, 90, kBarHeight);
+    selDelete.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [selDelete setTitle:@"Delete" forState:UIControlStateNormal];
+    [selDelete setTitleColor:RGColor(0xd9383a, 0xf0686a) forState:UIControlStateNormal];
+    [selDelete setTitleColor:RGColor(0x9a2a2b, 0x9a4446) forState:UIControlStateHighlighted];
+    [selDelete setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
+    [selDelete addTarget:self action:@selector(selectDelete) forControlEvents:UIControlEventTouchUpInside];
+    [selectBar addSubview:selDelete];
+    UIButton *selForward = [UIButton buttonWithType:UIButtonTypeCustom];
+    selForward.frame = CGRectMake(b.size.width - 90, 0, 90, kBarHeight);
+    selForward.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    selForward.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [selForward setTitle:@"Forward" forState:UIControlStateNormal];
+    [selForward setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
+    [selForward setTitleColor:RGColor(0x1d5c99, 0x3a5878) forState:UIControlStateHighlighted];
+    [selForward setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
+    [selForward addTarget:self action:@selector(selectForward) forControlEvents:UIControlEventTouchUpInside];
+    [selectBar addSubview:selForward];
+    UILabel *selCount = [[UILabel alloc] initWithFrame:CGRectMake(90, 0, b.size.width - 180, kBarHeight)];
+    selCount.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    selCount.backgroundColor = [UIColor clearColor];
+    selCount.textAlignment = NSTextAlignmentCenter;
+    selCount.font = [UIFont systemFontOfSize:15];
+    selCount.textColor = RGColor(0x595959, 0x8b96a2);
+    [selectBar addSubview:selCount];
+    selectBar.hidden = YES;
+    [view addSubview:selectBar];
+    self.rgSelectBar = selectBar;
+    self.rgSelectCount = selCount;
+    self.rgSelectDelete = selDelete;
+    self.rgSelectForward = selForward;
 
     // The pinned banner (0.4.1): under the header, a tap shows the message.
     UIView *pinned = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kPinnedHeight)];
@@ -608,7 +653,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     suggest.separatorColor = RGColor(0xe1e6ea, 0x2a323c);
     [view addSubview:suggest];
     self.rgSuggest = suggest;
-    [input addTarget:self action:@selector(inputChanged) forControlEvents:UIControlEventEditingChanged];
+    __weak RGChatViewController *weakInputSelf = self;
+    input.onChange = ^{ [weakInputSelf inputChanged]; };
+    input.onHeight = ^{ [weakInputSelf inputResized]; };
 
     // Title and the status line ("online", "12 members") in the nav bar.
     UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 44)];
@@ -892,11 +939,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (NSMaxRange(r) > text.length) return;
     NSString *username = [member[@"username"] isKindOfClass:[NSString class]] ? member[@"username"] : @"";
     if (username.length) {
-        self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[NSString stringWithFormat:@"@%@ ", username]];
+        [self.rgInput replaceRange:r withText:[NSString stringWithFormat:@"@%@ ", username]];
     } else {
         NSString *first = [member[@"first"] isKindOfClass:[NSString class]] && [member[@"first"] length] ? member[@"first"] : [member[@"name"] description];
         if (!first.length || !member[@"id"]) return;
-        self.rgInput.text = [text stringByReplacingCharactersInRange:r withString:[first stringByAppendingString:@" "]];
+        [self.rgInput replaceRange:r withText:[first stringByAppendingString:@" "]];
         if (!self.rgMentionIds) self.rgMentionIds = [NSMutableArray array];
         [self.rgMentionIds addObject:[member[@"id"] description]];
     }
@@ -1017,7 +1064,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (CGFloat)barHeight {
-    return kBarHeight + (self.rgMode ? kStripHeight : 0) + (self.rgAttachments.count ? kAttachHeight : 0) +
+    return kBarHeight + (self.rgInput.preferredHeight - [RGComposeBox minHeight]) + (self.rgMode ? kStripHeight : 0) + (self.rgAttachments.count ? kAttachHeight : 0) +
         ([self showsSchedLink] ? kSchedHeight : 0);
 }
 
@@ -1038,19 +1085,35 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     self.rgAttach.hidden = !self.rgAttachments.count;
     if (self.rgAttachments.count) self.rgAttach.frame = CGRectMake(0, y, w, kAttachHeight);
+    // The box (1.6.0): as tall as its text, 7 pt over the bar's bottom.
+    CGFloat h = self.rgInput.preferredHeight;
+    CGRect f = self.rgInput.frame;
+    self.rgInput.frame = CGRectMake(f.origin.x, [self barHeight] - 7 - h, f.size.width, h);
+}
+
+// The box grew or shrank (1.6.0): the bar with it, the list keeps its end
+// in view.
+- (void)inputResized {
+    if (!self.rgBar) return;
+    BOOL atBottom = [self isAtBottom];
+    [UIView animateWithDuration:0.15 animations:^{
+        [self layoutForKeyboard];
+        if (atBottom) [self scrollToBottom:NO];
+    }];
 }
 
 - (void)layoutForKeyboard {
     CGRect b = self.view.bounds;
-    CGFloat bar = [self barHeight];
+    CGFloat bar = self.rgSelecting ? kBarHeight : [self barHeight];
     CGFloat top = self.rgPinned.hidden && self.rgSearchStrip.hidden ? 0 : kPinnedHeight;
     // The sticker panel (1.1.17): in the keyboard's place, or short over
     // the keyboard while its search box is typed in.
     CGFloat panel = self.rgStickersOpen ? (self.rgStickers.searching ? [RGStickerPanel searchHeight] : [RGStickerPanel height]) : 0;
-    CGFloat bottom = self.rgKeyboard + panel;
+    CGFloat bottom = self.rgSelecting ? 0 : self.rgKeyboard + panel;
     if (self.rgStickersOpen) self.rgStickers.frame = CGRectMake(0, b.size.height - bottom, b.size.width, panel);
     self.rgBar.frame = CGRectMake(0, b.size.height - bottom - bar, b.size.width, bar);
-    [self layoutBarParts];
+    self.rgSelectBar.frame = self.rgBar.frame;
+    if (!self.rgSelecting) [self layoutBarParts];
     [self placeButtons];
     [self layoutSuggestions];
     self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - bottom - bar - top);
@@ -1871,11 +1934,6 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 #pragma mark - sending
 
-- (BOOL)textFieldShouldReturn:(UITextField *)textField {
-    [self sendTapped];
-    return NO; // the keyboard stays open
-}
-
 - (void)sendTouched {
     self.rgHeldSend = NO;
 }
@@ -1887,7 +1945,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (NSString *)typedText {
     // (An empty box's text is nil: a forward without a comment crashed 0.4.1.)
-    return [self.rgInput.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    return [self.rgInput trimmedText];
 }
 
 - (void)tell:(NSString *)message {
@@ -1897,6 +1955,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // when: unix time to send it at (0.9.8, scheduled), or 0 for now.
 - (void)sendAt:(NSTimeInterval)when {
     NSString *text = [self typedText];
+    NSArray *format = [self.rgInput trimmedEntities];   // (1.6.0: bold, links...)
     NSString *mode = self.rgMode;
     BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
     NSArray *attachments = edit ? @[] : [self.rgAttachments copy];
@@ -1904,7 +1963,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // 1.3.0: new messages go through the outbox (kept while offline, sent
     // in order); edits, forwards and scheduled ones straight to the
     // server, as before.
-    if (!edit && !forward && !when) { [self queueText:text attachments:attachments]; return; }
+    if (!edit && !forward && !when) { [self queueText:text format:format attachments:attachments]; return; }
     NSMutableArray *tokens = [NSMutableArray array];
     for (NSDictionary *a in attachments) {
         if ([a[@"state"] isEqualToString:@"error"]) { [self tell:@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again."]; return; }
@@ -1919,6 +1978,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
+    if (format) fields[@"entities"] = [RGComposeBox json:format];
     if (self.rgMentionIds.count && !edit) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
     [self.rgMentionIds removeAllObjects];
     if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
@@ -1953,7 +2013,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (text.length && !edit && !tokens.count && !when) {
         NSDictionary *pending = @{ @"id": @0, @"date": @([[NSDate date] timeIntervalSince1970]), @"out": @YES,
             @"sender": @"", @"senderId": [self mySenderId], @"text": text, @"service": [NSNull null], @"edited": @NO,
-            @"state": @"sending", @"read": @NO };
+            @"state": @"sending", @"read": @NO, @"entities": [RGComposeBox shownEntities:format] };
         [self showMessages:[before arrayByAddingObject:pending]];
         [self scrollToBottom:YES];
     }
@@ -1965,7 +2025,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             // Take the pending one away again and put the text back
             // (unless something new was typed meanwhile).
             [self showMessages:before];
-            if (!self.rgInput.text.length) self.rgInput.text = text;
+            if (!self.rgInput.text.length) [self.rgInput setText:text entities:format];
             // The photos and videos too.
             if (attachments.count && !self.rgAttachments.count) {
                 [self.rgAttachments addObjectsFromArray:attachments];
@@ -2000,7 +2060,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // A message (text, a reply, photos and videos) into the outbox: the box
 // empties at once, and the message shows with a clock until it's sent.
-- (void)queueText:(NSString *)text attachments:(NSArray *)attachments {
+- (void)queueText:(NSString *)text format:(NSArray *)format attachments:(NSArray *)attachments {
     for (NSDictionary *a in attachments) {
         if ([a[@"hard"] boolValue]) {
             [self tell:[NSString stringWithFormat:@"%@ Remove it (the ✕) and pick it again.", a[@"error"] ?: @"A photo or video couldn't be uploaded."]];
@@ -2008,9 +2068,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
     }
     if (attachments.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
+    NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
+    if (self.rgMentionIds.count) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
+    if (format) fields[@"entities"] = [RGComposeBox json:format];
     NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
-        @"fields": self.rgMentionIds.count ? @{ @"text": text, @"mentions": [self.rgMentionIds componentsJoinedByString:@","] } : @{ @"text": text },
-        @"attachments": attachments } mutableCopy];
+        @"fields": fields, @"attachments": attachments } mutableCopy];
+    if (format) item[@"entities"] = [RGComposeBox shownEntities:format];
     [self.rgMentionIds removeAllObjects];
     self.rgInput.text = @"";
     self.rgSuggestSeq++;
@@ -2792,6 +2855,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSMutableDictionary *row = self.rgRows[indexPath.row];
     [RGMessageCell prepare:row width:tableView.bounds.size.width];
     [cell showRow:row];
+    [cell showSelecting:self.rgSelecting selected:self.rgSelecting ? [NSSet setWithArray:self.rgSelected.array] : nil animated:NO];
     return cell;
 }
 
@@ -3042,7 +3106,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         self.rgFwdFrom = 0;
         self.rgFwdIds = nil;
         // Cancelling an edit gives the box back as it was.
-        if (wasEdit) { self.rgInput.text = self.rgTextBeforeEdit ?: @""; self.rgTextBeforeEdit = nil; }
+        if (wasEdit) { [self.rgInput setText:self.rgTextBeforeEdit ?: @"" entities:self.rgFormatBeforeEdit]; self.rgTextBeforeEdit = nil; self.rgFormatBeforeEdit = nil; }
     }
     [self showStrip];
 }
@@ -3086,12 +3150,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)startEdit:(NSDictionary *)m text:(NSString *)text {
-    if (![self.rgMode isEqualToString:@"edit"]) self.rgTextBeforeEdit = self.rgInput.text;
+    if (![self.rgMode isEqualToString:@"edit"]) { self.rgTextBeforeEdit = self.rgInput.text; self.rgFormatBeforeEdit = [self.rgInput entities]; }
     self.rgModeId = [m[@"id"] longLongValue];
     self.rgStripTitle.text = @"Edit message";
     self.rgStripText.text = [self lineOf:m];
     self.rgMode = @"edit";
-    self.rgInput.text = text ?: @"";
+    [self.rgInput setText:text ?: @"" entities:[m[@"_entities"] isKindOfClass:[NSArray class]] ? m[@"_entities"] : nil];
     [self showStrip];
     [self.rgInput becomeFirstResponder];
 }
@@ -3172,6 +3236,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
     if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
     if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+    if ([m[@"id"] longLongValue]) [actions addObject:@"Select"];   // (1.6.0)
     // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
     if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
         [actions addObject:[p[@"sticker"][@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
@@ -3187,6 +3252,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSMutableDictionary *keep = [m mutableCopy];
     keep[@"_props"] = p;
     keep[@"_text"] = [p[@"text"] isKindOfClass:[NSString class]] && [p[@"text"] length] ? p[@"text"] : text;
+    if ([p[@"entities"] isKindOfClass:[NSArray class]]) keep[@"_entities"] = p[@"entities"];   // (1.6.0: editing keeps them)
     NSMutableSet *chosen = [NSMutableSet set];
     for (NSDictionary *r in ([m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : @[]))
         if ([r[@"chosen"] boolValue] && r[@"emoji"]) [chosen addObject:r[@"emoji"]];
@@ -3216,7 +3282,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [next showInView:self.view];
         return;
     }
-    if ([title isEqualToString:@"Reply"]) [self startReply:m];
+    if ([title isEqualToString:@"Select"]) [self startSelecting:m];
+    else if ([title isEqualToString:@"Reply"]) [self startReply:m];
     else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
     else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
     else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
@@ -3238,6 +3305,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
     if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
     if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
+    if (sheet.tag == kSelectDeleteSheet) {
+        if (index >= 0 && index != sheet.cancelButtonIndex) [self deleteSelected:[[sheet buttonTitleAtIndex:index] isEqualToString:@"Delete for everyone"]];
+        return;
+    }
     if (sheet.tag == kQueuedSheet) {
         NSString *uid = self.rgQueuedUid, *title = index >= 0 ? [sheet buttonTitleAtIndex:index] : @"";
         self.rgQueuedUid = nil;
@@ -3262,18 +3333,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet || sheet.tag == kSelectDeleteSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 
 - (void)deleteMessage:(NSDictionary *)m forAll:(BOOL)all {
     self.rgDeleteSheet = NO;
-    NSDictionary *fields = @{ @"ids": [self idsOf:m], @"revoke": all ? @"1" : @"0" };
+    NSString *ids = [self idsOf:m];
+    NSDictionary *fields = @{ @"ids": ids, @"revoke": all ? @"1" : @"0" };
     [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         if (status >= 300 || status == 0) {
             [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't delete it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;
         }
+        [self dropDeleted:ids];
         [self load:YES];
     }];
 }
@@ -3292,11 +3365,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // Forward: pick a chat (only those we can post in), which then opens with
 // the "Forward message" strip; sending (with or without a comment) forwards.
 - (void)forward:(NSDictionary *)m {
+    [self forwardIds:[self idsOf:m] line:[self lineOf:m]];
+}
+
+// ids: comma-separated, oldest first (1.6.0: also the selected ones).
+- (void)forwardIds:(NSString *)ids line:(NSString *)line {
     [self.rgInput resignFirstResponder];
     RGForwardViewController *picker = [[RGForwardViewController alloc] init];
     long long from = self.rgChatId;
-    NSString *ids = [self idsOf:m];
-    NSString *line = [self lineOf:m];
     UINavigationController *nav = self.navigationController;
     __weak UINavigationController *weakNav = nav;
     picker.onPick = ^(NSDictionary *chat) {
@@ -3310,6 +3386,153 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     };
     UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:picker];
     [self presentViewController:modal animated:YES completion:nil];
+}
+
+// Deleted messages go from the list at once (1.6.0): a refresh only
+// brings the newest ones again, so an older one stayed until reopening.
+- (void)dropDeleted:(NSString *)ids {
+    NSMutableSet *gone = [NSMutableSet set];
+    for (NSString *v in [ids componentsSeparatedByString:@","]) if ([v longLongValue]) [gone addObject:@([v longLongValue])];
+    NSMutableArray *left = [NSMutableArray array];
+    for (NSDictionary *m in self.rgMessages) if (![gone containsObject:@([m[@"id"] longLongValue])]) [left addObject:m];
+    if (left.count != self.rgMessages.count) [self showMessages:left];
+}
+
+#pragma mark - selecting messages (1.6.0)
+
+// Select (the message menu): circles at the left, this message picked;
+// taps pick and unpick (an album's photos one by one too), the bar under
+// the list has Delete and Forward. Cancel (the header) ends it.
+- (void)startSelecting:(NSDictionary *)m {
+    if (self.rgSelecting) return;
+    [self.rgInput resignFirstResponder];
+    [self closeStickers:NO];
+    [self showSuggestions:nil];
+    self.rgSelecting = YES;
+    self.rgSelected = [NSMutableOrderedSet orderedSet];
+    NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : (m[@"id"] ? @[m[@"id"]] : @[]);
+    for (id n in ids) [self.rgSelected addObject:@([n longLongValue])];
+    self.rgSelectTap.enabled = YES;
+    self.rgHeaderItem = self.navigationItem.rightBarButtonItem;
+    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:@"Cancel" style:UIBarButtonItemStyleBordered
+        target:self action:@selector(endSelecting)] animated:YES];
+    self.rgBar.hidden = YES;
+    self.rgSelectBar.hidden = NO;
+    [self updateSelection:YES];
+    [UIView animateWithDuration:0.2 animations:^{ [self layoutForKeyboard]; }];
+}
+
+- (void)messageHeld:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan || self.rgSelecting || self.rgSwipeCell) return;
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSDictionary *row = self.rgRows[path.row];
+    if (![RGMessageCell selectableIds:row].count) return;
+    [self startSelecting:row[@"msg"]];
+}
+
+- (void)endSelecting {
+    if (!self.rgSelecting) return;
+    self.rgSelecting = NO;
+    [self.rgSelected removeAllObjects];
+    self.rgSelectTap.enabled = NO;
+    [self.navigationItem setRightBarButtonItem:self.rgHeaderItem animated:YES];
+    self.rgHeaderItem = nil;
+    self.rgBar.hidden = NO;
+    self.rgSelectBar.hidden = YES;
+    [self updateSelection:YES];
+    [UIView animateWithDuration:0.2 animations:^{ [self layoutForKeyboard]; }];
+}
+
+- (void)updateSelection:(BOOL)animated {
+    NSSet *picked = self.rgSelecting ? [NSSet setWithArray:self.rgSelected.array] : nil;
+    for (UITableViewCell *cell in self.rgTable.visibleCells) {
+        if ([cell isKindOfClass:[RGMessageCell class]]) [(RGMessageCell *)cell showSelecting:self.rgSelecting selected:picked animated:animated];
+    }
+    NSUInteger n = self.rgSelected.count;
+    self.rgSelectCount.text = !n ? @"Select messages" : n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n];
+    self.rgSelectDelete.enabled = self.rgSelectForward.enabled = n > 0;
+}
+
+- (void)selectTapped:(UITapGestureRecognizer *)g {
+    if (!self.rgSelecting) return;
+    CGPoint p = [g locationInView:self.rgTable];
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSArray *ids = [RGMessageCell selectableIds:self.rgRows[path.row]];
+    if (!ids.count) return;
+    // A photo of an album: just that one (the circle at the left: all).
+    UITableViewCell *cell = [self.rgTable cellForRowAtIndexPath:path];
+    long long tile = [cell isKindOfClass:[RGMessageCell class]] ? [(RGMessageCell *)cell tileMessageAt:[self.rgTable convertPoint:p toView:cell]] : 0;
+    NSMutableArray *picked = [NSMutableArray array];
+    if (tile) [picked addObject:@(tile)];
+    else for (id n in ids) [picked addObject:@([n longLongValue])];
+    BOOL all = YES;
+    for (NSNumber *n in picked) if (![self.rgSelected containsObject:n]) all = NO;
+    if (all) {
+        [self.rgSelected removeObjectsInArray:picked];
+    } else {
+        NSMutableArray *add = [NSMutableArray array];
+        for (NSNumber *n in picked) if (![self.rgSelected containsObject:n]) [add addObject:n];
+        if (self.rgSelected.count + add.count > 100) { [self tell:@"You can select up to 100 messages."]; return; }
+        [self.rgSelected addObjectsFromArray:add];
+    }
+    [self updateSelection:NO];
+}
+
+// The picked ids, oldest first (Telegram forwards them in that order).
+- (NSString *)selectedIds {
+    NSArray *sorted = [self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)];
+    return [sorted componentsJoinedByString:@","];
+}
+
+// What Telegram allows with all of them (/props), then done.
+- (void)selectionProps:(void (^)(NSDictionary *props))done {
+    if (self.rgSelectBusy || !self.rgSelected.count) return;
+    self.rgSelectBusy = YES;
+    [[RGAPI shared] get:[self path:[@"/props?ids=" stringByAppendingString:[self selectedIds]]] done:^(NSInteger status, id json, NSString *error) {
+        self.rgSelectBusy = NO;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: @"Couldn't reach the server. Try again."]; return; }
+        if (self.rgSelecting) done(json);
+    }];
+}
+
+- (void)selectForward {
+    NSUInteger n = self.rgSelected.count;
+    [self selectionProps:^(NSDictionary *p) {
+        if (![p[@"forward"] boolValue]) { [self tell:n == 1 ? @"This message can't be forwarded." : @"Some of these messages can't be forwarded."]; return; }
+        [self forwardIds:[self selectedIds] line:n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n]];
+    }];
+}
+
+- (void)selectDelete {
+    NSUInteger n = self.rgSelected.count;
+    [self selectionProps:^(NSDictionary *p) {
+        BOOL all = [p[@"deleteForAll"] boolValue], me = [p[@"deleteForMe"] boolValue];
+        if (!all && !me) { [self tell:n == 1 ? @"This message can't be deleted." : @"Some of these messages can't be deleted."]; return; }
+        NSString *title = n == 1 ? @"Delete 1 message?" : [NSString stringWithFormat:@"Delete %lu messages?", (unsigned long)n];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = kSelectDeleteSheet;
+        if (all) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete for everyone"];
+        if (me) {
+            NSInteger i = [sheet addButtonWithTitle:@"Delete for me"];
+            if (!all) sheet.destructiveButtonIndex = i;
+        }
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:self.view];
+    }];
+}
+
+- (void)deleteSelected:(BOOL)forAll {
+    if (!self.rgSelecting || !self.rgSelected.count) return;
+    NSString *ids = [self selectedIds];
+    NSDictionary *fields = @{ @"ids": ids, @"revoke": forAll ? @"1" : @"0" };
+    [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) { [self tell:error ?: @"Couldn't delete them."]; return; }
+        [self endSelecting];
+        [self dropDeleted:ids];
+        [self load:YES];
+    }];
 }
 
 #pragma mark - pinned banner and jumping (0.4.1)
@@ -3548,6 +3771,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (self.rgSelecting && (g == self.rgPan || g == self.rgRingPan)) return NO;   // (a tap picks: 1.6.0)
     if (g == self.rgRingPan) {
         // Where the finger went down (the pan starts after some moving).
         CGPoint now = [g locationInView:self.rgTable], moved = [self.rgRingPan translationInView:self.rgTable];

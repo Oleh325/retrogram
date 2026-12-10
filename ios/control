@@ -1,6 +1,6 @@
 Package: org.retrogram.app
 Name: Retrogram
-Version: 1.5.0
+Version: 1.6.0
 Architecture: iphoneos-arm
 Description: A Telegram client for iOS 6, through a Retrogram server.
 Maintainer: Retrogram

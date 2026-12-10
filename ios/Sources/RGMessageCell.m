@@ -164,6 +164,10 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIImageView *rgSticker;   // a sticker, no bubble (1.1.17)
 @property (nonatomic, strong) UILabel *rgStickerAlt;    // its emoji, when it can't be shown
 @property (nonatomic, copy) NSString *rgStickerURL;
+// Select mode (1.6.0): the row shown, its circle, the album photos' circles.
+@property (nonatomic, strong) NSDictionary *rgRowShown;
+@property (nonatomic, strong) UIImageView *rgCheck;
+@property (nonatomic, strong) NSMutableArray *rgTileChecks;
 @end
 
 @implementation RGMessageCell
@@ -793,6 +797,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
 }
 
 - (void)showRow:(NSDictionary *)row {
+    self.rgRowShown = row;
     BOOL divider = [row[@"kind"] isEqualToString:@"divider"];
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgDivider.hidden = !divider;
@@ -962,6 +967,130 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         self.rgNameTap.hidden = NO;
     }
     if (row[@"pillFrames"]) [self showPills:reactionsOf(m) frames:row[@"pillFrames"] out:out];
+}
+
+#pragma mark - select mode (1.6.0)
+
+// A check circle: empty (a gray ring) or ticked (blue with a white tick).
+// small: on an album photo (a white ring over the picture).
++ (UIImage *)checkImage:(BOOL)on small:(BOOL)small {
+    static NSMutableDictionary *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d", on, small, [RGTheme dark]];
+    if (cache[key]) return cache[key];
+    CGFloat side = small ? 20 : 22;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGRect r = CGRectMake(1, 1, side - 2, side - 2);
+    UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:r];
+    ring.lineWidth = 1.5f;
+    if (on) {
+        [rgb(0x3a84cf) setFill];
+        [ring fill];
+        if (small) { [[UIColor whiteColor] setStroke]; [ring stroke]; }
+        UIBezierPath *tick = [UIBezierPath bezierPath];
+        [tick moveToPoint:CGPointMake(side * 0.28f, side * 0.52f)];
+        [tick addLineToPoint:CGPointMake(side * 0.44f, side * 0.68f)];
+        [tick addLineToPoint:CGPointMake(side * 0.73f, side * 0.36f)];
+        tick.lineWidth = 2;
+        tick.lineCapStyle = kCGLineCapRound;
+        tick.lineJoinStyle = kCGLineJoinRound;
+        [[UIColor whiteColor] setStroke];
+        [tick stroke];
+    } else if (small) {
+        [[UIColor colorWithWhite:0 alpha:0.25f] setFill];
+        [ring fill];
+        [[UIColor whiteColor] setStroke];
+        [ring stroke];
+    } else {
+        [RGColor(0xffffff, 0x232c36) setFill];
+        [ring fill];
+        [RGColor(0xa9b3bd, 0x5b6672) setStroke];
+        [ring stroke];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    cache[key] = image;
+    return image;
+}
+
+static NSArray *idsOfMessage(NSDictionary *m) {
+    if ([m[@"ids"] isKindOfClass:[NSArray class]] && [m[@"ids"] count]) return m[@"ids"];
+    return m[@"id"] ? @[m[@"id"]] : @[];
+}
+
++ (NSArray *)selectableIds:(NSDictionary *)row {
+    if (![row[@"kind"] isEqualToString:@"msg"]) return @[];
+    NSDictionary *m = row[@"msg"];
+    if (![m[@"id"] longLongValue] || [m[@"uid"] isKindOfClass:[NSString class]]) return @[];   // (still being sent)
+    return idsOfMessage(m);
+}
+
++ (BOOL)selectShifts:(NSDictionary *)row {
+    CGFloat left = CGFLOAT_MAX;
+    for (NSString *key in @[@"bubble", @"avatarFrame", @"stickerFrame"]) {
+        if (row[key]) left = MIN(left, [row[key] CGRectValue].origin.x);
+    }
+    return left < 44;
+}
+
+- (void)showSelecting:(BOOL)on selected:(NSSet *)selected animated:(BOOL)animated {
+    NSDictionary *row = self.rgRowShown;
+    NSArray *ids = on ? [RGMessageCell selectableIds:row] : @[];
+    BOOL can = ids.count > 0;
+    self.contentView.userInteractionEnabled = !on;
+    if (can && !self.rgCheck) {
+        self.rgCheck = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 22, 22)];
+        [self addSubview:self.rgCheck];
+    }
+    BOOL all = can;
+    for (NSNumber *n in ids) if (![selected containsObject:n]) all = NO;
+    self.rgCheck.hidden = !can;
+    if (can) {
+        [self bringSubviewToFront:self.rgCheck];
+        self.rgCheck.image = [RGMessageCell checkImage:all small:NO];
+        CGRect around = row[@"bubble"] ? [row[@"bubble"] CGRectValue] : row[@"stickerFrame"] ? [row[@"stickerFrame"] CGRectValue] : self.contentView.bounds;
+        CGFloat y = MIN(MAX(roundf(CGRectGetMidY(around) - 11), 2), MAX(self.contentView.bounds.size.height - 24, 2));
+        self.rgCheck.frame = CGRectMake(8, y, 22, 22);
+    }
+    // Bubbles on the left move over for the circles.
+    CGFloat shift = can && [RGMessageCell selectShifts:row] ? 34 : 0;
+    CGRect cb = self.contentView.bounds;
+    if (cb.origin.x != -shift) {
+        cb.origin.x = -shift;
+        if (animated) [UIView animateWithDuration:0.2 animations:^{ self.contentView.bounds = cb; }];
+        else self.contentView.bounds = cb;
+    }
+    // An album: each photo can be picked on its own too.
+    NSArray *tiles = can && ids.count > 1 && [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[];
+    if (!self.rgTileChecks) self.rgTileChecks = [NSMutableArray array];
+    while (self.rgTileChecks.count < tiles.count) {
+        UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 20, 20)];
+        [self.contentView addSubview:v];
+        [self.rgTileChecks addObject:v];
+    }
+    for (NSUInteger i = 0; i < self.rgTileChecks.count; i++) {
+        UIImageView *v = self.rgTileChecks[i];
+        NSDictionary *t = i < tiles.count ? tiles[i] : nil;
+        id msg = [t[@"photo"] isKindOfClass:[NSDictionary class]] ? t[@"photo"][@"msg"] : nil;
+        v.hidden = !msg;
+        if (!msg) continue;
+        CGRect f = [t[@"frame"] CGRectValue];
+        v.frame = CGRectMake(CGRectGetMaxX(f) - 24, f.origin.y + 4, 20, 20);
+        v.image = [RGMessageCell checkImage:[selected containsObject:@([msg longLongValue])] small:YES];
+        [self.contentView bringSubviewToFront:v];
+    }
+}
+
+// Which album photo (its message id) is at this point of the cell, or 0.
+- (long long)tileMessageAt:(CGPoint)point {
+    NSDictionary *row = self.rgRowShown;
+    if (![row[@"tiles"] isKindOfClass:[NSArray class]] || [row[@"tiles"] count] < 2) return 0;
+    CGPoint p = [self.contentView convertPoint:point fromView:self];
+    for (NSDictionary *t in row[@"tiles"]) {
+        if (!CGRectContainsPoint([t[@"frame"] CGRectValue], p)) continue;
+        return [t[@"photo"] isKindOfClass:[NSDictionary class]] ? [t[@"photo"][@"msg"] longLongValue] : 0;
+    }
+    return 0;
 }
 
 #pragma mark - reactions (0.9.8)

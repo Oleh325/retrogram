@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.5.0**
+**Current version: 1.6.0**
 
 ## Features
 
@@ -92,6 +92,7 @@ light server-rendered HTML that works in Safari 6.
   and Delete (only what Telegram allows for it); swipe left to reply; hold to
   select and copy text
 - Forward to chats you can post in, with an optional comment
+- In the app, Select (in the message menu, or holding a message) picks up to 100 messages (an album's photos one by one too) to forward together or delete (for everyone and / or for you, where Telegram allows); the message box grows to several lines (Return adds a line, the Send button sends), and selected text can be formatted before sending (Format: bold, italic, underline, strikethrough, spoiler, monospace, links), also when editing
 - In the app, messages sent without a connection wait on the phone with a clock and go once it's back (also after the app was closed), and photos and videos keep uploading after you leave the chat
 - Pinned messages: the bar at the top of a chat steps through all the pins (the one closest above where you are; a tap goes there, then shows the one before), and its pin icon opens a page with all of them as bubbles
 - Formatted messages (bold, italic, code, spoilers...), clickable links, and
@@ -355,6 +356,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.6.0 | App: Select in the message menu or by holding a message (check circles, up to 100 messages, an album's photos one by one) to forward them together, with a comment, or delete them (for everyone / for me where allowed); a message box of several lines that grows with the text (Return adds a line, Send sends); formatting before sending (select text, Format: Bold, Italic, Underline, Strikethrough, Spoiler, Monospace, Create Link..., Regular), kept when editing a message. Server: `entities` on the API's send and edit (`parseFormat`: only those kinds, http(s) links), a message's own formatting in `/msg/:mid`, `/api/v1/chat/:id/props?ids=` for a selection, id lists up to 100 |
 | 1.5.0 | Every kind of service message reads right (gifts, giveaways, video chats, boosts, payments, checklists, topics, auto-delete...) and names the people in it ("Alice added Bob and Carol"); calls say missed / declined / their length; a message that is one emoji shows it big and animated (Telegram's animation, playing once; a tap plays it again; the app has a setting for a normal emoji instead); animated (Lottie) stickers move, drawn on the server |
 | 1.4.4 | The app downloads the server's emoji pictures once as one pack on its first launch and keeps them (Apple's with `EMOJI_SET=apple`, else Telegram's: `/emoji/prepare` makes them for all) and draws emoji iOS 6 has with the phone's own Apple emoji, so nothing waits for one; topics full of emoji open (the app draws emoji as pictures; iOS 6 took 30 ms per emoji to measure text); the open chat's pictures and media load first; the standard reactions' pictures come with the app; GIFs not loaded yet show the download arrow; a topic no longer opens empty; topics preload in rounds (unread first, data only); reactions show at once and stay (no more on-off-on while Telegram answers); preloads no longer pile up and Telegram's emoji pictures are fetched one at a time, so a topic full of new emoji doesn't hold up everything else; message options open at once in topics (the reaction list is kept per chat and no longer holds up the menu); sticker packs whose covers stayed letters show a picture (the pack's own thumbnail, else one of its stickers, asked for once); app: reading updates the chat list's unread count at once, also offline, and the server is told when it can be reached; no default server any more (the login screen asks for one: run your own); the server logs requests slower than 3 s by route |
 | 1.4.3 | Topics open fast: each topic has its own version, so a busy forum no longer makes every poll fetch the topic from Telegram again (which got slowed down to a minute); the app keeps and preloads topics and topic lists like chats; the chat list shows which topic a forum's last message is in; app: upload percentages after the photo picker (they stayed at 0%), a message with 8 or more reactions no longer crashes the chat, emoji pictures don't hold up photos (the server sends Twemoji's after 5 s while Telegram's is coming), the sticker panel loads Favorites / Recent before the pack covers, archived packs are left out |

@@ -208,6 +208,7 @@ static NSString *durationText(long d) {
         if ([item[@"chat"] longLongValue] != chat || ![item[@"thread"] isEqualToString:thread ?: @""]) continue;
         NSDictionary *f = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"] : @{};
         NSString *text = [f[@"text"] isKindOfClass:[NSString class]] ? f[@"text"] : @"";
+        NSArray *format = [item[@"entities"] isKindOfClass:[NSArray class]] ? item[@"entities"] : nil;   // (1.6.0)
         NSMutableDictionary *base = [@{ @"id": @0, @"uid": item[@"uid"], @"date": item[@"date"] ?: @0, @"out": @YES,
             @"sender": @"", @"text": @"", @"service": [NSNull null], @"edited": @NO, @"read": @NO,
             @"state": item[@"failed"] ? @"failed" : @"sending" } mutableCopy];
@@ -220,6 +221,7 @@ static NSString *durationText(long d) {
                 NSDictionary *a = as[i];
                 NSMutableDictionary *m = [base mutableCopy];
                 if (i == 0) m[@"text"] = text;
+                if (i == 0 && format) m[@"entities"] = format;
                 if (as.count > 1) m[@"album"] = item[@"uid"];
                 NSString *url = [NSString stringWithFormat:@"rg-local://%@/%u", item[@"uid"], (unsigned)i];
                 BOOL video = [a[@"kind"] isEqual:@"video"];
@@ -240,7 +242,10 @@ static NSString *durationText(long d) {
         NSDictionary *show = [item[@"show"] isKindOfClass:[NSDictionary class]] ? item[@"show"] : nil;
         if (show[@"sticker"]) base[@"sticker"] = show[@"sticker"];
         else if (show[@"photo"]) base[@"photo"] = show[@"photo"];
-        else base[@"text"] = text.length ? text : @"Sticker";
+        else {
+            base[@"text"] = text.length ? text : @"Sticker";
+            if (text.length && format) base[@"entities"] = format;
+        }
         [out addObject:base];
     }
     return out;

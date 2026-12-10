@@ -847,6 +847,33 @@ their own session.
   `animationImages` with `animationRepeatCount` 1, the last frame left
   on, a tap replays) unless `RGTheme smallEmoji` (Settings > Appearance
   > Big animated emoji; changing it clears the kept rows).
+- **1.6.0 (selecting, several lines, formatting; app only):** the box is
+  `RGComposeBox` (RGCompose.m): a UITextView in a drawn rounded box,
+  growing with the text (`preferredHeight` 30-106, from the text view's
+  `contentSize` (`sizeWithFont:` was a few points off every other line);
+  scrolling only at the biggest, else kept at the top: iOS 6 scrolls a
+  line up as a new line starts; `onHeight` -> `inputResized`,
+  `barHeight` adds the extra), Return adds a line. Formatting is kept as
+  API entities ({ t, o, l, u? }: bold / italic / underline / strike /
+  spoiler / code / link) next to the text, moved along on every change
+  (the range iOS announced in `shouldChangeTextInRange`, else a diff of
+  the text before and after; typed at a format's edge stays outside it)
+  and shown by setting `attributedText` again (iOS 6's UITextView is web
+  content inside: attributes of our own don't survive typing). The text's
+  menu gets Format (`UIMenuController` items, set while the box has the
+  keyboard), which shows the menu again with the formats
+  (`rgFormatting`). Sent as `entities` (JSON, offsets into the trimmed
+  text: `trimmedEntities`) with send / edit / outbox items; the server's
+  `parseFormat` takes only those kinds and http(s) links; `/msg/:mid`
+  gives a message's own (`formatOf`) for editing. Select (message menu,
+  or holding a message: `messageHeld:`):
+  `rgSelecting`, `rgSelected` (ids; an album's photos one by one:
+  `tileMessageAt:`), a table tap gesture that picks (the cells'
+  `contentView` takes no touches meanwhile), `showSelecting:` in
+  RGMessageCell (circles in the cell, bubbles on the left moved by the
+  contentView's bounds), `rgSelectBar` in the send bar's place;
+  `GET /api/v1/chat/:id/props?ids=` says what all of them allow.
+  `idList` takes up to 100 ids.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

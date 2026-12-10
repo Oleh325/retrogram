@@ -810,6 +810,62 @@ function apiEntities(ft) {
   });
 }
 
+// Formatting chosen in the app before sending (1.6.0): `entities` = JSON
+// [{ t, o, l, u? }] (UTF-16 offsets into the text as typed, before the
+// server trims it: lead = what the trim took off the start). Only these
+// kinds, checked and clipped to the text; a link only to http(s) (a bare
+// name gets http://, like Telegram's apps). Returns TDLib textEntity objects.
+const FORMAT_KINDS = {
+  bold: 'textEntityTypeBold', italic: 'textEntityTypeItalic', underline: 'textEntityTypeUnderline',
+  strike: 'textEntityTypeStrikethrough', spoiler: 'textEntityTypeSpoiler', code: 'textEntityTypeCode',
+  link: 'textEntityTypeTextUrl'
+};
+function parseFormat(raw, text, lead) {
+  if (typeof raw !== 'string' || !raw || raw.length > 20000) return [];
+  let list;
+  try { list = JSON.parse(raw); } catch (err) { return []; }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  list.slice(0, 100).forEach(function (e) {
+    if (!e || typeof e !== 'object' || !Object.prototype.hasOwnProperty.call(FORMAT_KINDS, e.t)) return;
+    let o = Number(e.o) - (lead || 0), l = Number(e.l);
+    if (!Number.isInteger(o) || !Number.isInteger(l)) return;
+    if (o < 0) { l += o; o = 0; }
+    l = Math.min(l, text.length - o);
+    if (l <= 0) return;
+    const type = { _: FORMAT_KINDS[e.t] };
+    if (e.t === 'link') {
+      let url = String(e.u || '').trim();
+      if (!url || url.length > 2048 || /\s/.test(url)) return;
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'http://' + url;
+      if (!/^https?:\/\/[^\/]/i.test(url)) return;
+      type.url = url;
+    }
+    out.push({ _: 'textEntity', offset: o, length: l, type: type });
+  });
+  return out;
+}
+
+// A message's own formatting, for editing it in the app (1.6.0): the
+// kinds parseFormat takes (a pre block counts as monospace; links typed
+// as text aren't formatting: Telegram finds them again).
+function formatOf(ft) {
+  const kinds = {
+    textEntityTypeBold: 'bold', textEntityTypeItalic: 'italic', textEntityTypeUnderline: 'underline',
+    textEntityTypeStrikethrough: 'strike', textEntityTypeSpoiler: 'spoiler', textEntityTypeCode: 'code',
+    textEntityTypePre: 'code', textEntityTypePreCode: 'code', textEntityTypeTextUrl: 'link'
+  };
+  if (!ft || !ft.entities) return [];
+  const len = (ft.text || '').length;
+  return ft.entities.filter(function (e) {
+    return kinds[e.type._] && e.length > 0 && e.offset >= 0 && e.offset + e.length <= len;
+  }).map(function (e) {
+    const out = { t: kinds[e.type._], o: e.offset, l: e.length };
+    if (e.type._ === 'textEntityTypeTextUrl') out.u = String(e.type.url || '');
+    return out;
+  });
+}
+
 function apiReactions(m) {
   const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
   if (!list || !list.length) return [];
@@ -1186,7 +1242,10 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   if (!c) return;
   // app 0.4.1: reply_to, edit (a message of ours, new text), and
   // fwd_from + fwd_ids (forward those, after the comment if there's one).
-  const text = String(req.body.text || '').replace(/^\s+|\s+$/g, '');
+  const rawText = String(req.body.text || '');
+  const text = rawText.replace(/^\s+|\s+$/g, '');
+  // 1.6.0: formatting chosen in the app (offsets into the text as sent).
+  const format = parseFormat(req.body.entities, text, rawText.length - rawText.replace(/^\s+/, '').length);
   const replyTo = parseId(String(req.body.reply_to || '')) || 0;
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
@@ -1213,12 +1272,12 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   try {
     if (tokens.length && !editId) {
       if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
-      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt, idList(req.body.mentions)); });
+      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
     } else if (editId) {
-      await c.tg.editText(c.chat.id, editId, text);
+      await c.tg.editText(c.chat.id, editId, text, format);
     } else {
       if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
-      if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions)); });
+      if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
@@ -3611,9 +3670,11 @@ async function chatForAction(req, res) {
   return { tg: tg, chat: chat };
 }
 
+// (1.6.0: up to 100, Telegram's limit for forwarding and deleting: the
+// app's selection.)
 function idList(value) {
   return String(value || '').split(',').map(function (v) { return parseId(v.trim()); })
-    .filter(function (v) { return v; }).slice(0, 20);
+    .filter(function (v) { return v; }).slice(0, 100);
 }
 
 // What the action sheet may offer for a message (JSON). For edit, the
@@ -3636,6 +3697,8 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     name: c.tg.senderName(m),
     preview: quoteLine(m),
     text: m.content._ === 'messageText' ? m.content.text.text : '',
+    // 1.6.0: its formatting, so editing in the app keeps it.
+    entities: m.content._ === 'messageText' ? formatOf(m.content.text) : [],
     // A sticker (1.1.1): whether it's a favorite, for the menu's toggle.
     sticker: m.content._ === 'messageSticker' && m.content.sticker
       ? { fav: (await c.tg.favoriteStickerIds()).has(m.content.sticker.sticker.id) }
@@ -3644,6 +3707,23 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     gif: m.content._ === 'messageAnimation' && m.content.animation
       ? { saved: (await c.tg.savedGifIds()).has(m.content.animation.animation.id) }
       : null
+  });
+});
+
+// What may be done with selected messages (1.6.0, the app's Select):
+// ids = up to 100; each answer is true only when every one of them allows
+// it. JSON { forward, deleteForMe, deleteForAll }.
+app.get('/api/v1/chat/:id/props', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const ids = idList(req.query.ids);
+  if (!ids.length) return res.status(400).json({ error: 'empty', message: 'Select messages first.' });
+  const props = await Promise.all(ids.map(function (mid) { return c.tg.messageProperties(c.chat.id, mid); }));
+  const all = function (key) { return props.every(function (p) { return !!(p && p[key]); }); };
+  res.json({
+    forward: all('can_be_forwarded'),
+    deleteForMe: all('can_be_deleted_only_for_self'),
+    deleteForAll: all('can_be_deleted_for_all_users')
   });
 });
 

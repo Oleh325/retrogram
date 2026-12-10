@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.6.0
+
+Selecting messages, a box of several lines, formatting. (Needs server 1.6.0.)
+
+- Select (in the message menu, or holding a message) turns on check circles at the left of the
+  messages (bubbles on the left move over for them); taps pick and
+  unpick, up to 100, and each photo of an album has its own circle. The
+  bar under the list says how many and has Delete (for everyone and / or
+  for me, when Telegram allows it for all of them: `/props`) and Forward
+  (all at once, oldest first, through the usual chat picker, with an
+  optional comment). Cancel in the header ends it.
+- The message box has several lines (`RGComposeBox`, a UITextView): it
+  grows with the text up to about 5 lines, then scrolls; Return adds a
+  line and the Send button sends.
+- Formatting before sending: select text, then Format in its menu: Bold,
+  Italic, Underline, Strikethrough, Spoiler, Monospace, Create Link...
+  (asks for the address), Regular (takes it off). The box shows it, and
+  it's sent as Telegram's formatting (`entities`), also for captions,
+  edits (editing a message keeps its formatting) and messages waiting
+  in the outbox.
+- A deleted message goes from the list at once (an older one stayed until
+  the chat was opened again).
+
 ## 1.5.0
 
 Service messages and animated emoji. (Needs server 1.5.0.)

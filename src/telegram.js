@@ -762,8 +762,10 @@ function create(cfg, dir) {
   // textEntityTypeMentionName (a link to them that notifies them, like
   // Telegram's apps make for people without a @username). A name that was
   // deleted from the text is skipped. Offsets are UTF-16, like JS strings.
-  function withMentions(text, ids) {
-    const entities = [];
+  // format (1.6.0): formatting chosen before sending (TDLib textEntity
+  // objects, checked by the server's parseFormat), kept as they are.
+  function withMentions(text, ids, format) {
+    const entities = (format || []).slice();
     let from = 0;
     (ids || []).slice(0, 20).forEach(function (id) {
       const u = users.get(id);
@@ -1904,7 +1906,8 @@ function create(cfg, dir) {
     // sendAt (0.9.5): a unix time to schedule it for, or 0 to send now.
     // mentions (1.4.1): user ids picked from the @ suggestions without a
     // @username (their first name was put in the text): see withMentions.
-    async sendText(chatId, text, replyToId, thread, sendAt, mentions) {
+    // format (1.6.0): bold, links... chosen in the app (see withMentions).
+    async sendText(chatId, text, replyToId, thread, sendAt, mentions, format) {
       checkLength(text);
       countSend();
       const request = {
@@ -1912,7 +1915,7 @@ function create(cfg, dir) {
         chat_id: chatId,
         input_message_content: {
           _: 'inputMessageText',
-          text: withMentions(text, mentions)
+          text: withMentions(text, mentions, format)
         }
       };
       if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
@@ -2155,12 +2158,12 @@ function create(cfg, dir) {
       }
     },
 
-    async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions) {
+    async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
       const contents = items.map(function (it, i) {
-        const cap = i === 0 && caption ? withMentions(caption, mentions) : undefined;
+        const cap = i === 0 && caption ? withMentions(caption, mentions, format) : undefined;
         if (it.kind === 'photo') {
           return {
             _: 'inputMessagePhoto',
@@ -2231,7 +2234,7 @@ function create(cfg, dir) {
       }
     },
 
-    async editText(chatId, messageId, text) {
+    async editText(chatId, messageId, text, format) {
       countAction();
       checkLength(text);
       await client.invoke({
@@ -2240,7 +2243,7 @@ function create(cfg, dir) {
         message_id: messageId,
         input_message_content: {
           _: 'inputMessageText',
-          text: { _: 'formattedText', text: text }
+          text: withMentions(text, [], format)
         }
       });
     },
