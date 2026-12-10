@@ -2,13 +2,15 @@
 
 static NSString * const RGDarkKey = @"RGDark";
 static NSString * const RGAutoKey = @"RGAutoDownload";
-static BOOL dark, autoDownload, loaded;
+static NSString * const RGSmallEmojiKey = @"RGSmallEmoji";
+static BOOL dark, autoDownload, smallEmoji, loaded;
 
 static void load(void) {
     if (loaded) return;
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     dark = [d boolForKey:RGDarkKey];
     autoDownload = [d boolForKey:RGAutoKey];
+    smallEmoji = [d boolForKey:RGSmallEmojiKey];
     loaded = YES;
 }
 
@@ -29,6 +31,15 @@ static void load(void) {
     load();
     autoDownload = on;
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:RGAutoKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (BOOL)smallEmoji { load(); return smallEmoji; }
+
++ (void)setSmallEmoji:(BOOL)on {
+    load();
+    smallEmoji = on;
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:RGSmallEmojiKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 

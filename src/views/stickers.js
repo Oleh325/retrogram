@@ -44,8 +44,43 @@ function stickerSources(st, big) {
       anim: big ? stickerUrl(st.sticker, 'anim', side) : ''
     };
   }
-  // Animated (Lottie): only its thumbnail can be shown.
+  // Animated (Lottie, 1.5.0): drawn on the server (lottie.js); the
+  // picker keeps the thumbnail when there is one (lighter).
+  if (format === 'stickerFormatTgs') {
+    return {
+      still: !big && isThumbImage(st.thumbnail) ? stickerUrl(st.thumbnail.file, 'still', side) : stickerUrl(st.sticker, 'still', side),
+      anim: big ? stickerUrl(st.sticker, 'anim', side) : ''
+    };
+  }
   return { still: isThumbImage(st.thumbnail) ? stickerUrl(st.thumbnail.file, 'still', side) : '', anim: '' };
+}
+
+// A message that is one animated emoji (1.5.0): shown big, playing once
+// (Telegram's own animation), or null when it can't be: no animation, or
+// a skin tone (Telegram's apps recolor the animation for it themselves).
+const EMOJI_SIDE = 120;
+function animatedEmoji(content) {
+  const ae = content && content._ === 'messageAnimatedEmoji' ? content.animated_emoji : null;
+  if (!ae || !ae.sticker || ae.fitzpatrick_type > 0) return null;
+  const st = ae.sticker;
+  const format = st.format && st.format._;
+  const still = stickerUrl(st.sticker, 'still', 300);
+  if (!still) return null;
+  const size = fit({ width: ae.sticker_width || st.width, height: ae.sticker_height || st.height }, EMOJI_SIDE);
+  return {
+    w: size.w, h: size.h, still: still,
+    anim: format === 'stickerFormatTgs' || format === 'stickerFormatWebm' ? stickerUrl(st.sticker, 'once', 300) : '',
+    emoji: content.emoji || ''
+  };
+}
+
+// The page's big animated emoji: like a sticker (no bubble), playing once
+// when it comes into view (data-anim, app.js); a tap plays it again.
+function animatedEmojiBlock(m) {
+  const a = animatedEmoji(m.content);
+  if (!a) return null;
+  const markup = html`<span class="sticker animoji" style="width:${a.w}px;height:${a.h}px"><img src="${a.still}" width="${a.w}" height="${a.h}" alt="${a.emoji}"${a.anim ? html` data-anim="${a.anim}"` : ''} onerror="this.parentNode.className+=' broken'"><span class="sticker-alt">${a.emoji}</span></span>`;
+  return { markup: markup, width: a.w, sticker: true, visual: true };
 }
 
 // The shown size of a sticker within box x box.
@@ -177,4 +212,4 @@ function packCover(set) {
   return '';
 }
 
-module.exports = { packCover, fitSticker: fit, recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };
+module.exports = { animatedEmoji, animatedEmojiBlock, packCover, fitSticker: fit, recentGrid, packView, stickerBlock, stickerSources, pickerTabs, stickerGrid, gifGrid, stickersPage };

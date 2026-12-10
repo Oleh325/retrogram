@@ -323,8 +323,13 @@ their own session.
     -> its first frame as PNG (`still`) or a looping GIF (`anim`: 200 px,
     15 fps, at most 3 s, transparency kept with `reserve_transparent` /
     `-gifflags -offsetting`, no trails). Formats are sniffed from the
-    file's first bytes. Animated (Lottie, .tgs) stickers can't be drawn
-    here: they use their still thumbnail, else their emoji.
+    file's first bytes. Animated (Lottie, .tgs) stickers (1.5.0) are
+    drawn by `src/lottie.js`: ThorVG from `@lottiefiles/dotlottie-web`
+    (WebAssembly, loaded from the package as a data: URL, software
+    rendering into a pixel buffer, one animation at a time), the still
+    with sharp, the GIF by ffmpeg from raw RGBA frames on stdin
+    (`execFrames`, only `rawvideo` whitelisted; sharp's GIF encoder took
+    2-5 s). `m=once`: a GIF that plays once (animated emoji).
   - Video stickers carry `data-anim`; `playStickers()` (in `afterView`)
     swaps in the GIF once loaded while the sticker is within half a screen
     of view, at most 6 at a time, and back to the still far away (iOS 6
@@ -822,6 +827,26 @@ their own session.
   The server logs requests over 3 s as `[slow] METHOD <route pattern>`
   (no ids). The app has no default server (`RGDefaultServer` is empty):
   launch without one goes to login, which asks for it.
+- **1.5.0 (service messages, animated emoji):** `serviceText(content,
+  who, peers, opts)` in views/content.js has a line for every TDLib
+  service message kind (check the `MessageContent` union in
+  `@prebuilt-tdlib/types` for new ones); `peers` (tg: `senderName`,
+  `me`) names the people in it ("You" for us, `obj()` makes it "you"
+  mid-sentence), `opts` = `serviceOpts(msg, { channel })` (the sender's
+  id: added / removed themselves = joined / left). Callers pass tg and
+  the channel flag (`isChannelChat` in server.js). `contentText` covers
+  the content kinds too (calls with their outcome, checklists,
+  giveaways, paid media, widgets, live locations), and
+  `messageAnimatedEmoji` is its emoji (it showed as "Service message").
+  `animatedEmoji(content)` (views/stickers.js) = { w, h (fit in 120),
+  still, anim (`m=once`), emoji } or null (no sticker, or a skin tone:
+  Telegram's apps recolor those Lottie files themselves); the page shows
+  `animatedEmojiBlock` (a `.sticker.animoji`, the GIF swapped in by
+  `playStickers`, a tap restarts it), the API gives `animoji`, and the
+  app turns it into a sticker (`withBigEmoji:`, `once`: UIImageView
+  `animationImages` with `animationRepeatCount` 1, the last frame left
+  on, a tap replays) unless `RGTheme smallEmoji` (Settings > Appearance
+  > Big animated emoji; changing it clears the kept rows).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

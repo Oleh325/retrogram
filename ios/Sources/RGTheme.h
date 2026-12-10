@@ -7,6 +7,10 @@
 + (void)setDark:(BOOL)on;           // the caller rebuilds the screens (RGAppDelegate restyle)
 + (BOOL)autoDownload;               // photos load by themselves as they come into view
 + (void)setAutoDownload:(BOOL)on;
+// A message that is one animated emoji shows as a normal emoji, not big
+// and animated (1.5.0; off by default: big, like Telegram).
++ (BOOL)smallEmoji;
++ (void)setSmallEmoji:(BOOL)on;
 @end
 
 // The color for the current theme (0xRRGGBB each). The same object comes

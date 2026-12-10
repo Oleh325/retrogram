@@ -5,13 +5,14 @@
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGTheme.h"
+#import "RGChatViewController.h"
 
 static NSDictionary *lastSettings;
 
 enum { kProfileSection, kThemeSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch;
+@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch;
 @end
 
 @implementation RGSettingsViewController
@@ -57,6 +58,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgAutoSwitch = [[UISwitch alloc] init];
     self.rgAutoSwitch.on = [RGTheme autoDownload];
     [self.rgAutoSwitch addTarget:self action:@selector(autoChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgEmojiSwitch = [[UISwitch alloc] init];
+    self.rgEmojiSwitch.on = ![RGTheme smallEmoji];
+    [self.rgEmojiSwitch addTarget:self action:@selector(emojiChanged) forControlEvents:UIControlEventValueChanged];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -81,10 +85,15 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [RGTheme setAutoDownload:self.rgAutoSwitch.on];
 }
 
+- (void)emojiChanged {
+    [RGTheme setSmallEmoji:!self.rgEmojiSwitch.on];
+    [RGChatViewController clearMemory];   // (rows kept in memory have the old size)
+}
+
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? 2 : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -98,6 +107,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == kThemeSection)
+        return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.";
     if (section == kMediaSection)
         return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. For this phone.";
     if (section == kAdvancedSection)
@@ -133,8 +144,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
-        cell.textLabel.text = @"Dark theme";
-        cell.accessoryView = self.rgDarkSwitch;
+        cell.textLabel.text = indexPath.row ? @"Big animated emoji" : @"Dark theme";
+        cell.accessoryView = indexPath.row ? self.rgEmojiSwitch : self.rgDarkSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection) {
         cell.textLabel.text = @"Auto-download media";

@@ -3591,6 +3591,17 @@
           openReply(n, e);
           return;
         }
+        // A big animated emoji (1.5.0) plays again; beside it, the menu.
+        if (n.classList && n.classList.contains('animoji')) {
+          var face = n.querySelector('img[data-playing]');
+          if (face) {
+            var gifSrc = face.src;
+            face.src = face.getAttribute('data-still');
+            setTimeout(function () { face.src = gifSrc; }, 30);
+          }
+          e.preventDefault();
+          return;
+        }
         // A sticker opens its pack (1.1.1); beside it, the message menu.
         if (n.getAttribute && n.getAttribute('data-set') && openPack) {
           e.preventDefault();

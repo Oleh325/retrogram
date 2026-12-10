@@ -52,7 +52,10 @@ function previewAuthor(chat, msg, peers, saved) {
 function previewBody(msg, peers) {
   const media = mediaPreview(msg);
   const who = peers && isService(msg) ? (msg.is_outgoing ? 'You' : peers.senderName(msg)) : '';
-  if (!media) return shorten(previewText(msg, who));
+  const channel = !!(msg.chat_id && peers && peers.getChat && (function (c) {
+    return c && c.type && c.type._ === 'chatTypeSupergroup' && c.type.is_channel;
+  })(peers.getChat(msg.chat_id)));
+  if (!media) return shorten(previewText(msg, who, peers, { channel: channel }));
   const url = fileUrl(media.file);
   const style = media.mini ? 'background-image:url(data:image/jpeg;base64,' + media.mini.data + ')' : '';
   return html`<span class="thumb"${style ? html` style="${style}"` : ''}>${url

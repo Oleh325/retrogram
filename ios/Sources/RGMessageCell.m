@@ -723,6 +723,14 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
 // A sticker: its pack (when it has one); else the message's menu.
 - (void)stickerTapped {
     NSDictionary *st = self.rgMessage[@"sticker"];
+    // (1.5.0) A big animated emoji plays again.
+    if ([st isKindOfClass:[NSDictionary class]] && [st[@"once"] boolValue]) {
+        if (self.rgSticker.animationImages.count) {
+            [self.rgSticker stopAnimating];
+            [self.rgSticker startAnimating];
+        }
+        return;
+    }
     NSString *set = [st[@"set"] isKindOfClass:[NSString class]] ? st[@"set"] : @"";
     if (set.length && [self.rgDelegate respondsToSelector:@selector(messageCell:openPack:)]) {
         [self.rgDelegate messageCell:self openPack:set];
@@ -744,6 +752,9 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     if ([self.rgStickerURL isEqualToString:still] && self.rgSticker.image) return;
     self.rgStickerURL = still;
     self.rgStickerAlt.text = @"";
+    [self.rgSticker stopAnimating];
+    self.rgSticker.animationImages = nil;
+    BOOL once = [st[@"once"] boolValue];
     UIImage *have = [RGImages cachedSticker:still size:f.size];
     self.rgSticker.image = have;
     __weak RGMessageCell *weakSelf = self;
@@ -751,7 +762,18 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         if (!anim.length) return;
         [RGImages animation:anim size:f.size done:^(UIImage *image) {
             RGMessageCell *me = weakSelf;
-            if (image && me && [me.rgStickerURL isEqualToString:still]) me.rgSticker.image = image;
+            if (!image || !me || ![me.rgStickerURL isEqualToString:still]) return;
+            if (once && image.images.count > 1) {
+                // (Plays once, then stays on its last frame; a tap plays
+                // it again: stickerTapped.)
+                me.rgSticker.image = image.images.lastObject;
+                me.rgSticker.animationImages = image.images;
+                me.rgSticker.animationDuration = image.duration;
+                me.rgSticker.animationRepeatCount = 1;
+                [me.rgSticker startAnimating];
+            } else {
+                me.rgSticker.image = image;
+            }
         }];
     };
     if (have) { animate(); return; }
@@ -852,7 +874,12 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] ? RGChatBackground()
         : out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)];
     if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
-    else if (self.rgStickerURL) { self.rgStickerURL = nil; self.rgSticker.image = nil; }
+    else if (self.rgStickerURL) {
+        self.rgStickerURL = nil;
+        [self.rgSticker stopAnimating];
+        self.rgSticker.animationImages = nil;
+        self.rgSticker.image = nil;
+    }
     NSDictionary *reply = replyOf(m);
     if (reply && row[@"quoteFrame"]) {
         CGRect qf = [row[@"quoteFrame"] CGRectValue];

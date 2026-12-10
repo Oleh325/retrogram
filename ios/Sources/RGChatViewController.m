@@ -1411,6 +1411,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // anchored: what's on screen stays put (rows were added above).
 - (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored then:(void (^)(BOOL shown))then {
     messages = [self withPendingReactions:messages];
+    messages = [RGChatViewController withBigEmoji:messages];
     messages = [self withQueued:messages];
     NSInteger seq = ++self.rgPrepSeq;
     NSMutableArray *rows = [self rowsFor:messages];
@@ -1474,6 +1475,27 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         dispatch_async(dispatch_get_main_queue(), show);
     });
+}
+
+// (1.5.0) A message that is one animated emoji shows like a sticker: big,
+// playing once (`once`; a tap plays it again), unless Settings say small.
+// Its text stays (quotes and the menu say the emoji).
++ (NSArray *)withBigEmoji:(NSArray *)messages {
+    if ([RGTheme smallEmoji]) return messages;
+    NSMutableArray *out = nil;
+    for (NSUInteger i = 0; i < messages.count; i++) {
+        NSDictionary *m = messages[i];
+        if (![m isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *a = [m[@"animoji"] isKindOfClass:[NSDictionary class]] ? m[@"animoji"] : nil;
+        if (!a || [m[@"sticker"] isKindOfClass:[NSDictionary class]] || ![a[@"still"] isKindOfClass:[NSString class]]) continue;
+        if (!out) out = [messages mutableCopy];
+        NSMutableDictionary *c = [m mutableCopy];
+        NSMutableDictionary *st = [a mutableCopy];
+        st[@"once"] = @YES;
+        c[@"sticker"] = st;
+        out[i] = c;
+    }
+    return out ?: messages;
 }
 
 + (id)poolKey:(NSDictionary *)r {

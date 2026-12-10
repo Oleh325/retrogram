@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const sharp = require('sharp');
+const lottie = require('./lottie');
 
 const MAX_JOBS = 2;
 // The only formats ffmpeg / ffprobe may read (1.0.0 security review): files
@@ -109,6 +110,30 @@ function createMedia(cfg) {
         if (code === 0) resolve(out);
         else reject(new Error(program + ' exited with ' + code + ': ' + errTail.replace(/\s+/g, ' ').trim()));
       });
+    });
+  }
+
+  // ffmpeg reading raw frames we made ourselves from its standard input
+  // (1.5.0: animated stickers drawn by lottie.js). Only rawvideo is read.
+  function execFrames(args, input, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      let errTail = '';
+      let child;
+      try {
+        child = spawn(ffmpeg, ['-format_whitelist', 'rawvideo'].concat(args), { stdio: ['pipe', 'ignore', 'pipe'] });
+      } catch (err) {
+        return reject(err);
+      }
+      const timer = setTimeout(function () { child.kill('SIGKILL'); }, timeoutMs);
+      child.stderr.on('data', function (d) { errTail = (errTail + d).slice(-400); });
+      child.stdin.on('error', function () {});   // (ffmpeg gone: reported by close)
+      child.on('error', function (err) { clearTimeout(timer); reject(err); });
+      child.on('close', function (code) {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error('ffmpeg exited with ' + code + ': ' + errTail.replace(/\s+/g, ' ').trim()));
+      });
+      child.stdin.end(input);
     });
   }
 
@@ -529,7 +554,8 @@ function createMedia(cfg) {
     if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return 'webm';
     if (head[0] === 0x89 && head.toString('ascii', 1, 4) === 'PNG') return 'png';
     if (head[0] === 0xff && head[1] === 0xd8) return 'jpeg';
-    return null; // .tgs (gzip) and anything else
+    if (head[0] === 0x1f && head[1] === 0x8b) return 'tgs';   // (1.5.0: Lottie, gzipped)
+    return null;
   }
 
   // Runs a conversion once (the same output is never made twice at a time).
@@ -560,9 +586,11 @@ function createMedia(cfg) {
   async function stickerImage(sessionDir, uniqueId, input, mode, side) {
     const format = stickerFormat(input);
     if (!format) return null;
-    if (mode === 'anim' && format !== 'webm') mode = 'still';
+    // (once: a GIF that plays once, for an animated emoji, 1.5.0.)
+    if ((mode === 'anim' || mode === 'once') && format !== 'webm' && format !== 'tgs') mode = 'still';
+    const moving = mode === 'anim' || mode === 'once';
     const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
-    const base = path.join(sessionDir, 'converted', safe + '.sticker' + (mode === 'anim' ? STICKER_GIF_SIDE : side));
+    const base = path.join(sessionDir, 'converted', safe + '.sticker' + (moving ? STICKER_GIF_SIDE : side) + (mode === 'once' ? '.once' : ''));
     if (format === 'png' || format === 'jpeg') {
       // (Thumbnails: already something Safari shows.)
       return { path: input, type: format === 'png' ? 'image/png' : 'image/jpeg' };
@@ -574,16 +602,42 @@ function createMedia(cfg) {
       });
       return ok ? { path: out, type: 'image/png' } : null;
     }
+    if (format === 'tgs') {
+      // Animated (Lottie) stickers and emoji (1.5.0): drawn by lottie.js;
+      // the GIF made by ffmpeg like a video sticker's (faster and smaller
+      // than sharp's here). Without ffmpeg only the still.
+      if (moving && !(await hasFfmpeg())) mode = 'still';
+      if (mode === 'still') {
+        const out = base + '.png';
+        const ok = await once(out, function (tmp) { return lottie.stillPng(input, side, tmp); });
+        return ok ? { path: out, type: 'image/png' } : null;
+      }
+      const out = base + '.gif';
+      const ok = await once(out, async function (tmp) {
+        const frames = await lottie.frames(input, STICKER_GIF_SIDE, STICKER_FPS, 3);
+        await slot();
+        try {
+          await execFrames(['-nostdin', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', STICKER_GIF_SIDE + 'x' + STICKER_GIF_SIDE,
+            '-r', String(STICKER_FPS), '-i', 'pipe:0', '-vf',
+            'split[a][b];[a]palettegen=reserve_transparent=1:max_colors=255:stats_mode=diff[p];' +
+            '[b][p]paletteuse=alpha_threshold=128:diff_mode=rectangle', '-gifflags', '-offsetting',
+            '-loop', mode === 'once' ? '-1' : '0', '-f', 'gif', tmp], Buffer.concat(frames.frames), 60000);
+        } finally {
+          release();
+        }
+      });
+      return ok ? { path: out, type: 'image/gif' } : null;
+    }
     // webm (video stickers, VP9 with transparency: decoded with libvpx to
     // keep it)
     if (!(await hasFfmpeg())) return null;
-    const out = base + (mode === 'anim' ? '.gif' : '.png');
-    const fit = 'scale=' + (mode === 'anim' ? STICKER_GIF_SIDE : side) + ':' + (mode === 'anim' ? STICKER_GIF_SIDE : side) +
+    const out = base + (moving ? '.gif' : '.png');
+    const fit = 'scale=' + (moving ? STICKER_GIF_SIDE : side) + ':' + (moving ? STICKER_GIF_SIDE : side) +
       ':force_original_aspect_ratio=decrease:flags=lanczos';
-    const args = mode === 'anim'
+    const args = moving
       ? ['-y', '-c:v', 'libvpx-vp9', '-i', input, '-an', '-t', '3', '-vf',
         'fps=' + STICKER_FPS + ',' + fit + ',split[a][b];[a]palettegen=reserve_transparent=1:max_colors=255:stats_mode=diff[p];' +
-        '[b][p]paletteuse=alpha_threshold=128:diff_mode=rectangle', '-gifflags', '-offsetting', '-loop', '0', '-f', 'gif']
+        '[b][p]paletteuse=alpha_threshold=128:diff_mode=rectangle', '-gifflags', '-offsetting', '-loop', mode === 'once' ? '-1' : '0', '-f', 'gif']
       : ['-y', '-c:v', 'libvpx-vp9', '-i', input, '-an', '-frames:v', '1', '-vf', fit, '-f', 'image2', '-c:v', 'png'];
     const ok = await once(out, async function (tmp) {
       await slot();
@@ -593,7 +647,7 @@ function createMedia(cfg) {
         release();
       }
     });
-    return ok ? { path: out, type: mode === 'anim' ? 'image/gif' : 'image/png' } : null;
+    return ok ? { path: out, type: moving ? 'image/gif' : 'image/png' } : null;
   }
 
   return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat };

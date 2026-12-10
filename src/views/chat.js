@@ -13,13 +13,13 @@
 // on the first bubble, and the tail and (in group chats) the avatar on the last.
 
 const { html, raw, esc, csrfField, layout } = require('./html');
-const { contentText, serviceText, previewText, mediaPreview } = require('./content');
+const { contentText, serviceText, serviceOpts, previewText, mediaPreview } = require('./content');
 const { timeOfDay, dayLabel, dayKey } = require('./time');
 const { avatar, savedMessagesAvatar, colorIndex, chatPhoto, fileUrl } = require('./avatar');
 const icons = require('./icons');
 const { formatText } = require('./entities');
 const { mediaBlock } = require('./media');
-const { stickerBlock } = require('./stickers');
+const { stickerBlock, animatedEmojiBlock } = require('./stickers');
 const { emojiImage } = require('../emoji');
 
 const crypto = require('node:crypto');
@@ -372,6 +372,9 @@ function bubble(unit, chat, peers, pos) {
     // A sticker (1.1.0): the picture without a bubble.
     media = stickerBlock(m);
     text = '';
+  } else if (m.content._ === 'messageAnimatedEmoji' && (media = animatedEmojiBlock(m))) {
+    // One animated emoji (1.5.0): big, like a sticker.
+    text = '';
   } else if (m.content._ === 'messagePhoto') {
     media = photoBlock(m);
     formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
@@ -501,7 +504,7 @@ function messageItems(chat, messages, peers, opts) {
     if (isService(first)) {
       // The name at the start links to that person's info (0.9.3).
       const who = peers.senderName(first);
-      const said = serviceText(first.content, who);
+      const said = serviceText(first.content, who, peers, serviceOpts(first, { channel: isChannel }));
       parts.push(keyed('s' + first.id, html`<li class="service"><span>${who && said.indexOf(who) === 0
         ? html`<a href="${senderInfo(first, opts.back || '/chat/' + chat.id)}" class="service-who">${who}</a>${said.slice(who.length)}`
         : said}</span></li>`));

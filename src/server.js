@@ -12,7 +12,7 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
-const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker, packCover } = require('./views/stickers');
+const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker, packCover, animatedEmoji } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
 const { esc } = require('./views/html');
@@ -39,7 +39,7 @@ const sharp = require('sharp');
 const { newGroupPage, newChannelPage } = require('./views/create');
 const prefs = require('./prefs');
 const Busboy = require('busboy');
-const { previewText, mediaPreview, contentText, serviceText } = require('./views/content');
+const { previewText, mediaPreview, contentText, serviceText, serviceOpts } = require('./views/content');
 const APP_VERSION = require('./version').VERSION;
 
 const cfg = config.load();
@@ -834,6 +834,11 @@ function voiceWaveform(b64) {
   return out;
 }
 
+// (1.5.0) Is it a channel (service messages are worded for one)?
+function isChannelChat(chat) {
+  return !!(chat && chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel);
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -925,7 +930,11 @@ function apiMessage(tg, chat, m, replies) {
     senderPhoto: apiFileUrl(tg.senderPhoto(m)),
     photo: photo,
     album: photo ? album : '',
-    service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m)).trim() : null,
+    // 1.5.0: a lone animated emoji, { w, h, still, anim (plays once),
+    // emoji }; the app shows it big unless its setting says small (the
+    // text is the emoji).
+    animoji: animatedEmoji(m.content) || undefined,
+    service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m), tg, serviceOpts(m, { channel: isChannel })).trim() : null,
     edited: !!m.edit_date,
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
     read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id,
@@ -1612,7 +1621,7 @@ async function apiTopics(tg, chat, version) {
       if (msg) {
         const media = mediaPreview(msg);
         const service = contentText(msg.content) === null;
-        preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '');
+        preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });
       }
       return {
         id: t.info.forum_topic_id,
@@ -1724,7 +1733,7 @@ function apiChat(tg, chat, key) {
       thumb = { mini: media.mini && media.mini.data ? media.mini.data : '', src: apiFileUrl(media.file) };
     }
     const service = contentText(msg.content) === null;
-    preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '');
+    preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });
   } else if (tg.chatSubtitle) {
     preview = tg.chatSubtitle(chat);
   }
@@ -2934,7 +2943,8 @@ app.get('/sticker/:id', async function (req, res) {
   const input = path.resolve(file.local.path);
   if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
   const side = req.query.s === '128' ? 128 : 300;
-  const img = await media.stickerImage(req.rgSession.dir, file.remote.unique_id, input, req.query.m === 'anim' ? 'anim' : 'still', side);
+  const mode = req.query.m === 'anim' || req.query.m === 'once' ? req.query.m : 'still';
+  const img = await media.stickerImage(req.rgSession.dir, file.remote.unique_id, input, mode, side);
   if (!img) return res.status(415).end();
   const stable = typeof req.query.u === 'string' && req.query.u === file.remote.unique_id;
   res.set('Cache-Control', stable ? 'private, max-age=31536000' : 'no-store');

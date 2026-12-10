@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.5.0
+
+Service messages and animated emoji. (Needs server 1.5.0.)
+
+- Every kind of service message has its own line: gifts, Premium and
+  Stars gifts, giveaways and their winners, video chats (started,
+  scheduled, ended with their length, invitations), group calls, boosts,
+  payments and refunds, checklists, poll options, topics (renamed,
+  closed, reopened), auto-delete timers, themes and backgrounds, content
+  protection, owner changes, bots, expired photos and videos... with the
+  people in them by name ("Alice added Bob and Carol", "Bob removed
+  you"), and channel wording where it differs ("Channel name changed
+  to..."). Calls say missed, declined or cancelled, or their length.
+- A message that is just one emoji shows it big and animated, like
+  Telegram (`animoji` on the message: a still and a GIF that plays once;
+  shown like a sticker by `withBigEmoji:`, `once` in `showSticker`). A
+  tap plays it again; beside it opens the menu. Settings > Appearance >
+  Big animated emoji turns it off (`RGTheme smallEmoji`): a normal emoji
+  then. Emoji with a skin tone stay normal emoji (Telegram's apps recolor
+  those animations themselves).
+- Animated (Lottie) stickers move like video stickers (the server draws
+  them).
+
 ## 1.4.4
 
 Fixes. (Needs server 1.4.4.)
