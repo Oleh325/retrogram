@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <CoreText/CoreText.h>
 
 // Formatted message text (app 0.5.5), drawn with CoreText: iOS 6's labels
 // can't say which character a tap hit (NSLayoutManager came with iOS 7),
@@ -34,11 +35,19 @@
 // placeholder character's room. iOS 6's text engine took ~30 ms to measure
 // each emoji (a message of 140 took 5 s) and shows new ones as boxes.
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities emoji:(NSArray *)emoji font:(UIFont *)font color:(UIColor *)color;
+// 1.6.2 (the chat list): plain text in a font by name, with spans
+// [offset, length, UIColor or font name] (offsets in `text`, applied
+// before the emoji are put in) and the API's emoji.
++ (NSAttributedString *)plain:(NSString *)text emoji:(NSArray *)emoji font:(NSString *)fontName size:(CGFloat)size
+                        color:(UIColor *)color spans:(NSArray *)spans;
 // Its layout within width, made once and kept with the row: size (CGSize,
 // whole points), single (one line's width, else -1), lastW (the last
 // line's width), decor, and frame (CoreText's, which the view draws).
 + (NSDictionary *)layout:(NSAttributedString *)text width:(CGFloat)width;
 - (void)setText:(NSAttributedString *)text layout:(NSDictionary *)layout;
+// One CoreText line's emoji pictures, for other views drawing such text
+// (1.6.2, RGRichLabel); origin in view coordinates, y = the baseline.
++ (void)drawEmojiIn:(CTLineRef)line origin:(CGPoint)origin view:(UIView *)view;
 // Is there a link or a hidden spoiler at this point (so a tap is ours)?
 - (BOOL)isActiveAt:(CGPoint)point;
 @end

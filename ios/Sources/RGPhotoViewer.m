@@ -202,6 +202,27 @@ static const CGFloat kGap = 20;   // between pages while swiping
     return self;
 }
 
++ (void)showPhotosOfChat:(long long)chatId fallback:(NSDictionary *)fallback from:(UIViewController *)vc {
+    static BOOL asking;
+    if (asking) return;   // (a second tap while the list comes)
+    asking = YES;
+    __weak UIViewController *weakVC = vc;
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/photos", chatId] done:^(NSInteger status, id json, NSString *error) {
+        asking = NO;
+        UIViewController *from = weakVC;
+        if (!from || from.presentedViewController || !from.view.window) return;
+        NSMutableArray *items = [NSMutableArray array];
+        NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"items"] isKindOfClass:[NSArray class]] ? json[@"items"] : nil;
+        for (NSDictionary *i in list) {
+            if ([i isKindOfClass:[NSDictionary class]] && [i[@"full"] isKindOfClass:[NSString class]] && [i[@"full"] length]) [items addObject:i];
+        }
+        if (!items.count && [fallback[@"full"] length]) [items addObject:fallback];
+        if (!items.count) return;
+        RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithItems:items index:0];
+        [from presentViewController:viewer animated:YES completion:nil];
+    }];
+}
+
 - (void)held:(UILongPressGestureRecognizer *)press {
     if (press.state != UIGestureRecognizerStateBegan || !self.onHold || self.rgIndex >= (NSInteger)self.rgItems.count) return;
     NSDictionary *item = self.rgItems[self.rgIndex];

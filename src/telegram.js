@@ -1054,6 +1054,35 @@ function create(cfg, dir) {
       }
     },
 
+    // A chat's pictures for the viewer (1.6.2), newest first, at most 100:
+    // a person's profile photos; a group's or channel's photo changes
+    // (else its current photo). [{ full, small }] (file objects).
+    async chatPhotos(chat) {
+      const pick = function (p) {
+        const sizes = ((p && p.sizes) || []).filter(function (s) { return s.photo; })
+          .sort(function (a, b) { return a.width - b.width; });
+        return sizes.length ? { full: sizes[sizes.length - 1].photo, small: sizes[0].photo } : null;
+      };
+      const current = chat.photo ? [{ full: chat.photo.big, small: chat.photo.small }] : [];
+      try {
+        if (chat.type && chat.type._ === 'chatTypePrivate') {
+          const r = await client.invoke({ _: 'getUserProfilePhotos', user_id: chat.type.user_id, offset: 0, limit: 100 });
+          const list = r.photos.map(pick).filter(Boolean);
+          return list.length ? list : current;
+        }
+        const r = await client.invoke({
+          _: 'searchChatMessages', chat_id: chat.id, query: '', from_message_id: 0, offset: 0, limit: 100,
+          filter: { _: 'searchMessagesFilterChatPhoto' }
+        });
+        const list = (r.messages || []).map(function (m) {
+          return m.content && m.content._ === 'messageChatChangePhoto' ? pick(m.content.photo) : null;
+        }).filter(Boolean);
+        return list.length ? list : current;
+      } catch (err) {
+        return current;
+      }
+    },
+
     async deleteProfilePhoto(id) {
       await client.invoke({ _: 'deleteProfilePhoto', profile_photo_id: id });
     },

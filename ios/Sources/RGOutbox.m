@@ -24,6 +24,7 @@ static NSString * const kQueueFile = @"queue.json";
 @property (nonatomic, strong) NSMutableDictionary *reads;   // "chat|thread" -> { chat, thread, upTo }
 @property (nonatomic, assign) BOOL readBusy;
 @property (nonatomic, strong) NSMutableDictionary *readDone; // "chat|thread" -> newest read (this run)
+@property (nonatomic, strong) NSMutableDictionary *localReads; // "chat|thread" -> { upTo, left, base } (1.6.2)
 @property (nonatomic, strong) NSMutableDictionary *sendingItem;
 @property (nonatomic, assign) NSTimeInterval retryDelay;
 @property (nonatomic, assign) BOOL retryScheduled;
@@ -427,6 +428,58 @@ static BOOL retryable(NSInteger status) {
         if ([self.readDone[key] longLongValue] > [out[@([key longLongValue])] longLongValue]) out[@([key longLongValue])] = self.readDone[key];
     }
     return out;
+}
+
+- (void)noteRead:(NSDictionary *)info base:(NSInteger)serverUnread {
+    long long chat = [info[@"chat"] longLongValue], upTo = [info[@"upTo"] longLongValue];
+    if (!chat || upTo <= 0) return;
+    if (!self.localReads) self.localReads = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%lld|%@", chat, [info[@"thread"] length] ? info[@"thread"] : @""];
+    NSDictionary *had = self.localReads[key];
+    // (A later read of the same stretch keeps the first base: the server's
+    // count from before any of it.)
+    NSInteger base = had && serverUnread >= [had[@"base"] integerValue] ? [had[@"base"] integerValue] : serverUnread;
+    if (had && [had[@"upTo"] longLongValue] > upTo) return;
+    self.localReads[key] = @{ @"upTo": @(upTo), @"left": @(MAX(0, [info[@"left"] integerValue])), @"base": @(base),
+                              @"newest": info[@"newest"] ?: @0 };
+}
+
+- (NSDictionary *)shownRow:(NSDictionary *)row thread:(NSString *)thread {
+    if (![row[@"id"] isKindOfClass:[NSNumber class]]) return row;
+    NSString *key = [NSString stringWithFormat:@"%@|%@", row[@"id"], thread ?: @""];
+    NSInteger unread = [row[@"unread"] integerValue];
+    NSDictionary *rec = self.localReads[key];
+    if (unread <= 0) {
+        if (rec) [self.localReads removeObjectForKey:key];
+        return row;
+    }
+    long long last = [row[@"lastId"] longLongValue], serverLine = [row[@"lastRead"] longLongValue];
+    NSInteger shown = unread;
+    long long upTo = 0;
+    if (rec) {
+        upTo = [rec[@"upTo"] longLongValue];
+        if ((serverLine && serverLine >= upTo) || unread < [rec[@"base"] integerValue]) {
+            [self.localReads removeObjectForKey:key];   // (the server caught up)
+            return row;
+        }
+        // What was left below the screen, plus what came since.
+        shown = MIN(unread, [rec[@"left"] integerValue] + MAX(0, unread - [rec[@"base"] integerValue]));
+        if (last && upTo >= last) shown = 0;
+    } else {
+        // (After a restart: only reads still on their way are known.)
+        upTo = [self.readDone[key] longLongValue];
+        for (NSDictionary *r in [self.reads allValues])
+            if ([[NSString stringWithFormat:@"%@|%@", r[@"chat"], r[@"thread"]] isEqual:key]) upTo = MAX(upTo, [r[@"upTo"] longLongValue]);
+        if (!(upTo && last && upTo >= last)) return row;
+        shown = 0;
+    }
+    if (shown == unread) return row;
+    NSMutableDictionary *m = [row mutableCopy];
+    m[@"unread"] = @(shown);
+    // (The chat opens at our line, not the server's older one.)
+    m[@"lastRead"] = shown ? @(MAX(serverLine, upTo)) : @0;
+    m[@"server"] = row;
+    return m;
 }
 
 // One at a time; a read the server can't take now waits like a message.

@@ -2,15 +2,17 @@
 #import "RGTheme.h"
 #import "RGFormat.h"
 #import "RGImages.h"
+#import "RGRichLabel.h"
+#import "RGTextView.h"
 
 @interface RGChatCell ()
 @property (nonatomic, strong) UIImageView *rgAvatar;
 @property (nonatomic, copy) NSString *rgAvatarURL;
 @property (nonatomic, strong) UIImageView *rgOnlineDot;
-@property (nonatomic, strong) UILabel *rgTitle;
+@property (nonatomic, strong) RGRichLabel *rgTitle;   // (1.6.2: emoji as pictures)
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
-@property (nonatomic, strong) UILabel *rgPreview;
+@property (nonatomic, strong) RGRichLabel *rgPreview;
 @property (nonatomic, strong) UIImageView *rgThumb;   // a photo / video's picture before the preview (0.3.3)
 @property (nonatomic, copy) NSString *rgThumbURL;
 @property (nonatomic, strong) UIButton *rgBadge;
@@ -25,6 +27,20 @@
 static UIColor *gray(CGFloat v) { return [UIColor colorWithWhite:v alpha:1]; }
 static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6.2: and dark)
 
+
+// The API's emoji ranges moved by `by` (text put before them).
+static NSArray *shifted(NSArray *ranges, NSUInteger by) {
+    if (![ranges isKindOfClass:[NSArray class]]) return @[];
+    if (!by) return ranges;
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:ranges.count];
+    for (NSArray *e in ranges) {
+        if (![e isKindOfClass:[NSArray class]] || e.count < 4) continue;
+        NSMutableArray *m = [e mutableCopy];
+        m[0] = @([e[0] unsignedIntegerValue] + by);
+        [out addObject:m];
+    }
+    return out;
+}
 
 @implementation RGChatCell
 
@@ -75,12 +91,16 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
         // colors, which made the dot vanish for a moment on a tap.
         _rgOnlineDot = [[UIImageView alloc] initWithImage:[RGChatCell onlineDot]];
         _rgOnlineDot.frame = CGRectMake(48, 48, 14, 14);
-        _rgTitle = [self label:[UIFont boldSystemFontOfSize:16] color:RGColor(0x000000, 0xe8eaed)];
+        _rgTitle = [self rich];
+        _rgTitle.lineHeight = 20;
+        _rgTitle.ascent = 15;
         _rgTime = [self label:[UIFont systemFontOfSize:14] color:RGColor(0x8c8c8c, 0x8b96a2)];
         _rgTime.textAlignment = NSTextAlignmentRight;
         _rgTicks = [[UIImageView alloc] init];
-        _rgPreview = [self label:[UIFont systemFontOfSize:14] color:RGColor(0x808080, 0x8b96a2)];
-        _rgPreview.numberOfLines = 2;
+        _rgPreview = [self rich];
+        _rgPreview.lines = 2;
+        _rgPreview.lineHeight = 18;
+        _rgPreview.ascent = 13;
         _rgBadge = [self pill];
 
         // ♥ (0.7.5): new reactions to ours, a red badge with a white heart.
@@ -109,6 +129,12 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     l.textColor = color;
     l.backgroundColor = rowColor(); // opaque: cheaper to scroll
     l.highlightedTextColor = [UIColor whiteColor];
+    return l;
+}
+
+- (RGRichLabel *)rich {
+    RGRichLabel *l = [[RGRichLabel alloc] initWithFrame:CGRectZero];
+    l.backgroundColor = rowColor();
     return l;
 }
 
@@ -143,7 +169,8 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(opaqueLabels) object:nil];
     if (blue) {
         self.rgClear = YES;
-        for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = [UIColor clearColor];
+        self.rgTime.backgroundColor = [UIColor clearColor];
+        for (RGRichLabel *l in @[self.rgTitle, self.rgPreview]) { l.highlighted = YES; l.backgroundColor = [UIColor clearColor]; }
     } else {
         [self performSelector:@selector(opaqueLabels) withObject:nil afterDelay:0.5];
     }
@@ -152,7 +179,8 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
 - (void)opaqueLabels {
     if (self.highlighted || self.selected) return;
     self.rgClear = NO;
-    for (UILabel *l in @[self.rgTitle, self.rgTime, self.rgPreview]) l.backgroundColor = rowColor();
+    self.rgTime.backgroundColor = rowColor();
+    for (RGRichLabel *l in @[self.rgTitle, self.rgPreview]) { l.highlighted = NO; l.backgroundColor = rowColor(); }
 }
 
 - (void)dealloc {
@@ -180,7 +208,8 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     }
     self.rgOnlineDot.hidden = ![chat[@"online"] boolValue];
 
-    self.rgTitle.text = title;
+    NSDictionary *emoji = [chat[@"emoji"] isKindOfClass:[NSDictionary class]] ? chat[@"emoji"] : nil;
+    self.rgTitle.text = [RGTextView plain:title emoji:emoji[@"title"] font:@"Helvetica-Bold" size:16 color:RGColor(0x000000, 0xe8eaed) spans:nil];
     self.rgTime.text = [RGFormat listTime:[chat[@"date"] doubleValue]];
     static UIImage *one, *two;
     if (!one) {
@@ -206,7 +235,6 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     NSDictionary *thumb = !draft && !topic && [chat[@"thumb"] isKindOfClass:[NSDictionary class]] ? chat[@"thumb"] : nil;
     self.rgThumb.hidden = !thumb;
     self.rgThumbURL = nil;
-    NSString *room = @"";
     if (thumb) {
         UIEdgeInsets corners = UIEdgeInsetsMake(3, 3, 3, 3);
         CGSize size = CGSizeMake(18, 18);
@@ -221,51 +249,66 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
                 if (image && me && [me.rgThumbURL isEqualToString:src]) me.rgThumb.image = image;
             }];
         }
-        CGFloat space = [@" " sizeWithFont:self.rgPreview.font].width;
-        NSUInteger n = (NSUInteger)ceilf(22 / MAX(space, 1.0f));
-        room = [@"" stringByPaddingToLength:n withString:@" " startingAtIndex:0];
     }
+    NSUInteger leadLength = 0;   // (where the thumbnail goes: after "Name: ", 1.6.2)
+    UIColor *grayText = RGColor(0x808080, 0x8b96a2);
+    // 1.6.2, like Telegram: the sender ("You" / a first name, groups only)
+    // white in the dark theme, light blue in the light one; the kind of
+    // message ("Photo", "Sticker", a file's name) blue; the text gray.
+    UIColor *whoColor = RGColor(0x3d95dd, 0xffffff);
+    UIColor *kindColor = RGColor(0x2481cc, 0x6fb0f0);
+    NSString *full;
+    NSArray *spans;
+    NSArray *ranges;
     if (draft) {
-        self.rgPreview.text = [@"Draft: " stringByAppendingString:draft];
+        full = [@"Draft: " stringByAppendingString:draft];
+        spans = @[@[@0, @6, [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]];
+        ranges = shifted(emoji[@"draft"], 7);
     } else {
-        self.rgPreview.text = [room stringByAppendingString:who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text];
+        NSString *lead = who.length ? [who stringByAppendingString:@": "] : @"";
+        full = [lead stringByAppendingString:text];
+        leadLength = lead.length;
+        for (NSArray *e in shifted(emoji[@"who"], 0)) leadLength -= MIN(leadLength, [e[1] unsignedIntegerValue] - 1);
+        NSInteger label = [chat[@"label"] isKindOfClass:[NSNumber class]] ? [chat[@"label"] integerValue] : 0;
+        NSMutableArray *sp = [NSMutableArray array];
+        if (lead.length) [sp addObject:@[@0, @(lead.length), whoColor]];
+        if (label > 0) [sp addObject:@[@(lead.length), @(label), kindColor]];
+        spans = sp;
+        NSMutableArray *r = [NSMutableArray arrayWithArray:shifted(emoji[@"who"], 0)];
+        [r addObjectsFromArray:shifted(emoji[@"preview"], lead.length)];
+        ranges = r;
     }
-    self.rgPreview.textColor = RGColor(0x808080, 0x8b96a2);
     if (topic) {
         NSString *line = [[topic componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
-        NSString *full = [NSString stringWithFormat:@"%@\n%@", line, self.rgPreview.text];
-        // (Each line ends in "..." on its own: the topic's and the message's.)
-        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-        style.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:full attributes:@{
-            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: RGColor(0x808080, 0x8b96a2),
-            NSParagraphStyleAttributeName: style }];
-        [a addAttribute:NSForegroundColorAttributeName value:RGColor(0x333333, 0xd0d6dc) range:NSMakeRange(0, line.length)];
-        self.rgPreview.attributedText = a;
-    }
-    if (draft) {
-        // Only "Draft:" is red; the text is gray like other previews (0.9.8).
-        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:self.rgPreview.text attributes:@{
-            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: RGColor(0x808080, 0x8b96a2) }];
-        [a addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1] range:NSMakeRange(0, 6)];
-        self.rgPreview.attributedText = a;
+        NSString *joint = @"\n";
+        full = [NSString stringWithFormat:@"%@%@%@", line, joint, full];
+        NSUInteger d = line.length + joint.length;
+        NSMutableArray *sp = [NSMutableArray arrayWithObject:@[@0, @(line.length), RGColor(0x333333, 0xd0d6dc)]];
+        for (NSArray *x in spans) [sp addObject:@[@([x[0] unsignedIntegerValue] + d), x[1], x[2]]];
+        spans = sp;
+        ranges = shifted(ranges, d);
     }
     // A search result (0.7.5): the words found in bold, like the website.
     NSString *match = [chat[@"match"] isKindOfClass:[NSString class]] ? chat[@"match"] : nil;
-    if (match.length && self.rgPreview.text.length) {
-        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:self.rgPreview.text attributes:@{
-            NSFontAttributeName: self.rgPreview.font, NSForegroundColorAttributeName: self.rgPreview.textColor }];
-        NSString *t = self.rgPreview.text;
-        NSRange r = NSMakeRange(0, t.length);
+    if (match.length && full.length) {
+        NSMutableArray *sp = [spans mutableCopy];
+        NSRange r = NSMakeRange(0, full.length);
         while (YES) {
-            NSRange found = [t rangeOfString:match options:NSCaseInsensitiveSearch range:r];
+            NSRange found = [full rangeOfString:match options:NSCaseInsensitiveSearch range:r];
             if (found.location == NSNotFound) break;
-            [a addAttributes:@{ NSFontAttributeName: [UIFont boldSystemFontOfSize:self.rgPreview.font.pointSize],
-                                NSForegroundColorAttributeName: RGColor(0x333333, 0xd0d6dc) } range:found];
-            r = NSMakeRange(NSMaxRange(found), t.length - NSMaxRange(found));
+            [sp addObject:@[@(found.location), @(found.length), @"Helvetica-Bold"]];
+            [sp addObject:@[@(found.location), @(found.length), RGColor(0x333333, 0xd0d6dc)]];
+            r = NSMakeRange(NSMaxRange(found), full.length - NSMaxRange(found));
         }
-        self.rgPreview.attributedText = a;
+        spans = sp;
     }
+    NSAttributedString *shown = [RGTextView plain:full emoji:ranges font:@"Helvetica" size:14 color:grayText spans:spans];
+    if (thumb) {
+        NSMutableAttributedString *withGap = [shown mutableCopy];
+        [withGap insertAttributedString:[RGRichLabel gap:22] atIndex:MIN(leadLength, withGap.length)];
+        shown = withGap;
+    }
+    self.rgPreview.text = shown;
 
     NSInteger unread = [chat[@"unread"] integerValue];
     BOOL muted = [chat[@"muted"] boolValue];
@@ -337,42 +380,51 @@ static UIColor *rowColor(void) { return RGColor(0xffffff, 0x1b2128); }   // (0.6
     [super layoutSubviews];
     CGFloat w = self.contentView.bounds.size.width;
     CGFloat left = self.rgNoAvatar ? 14 : 72;
+    // (1.6.2 tried shorter rows with one line of preview, like Telegram's:
+    // they looked worse, so two lines, top-aligned, as before.)
+    BOOL compact = NO;
+    CGFloat dy = compact ? 2 : 0;          // (the name line a bit lower)
+    CGFloat lineY = compact ? 33 : 38;     // the preview's line / the badges
+    self.rgAvatar.frame = CGRectMake(8, compact ? 5 : 9, 54, 54);
+    self.rgOnlineDot.frame = CGRectMake(48, compact ? 44 : 48, 14, 14);
     CGSize timeSize = [self.rgTime.text sizeWithFont:self.rgTime.font];
-    self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9, timeSize.width, 18);
+    self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9 + dy, timeSize.width, 18);
     CGSize tickSize = self.rgTicks.image ? self.rgTicks.image.size : CGSizeZero;
-    self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - (tickSize.width ? 4 : 0), 13, tickSize.width, tickSize.height);
+    self.rgTicks.frame = CGRectMake(CGRectGetMinX(self.rgTime.frame) - tickSize.width - (tickSize.width ? 4 : 0), 13 + dy, tickSize.width, tickSize.height);
     CGFloat titleRight = CGRectGetMinX(self.rgTicks.frame) - 6;
     // The name, then the mute icon right after it when muted.
     CGFloat titleW = titleRight - left - (self.rgMute.hidden ? 0 : 18);
-    titleW = MIN(titleW, ceilf([self.rgTitle.text sizeWithFont:self.rgTitle.font].width));
-    self.rgTitle.frame = CGRectMake(left, 8, titleW, 20);
-    self.rgMute.frame = CGRectMake(CGRectGetMaxX(self.rgTitle.frame) + 4, 11, 14, 14);
+    titleW = MIN(titleW, [self.rgTitle naturalWidth]);
+    self.rgTitle.frame = CGRectMake(left, 8 + dy, titleW, 20);
+    self.rgMute.frame = CGRectMake(CGRectGetMaxX(self.rgTitle.frame) + 4, 11 + dy, 14, 14);
 
-    // Badges on the right of the preview's lines.
+    // Badges on the right of the preview's line(s).
     CGFloat right = w - 8;
     if (!self.rgBadge.hidden) {
         CGSize s = [self.rgBadge sizeThatFits:CGSizeMake(80, 20)];
         CGFloat bw = MAX(20, s.width);
-        self.rgBadge.frame = CGRectMake(right - bw, 38, bw, 20);
+        self.rgBadge.frame = CGRectMake(right - bw, lineY, bw, 20);
         right -= bw + 4;
     }
     if (!self.rgPin.hidden) {
-        self.rgPin.frame = CGRectMake(right - 18, 40, 16, 16);
+        self.rgPin.frame = CGRectMake(right - 18, lineY + 2, 16, 16);
         right -= 22;
     }
     if (!self.rgMention.hidden) {
-        self.rgMention.frame = CGRectMake(right - 20, 38, 20, 20);
+        self.rgMention.frame = CGRectMake(right - 20, lineY, 20, 20);
         right -= 24;
     }
     if (!self.rgHeart.hidden) {
-        self.rgHeart.frame = CGRectMake(right - 20, 38, 20, 20);
+        self.rgHeart.frame = CGRectMake(right - 20, lineY, 20, 20);
         right -= 24;
     }
-    // (Top-aligned: a UILabel centers its text vertically.)
     CGFloat pw = right - left - 4;
-    CGSize ps = [self.rgPreview.text sizeWithFont:self.rgPreview.font constrainedToSize:CGSizeMake(pw, 36) lineBreakMode:NSLineBreakByTruncatingTail];
-    self.rgPreview.frame = CGRectMake(left, 29, pw, MIN(36, ceilf(ps.height)));
-    self.rgThumb.frame = CGRectMake(left, 29, 18, 18);
+    CGFloat py = compact ? lineY + 1 : 29;
+    self.rgPreview.lines = compact ? 1 : 2;
+    self.rgPreview.frame = CGRectMake(left, py, pw, compact ? 18 : 36);
+    CGRect gap = self.rgThumb.hidden ? CGRectNull : [self.rgPreview gapRect];
+    if (!CGRectIsNull(gap)) self.rgThumb.frame = CGRectMake(left + gap.origin.x, py + gap.origin.y, 18, 18);
+    else self.rgThumb.hidden = YES;
 }
 
 @end

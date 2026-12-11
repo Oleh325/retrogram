@@ -57,6 +57,13 @@ extern NSString * const RGAttachmentChanged;  // object: the attachment; userInf
 // The newest message read in a chat (whole chats), what the server may
 // not show yet: chat id -> id.
 - (NSDictionary *)readUpTo;
+// Read counts on the phone first (1.6.2). The chat posts RGChatRead; the
+// list notes it with the count the server showed then (`base`), and shows
+// each row through shownRow:thread:, which keeps our count (what's left
+// on screen, plus what came since) until the server has caught up: its
+// read line reaches ours, or its count goes below `base`.
+- (void)noteRead:(NSDictionary *)info base:(NSInteger)serverUnread;
+- (NSDictionary *)shownRow:(NSDictionary *)row thread:(NSString *)thread;
 @end
 
 // Posted by the chat: userInfo chat, thread, upTo, left (its unread

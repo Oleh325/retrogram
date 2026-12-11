@@ -11,6 +11,8 @@
 // A topic or a post's comments (0.7.5): thread = the API's query for it
 // ("topic=5", "thread=..&from=..&post=..").
 - (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread;
+// A topic opened from its row (1.6.2): where its unread line goes.
+- (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread lastRead:(long long)lastRead;
 // The screen a chat row opens: a forum's topics, else the chat.
 + (UIViewController *)screenFor:(NSDictionary *)chat;
 // Opens with a "Forward message" strip (0.4.1): sending forwards these.

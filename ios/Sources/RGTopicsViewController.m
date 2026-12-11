@@ -8,6 +8,7 @@
 #import "RGMedia.h"
 #import "RGTheme.h"
 #import "RGCache.h"
+#import "RGOutbox.h"
 
 @interface RGTopicsViewController ()
 @property (nonatomic, strong) NSDictionary *rgChat;
@@ -163,9 +164,32 @@ static BOOL forumsAsking;
     if (kept) [self showList:kept];
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
+    // Read counts on the phone first (1.6.2), like the chat list's.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(topicRead:) name:RGChatRead object:nil];
+}
+
+- (NSString *)threadOf:(NSDictionary *)row {
+    return [NSString stringWithFormat:@"topic=%@", row[@"topic"]];
+}
+
+- (NSDictionary *)shownAt:(NSInteger)i {
+    NSDictionary *row = self.rgTopics[i];
+    return [[RGOutbox shared] shownRow:row thread:[self threadOf:row]];
+}
+
+- (void)topicRead:(NSNotification *)n {
+    if (![n.userInfo[@"chat"] isEqual:self.rgChat[@"id"]] || ![n.userInfo[@"thread"] hasPrefix:@"topic="]) return;
+    NSInteger base = -1;
+    for (NSDictionary *row in self.rgTopics) {
+        if ([[self threadOf:row] isEqual:n.userInfo[@"thread"]]) { base = [row[@"unread"] integerValue]; break; }
+    }
+    if (base < 0) return;
+    [[RGOutbox shared] noteRead:n.userInfo base:base];
+    if (self.isViewLoaded) [self.tableView reloadData];
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     self.tableView.delegate = nil;
     self.tableView.dataSource = nil;
 }
@@ -241,18 +265,19 @@ static BOOL forumsAsking;
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     RGChatCell *cell = [tableView dequeueReusableCellWithIdentifier:@"topic"];
     if (!cell) cell = [[RGChatCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"topic"];
-    [cell showChat:self.rgTopics[indexPath.row]];
+    [cell showChat:[self shownAt:indexPath.row]];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSDictionary *t = self.rgTopics[indexPath.row];
+    NSDictionary *t = [self shownAt:indexPath.row];
     // The group's row (its picture in the header), titled by the topic.
     NSMutableDictionary *chat = [self.rgChat mutableCopy];
     chat[@"title"] = [t[@"name"] isKindOfClass:[NSString class]] ? t[@"name"] : @"";
     [chat removeObjectForKey:@"block"];   // (the topic's own comes with its answer)
-    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:[NSString stringWithFormat:@"topic=%@", t[@"topic"]]];
+    RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:[NSString stringWithFormat:@"topic=%@", t[@"topic"]]
+                                                                 lastRead:[t[@"lastRead"] longLongValue]];
     [self.navigationController pushViewController:vc animated:YES];
 }
 

@@ -143,6 +143,7 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) NSMutableArray *rgTiles;       // RGPhotoTile, reused
 @property (nonatomic, strong) UIImageView *rgPhotoPill;   // behind the time on a photo
 @property (nonatomic, strong) UILabel *rgName;
+@property (nonatomic, strong) UILabel *rgFwd;          // "Forwarded from X" (1.6.2)
 @property (nonatomic, strong) UIView *rgQuote;        // a reply's quote: bar, name, a line of the original
 @property (nonatomic, strong) UIView *rgQuoteBar;
 @property (nonatomic, strong) UILabel *rgQuoteName, *rgQuoteText;
@@ -160,7 +161,8 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
 @property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
 @property (nonatomic, strong) NSDictionary *rgMessage;
-@property (nonatomic, strong) UIView *rgNameTap;        // over the sender's name (0.9.8)
+@property (nonatomic, strong) UIView *rgNameTap;
+@property (nonatomic, strong) UIView *rgFwdTap;         // over "Forwarded from"'s name (1.6.2)        // over the sender's name (0.9.8)
 @property (nonatomic, strong) UIImageView *rgSticker;   // a sticker, no bubble (1.1.17)
 @property (nonatomic, strong) UILabel *rgStickerAlt;    // its emoji, when it can't be shown
 @property (nonatomic, copy) NSString *rgStickerURL;
@@ -213,6 +215,40 @@ static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
 
 static NSDictionary *replyOf(NSDictionary *m) {
     return [m[@"reply"] isKindOfClass:[NSDictionary class]] ? m[@"reply"] : nil;
+}
+
+// "Forwarded from <name>" (1.6.2): the original sender's name, or nil.
+static NSString *fwdOf(NSDictionary *m) {
+    return [m[@"fwd"] isKindOfClass:[NSString class]] && [m[@"fwd"] length] ? m[@"fwd"] : nil;
+}
+
+static UIFont *fwdFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
+
+// The header's lines over the content: the sender's name (row's `name`)
+// and "Forwarded from X", 17 pt each. Sets their frames from (x, y),
+// returns the height.
+static CGFloat headLines(NSMutableDictionary *row, NSDictionary *m, CGFloat x, CGFloat y, CGFloat w) {
+    CGFloat h = 0;
+    if ([row[@"name"] boolValue]) {
+        row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x, y, w, 17)];
+        h += 17;
+    }
+    if (fwdOf(m)) {
+        row[@"fwdFrame"] = [NSValue valueWithCGRect:CGRectMake(x, y + h, w, 17)];
+        h += 17;
+    } else {
+        [row removeObjectForKey:@"fwdFrame"];
+    }
+    return h;
+}
+
+// Their width (within inner).
+static CGFloat headWidth(NSDictionary *row, NSDictionary *m, CGFloat inner) {
+    CGFloat w = 0;
+    if ([row[@"name"] boolValue]) w = ceilf(widthOf(m[@"sender"], nameFont()));
+    NSString *fwd = fwdOf(m);
+    if (fwd) w = MAX(w, ceilf(widthOf(@"Forwarded from ", fwdFont()) + widthOf(fwd, nameFont())));
+    return MIN(inner, w);
 }
 
 // Ours sent: 1 or 2 ticks; else 0.
@@ -327,18 +363,22 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     // A video message with only a name or a reply's quote over it (1.6.1:
     // in groups and topics it had a bubble around it): the circle stays
     // bare, the name and quote go on a small bubble above, like a sticker's.
-    if (note && !hasCaption && !hasComments && (name || reply)) {
+    // (1.6.2: no sender name over a bare circle, as over stickers.)
+    if (note && !hasCaption && !hasComments && name) {
+        name = NO;
+        row[@"name"] = @NO;
+    }
+    BOOL head = name || fwdOf(m);
+    if (note && !hasCaption && !hasComments && (head || reply)) {
         CGFloat left = kSide + (withAvatar ? kAvatar + 6 : 0);
         CGFloat inner = MIN(kMaxBubble, maxW + 2 * kPhotoPad) - 2 * kPadX;
-        CGFloat w = name ? MIN(inner, ceilf(widthOf(m[@"sender"], nameFont()))) : 0;
+        CGFloat w = headWidth(row, m, inner);
         if (reply) w = MAX(w, quoteWidth(reply, inner));
         CGFloat hbw = MAX(w, 60) + 2 * kPadX;
         CGFloat hx = out ? width - kSide - hbw : left;
         CGFloat h = kPadY;
-        if (name) {
-            row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(hx + kPadX, y + h, hbw - 2 * kPadX, 17)];
-            h += 17 + (reply ? 2 : 0);
-        }
+        CGFloat hh = headLines(row, m, hx + kPadX, y + h, hbw - 2 * kPadX);
+        if (hh) h += hh + (reply ? 2 : 0);
         if (reply) {
             row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(hx + kPadX, y + h, hbw - 2 * kPadX, kQuoteH)];
             h += kQuoteH;
@@ -368,21 +408,20 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, CGRectGetMaxY(circle) - kAvatar, kAvatar, kAvatar)];
         return y + (last ? 4 : 0);
     }
-    if (name) {
-        row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, bw - 2 * kPadX, 17)];
-        y += kPadY + 17 + 2;
+    if (head) {
+        y += kPadY + headLines(row, m, x + kPadX, y + kPadY, bw - 2 * kPadX) + 2;
     }
     if (reply) {
-        if (!name) y += kPadY;
+        if (!head) y += kPadY;
         row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y, bw - 2 * kPadX, kQuoteH)];
         y += kQuoteH + kQuoteGap;
     }
-    if (!name && !reply) y += kPhotoPad;
+    if (!head && !reply) y += kPhotoPad;
     CGRect photoFrame = CGRectMake(x + kPhotoPad, y, pw, ph);
     y += ph;
     // A video message with nothing on it but reactions (1.1.18): no bubble,
     // the pills under the circle like a sticker's.
-    BOOL bareNote = note && !name && !reply && !hasCaption && !hasComments;
+    BOOL bareNote = note && !head && !reply && !hasCaption && !hasComments;
     if (hasCaption) {
         CGFloat inner = bw - 2 * kPadX;
         NSDictionary *layout = textLayout(row, caption, m, inner);
@@ -442,7 +481,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     CGFloat tl, tr, br, bl;
     if (out) { tl = in0; tr = first ? in0 : near; br = tailCorner ? 0 : (last ? in0 : near); bl = in0; }
     else     { tl = first ? in0 : near; tr = in0; br = in0; bl = tailCorner ? 0 : (last ? in0 : near); }
-    if (name || reply) tl = tr = 5;
+    if (head || reply) tl = tr = 5;
     if (hasCaption || hasComments || reacts) br = bl = 5;
     tl = MAX(tl, 2); tr = MAX(tr, 2); br = MAX(br, 2); bl = MAX(bl, 2);
     if (note) tl = tr = br = bl = pw / 2;
@@ -485,19 +524,20 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     row[@"time"] = time;
     row[@"noTail"] = @YES;
     CGFloat top = [row[@"first"] boolValue] ? 6 : 2, y = top;
-    BOOL name = [row[@"name"] boolValue];
+    // (1.6.2: no sender name over a sticker, like Telegram: alone it was a
+    // small bubble floating above it. A reply's quote still goes there.)
+    BOOL name = NO;
+    row[@"name"] = @NO;
     NSDictionary *reply = replyOf(m);
-    if (name || reply) {
+    if (name || reply || fwdOf(m)) {
         CGFloat inner = MIN(kMaxBubble, maxW) - 2 * kPadX;
-        CGFloat w = name ? MIN(inner, ceilf(widthOf(m[@"sender"], nameFont()))) : 0;
+        CGFloat w = headWidth(row, m, inner);
         if (reply) w = MAX(w, quoteWidth(reply, inner));
         CGFloat bw = MAX(w, 60) + 2 * kPadX;
         CGFloat bx = out ? width - kSide - bw : left;
         CGFloat h = kPadY;
-        if (name) {
-            row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(bx + kPadX, y + h, bw - 2 * kPadX, 17)];
-            h += 17 + (reply ? 2 : 0);
-        }
+        CGFloat hh = headLines(row, m, bx + kPadX, y + h, bw - 2 * kPadX);
+        if (hh) h += hh + (reply ? 2 : 0);
         if (reply) {
             row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(bx + kPadX, y + h, bw - 2 * kPadX, kQuoteH)];
             h += kQuoteH;
@@ -581,11 +621,8 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         CGFloat lineW = [layout[@"single"] floatValue];
         CGSize oneLine = CGSizeMake(lineW, 0);
         BOOL single = lineW >= 0;
-        CGFloat nameH = 0, nameW = 0;
-        if ([row[@"name"] boolValue]) {
-            nameH = 17;
-            nameW = MIN(inner, ceilf(widthOf(m[@"sender"], nameFont())));
-        }
+        CGFloat nameH = ([row[@"name"] boolValue] ? 17 : 0) + (fwdOf(m) ? 17 : 0);
+        CGFloat nameW = nameH ? headWidth(row, m, inner) : 0;
         NSDictionary *reply = replyOf(m);
         CGFloat quoteH = reply ? kQuoteH + kQuoteGap : 0;
         if (reply) nameW = MAX(nameW, quoteWidth(reply, inner));
@@ -652,7 +689,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         CGFloat top = [row[@"first"] boolValue] ? 6 : 2;
         CGRect bubble = CGRectMake(x, top, bw, bh);
         row[@"bubble"] = [NSValue valueWithCGRect:bubble];
-        row[@"nameFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY, bw - 2 * kPadX, nameH)];
+        headLines(row, m, x + kPadX, top + kPadY, bw - 2 * kPadX);
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH + mediaH, textW, textH)];
         if (media) {
             row[@"mediaFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH, bw - 2 * kPadX + 3, kMediaRowH)];
@@ -705,6 +742,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[RGTheme dark] ? [UIColor colorWithRed:60 / 255.0 green:76 / 255.0 blue:92 / 255.0 alpha:0.75]
             : [UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
+        _rgFwd = [self label:fwdFont()];
         _rgText = [[RGTextView alloc] initWithFrame:CGRectZero];
         _rgText.delegate = self;
         _rgTime = [self label:timeFont()];
@@ -743,7 +781,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         _rgDivider.textAlignment = NSTextAlignmentCenter;
         _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
         _rgDivider.backgroundColor = RGColor(0xeef2f5, 0x1b2128);
-        for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
+        for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgFwd, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
         // Over the bubble (added before it, the bubble hid it: 0.8.1's first build).
         [self.contentView insertSubview:_rgMediaRow aboveSubview:_rgText];
         _rgPills = [NSMutableArray array];
@@ -754,6 +792,10 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         _rgNameTap.backgroundColor = [UIColor clearColor];
         [_rgNameTap addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(senderTapped)]];
         [self.contentView addSubview:_rgNameTap];
+        _rgFwdTap = [[UIView alloc] init];
+        _rgFwdTap.backgroundColor = [UIColor clearColor];
+        [_rgFwdTap addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(fwdTapped)]];
+        [self.contentView addSubview:_rgFwdTap];
         _rgSticker = [[UIImageView alloc] init];
         _rgSticker.userInteractionEnabled = YES;
         _rgSticker.hidden = YES;
@@ -848,6 +890,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     self.rgMediaRow.hidden = YES;
     self.rgComments.hidden = YES;
     self.rgNameTap.hidden = YES;
+    self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;
     for (UIView *p in self.rgPills) p.hidden = YES;
     self.rgMessage = row[@"msg"];
@@ -856,13 +899,13 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         self.rgDivider.frame = CGRectMake(0, 4, self.contentView.bounds.size.width, kDividerH);
         self.rgDivider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         pill = NO;
-        for (UIView *v in @[self.rgPill, self.rgPillBack, self.rgBubble, self.rgText, self.rgTime, self.rgName, self.rgTicks,
+        for (UIView *v in @[self.rgPill, self.rgPillBack, self.rgBubble, self.rgText, self.rgTime, self.rgName, self.rgFwd, self.rgTicks,
                             self.rgTail, self.rgAvatar, self.rgPhotoPill, self.rgQuote]) v.hidden = YES;
         for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
         return;
     }
     self.rgPill.hidden = self.rgPillBack.hidden = !pill;
-    self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = pill;
+    self.rgBubble.hidden = self.rgText.hidden = self.rgTime.hidden = self.rgName.hidden = self.rgFwd.hidden = pill;
     self.rgTicks.hidden = YES;
     self.rgTail.hidden = YES;
     self.rgAvatar.hidden = YES;
@@ -1009,6 +1052,27 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         nf.size.width = MIN(nf.size.width, ceilf(widthOf(self.rgName.text, nameFont())) + 6);
         self.rgNameTap.frame = CGRectInset(nf, -4, -4);
         self.rgNameTap.hidden = NO;
+    }
+    NSString *fwd = fwdOf(m);
+    self.rgFwd.hidden = !fwd || !row[@"fwdFrame"];
+    if (!self.rgFwd.hidden) {
+        UIColor *color = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
+        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:[@"Forwarded from " stringByAppendingString:fwd]
+            attributes:@{ NSFontAttributeName: fwdFont(), NSForegroundColorAttributeName: color }];
+        [a addAttribute:NSFontAttributeName value:nameFont() range:NSMakeRange(15, fwd.length)];
+        self.rgFwd.attributedText = a;
+        self.rgFwd.frame = [row[@"fwdFrame"] CGRectValue];
+        // The name is tappable (as wide as it is); with no id (hidden by
+        // its owner, or a message kept from before 1.6.2) a tap does
+        // nothing rather than opening the menu.
+        {
+            CGRect ff = self.rgFwd.frame;
+            CGFloat lead = ceilf(widthOf(@"Forwarded from ", fwdFont()));
+            CGFloat w = MIN(ff.size.width - lead, ceilf(widthOf(fwd, nameFont())) + 6);
+            self.rgFwdTap.frame = CGRectInset(CGRectMake(ff.origin.x + lead, ff.origin.y, MAX(w, 0), ff.size.height), -4, -4);
+            self.rgFwdTap.hidden = NO;
+            [self.contentView bringSubviewToFront:self.rgFwdTap];
+        }
     }
     if (row[@"pillFrames"]) [self showPills:reactionsOf(m) frames:row[@"pillFrames"] out:out];
 }
@@ -1227,6 +1291,14 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
     if (![r[@"emoji"] isKindOfClass:[NSString class]]) return;
     long long mid = [self.rgMessage[@"reactId"] longLongValue] ?: [self.rgMessage[@"id"] longLongValue];
     if (mid) [self.rgDelegate messageCell:self react:r[@"emoji"] message:mid on:![r[@"chosen"] boolValue]];
+}
+
+// The original sender's info: the same opening as a sender's.
+- (void)fwdTapped {
+    NSDictionary *m = self.rgMessage;
+    if (![m[@"fwdId"] longLongValue]) return;
+    [self.rgDelegate messageCell:self openSender:@{ @"senderId": m[@"fwdId"], @"senderChat": @([m[@"fwdChat"] boolValue]),
+                                                    @"sender": m[@"fwd"] ?: @"" }];
 }
 
 - (void)senderTapped {

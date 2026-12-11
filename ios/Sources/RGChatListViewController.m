@@ -60,7 +60,6 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, assign) NSInteger rgHeldFolder;      // a held folder tab
 @property (nonatomic, strong) NSMutableDictionary *rgPreloadTried;   // chat id -> newest id asked for
 @property (nonatomic, assign) NSTimeInterval rgPreloadedAt;
-@property (nonatomic, strong) NSMutableDictionary *rgPartialReads;   // chat id -> RGChatRead's userInfo (1.4.4)
 @end
 
 // Results: a status row (Searching... / No results / an error), chats,
@@ -99,7 +98,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.rowHeight = 72;
+    self.tableView.rowHeight = kRGChatRowHeight;
     // 1.3.1: a chat's message waiting to be sent shows as its last one.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(outboxChanged) name:RGOutboxChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(chatRead:) name:RGChatRead object:nil];
@@ -386,7 +385,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [self performSelector:@selector(scrollQuiet) withObject:nil afterDelay:0.15 inModes:@[NSRunLoopCommonModes]];
     // Near the end: ask for the next batch.
     CGFloat left = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.size.height;
-    if (self.rgHasMore && !self.rgLoading && left < 72 * 8 && self.rgCount <= (NSInteger)self.rgChats.count) {
+    if (self.rgHasMore && !self.rgLoading && left < kRGChatRowHeight * 8 && self.rgCount <= (NSInteger)self.rgChats.count) {
         self.rgCount += kMore;
         [self load:YES];
     }
@@ -428,7 +427,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if ([self isResults:tableView] && (indexPath.section == kStatusSection || indexPath.section == kMoreSection)) return 48;
-    return 72;
+    return kRGChatRowHeight;
 }
 
 - (NSDictionary *)chatAt:(NSIndexPath *)indexPath in:(UITableView *)tableView {
@@ -611,25 +610,19 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // many are left (when the list's newest is the chat's).
 - (void)chatRead:(NSNotification *)n {
     if ([n.userInfo[@"thread"] length]) return;
-    if (!self.rgPartialReads) self.rgPartialReads = [NSMutableDictionary dictionary];
-    self.rgPartialReads[n.userInfo[@"chat"]] = n.userInfo;
+    // The server's count as it stands (the row it sent), as the base.
+    NSInteger base = -1;
+    for (NSDictionary *row in self.rgChats) {
+        NSDictionary *c = [row[@"server"] isKindOfClass:[NSDictionary class]] ? row[@"server"] : row;
+        if ([c[@"id"] isEqual:n.userInfo[@"chat"]]) { base = [c[@"unread"] integerValue]; break; }
+    }
+    if (base < 0) base = [n.userInfo[@"left"] integerValue];
+    [[RGOutbox shared] noteRead:n.userInfo base:base];
     [self outboxChanged];
 }
 
 - (NSDictionary *)withRead:(NSDictionary *)c reads:(NSDictionary *)reads {
-    NSInteger unread = [c[@"unread"] integerValue];
-    if (unread <= 0 || ![c[@"id"] isKindOfClass:[NSNumber class]]) return c;
-    long long last = [c[@"lastId"] longLongValue];
-    long long upTo = [reads[c[@"id"]] longLongValue];
-    NSDictionary *partial = self.rgPartialReads[c[@"id"]];
-    NSInteger shown = unread;
-    if (upTo && last && upTo >= last) shown = 0;
-    else if (partial && last && [partial[@"newest"] longLongValue] == last) shown = MIN(unread, [partial[@"left"] integerValue]);
-    if (shown == unread) return c;
-    NSMutableDictionary *m = [c mutableCopy];
-    m[@"unread"] = @(shown);
-    m[@"server"] = c;
-    return m;
+    return [[RGOutbox shared] shownRow:c thread:nil];   // (1.6.2: the rule lives there)
 }
 
 - (NSArray *)withQueued:(NSArray *)chats {
@@ -645,7 +638,12 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         NSMutableDictionary *m = [shownRow mutableCopy];
         m[@"server"] = c;
         m[@"preview"] = q[@"text"];
-        m[@"who"] = [c[@"saved"] boolValue] ? @"" : @"You";
+        m[@"who"] = [c[@"group"] boolValue] ? @"You" : @"";   // (1.6.2: groups only)
+        m[@"label"] = @0;
+        NSMutableDictionary *emoji = [c[@"emoji"] isKindOfClass:[NSDictionary class]] ? [c[@"emoji"] mutableCopy] : [NSMutableDictionary dictionary];
+        emoji[@"preview"] = @[];
+        emoji[@"who"] = @[];
+        m[@"emoji"] = emoji;
         m[@"date"] = q[@"date"];
         m[@"out"] = @YES;
         m[@"queued"] = [q[@"failed"] boolValue] ? @"failed" : @"sending";
@@ -989,7 +987,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 #pragma mark - search (0.5.5)
 
 - (void)searchDisplayController:(UISearchDisplayController *)controller didLoadSearchResultsTableView:(UITableView *)tableView {
-    tableView.rowHeight = 72;
+    tableView.rowHeight = kRGChatRowHeight;
     tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
     tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
 }

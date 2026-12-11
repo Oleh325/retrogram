@@ -162,10 +162,11 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 }
 
 - (void)photoTapped {
+    // 1.6.2: all their pictures, newest first, to swipe through.
     NSString *full = str(self.rgInfo[@"full"]);
-    if (!full.length) return;
-    RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithItems:@[@{ @"full": full, @"src": str(self.rgInfo[@"photo"]) }] index:0];
-    [self presentViewController:viewer animated:YES completion:nil];
+    NSString *small = str(self.rgInfo[@"photo"]).length ? str(self.rgInfo[@"photo"]) : str(self.rgChat[@"photo"]);
+    if (!full.length && !small.length) return;
+    [RGPhotoViewer showPhotosOfChat:[self chatId] fallback:full.length ? @{ @"full": full, @"src": small } : nil from:self];
 }
 
 // The rows, from the answer.

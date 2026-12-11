@@ -886,6 +886,25 @@ their own session.
   message with a name / quote is laid out like a sticker (`looseNote`).
   `[RGImages prioritize:]` is a ranking (`ranks`, `rankedNext`) that
   outlives the call, cleared when the sticker panel closes.
+- **1.6.2 (app):** chat rows (`apiChat`) carry `group`, `label` (how
+  many characters at the preview's start name the kind: "Photo", a
+  file's name; `listPreview` in server.js), `emoji` ({ title, who,
+  preview, draft } ranges) and `who` only in groups; `RGChatCell` draws
+  name and preview with `RGRichLabel` (CoreText lines, "..." at the end,
+  emoji through `[RGTextView drawEmojiIn:origin:view:]`, text built by
+  `[RGTextView plain:emoji:font:size:color:spans:]`). Local read counts:
+  `[RGOutbox noteRead:base:]` / `shownRow:thread:` (the list and
+  RGTopicsViewController, also the row's `lastRead`); topic rows carry
+  `lastRead` (`initWithChat:thread:lastRead:`). `fwd` on messages ->
+  `rgFwd` ("Forwarded from", `headLines` / `headWidth` in
+  RGMessageCell). No sender name over stickers and bare video messages.
+  `/api/v1/chat/:id/photos` (`tg.chatPhotos`) -> `[RGPhotoViewer
+  showPhotosOfChat:fallback:from:]` (the info's picture only; the
+  header's opens the info). `fwdId` / `fwdChat` make the forward's name
+  tappable (`rgFwdTap`). Rows stay 72 pt with two top-aligned
+  lines (shorter one-line rows were tried and looked worse, the user's
+  call); the thumbnail sits in a gap (`[RGRichLabel gap:]`, placed
+  by `gapRect`) after "Name: ".
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

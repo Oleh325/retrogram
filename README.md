@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.6.1**
+**Current version: 1.6.2**
 
 ## Features
 
@@ -75,8 +75,11 @@ light server-rendered HTML that works in Safari 6.
 - Create groups (pick members from your contacts) and channels, from the menu
 - Your profile photos: crop a new one before it's set ("Move and Scale"),
   browse all of them ("1 of 4", swipe), hold one to download or delete it
+- In the app, a chat's picture on its info opens all of a person's,
+  group's or channel's pictures to swipe through
 - Chat list photo/video messages show a small thumbnail with the caption
-- Chat list with last message ("You:" / sender name), time,
+- Chat list with last message ("You:" / sender name; in the app only in
+  groups, with kinds of messages and file names in blue), time,
   read ticks, pinned chats, and an unread badge (blue, or gray for muted
   chats), refreshed every few seconds
 - Chats: message bubbles grouped like Telegram (same sender, under 15 minutes
@@ -356,6 +359,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.6.2 | Chat list rows like Telegram's (no "You:" in private chats, kinds of messages and file names in blue, emoji as pictures); read counts on the phone first; topics open at their unread line; "Forwarded from" in the app (the name opens their info); profile picture galleries (on the info); no name bubble over stickers |
 | 1.6.1 | Search in "Forward to..." (the list filtered at once, then Telegram's search, archived chats too); in Select, holding and sliding selects every message slid over, scrolling slowly near the list's edges; deleting the album photo that has the caption moves the caption to a photo that stays; app: emoji are all Apple's current pictures from the pack (with `EMOJI_SET=apple` the pack has every emoji, also those iOS 6 has, e.g. its old 🔥), video messages with a name or reply over them have no bubble (groups, topics), the sticker panel's pictures load top-down, older messages no longer stay on the loader at the top |
 | 1.6.0 | App: Select in the message menu or by holding a message (check circles, up to 100 messages, an album's photos one by one) to forward them together, with a comment, or delete them (for everyone / for me where allowed); a message box of several lines that grows with the text (Return adds a line, Send sends); formatting before sending (select text, Format: Bold, Italic, Underline, Strikethrough, Spoiler, Monospace, Create Link..., Regular), kept when editing a message. Server: `entities` on the API's send and edit (`parseFormat`: only those kinds, http(s) links), a message's own formatting in `/msg/:mid`, `/api/v1/chat/:id/props?ids=` for a selection, id lists up to 100 |
 | 1.5.0 | Every kind of service message reads right (gifts, giveaways, video chats, boosts, payments, checklists, topics, auto-delete...) and names the people in it ("Alice added Bob and Carol"); calls say missed / declined / their length; a message that is one emoji shows it big and animated (Telegram's animation, playing once; a tap plays it again; the app has a setting for a normal emoji instead); animated (Lottie) stickers move, drawn on the server |

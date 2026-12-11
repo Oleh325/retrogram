@@ -288,9 +288,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread {
+    return [self initWithChat:chat thread:thread lastRead:0];
+}
+
+- (id)initWithChat:(NSDictionary *)chat thread:(NSString *)thread lastRead:(long long)lastRead {
     if ((self = [self initWithChat:chat])) {
         _rgThread = [thread copy];
-        _rgUnreadAfter = 0;   // (the row's line is the whole chat's)
+        // (The row's line is the whole chat's; a topic's comes from its
+        // own row (1.6.2), else it opened at the bottom, then jumped.)
+        _rgUnreadAfter = lastRead;
         if ([self isComments]) _rgTitleText = @"Comments";
     }
     return self;

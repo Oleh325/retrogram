@@ -3,6 +3,36 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.6.2
+
+Chat list rows like Telegram's, read counts on the phone first, profile
+pictures, "Forwarded from". (Needs server 1.6.2.)
+
+- Chat list rows: "You:" / a name only in groups (just the message in
+  private chats and channels), the name white (dark) / light blue
+  (light), the text gray, "Photo" / "Sticker" / "Album" / a file's name
+  (no "[File]") in blue. Names and previews draw emoji with the pack's
+  pictures like messages (`RGRichLabel`, CoreText; the API's `label`
+  and `emoji` on chat rows).
+- Read counts on the phone first: reading lowers a chat's or topic's
+  count at once and keeps it (what's left, plus what came since) until
+  the server has caught up (`[RGOutbox shownRow:thread:]`); a chat read
+  on the phone opens at our line, not the server's older one.
+- Topics open at their unread line at once (`lastRead` on topic rows);
+  before, they opened at the bottom, then jumped there.
+- "Forwarded from <name>" over forwarded messages (text, photos, video
+  messages, stickers), your own forwards included (`fwd` in the API).
+- Profile pictures: the picture on a chat's info opens all of them,
+  newest first, to swipe through (a person's profile photos; a group's
+  or channel's photo changes; `/api/v1/chat/:id/photos`). The header's
+  picture still opens the info.
+- The name in "Forwarded from" opens that person's (or chat's) info
+  (`fwdId` / `fwdChat`).
+- In groups a photo's thumbnail in the chat list comes after "Name:".
+- No sender's name over a sticker or a bare video message (it floated in
+  a small bubble above it); a reply's quote or a forward still goes
+  there.
+
 ## 1.6.1
 
 Fixes, search in Forward, selecting by sliding. (Needs server 1.6.1.)

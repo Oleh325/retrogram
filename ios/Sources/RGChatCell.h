@@ -3,6 +3,9 @@
 // A chat list row: avatar, name, time with ticks, two lines of preview,
 // unread badge (gray when muted), @ / pin. Drawn with plain views, no
 // shadows or transparency (scrolling on the 4S).
+// A chat row's height.
+#define kRGChatRowHeight 72
+
 @interface RGChatCell : UITableViewCell
 - (void)showChat:(NSDictionary *)chat;
 @end

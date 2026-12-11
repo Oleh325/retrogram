@@ -899,6 +899,15 @@ function isChannelChat(chat) {
   return !!(chat && chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel);
 }
 
+// Who a forwarded message came from, for the app's tap on the name.
+function fwdOrigin(o) {
+  if (!o) return { id: 0, chat: false };
+  if (o._ === 'messageOriginUser') return { id: o.sender_user_id, chat: false };
+  if (o._ === 'messageOriginChat') return { id: o.sender_chat_id, chat: true };
+  if (o._ === 'messageOriginChannel') return { id: o.chat_id, chat: true };
+  return { id: 0, chat: false };
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -984,6 +993,12 @@ function apiMessage(tg, chat, m, replies) {
     senderId: m.sender_id ? (m.sender_id.user_id || m.sender_id.chat_id || 0) : 0,
     // app 0.9.8: a chat posting as itself (its info is the chat's)
     senderChat: !!(m.sender_id && m.sender_id.chat_id),
+    // 1.6.2: "Forwarded from <fwd>" (ours too: "You" isn't Telegram's way,
+    // it names us), 'a hidden user' when Telegram doesn't say.
+    fwd: m.forward_info ? (tg.forwardedFrom(m) || 'a hidden user') : undefined,
+    // (its info: a person's id, or a chat's with fwdChat; 0 = hidden)
+    fwdId: m.forward_info ? fwdOrigin(m.forward_info.origin).id : undefined,
+    fwdChat: m.forward_info ? fwdOrigin(m.forward_info.origin).chat : undefined,
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
     text: sticker ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     media: playable,
@@ -1510,6 +1525,16 @@ app.post('/api/v1/chat/:id/scheduled/:mid/:action', async function (req, res) {
 
 // A chat's info (the website's /chat/:id/info): a user's details, or a
 // group's / channel's description, link and members.
+// 1.6.2: a chat's pictures for the app's viewer, newest first:
+// { items: [{ full, src }] }.
+app.get('/api/v1/chat/:id/photos', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  if (c.tg.isSavedMessages(c.chat)) return res.json({ items: [] });
+  const list = await c.tg.chatPhotos(c.chat);
+  res.json({ items: list.map(function (p) { return { full: apiFileUrl(p.full), src: apiFileUrl(p.small) }; }) });
+});
+
 app.get('/api/v1/chat/:id/info', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
@@ -1701,6 +1726,9 @@ async function apiTopics(tg, chat, version) {
         out: !!(msg && msg.is_outgoing),
         read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),
         unread: t.unread_count || 0,
+        // 1.6.2: where its "Unread messages" line goes, so the topic opens
+        // there at once (like a chat row's).
+        lastRead: t.unread_count > 0 ? t.last_read_inbox_message_id || 0 : 0,
         mentions: t.unread_mention_count || 0,
         reactions: t.unread_reaction_count || 0,
         muted: muted
@@ -1781,6 +1809,31 @@ app.post('/api/v1/folders/:id/delete', async function (req, res) {
   res.json({ ok: true });
 });
 
+function isGroupChat(chat) {
+  const t = chat.type ? chat.type._ : '';
+  return t === 'chatTypeBasicGroup' || (t === 'chatTypeSupergroup' && !chat.type.is_channel);
+}
+
+// The app's chat list preview (1.6.2): { text, label }, label = how many
+// characters at the start name the kind of message (blue): "Photo",
+// "Sticker", a file's name...; a caption follows (or replaces it for
+// photos and videos, which show their picture).
+function listPreview(msg, media) {
+  const c = msg.content;
+  const cap = c.caption && c.caption.text ? c.caption.text.replace(/\s+/g, ' ').trim() : '';
+  if (media) return cap ? { text: cap, label: 0 } : { text: media.text, label: media.text.length };
+  if (c._ === 'messageDocument') {
+    const name = (c.document && c.document.file_name) || 'File';
+    return { text: cap ? name + ', ' + cap : name, label: name.length };
+  }
+  const t = contentText(c) || '';
+  if (c._ === 'messageSticker') return { text: t, label: t.length };
+  const m = /^\[([^\]]+)\]\s*/.exec(t);
+  if (!m) return { text: t, label: 0 };
+  const rest = t.slice(m[0].length);
+  return { text: rest ? m[1] + ', ' + rest : m[1], label: m[1].length };
+}
+
 function apiChat(tg, chat, key) {
   const msg = chat.last_message;
   const saved = tg.isSavedMessages(chat);
@@ -1788,6 +1841,7 @@ function apiChat(tg, chat, key) {
   const draft = tg.draftOf ? tg.draftOf(chat) : null;
   const block = tg.postBlock(chat);
   let preview = '';
+  let label = 0;
   let thumb = null;
   if (msg) {
     const media = mediaPreview(msg);
@@ -1797,19 +1851,37 @@ function apiChat(tg, chat, key) {
     }
     const service = contentText(msg.content) === null;
     preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });
+    if (!service) {
+      const listed = listPreview(msg, media);
+      preview = listed.text;
+      label = listed.label;
+    }
   } else if (tg.chatSubtitle) {
     preview = tg.chatSubtitle(chat);
   }
+  preview = String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  label = Math.min(label, preview.length);
+  const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
+  // 1.6.2: "You:" / "Name:" only in groups, like Telegram (none in
+  // private chats or channels).
+  const who = msg && isGroupChat(chat) ? previewAuthor(chat, msg, tg, saved) : '';
+  const draftText = draft ? String(draft.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) : null;
   return {
     id: chat.id,
-    title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    title: title,
     saved: saved,
-    who: msg ? previewAuthor(chat, msg, tg, saved) : '',
-    preview: String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    group: isGroupChat(chat),
+    who: who,
+    preview: preview,
+    // 1.6.2: the first `label` characters of the preview are a kind of
+    // message ("Photo", "Sticker", a file's name), blue in the list; emoji
+    // ranges of the title / who / preview / draft (as on messages).
+    label: label,
+    emoji: { title: emojiRanges(title), who: emojiRanges(who), preview: emojiRanges(preview), draft: draftText ? emojiRanges(draftText) : [] },
     // 1.4.3: a forum's last message's topic (a line above the preview).
     topic: msg && tg.lastTopicName ? tg.lastTopicName(chat) : '',
     thumb: draft ? null : thumb,
-    draft: draft ? String(draft.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) : null,
+    draft: draftText,
     date: msg ? msg.date : 0,
     out: !!(msg && msg.is_outgoing && !saved),
     read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),

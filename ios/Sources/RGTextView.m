@@ -113,10 +113,39 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
 
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities emoji:(NSArray *)emoji font:(UIFont *)font color:(UIColor *)color {
     NSAttributedString *plain = [self text:text entities:entities font:font color:color];
+    return [self withEmoji:plain emoji:emoji size:font.pointSize];
+}
+
++ (NSAttributedString *)plain:(NSString *)text emoji:(NSArray *)emoji font:(NSString *)fontName size:(CGFloat)size
+                        color:(UIColor *)color spans:(NSArray *)spans {
+    text = text ?: @"";
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)fontName, size, NULL);
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
+        (NSString *)kCTFontAttributeName: (__bridge id)font,
+        (NSString *)kCTForegroundColorAttributeName: (__bridge id)color.CGColor }];
+    CFRelease(font);
+    for (NSArray *span in spans) {
+        if (![span isKindOfClass:[NSArray class]] || span.count < 3) continue;
+        NSUInteger o = [span[0] unsignedIntegerValue], l = [span[1] unsignedIntegerValue];
+        if (o >= text.length) continue;
+        l = MIN(l, text.length - o);
+        id v = span[2];
+        if ([v isKindOfClass:[UIColor class]]) {
+            [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(__bridge id)((UIColor *)v).CGColor range:NSMakeRange(o, l)];
+        } else if ([v isKindOfClass:[NSString class]]) {
+            CTFontRef f = CTFontCreateWithName((__bridge CFStringRef)v, size, NULL);
+            [s addAttribute:(NSString *)kCTFontAttributeName value:(__bridge id)f range:NSMakeRange(o, l)];
+            CFRelease(f);
+        }
+    }
+    return [self withEmoji:s emoji:emoji size:size];
+}
+
++ (NSAttributedString *)withEmoji:(NSAttributedString *)plain emoji:(NSArray *)emoji size:(CGFloat)pointSize {
     if (![emoji isKindOfClass:[NSArray class]] || !emoji.count) return plain;
     BOOL all = emoji.count > 8;
     NSMutableAttributedString *s = [plain mutableCopy];
-    CGFloat side = emojiSide(font.pointSize);
+    CGFloat side = emojiSide(pointSize);
     CTRunDelegateRef delegate = emojiDelegate(side);
     // From the end, so earlier offsets stay right.
     for (NSArray *e in [emoji reverseObjectEnumerator]) {
@@ -336,37 +365,46 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
 - (void)drawEmoji {
     if (!self.rgHasEmoji) return;
     [self eachLine:^(CTLineRef line, CGPoint origin) {
-        CFArrayRef runs = CTLineGetGlyphRuns(line);
-        for (CFIndex k = 0; k < CFArrayGetCount(runs); k++) {
-            CTRunRef run = CFArrayGetValueAtIndex(runs, k);
-            NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(run);
-            NSString *pic = attrs[RGEmojiPic];
-            NSString *native = attrs[RGEmojiNative];
-            if (!pic && !native) continue;
-            CTFontRef font = (__bridge CTFontRef)attrs[(NSString *)kCTFontAttributeName];
-            CGFloat side = emojiSide(font ? CTFontGetSize(font) : 16);
-            CFRange r = CTRunGetStringRange(run);
-            for (CFIndex i = 0; i < r.length; i++) {
-                CGFloat x = CTLineGetOffsetForStringIndex(line, r.location + i, NULL);
-                CGRect box = CGRectMake(origin.x + x, origin.y - roundf(side * 0.8f), side, side);
-                CGSize size = CGSizeMake(side, side);
-                if (native) {
-                    [nativeEmoji(native, side) drawInRect:box];
-                    continue;
-                }
-                UIImage *image = [RGImages cachedSticker:pic size:size];
-                if (image) { [image drawInRect:box]; continue; }
-                __weak RGTextView *weakSelf = self;
-                NSAttributedString *mine = self.text;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [RGImages sticker:pic size:size done:^(UIImage *got) {
-                        RGTextView *me = weakSelf;
-                        if (got && me && me.text == mine) [me setNeedsDisplay];
-                    }];
-                });
-            }
-        }
+        [RGTextView drawEmojiIn:line origin:origin view:self];
     }];
+}
+
+// One line's emoji pictures (1.6.2: also the chat list's names and
+// previews); origin in view coordinates (y = the baseline). A picture not
+// loaded yet is asked for, and the view drawn again when it comes.
++ (void)drawEmojiIn:(CTLineRef)line origin:(CGPoint)origin view:(UIView *)view {
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex k = 0; k < CFArrayGetCount(runs); k++) {
+        CTRunRef run = CFArrayGetValueAtIndex(runs, k);
+        NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(run);
+        NSString *pic = attrs[RGEmojiPic];
+        NSString *native = attrs[RGEmojiNative];
+        if (!pic && !native) continue;
+        CTFontRef font = (__bridge CTFontRef)attrs[(NSString *)kCTFontAttributeName];
+        CGFloat side = emojiSide(font ? CTFontGetSize(font) : 16);
+        CFRange r = CTRunGetStringRange(run);
+        for (CFIndex i = 0; i < r.length; i++) {
+            CGFloat x = CTLineGetOffsetForStringIndex(line, r.location + i, NULL);
+            CGRect box = CGRectMake(origin.x + x, origin.y - roundf(side * 0.8f), side, side);
+            CGSize size = CGSizeMake(side, side);
+            if (native) {
+                [nativeEmoji(native, side) drawInRect:box];
+                continue;
+            }
+            UIImage *image = [RGImages cachedSticker:pic size:size];
+            if (image) { [image drawInRect:box]; continue; }
+            __weak UIView *weakView = view;
+            id mine = [view respondsToSelector:@selector(text)] ? [(id)view text] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [RGImages sticker:pic size:size done:^(UIImage *got) {
+                    UIView *me = weakView;
+                    if (!got || !me) return;
+                    if (mine && [me respondsToSelector:@selector(text)] && (id)[(id)me text] != mine) return;
+                    [me setNeedsDisplay];
+                }];
+            });
+        }
+    }
 }
 
 - (void)setQuoteColor:(UIColor *)color {

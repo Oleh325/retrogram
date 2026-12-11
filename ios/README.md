@@ -4,7 +4,7 @@ A native UIKit app for iOS 6 (armv7, iPhone 3GS to 5), sideloaded on
 jailbroken phones. It talks to a Retrogram server, which does the Telegram
 work as it does for the website.
 
-Status: 1.6.1 (the same version as the website), selecting messages, a box of several lines with formatting, service messages, big animated emoji, search in a chat, mentions, offline sending, pinned messages, stickers and GIFs, sending photos and videos, chat info, reactions, scheduled messages, drafts, videos, GIFs, voice messages, music and files, folders and the archive, mentions, topics and comments, settings, photos and albums, replies and the message menu, search, the menu, formatted text and links, Join / Mute.
+Status: 1.6.2 (the same version as the website), profile picture galleries, "Forwarded from", selecting messages, a box of several lines with formatting, service messages, big animated emoji, search in a chat, mentions, offline sending, pinned messages, stickers and GIFs, sending photos and videos, chat info, reactions, scheduled messages, drafts, videos, GIFs, voice messages, music and files, folders and the archive, mentions, topics and comments, settings, photos and albums, replies and the message menu, search, the menu, formatted text and links, Join / Mute.
 
 ## Building (Linux / WSL)
 
