@@ -5,6 +5,7 @@
 #import "RGChatCell.h"
 #import "RGSnow.h"
 #import "RGDrag.h"
+#import <QuartzCore/QuartzCore.h>
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 #import "RGChatViewController.h"
@@ -25,6 +26,12 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, strong) RGRowDrag *rgDrag;      // a pinned chat being moved (1.7.0)
 @property (nonatomic, assign) CGPoint rgHoldStart;
 @property (nonatomic, strong) UILongPressGestureRecognizer *rgHold;   // the list's (a chat held)
+@property (nonatomic, strong) UIPanGestureRecognizer *rgSwipe;         // 1.7.1: folders, or a chat's action
+@property (nonatomic, weak) UITableViewCell *rgSwipeCell;
+@property (nonatomic, strong) UIView *rgSwipeBack;
+@property (nonatomic, assign) NSInteger rgAllUnread;
+@property (nonatomic, assign) NSInteger rgSlideIn;            // rows of the next list come in from: 1 right, -1 left
+@property (nonatomic, assign) NSTimeInterval rgSlideAt;
 @property (nonatomic, strong) NSMutableArray *rgTabOrder;  // folder tab buttons while one is dragged (1.7.0)
 @property (nonatomic, assign) CGFloat rgTabGrab;            // finger to the dragged tab's center
 @property (nonatomic, assign) BOOL rgTabDragged;
@@ -120,6 +127,14 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     hold.delegate = self;
     self.rgHold = hold;
     [self.tableView addGestureRecognizer:hold];
+    // Swiping sideways (1.7.1): to the next / previous folder, or a chat's
+    // action (Settings > Chat List). The list's scrolling waits until it
+    // isn't a sideways swipe.
+    UIPanGestureRecognizer *swipe = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];
+    swipe.delegate = self;
+    self.rgSwipe = swipe;
+    [self.tableView addGestureRecognizer:swipe];
+    [self.tableView.panGestureRecognizer requireGestureRecognizerToFail:swipe];
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
     if (self.rgArchiveScreen) {
@@ -355,6 +370,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSArray *chats = [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[];
     [self takeLists:json];
     [self swapChats:[self withArchiveRow:chats]];
+    if (self.rgSlideIn && chats.count) [self slideRowsIn];   // (1.7.1: a folder swipe's rows)
     // (Only All is kept on the phone, with its tabs and archive row.)
     if (!self.rgList) {
         NSMutableDictionary *keep = [@{ @"chats": chats, @"hasMore": @([json[@"hasMore"] boolValue]) } mutableCopy];
@@ -636,7 +652,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (self.rgArchiveScreen || self.rgTabOrder) return;   // (not while a tab is dragged)
     NSArray *folders = [json[@"folders"] isKindOfClass:[NSArray class]] ? json[@"folders"] : @[];
     self.rgArchive = [json[@"archive"] isKindOfClass:[NSDictionary class]] ? json[@"archive"] : nil;
-    if (![folders isEqual:self.rgFolders]) {
+    NSInteger allUnread = [json[@"allUnread"] integerValue];
+    if (![folders isEqual:self.rgFolders] || allUnread != self.rgAllUnread) {
+        self.rgAllUnread = allUnread;
         self.rgFolders = folders;
         // The folder shown is gone: back to All.
         BOOL found = !self.rgList;
@@ -807,7 +825,27 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         [b setTitle:name forState:UIControlStateNormal];
         [b setTitleColor:on ? RGColor(0x2481cc, 0x6fb0f0) : RGColor(0x6d7884, 0x8b96a2) forState:UIControlStateNormal];
         CGFloat w = ceilf([name sizeWithFont:b.titleLabel.font].width) + 24;
+        // (1.7.1) Its unread chats with notifications on, in a pill after
+        // the name: blue on the folder shown, gray on the others.
+        NSInteger unread = [fo[@"id"] integerValue] ? [fo[@"unread"] integerValue] : self.rgAllUnread;
+        UILabel *pill = nil;
+        if (unread > 0) {
+            pill = [[UILabel alloc] init];
+            pill.text = unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread];
+            pill.font = [UIFont boldSystemFontOfSize:11];
+            pill.textColor = RGColor(0xffffff, 0x1b2128);
+            pill.textAlignment = NSTextAlignmentCenter;
+            pill.backgroundColor = [UIColor clearColor];
+            pill.layer.backgroundColor = (on ? RGColor(0x2481cc, 0x6fb0f0) : RGColor(0x9aa5b1, 0x6d7884)).CGColor;
+            pill.layer.cornerRadius = 8;
+            pill.userInteractionEnabled = NO;
+            CGFloat pw = MAX(16, ceilf([pill.text sizeWithFont:pill.font].width) + 9);
+            pill.frame = CGRectMake(w - 12 + 4, 11, pw, 16);
+            w += pw + 4;
+            b.titleEdgeInsets = UIEdgeInsetsMake(0, 0, 0, pw + 4);
+        }
         b.frame = CGRectMake(x, 0, w, 38);
+        if (pill) [b addSubview:pill];
         b.tag = [fo[@"id"] integerValue];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
         if (b.tag) {
@@ -1051,9 +1089,186 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // tabs, which float over the rows: once it had, the tab's own hold (a
 // drag, Edit Folder) couldn't start any more.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (g == self.rgSwipe) return [self swipeShouldBegin];
     if (g != self.rgHold) return YES;
     UIView *box = self.rgHeaderBox;
     return !(box && !box.hidden && CGRectContainsPoint(box.frame, [g locationInView:self.tableView]));
+}
+
+#pragma mark - swiping (1.7.1)
+
+- (BOOL)folderSwipes {
+    return [[RGTheme swipeAction] isEqual:@"folders"];
+}
+
+- (BOOL)swipeShouldBegin {
+    if (self.rgSearch.active || self.rgDrag.active || self.rgTabOrder) return NO;
+    UIPanGestureRecognizer *pan = self.rgSwipe;
+    CGPoint v = [pan velocityInView:self.tableView];
+    if (fabsf(v.x) < fabsf(v.y) * 1.5f) return NO;   // (a scroll)
+    CGPoint p = [pan locationInView:self.tableView];
+    UIView *box = self.rgHeaderBox;
+    if (box && !box.hidden && CGRectContainsPoint(box.frame, p)) return NO;   // (the tabs scroll sideways)
+    if ([self folderSwipes]) return self.rgFolders.count > 0 && !self.rgArchiveScreen;
+    if (v.x > 0) return NO;   // (a chat's action: to the left)
+    NSIndexPath *ip = [self.tableView indexPathForRowAtPoint:p];
+    if (!ip || ip.row >= (NSInteger)self.rgChats.count) return NO;
+    NSDictionary *row = self.rgChats[ip.row];
+    return [row[@"id"] isKindOfClass:[NSNumber class]] && ![row[@"archive"] boolValue];
+}
+
+- (void)swiped:(UIPanGestureRecognizer *)pan {
+    CGFloat dx = [pan translationInView:self.tableView].x;
+    if ([self folderSwipes]) {
+        if (pan.state != UIGestureRecognizerStateEnded || fabsf(dx) < 50) return;
+        [self stepFolder:dx < 0 ? 1 : -1];
+        return;
+    }
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        NSIndexPath *ip = [self.tableView indexPathForRowAtPoint:[pan locationInView:self.tableView]];
+        UITableViewCell *cell = ip ? [self.tableView cellForRowAtIndexPath:ip] : nil;
+        if (!cell || ip.row >= (NSInteger)self.rgChats.count) return;
+        self.rgHeld = self.rgChats[ip.row];
+        self.rgSwipeCell = cell;
+        NSArray *look = [self swipeLook:self.rgHeld];
+        UIView *back = [[UIView alloc] initWithFrame:cell.bounds];
+        back.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        back.backgroundColor = look[1];
+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(cell.bounds.size.width - 100, 0, 88, cell.bounds.size.height)];
+        label.text = look[0];
+        label.textAlignment = NSTextAlignmentRight;
+        label.textColor = [UIColor whiteColor];
+        label.font = [UIFont boldSystemFontOfSize:15];
+        label.backgroundColor = [UIColor clearColor];
+        [back addSubview:label];
+        [cell insertSubview:back aboveSubview:cell.backgroundView];
+        self.rgSwipeBack = back;
+        cell.contentView.backgroundColor = RGColor(0xffffff, 0x1b2128);   // (else the color shows between the labels)
+        return;
+    }
+    UITableViewCell *cell = self.rgSwipeCell;
+    if (!cell) return;
+    // Up to 100 pt freely, then slower.
+    CGFloat x = MIN(0, dx);
+    if (x < -100) x = -100 + (x + 100) / 3;
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        cell.contentView.transform = CGAffineTransformMakeTranslation(x, 0);
+        self.rgSwipeBack.alpha = MIN(1, -x / 70);
+        return;
+    }
+    BOOL act = pan.state == UIGestureRecognizerStateEnded && x <= -70;
+    UIView *back = self.rgSwipeBack;
+    self.rgSwipeBack = nil;
+    self.rgSwipeCell = nil;
+    [UIView animateWithDuration:0.2 animations:^{
+        cell.contentView.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL done) {
+        [back removeFromSuperview];
+        cell.contentView.backgroundColor = [UIColor clearColor];
+    }];
+    if (act) [self swipeAct:self.rgHeld];
+}
+
+// [title, color] of the swipe's action for a chat.
+- (NSArray *)swipeLook:(NSDictionary *)row {
+    NSString *a = [RGTheme swipeAction];
+    if ([a isEqual:@"pin"]) return @[[row[@"pinned"] boolValue] ? @"Unpin" : @"Pin", [RGFormat hex:0x4cae50]];
+    if ([a isEqual:@"read"]) return @[[self looksUnread:row] ? @"Read" : @"Unread", [RGFormat hex:0x3d95dd]];
+    if ([a isEqual:@"archive"]) return @[self.rgArchiveScreen ? @"Unarchive" : @"Archive", [RGFormat hex:0x8a96a3]];
+    if ([a isEqual:@"mute"]) return @[[row[@"muted"] boolValue] ? @"Unmute" : @"Mute", [RGFormat hex:0xef9a2c]];
+    return @[@"Delete", [RGFormat hex:0xe0453a]];
+}
+
+- (BOOL)looksUnread:(NSDictionary *)row {
+    return [row[@"unread"] integerValue] > 0 || [row[@"marked"] boolValue];
+}
+
+- (void)swipeAct:(NSDictionary *)row {
+    NSString *a = [RGTheme swipeAction];
+    NSString *base = [NSString stringWithFormat:@"/api/v1/chat/%@/", row[@"id"]];
+    void (^post)(NSString *, NSDictionary *) = ^(NSString *what, NSDictionary *fields) {
+        [[RGAPI shared] post:[base stringByAppendingString:what] fields:fields done:^(NSInteger status, id json, NSString *error) {
+            if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            self.rgVersion = nil;
+            [self load:YES];
+        }];
+    };
+    if ([a isEqual:@"pin"]) [self act:@"pin-chat" fields:@{ @"on": [row[@"pinned"] boolValue] ? @"0" : @"1" }];
+    else if ([a isEqual:@"read"]) post(@"read-state", @{ @"read": [self looksUnread:row] ? @"1" : @"0" });
+    else if ([a isEqual:@"archive"]) post(@"archive", @{ @"on": self.rgArchiveScreen ? @"0" : @"1" });
+    else if ([a isEqual:@"mute"]) post(@"mute", @{ @"mute": [row[@"muted"] boolValue] ? @"0" : @"1" });
+    else [self sheet:[NSString stringWithFormat:@"Delete %@? A group or channel is left.", [row[@"title"] description]]
+              actions:@[@[@"Delete", @"deleteHeld"]] destructive:nil];
+}
+
+- (void)deleteHeld {
+    NSDictionary *row = self.rgHeld;
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%@/delete-chat", row[@"id"]] fields:@{} done:^(NSInteger status, id json, NSString *error) {
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        self.rgVersion = nil;
+        [self load:YES];
+    }];
+}
+
+// The next (1) or previous (-1) folder tab, sliding in from that side.
+- (void)stepFolder:(NSInteger)step {
+    NSMutableArray *lists = [NSMutableArray arrayWithObject:[NSNull null]];
+    for (NSDictionary *f in self.rgFolders) [lists addObject:[NSString stringWithFormat:@"folder=%@", f[@"id"]]];
+    NSUInteger at = 0;
+    for (NSUInteger i = 1; i < lists.count; i++) if ([lists[i] isEqual:self.rgList]) at = i;
+    NSInteger to = (NSInteger)at + step;
+    if (to < 0 || to >= (NSInteger)lists.count) return;
+    // Only the rows move (the bar and tabs stay): a picture of the rows
+    // shown slides out, and the next list's rows slide in when they come.
+    UITableView *t = self.tableView;
+    UIImageView *old = [self rowsPicture];
+    id list = lists[to];
+    [self showList:list == [NSNull null] ? nil : list named:nil];
+    [self buildTabs];
+    CGFloat w = t.bounds.size.width;
+    if (old) {
+        old.frame = CGRectMake(0, t.contentOffset.y, old.bounds.size.width, old.bounds.size.height);
+        [t insertSubview:old belowSubview:self.rgHeaderBox];
+        [UIView animateWithDuration:0.25 animations:^{
+            old.frame = CGRectOffset(old.frame, step > 0 ? -w : w, 0);
+        } completion:^(BOOL done) { [old removeFromSuperview]; }];
+    }
+    self.rgSlideIn = step;
+    self.rgSlideAt = [NSDate timeIntervalSinceReferenceDate];
+    if (self.rgChats.count) [self slideRowsIn];   // (All: its kept rows are here at once)
+}
+
+// The visible rows (not the header over them), as one picture.
+- (UIImageView *)rowsPicture {
+    UITableView *t = self.tableView;
+    if (!t.visibleCells.count) return nil;
+    CGSize size = t.bounds.size;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    for (UITableViewCell *cell in t.visibleCells) {
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, cell.frame.origin.x, cell.frame.origin.y - t.contentOffset.y);
+        [cell.layer renderInContext:c];
+        CGContextRestoreGState(c);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    UIImageView *v = [[UIImageView alloc] initWithImage:image];
+    v.userInteractionEnabled = NO;
+    return v;
+}
+
+// The rows come in from the side a folder swipe went to (once, soon after).
+- (void)slideRowsIn {
+    NSInteger step = self.rgSlideIn;
+    self.rgSlideIn = 0;
+    if (!step || [NSDate timeIntervalSinceReferenceDate] - self.rgSlideAt > 3) return;
+    CGFloat w = self.tableView.bounds.size.width;
+    NSArray *cells = self.tableView.visibleCells;
+    for (UITableViewCell *cell in cells) cell.transform = CGAffineTransformMakeTranslation(step > 0 ? w : -w, 0);
+    [UIView animateWithDuration:0.25 animations:^{
+        for (UITableViewCell *cell in cells) cell.transform = CGAffineTransformIdentity;
+    }];
 }
 
 - (BOOL)pinnedRow:(NSInteger)row {

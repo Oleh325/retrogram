@@ -84,6 +84,7 @@ function create(cfg, dir) {
   const allLoaded = new Set(); // list keys TDLib said have no more chats to load
   let folders = []; // [{ id, name }] from updateChatFolders
   let mainListPosition = 0; // where "All" sits among the folder tabs
+  const unreadChats = new Map(); // list key -> unread chats with notifications on (1.7.1)
   // Folder id -> its pinned chat ids, in order, from the folder itself
   // (getChatFolder). Chat positions alone didn't show a folder's existing
   // pins (0.7.3), so the folder's own list decides. Cleared on
@@ -523,6 +524,16 @@ function create(cfg, dir) {
         break;
       }
 
+      // 1.7.1: Read / Unread by swiping, and the folder tabs' counts.
+      case 'updateChatIsMarkedAsUnread':
+        patch(u.chat_id, function (c) { c.is_marked_as_unread = u.is_marked_as_unread; });
+        break;
+
+      case 'updateUnreadChatCount':
+        unreadChats.set(listKey(u.chat_list), u.unread_unmuted_count || 0);
+        bump();
+        break;
+
       case 'updateChatReadInbox':
         patch(u.chat_id, function (c) {
           c.unread_count = u.unread_count;
@@ -555,16 +566,16 @@ function create(cfg, dir) {
     return list._ === 'chatListFolder' ? 'folder:' + list.chat_folder_id : list._;
   }
 
+  // Do two lists hold the same items (any order, no repeats)?
+  function sameItems(a, b) {
+    if (a.length !== b.length) return false;
+    const set = new Set(a.map(String));
+    return set.size === a.length && b.every(function (x) { return set.delete(String(x)); });
+  }
+
   // Chat lists are named by key: 'chatListMain', 'chatListArchive' or
   // 'folder:<id>' (like listKey). This is the TDLib chatList for a key.
-  // Do two lists hold the same items (any order, no repeats)?
-function sameItems(a, b) {
-  if (a.length !== b.length) return false;
-  const set = new Set(a.map(String));
-  return set.size === a.length && b.every(function (x) { return set.delete(String(x)); });
-}
-
-function chatListOf(key) {
+  function chatListOf(key) {
     if (key === 'chatListArchive') return { _: 'chatListArchive' };
     if (/^folder:\d+$/.test(key)) return { _: 'chatListFolder', chat_folder_id: Number(key.slice(7)) };
     return { _: 'chatListMain' };
@@ -2430,6 +2441,58 @@ function chatListOf(key) {
 
     getFolders() {
       return folders.slice();
+    },
+
+    // How many of a list's chats are unread, counting only ones with
+    // notifications on (1.7.1, the folder tabs' badges). TDLib's count
+    // (updateUnreadChatCount) when it sent one, else the chats loaded.
+    unreadChatCount(key) {
+      if (unreadChats.has(key)) return unreadChats.get(key);
+      let n = 0;
+      for (const c of chats.values()) {
+        if (!(c.positions || []).some(function (p) { return listKey(p.list) === key && p.order !== '0'; })) continue;
+        if ((c.unread_count > 0 || c.is_marked_as_unread) && !this.isMuted(c)) n++;
+      }
+      return n;
+    },
+
+    // Read (everything, and not marked unread any more) or marked unread
+    // (1.7.1, a swipe in the chat list).
+    async setChatRead(chatId, read) {
+      countAction();
+      const c = chats.get(chatId);
+      if (!c) return;
+      if (read) {
+        if (c.last_message) {
+          await client.invoke({ _: 'viewMessages', chat_id: chatId, message_ids: [c.last_message.id],
+            source: { _: 'messageSourceChatList' }, force_read: true });
+        }
+        if (c.unread_mention_count) await client.invoke({ _: 'readAllChatMentions', chat_id: chatId }).catch(function () {});
+        if (c.unread_reaction_count) await client.invoke({ _: 'readAllChatReactions', chat_id: chatId }).catch(function () {});
+      }
+      if (!!c.is_marked_as_unread !== !read) {
+        await client.invoke({ _: 'toggleChatIsMarkedAsUnread', chat_id: chatId, is_marked_as_unread: !read });
+      }
+    },
+
+    // Deletes a chat from the list (1.7.1): a private chat's history for
+    // us (the chat goes), a group or channel left. The owner of a group
+    // is refused (Telegram would want it deleted for everyone).
+    async deleteChat(chatId) {
+      const c = chats.get(chatId);
+      if (!c) return;
+      const t = c.type ? c.type._ : '';
+      if (t === 'chatTypePrivate' || t === 'chatTypeSecret') {
+        countAction();
+        await client.invoke({ _: 'deleteChatHistory', chat_id: chatId, remove_from_chat_list: true, revoke: false });
+        return;
+      }
+      if (!(await this.membership(c)).canLeave) throw new UserError('You can\'t leave this chat here.');
+      countAction();
+      await client.invoke({ _: 'leaveChat', chat_id: chatId });
+      if (t === 'chatTypeBasicGroup') {
+        await client.invoke({ _: 'deleteChatHistory', chat_id: chatId, remove_from_chat_list: true, revoke: false }).catch(function () {});
+      }
     },
 
     // A folder's name and chosen chats: { name, chatIds }, or null. Telegram

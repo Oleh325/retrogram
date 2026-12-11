@@ -197,10 +197,16 @@ static NSMutableSet *cancelledPhotos(void) {
 
 - (void)startByHand {
     // (1.4.4: a GIF's arrow loads the GIF itself, and its preview if
-    // that isn't there yet.)
-    if ([self.media[@"kind"] isEqual:@"gif"]) {
-        [[RGMedia shared] load:self.media byHand:YES];
-        if (self.rgShown || ![self.photo[@"src"] length]) { [self refreshMedia]; return; }
+    // that isn't there yet. 1.7.1: a video's too, once its preview shows;
+    // a video message's plays it once loaded.)
+    if (self.media) {
+        BOOL gif = [self.media[@"kind"] isEqual:@"gif"];
+        BOOL previewShown = self.rgShown || ![self.photo[@"src"] length];
+        if (gif || previewShown) {
+            if ([self isNote] && previewShown) [[RGMedia shared] play:self.media];
+            else [[RGMedia shared] load:self.media byHand:YES];
+            if (previewShown) { [self refreshMedia]; return; }
+        }
     }
     NSString *src = self.photo[@"src"];
     if (!src.length) return;
@@ -248,7 +254,8 @@ static NSMutableSet *cancelledPhotos(void) {
     NSString *file = [m fileFor:media];
     if (!file && [self isNote]) { [m play:media]; [self refreshMedia]; return; }   // (plays once loaded)
     if (!file) {
-        self.rgWantPlay = YES;
+        // (1.7.1: like Telegram, a tap on the arrow only downloads it; the
+        // play button then shows, and the next tap plays.)
         [m load:media byHand:YES];
         [self refreshMedia];
         return;
@@ -282,10 +289,11 @@ static NSMutableSet *cancelledPhotos(void) {
         self.rgLoader.rgState = RGLoaderLoading;
         self.rgPlay.hidden = YES;
     } else if (self.rgShown || ![self.photo[@"src"] length]) {
-        // (1.4.4: a GIF not on the phone yet shows the download arrow.)
-        self.rgLoader.rgState = gif && !file ? RGLoaderDownload : RGLoaderHidden;
+        // (1.4.4: a GIF not on the phone yet shows the download arrow;
+        // 1.7.1: videos and video messages too, the play mark once it's here.)
+        self.rgLoader.rgState = !file ? RGLoaderDownload : RGLoaderHidden;
         // GIFs: no play mark (the label says GIF); none while one plays.
-        self.rgPlay.hidden = gif || self.rgPlayer != nil;
+        self.rgPlay.hidden = gif || !file || self.rgPlayer != nil;
     }
     // GIFs and video messages loop silently in place (0.8.1): any GIF
     // that's on the phone, in view (1.1.18: not only with auto-download on).

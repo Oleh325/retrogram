@@ -934,6 +934,18 @@ their own session.
   couldn't, and it fired first, 0.45 s against 0.5). The
   server's `setPinOrder` / `setFolderOrder` / `setStickerSetOrder` take
   only the same items in a new order (`sameItems`), and count as actions.
+- **1.7.1 (app):** `[RGTheme swipeAction]` (`RGSwipeAction`: folders,
+  the default, or pin / read / archive / mute / delete; Settings > Chat
+  List). The chat list's `rgSwipe` pan (the table's pan waits for it to
+  fail; `swipeShouldBegin` takes only sideways moves outside the header)
+  steps folders (`stepFolder:`: only the rows slide, a picture of the old ones out (`rowsPicture`), the new ones in when they come (`slideRowsIn`); the bar and tabs stay) or slides a row's
+  `contentView` over its action (`swipeLook:`, done past 70 pt,
+  `swipeAct:`). Server: `tg.setChatRead` (viewMessages + read mentions /
+  reactions, `toggleChatIsMarkedAsUnread`), `tg.deleteChat` (private:
+  `deleteChatHistory` removing it; groups and channels left),
+  `tg.unreadChatCount(key)` (`updateUnreadChatCount`'s
+  unread_unmuted_count, else counted from loaded chats) on the API's
+  folders / `allUnread`; rows carry `marked` (`is_marked_as_unread`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -16,7 +16,13 @@
 + (BOOL)snowOn;           // the setting (on by default)
 + (void)setSnowOn:(BOOL)on;
 + (BOOL)snowNow;          // the setting, and it's the season
-+ (BOOL)snowSeason;       // December or January (the setting shows only then)
++ (BOOL)snowSeason;
+// Swiping in the chat list (1.7.1): @"folders" (the default: left / right
+// go to the next / previous folder), or swiping a chat to the left does
+// @"pin", @"read", @"archive", @"mute" or @"delete".
++ (NSString *)swipeAction;
++ (void)setSwipeAction:(NSString *)action;
++ (NSArray *)swipeActions;            // [[key, title]] for Settings       // December or January (the setting shows only then)
 @end
 
 // The color for the current theme (0xRRGGBB each). The same object comes

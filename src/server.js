@@ -418,7 +418,10 @@ app.get('/api/v1/chats', async function (req, res) {
   res.json({
     version: v,
     hasMore: !!hasMore,
-    folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name }; }),
+    // 1.7.1: unread = the tab's badge (unread chats with notifications on);
+    // allUnread for All's.
+    folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name, unread: tg.unreadChatCount('folder:' + f.id) }; }),
+    allUnread: tg.unreadChatCount('chatListMain'),
     archive: archive && archive.count ? { count: archive.count, unread: archive.unread, names: archive.names.filter(Boolean).join(', ') } : null,
     chats: tg.getChats(n, list.key).map(function (chat) { return apiChat(tg, chat, list.key); })
   });
@@ -1633,6 +1636,31 @@ app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
   });
 });
 
+// 1.7.1, swipes in the chat list: read=1 (all read) / read=0 (marked
+// unread), and deleting a chat (a private chat's history for us, a group
+// or channel left). { ok }.
+app.post('/api/v1/chat/:id/read-state', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  try {
+    await c.tg.setChatRead(c.chat.id, req.body.read === '1');
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/chat/:id/delete-chat', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  try {
+    await c.tg.deleteChat(c.chat.id);
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+  res.json({ ok: true });
+});
+
 // Leaves a group or channel (the info's menu): { ok }.
 app.post('/api/v1/chat/:id/leave', async function (req, res) {
   const c = await apiChatFor(req, res);
@@ -1924,6 +1952,7 @@ function apiChat(tg, chat, key) {
     date: msg ? msg.date : 0,
     out: !!(msg && msg.is_outgoing && !saved),
     read: !!(msg && msg.is_outgoing && chat.last_read_outbox_message_id >= msg.id),
+    marked: !!chat.is_marked_as_unread,   // (1.7.1: a blue dot without a count)
     unread: counts.unread || 0,
     mentions: counts.mentions || 0,
     reactions: counts.reactions || 0,
@@ -3844,7 +3873,10 @@ app.get('/api/v1/chat/:id/props', async function (req, res) {
 
 function quoteLine(m) {
   const media = mediaPreview(m);
-  return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim().slice(0, 100);
+  // (1.7.1: a file is just its name, no "[File]", in pins and quotes.)
+  const text = media ? media.text : previewText(m);
+  return String(m.content && m.content._ === 'messageDocument' ? String(text).replace(/^\[File\]\s*/, '') : text)
+    .replace(/\s+/g, ' ').trim().slice(0, 100);
 }
 
 // The @ button: the next unread mention of us in a chat (JSON { id, left }),

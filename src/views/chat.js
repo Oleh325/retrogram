@@ -243,7 +243,10 @@ function toUnits(messages) {
 // One-line description of a message, for reply quotes and the pinned banner.
 function quoteText(m) {
   const media = mediaPreview(m);
-  return String(media ? media.text : previewText(m)).replace(/\s+/g, ' ').trim();
+  // (1.7.1: a file is just its name, no "[File]".)
+  const text = media ? media.text : previewText(m);
+  return String(m.content && m.content._ === 'messageDocument' ? String(text).replace(/^\[File\]\s*/, '') : text)
+    .replace(/\s+/g, ' ').trim();
 }
 
 // The pinned bar under the header (1.2.0): the newest pin; app.js steps

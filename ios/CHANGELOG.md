@@ -3,6 +3,28 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.7.1
+
+Swipe gestures in the chat list, unread counts on the folder tabs.
+(Needs server 1.7.1.)
+
+- Swiping in the chat list (Settings > Chat List > Swipe Gesture, like
+  Telegram's): Change Folders, the default (swipe the list left / right
+  for the next / previous folder, sliding in), or swiping a chat to the
+  left for Pin, Read, Archive, Mute or Delete (its colored action shows
+  under the row; past 70 pt it's done). Read toggles: read all, or mark
+  unread (a blue badge without a count). Delete asks first; a group or
+  channel is left (`/api/v1/chat/:id/read-state`, `/delete-chat`).
+- Videos and video messages that aren't on the phone yet show the
+  download arrow instead of the play button (like GIFs since 1.4.4): a
+  tap downloads (the ring and ✕ meanwhile), then the play button shows
+  and the next tap plays; a video message plays once it's loaded.
+- A pinned file (and a reply to one) shows just its name, without
+  "[File]", in the pinned bar and in quotes (server).
+- Folder tabs (and All) show how many of their chats are unread, counting
+  only chats with notifications on (TDLib's `updateUnreadChatCount`;
+  `unread` on the API's folders, `allUnread`).
+
 ## 1.7.0
 
 Reordering by holding and dragging. (Needs server 1.7.0.)

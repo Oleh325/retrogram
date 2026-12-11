@@ -10,7 +10,7 @@
 
 static NSDictionary *lastSettings;
 
-enum { kProfileSection, kThemeSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
+enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
 @property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch;
@@ -110,6 +110,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == kThemeSection) return @"Appearance";
+    if (section == kChatListSection) return @"Chat List";
     if (section == kMediaSection) return @"Media";
     if (section == kAdvancedSection) return @"Advanced";
     return nil;
@@ -120,6 +121,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji. Winter snow: snow in the chat list's bar for the holidays (December and January).";
     if (section == kThemeSection)
         return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.";
+    if (section == kChatListSection)
+        return [[RGTheme swipeAction] isEqual:@"folders"] ? @"Swipe the chat list left or right to go to the next or previous folder."
+            : @"Swipe a chat to the left to do this.";
     if (section == kMediaSection)
         return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. For this phone.";
     if (section == kAdvancedSection)
@@ -143,6 +147,13 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == kProfileSection) return [self profileCell];
+    if (indexPath.section == kChatListSection) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = @"Swipe Gesture";
+        for (NSArray *k in [RGTheme swipeActions]) if ([k[0] isEqual:[RGTheme swipeAction]]) cell.detailTextLabel.text = k[1];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     if (indexPath.section == kAdvancedSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = @"Server";
@@ -215,6 +226,14 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
     } else if (indexPath.section == kMediaSection && indexPath.row == 1) {
         [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kChatListSection) {
+        // (1.7.1) What a swipe in the chat list does.
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Swipe in the chat list" delegate:self
+            cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        for (NSArray *k in [RGTheme swipeActions]) [sheet addButtonWithTitle:k[1]];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.tag = 71;
+        [sheet showInView:self.view.window];
     } else if (indexPath.section == kAdvancedSection) {
         UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:@"Changing it logs you out of this server."
             delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Change", nil];
@@ -255,6 +274,12 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (sheet.tag == 71) {
+        NSArray *all = [RGTheme swipeActions];
+        if (index >= 0 && index < (NSInteger)all.count) [RGTheme setSwipeAction:all[index][0]];
+        [self.tableView reloadData];
+        return;
+    }
     if (index != sheet.destructiveButtonIndex) return;
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         if (error && status != 403) {

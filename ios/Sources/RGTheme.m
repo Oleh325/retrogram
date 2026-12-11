@@ -41,6 +41,22 @@ static void load(void) {
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
++ (NSArray *)swipeActions {
+    return @[@[@"folders", @"Change Folders"], @[@"pin", @"Pin"], @[@"read", @"Read"], @[@"archive", @"Archive"],
+             @[@"mute", @"Mute"], @[@"delete", @"Delete"]];
+}
+
++ (NSString *)swipeAction {
+    NSString *a = [[NSUserDefaults standardUserDefaults] stringForKey:@"RGSwipeAction"];
+    for (NSArray *k in [self swipeActions]) if ([k[0] isEqual:a]) return a;
+    return @"folders";
+}
+
++ (void)setSwipeAction:(NSString *)action {
+    [[NSUserDefaults standardUserDefaults] setObject:action forKey:@"RGSwipeAction"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 + (BOOL)snowNow {
     return [self snowOn] && [self snowSeason];
 }

@@ -314,13 +314,15 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     NSInteger unread = [chat[@"unread"] integerValue];
     BOOL muted = [chat[@"muted"] boolValue];
     self.rgBadge.hidden = NO;
-    if (unread > 0) {
+    // (1.7.1) Marked unread: the badge without a count.
+    BOOL marked = unread <= 0 && [chat[@"marked"] boolValue];
+    if (unread > 0 || marked) {
         static UIImage *blue, *grayPill;
         if (!blue) {
             blue = [RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]];
             grayPill = [RGFormat badgeImageWithColor:gray(0.72)];
         }
-        [self.rgBadge setTitle:unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread] forState:UIControlStateNormal];
+        [self.rgBadge setTitle:marked ? @"" : unread > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)unread] forState:UIControlStateNormal];
         [self.rgBadge setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [self.rgBadge setBackgroundImage:muted ? grayPill : blue forState:UIControlStateNormal];
     } else {
@@ -332,7 +334,7 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     self.rgNoAvatar = [chat[@"noAvatar"] boolValue];
     self.rgAvatar.hidden = self.rgNoAvatar;
     if (self.rgNoAvatar) self.rgOnlineDot.hidden = YES;
-    self.rgPin.hidden = !(unread <= 0 && [chat[@"pinned"] boolValue]);
+    self.rgPin.hidden = !(unread <= 0 && !marked && [chat[@"pinned"] boolValue]);
     self.rgMute.hidden = !muted;
     [self setNeedsLayout];
 }
