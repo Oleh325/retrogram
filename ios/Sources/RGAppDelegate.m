@@ -124,6 +124,7 @@ static BOOL keepOutbox;
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RGCrash install];
+    [RGMedia quietSession];   // (1.6.3: GIFs don't stop the phone's music)
     [RGOutbox shared];   // (1.3.0: what's waiting to be sent goes on)
     [self applyAppearance];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];

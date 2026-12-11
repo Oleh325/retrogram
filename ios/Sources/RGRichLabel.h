@@ -14,6 +14,9 @@
 @property (nonatomic, assign) BOOL highlighted;
 // Fewer lines than room: in the middle of the height, not at the top.
 @property (nonatomic, assign) BOOL centered;
+// Not centered: a lone line this much lower (1.6.3: the chat list's short
+// previews sat tight under the name).
+@property (nonatomic, assign) CGFloat singleLineOffset;
 // Room for a picture within the text (the chat list's thumbnail after
 // "Name: "), `width` wide; where it ended up (label coordinates, a line
 // tall), or CGRectNull when there's none.

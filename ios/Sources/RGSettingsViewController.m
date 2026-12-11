@@ -12,7 +12,7 @@ static NSDictionary *lastSettings;
 enum { kProfileSection, kThemeSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch;
+@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch;
 @end
 
 @implementation RGSettingsViewController
@@ -61,6 +61,14 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgEmojiSwitch = [[UISwitch alloc] init];
     self.rgEmojiSwitch.on = ![RGTheme smallEmoji];
     [self.rgEmojiSwitch addTarget:self action:@selector(emojiChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgSnowSwitch = [[UISwitch alloc] init];
+    self.rgSnowSwitch.on = [RGTheme snowOn];
+    [self.rgSnowSwitch addTarget:self action:@selector(snowChanged) forControlEvents:UIControlEventValueChanged];
+}
+
+- (void)snowChanged {
+    [RGTheme setSnowOn:self.rgSnowSwitch.on];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"RGSnowChanged" object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -93,7 +101,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -107,6 +115,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == kThemeSection && [RGTheme snowSeason])
+        return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji. Winter snow: snow in the chat list's bar for the holidays (December and January).";
     if (section == kThemeSection)
         return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.";
     if (section == kMediaSection)
@@ -144,8 +154,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
-        cell.textLabel.text = indexPath.row ? @"Big animated emoji" : @"Dark theme";
-        cell.accessoryView = indexPath.row ? self.rgEmojiSwitch : self.rgDarkSwitch;
+        cell.textLabel.text = @[@"Dark theme", @"Big animated emoji", @"Winter snow"][MIN(indexPath.row, 2)];
+        cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgSnowSwitch][MIN(indexPath.row, 2)];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection) {
         cell.textLabel.text = @"Auto-download media";

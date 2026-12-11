@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 NSString * const RGMediaChanged = @"RGMediaChanged";
 NSString * const RGMediaFinished = @"RGMediaFinished";
@@ -67,6 +68,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         media.rgSeekWanted = -1;
         media.absent = [NSMutableSet set];
         [[NSNotificationCenter defaultCenter] addObserver:media selector:@selector(soundStarted:) name:RGMediaSoundStarted object:nil];
+        // (A video's player closed: the quiet session again.)
+        [[NSNotificationCenter defaultCenter] addObserver:media selector:@selector(quietIfIdle) name:MPMoviePlayerPlaybackDidFinishNotification object:nil];
         [media performSelectorInBackground:@selector(cleanup) withObject:nil];
     });
     return media;
@@ -533,6 +536,22 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [self load:media byHand:YES];
 }
 
+// The quiet session (1.6.3): silent GIFs and video messages playing in a
+// chat must not stop the phone's music. iOS's default session (solo
+// ambient) took the audio from other apps as soon as any player started;
+// ambient mixes with them. Sound we play (voice, music, a video message
+// with sound, videos) takes it with `activate`, and gives it back when
+// done (other apps told, so music can carry on).
++ (void)quietSession {
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryAmbient error:NULL];
+}
+
+- (void)quietIfIdle {
+    if (self.player || self.videoPlayer) return;
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+    [RGMedia quietSession];
+}
+
 - (void)activate {
     [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaSoundStarted object:self];
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:NULL];
@@ -603,7 +622,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 - (void)finished {
     NSString *key = self.playerKey;
     [self stopAudio];
-    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    // (The next voice may start right away: it takes the session again.)
+    [self quietIfIdle];
     if (key) [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaFinished object:key];
 }
 

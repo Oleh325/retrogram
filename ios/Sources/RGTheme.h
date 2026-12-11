@@ -11,6 +11,12 @@
 // and animated (1.5.0; off by default: big, like Telegram).
 + (BOOL)smallEmoji;
 + (void)setSmallEmoji:(BOOL)on;
+// Winter holidays (1.6.3): snow in the chat list's bar and a snowman
+// before "Chats", in December and January, unless turned off.
++ (BOOL)snowOn;           // the setting (on by default)
++ (void)setSnowOn:(BOOL)on;
++ (BOOL)snowNow;          // the setting, and it's the season
++ (BOOL)snowSeason;       // December or January (the setting shows only then)
 @end
 
 // The color for the current theme (0xRRGGBB each). The same object comes

@@ -99,6 +99,7 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
         _rgTicks = [[UIImageView alloc] init];
         _rgPreview = [self rich];
         _rgPreview.lines = 2;
+        _rgPreview.singleLineOffset = 4;   // (1.6.3: one line, a little lower)
         _rgPreview.lineHeight = 18;
         _rgPreview.ascent = 13;
         _rgBadge = [self pill];

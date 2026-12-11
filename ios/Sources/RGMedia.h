@@ -19,6 +19,11 @@ extern NSString * const RGMediaFinished;   // object: the key of audio that play
 extern NSString * const RGMediaSoundStarted;
 
 @interface RGMedia : NSObject
+// Audio that mixes with other apps' (1.6.3), for silent players; `activate`
+// takes the sound for ours, `quietIfIdle` gives it back.
++ (void)quietSession;
+- (void)activate;
+- (void)quietIfIdle;
 
 + (RGMedia *)shared;
 + (NSString *)keyOf:(NSDictionary *)media;

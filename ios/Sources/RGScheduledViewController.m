@@ -210,6 +210,7 @@ static const CGFloat kActionsH = 40;
 - (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file {
     NSString *kind = media[@"kind"];
     if (!file || !([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) return;
+    if (![kind isEqual:@"gif"]) [[RGMedia shared] activate];
     [self presentMoviePlayerViewControllerAnimated:[[MPMoviePlayerViewController alloc] initWithContentURL:[NSURL fileURLWithPath:file]]];
 }
 

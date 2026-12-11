@@ -3,6 +3,7 @@
 #import "RGLoader.h"
 #import "RGFormat.h"
 #import "RGChatCell.h"
+#import "RGSnow.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 #import "RGChatViewController.h"
@@ -102,6 +103,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     // 1.3.1: a chat's message waiting to be sent shows as its last one.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(outboxChanged) name:RGOutboxChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(chatRead:) name:RGChatRead object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(snowChanged) name:@"RGSnowChanged" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:RGOutboxSent object:nil];
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
@@ -185,10 +187,13 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [[RGMedia shared] setFocus:@"list"];
     [self refresh];
     self.rgTimer = [NSTimer scheduledTimerWithTimeInterval:kPoll target:self selector:@selector(poll) userInfo:nil repeats:YES];
+    if (!self.navigationItem.titleView) [self plainTitle];
+    [self placeSnow];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [RGSnow removeFrom:self.navigationController.navigationBar];   // (only over the list)
     [self.rgTimer invalidate];
     self.rgTimer = nil;
 }
@@ -213,8 +218,41 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // "Updating..." / "Waiting for network..." with a spinner in the title's
 // place (the title stays "Chats": it's the Back button in a chat).
+- (UILabel *)barLabel:(NSString *)text {
+    NSDictionary *a = [UINavigationBar appearance].titleTextAttributes;
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.backgroundColor = [UIColor clearColor];
+    label.font = [UIFont boldSystemFontOfSize:20];
+    label.textColor = a[UITextAttributeTextColor] ?: [UIColor whiteColor];
+    label.shadowColor = a[UITextAttributeTextShadowColor] ?: [UIColor colorWithWhite:0 alpha:0.4];
+    NSValue *offset = a[UITextAttributeTextShadowOffset];
+    label.shadowOffset = offset ? CGSizeMake([offset UIOffsetValue].horizontal, [offset UIOffsetValue].vertical) : CGSizeMake(0, -1);
+    [label sizeToFit];
+    return label;
+}
+
+// The plain title; in winter (1.6.3) a Christmas tree before "Chats" (as the
+// title's view: the title itself is the Back button in a chat).
+- (void)plainTitle {
+    if (![RGTheme snowNow] || ![self.title isEqualToString:@"Chats"]) { self.navigationItem.titleView = nil; return; }
+    if ([self.navigationItem.titleView isKindOfClass:[UILabel class]]) return;
+    self.navigationItem.titleView = [self barLabel:@"\U0001F384 Chats"];
+}
+
+- (void)snowChanged {
+    [self plainTitle];
+    if (self.isViewLoaded && self.view.window) [self placeSnow];
+}
+
+- (void)placeSnow {
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if ([RGTheme snowNow] && [self.title isEqualToString:@"Chats"]) [RGSnow showIn:bar];
+    else [RGSnow removeFrom:bar];
+}
+
 - (void)showTitle:(NSString *)text {
-    if (!text) { self.navigationItem.titleView = nil; return; }
+    if (!text) { [self plainTitle]; return; }
     UILabel *old = [self.navigationItem.titleView.subviews.lastObject isKindOfClass:[UILabel class]] ? self.navigationItem.titleView.subviews.lastObject : nil;
     if ([old.text isEqualToString:text]) return;
     NSDictionary *a = [UINavigationBar appearance].titleTextAttributes;

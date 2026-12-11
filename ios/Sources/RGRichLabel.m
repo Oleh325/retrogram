@@ -45,7 +45,7 @@ static CGFloat gapWidth(void *ref) { return *(CGFloat *)ref; }
 }
 
 - (CGFloat)top {
-    if (!self.centered) return 0;
+    if (!self.centered) return self.rgLines.count == 1 ? self.singleLineOffset : 0;
     return MAX(0, floorf((self.bounds.size.height - self.rgLines.count * self.lineHeight) / 2));
 }
 

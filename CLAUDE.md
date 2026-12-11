@@ -905,6 +905,15 @@ their own session.
   lines (shorter one-line rows were tried and looked worse, the user's
   call); the thumbnail sits in a gap (`[RGRichLabel gap:]`, placed
   by `gapRect`) after "Name: ".
+- **1.6.3 (app):** the audio session is ambient (`[RGMedia
+  quietSession]` at launch: mixes with other apps' music, so silent GIF
+  players don't stop it); `activate` (Playback) before any sound of ours,
+  including MPMoviePlayerViewController videos, and `quietIfIdle` (deactivate
+  with NotifyOthers, ambient again) when it ends or a movie player
+  finishes. Winter: `RGSnow` (CAEmitterLayer in the navigation bar, at
+  index 1, only while the list shows) and "🎄 Chats" as the title view
+  (`plainTitle`), when `[RGTheme snowNow]` (setting `RGNoSnow`, months 12
+  and 1).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

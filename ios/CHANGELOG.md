@@ -3,6 +3,21 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.6.3
+
+Winter holidays, fixes. (Needs server 1.6.2 or later: the server didn't change.)
+
+- Snow falls in the chat list's bar, with a 🎄 before "Chats", in
+  December and January (`RGSnow`: a CAEmitterLayer under the bar's
+  title; Settings > Appearance > Winter snow turns it off).
+- GIFs and silent video messages no longer stop the phone's music: the
+  app's audio session mixes with other apps' (ambient) until we play
+  sound (voice, music, a video message with sound, a video), and gives it
+  back afterwards (`[RGMedia quietSession]` / `activate` / `quietIfIdle`).
+- A channel's "..." says View Channel, not Send Message.
+- A one-line preview in the chat list sits 4 pt lower (not centered).
+  The snow setting shows only in December and January.
+
 ## 1.6.2
 
 Chat list rows like Telegram's, read counts on the phone first, profile

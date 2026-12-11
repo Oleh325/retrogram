@@ -34,6 +34,22 @@ static void load(void) {
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
++ (BOOL)snowOn { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGNoSnow"]; }
+
++ (void)setSnowOn:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoSnow"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (BOOL)snowNow {
+    return [self snowOn] && [self snowSeason];
+}
+
++ (BOOL)snowSeason {
+    NSInteger month = [[[NSCalendar currentCalendar] components:NSMonthCalendarUnit fromDate:[NSDate date]] month];
+    return month == 12 || month == 1;
+}
+
 + (BOOL)smallEmoji { load(); return smallEmoji; }
 
 + (void)setSmallEmoji:(BOOL)on {

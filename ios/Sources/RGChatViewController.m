@@ -2938,6 +2938,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [[RGMedia shared] stopAudio];
     MPMoviePlayerViewController *player = [[MPMoviePlayerViewController alloc] initWithContentURL:[NSURL fileURLWithPath:file]];
     if ([kind isEqual:@"gif"]) player.moviePlayer.repeatMode = MPMovieRepeatModeOne;   // (opened bigger, still looping)
+    else [[RGMedia shared] activate];   // (a video's sound takes the audio, given back when it closes)
     [self presentMoviePlayerViewControllerAnimated:player];
 }
 

@@ -401,7 +401,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         return a;
     }
     NSString *what = [i[@"kind"] isEqual:@"channel"] ? @"Channel" : @"Group";
-    [a addObject:@{ @"title": @"Send Message", @"act": @"message" }];
+    // (1.6.3: a channel is viewed, not written to.)
+    [a addObject:@{ @"title": [i[@"kind"] isEqual:@"channel"] ? @"View Channel" : @"Send Message", @"act": @"message" }];
     [a addObject:search];
     if ([i[@"canShare"] boolValue]) [a addObject:@{ @"title": @"Share Link", @"act": @"share" }];
     if ([i[@"canJoin"] boolValue]) [a addObject:@{ @"title": [@"Join " stringByAppendingString:what], @"act": @"join" }];
