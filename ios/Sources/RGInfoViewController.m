@@ -207,6 +207,13 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         @{ @"kind": @"shared", @"text": @"Voice Messages", @"type": @"voice" },
         @{ @"kind": @"shared", @"text": @"Files", @"type": @"files" },
         @{ @"kind": @"shared", @"text": @"Links", @"type": @"links" } ] }];
+    // 1.9.2: the groups and channels shared with this person.
+    long common = [i[@"common"] longValue];
+    if (common > 0) {
+        NSMutableArray *rows = [[sections lastObject][@"rows"] mutableCopy];
+        [rows addObject:@{ @"kind": @"common", @"text": @"Groups", @"value": [NSString stringWithFormat:@"%ld", common] }];
+        [sections replaceObjectAtIndex:sections.count - 1 withObject:@{ @"title": @"Shared", @"rows": rows }];
+    }
 
     NSArray *members = [i[@"memberList"] isKindOfClass:[NSArray class]] ? i[@"memberList"] : @[];
     if (members.count) {
@@ -298,6 +305,13 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         }
         return cell;
     }
+    if ([kind isEqual:@"common"]) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = r[@"text"];
+        cell.detailTextLabel.text = r[@"value"];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.textLabel.text = r[@"text"];
     if ([kind isEqual:@"switch"]) {
@@ -318,6 +332,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     NSString *kind = r[@"kind"], *act = r[@"act"];
     if ([kind isEqual:@"shared"]) {
         [self.navigationController pushViewController:[[RGSharedViewController alloc] initWithChat:self.rgChat type:r[@"type"] title:r[@"text"]] animated:YES];
+    } else if ([kind isEqual:@"common"]) {
+        [self.navigationController pushViewController:[[RGCommonChatsViewController alloc] initWithChat:self.rgChat] animated:YES];
     } else if ([kind isEqual:@"member"]) {
         NSDictionary *m = r[@"member"];
         [RGInfoViewController openSender:@{ @"senderId": m[@"id"] ?: @0 } from:self];
@@ -538,6 +554,114 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
 static const CGFloat kGridGap = 2;
 static const NSInteger kGridColumns = 4;
+
+#pragma mark - Chats in common (1.9.2)
+
+// The groups and channels shared with a person (/api/v1/chat/:id/common),
+// 50 at a time; a tap opens the chat.
+@interface RGCommonChatsViewController ()
+@property (nonatomic, strong) NSDictionary *rgChat;
+@property (nonatomic, strong) NSMutableArray *rgChats;
+@property (nonatomic, assign) long long rgNext;
+@property (nonatomic, assign) BOOL rgLoading, rgLoaded;
+@property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
+@end
+
+@implementation RGCommonChatsViewController
+
+- (id)initWithChat:(NSDictionary *)chat {
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        _rgChat = chat;
+        _rgChats = [NSMutableArray array];
+        self.title = @"Groups";
+    }
+    return self;
+}
+
+- (void)dealloc {
+    self.tableView.delegate = nil;
+    self.tableView.dataSource = nil;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
+    self.tableView.rowHeight = 56;
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:
+        [RGTheme dark] ? UIActivityIndicatorViewStyleWhite : UIActivityIndicatorViewStyleGray];
+    spin.frame = CGRectMake(0, 0, self.view.bounds.size.width, 50);
+    spin.hidesWhenStopped = YES;
+    self.tableView.tableFooterView = spin;
+    self.rgSpinner = spin;
+    [self loadMore];
+}
+
+- (void)loadMore {
+    if (self.rgLoading || (self.rgLoaded && !self.rgNext)) return;
+    self.rgLoading = YES;
+    [self.rgSpinner startAnimating];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/common%@", [self.rgChat[@"id"] longLongValue],
+        self.rgNext ? [NSString stringWithFormat:@"?from=%lld", self.rgNext] : @""];
+    __weak RGCommonChatsViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGCommonChatsViewController *me = weakSelf;
+        if (!me) return;
+        me.rgLoading = NO;
+        [me.rgSpinner stopAnimating];
+        NSArray *chats = [json isKindOfClass:[NSDictionary class]] && [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : nil;
+        if (!chats) {
+            if (!me.rgLoaded) showError(nil, error ?: @"Couldn't load them.");
+            return;
+        }
+        me.rgLoaded = YES;
+        me.rgNext = [json[@"next"] longLongValue];
+        for (id c in chats) if ([c isKindOfClass:[NSDictionary class]]) [me.rgChats addObject:c];
+        [me.tableView reloadData];
+    }];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.rgChats.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"common"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"common"];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+        cell.backgroundColor = RGColor(0xffffff, 0x1b2128);
+        cell.textLabel.backgroundColor = cell.detailTextLabel.backgroundColor = [UIColor clearColor];
+        cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
+        cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+    }
+    NSDictionary *c = self.rgChats[indexPath.row];
+    NSString *title = str(c[@"title"]);
+    cell.textLabel.text = title;
+    cell.detailTextLabel.text = str(c[@"status"]);
+    NSString *url = str(c[@"photo"]);
+    long long cid = [c[@"id"] longLongValue];
+    UIImage *pic = [RGImages cachedCircle:url side:40];
+    cell.imageView.image = pic ?: [RGFormat avatarForTitle:title colorId:[c[@"color"] integerValue] chatId:cid saved:NO side:40];
+    if (url.length && !pic) {
+        __weak UITableViewCell *weakCell = cell;
+        [RGImages circle:url side:40 done:^(UIImage *image) {
+            UITableViewCell *x = weakCell;
+            if (image && x && [x.textLabel.text isEqualToString:title]) x.imageView.image = image;
+        }];
+    }
+    // (More near the end.)
+    if (indexPath.row + 10 >= (NSInteger)self.rgChats.count) [self loadMore];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    [self.navigationController pushViewController:[RGChatViewController screenFor:self.rgChats[indexPath.row]] animated:YES];
+}
+
+@end
 
 @interface RGSharedViewController ()
 @property (nonatomic, strong) NSDictionary *rgChat;

@@ -3,6 +3,15 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.9.2
+
+Chats in common. (Needs server 1.9.2.)
+
+- A person's info has "Groups" (chats in common, as Telegram names it; with the count, `common` on
+  `/info`) after Links: `RGCommonChatsViewController`
+  (`/api/v1/chat/:id/common?from=`, 50 at a time, rows with `status`);
+  a tap opens the chat.
+
 ## 1.9.1
 
 Fixes. (Needs server 1.9.1.)

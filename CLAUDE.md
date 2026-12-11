@@ -996,6 +996,12 @@ their own session.
   topic)`, cached as `chat:topic`, `dropPins`; `/pinned?topic=`). The
   app's chat header says "Updating..." / "Waiting for network..." (like
   the list's title). Service rows carry `readId` (readVisible reads them).
+- **1.9.2:** chats in common: `tg.profile` gives `common`
+  (`group_in_common_count`), `tg.commonChats(user, from)`
+  (`getGroupsInCommon`, 50, `next` = the last id); the info page's row
+  after Links opens `/chat/:id/info/common` (`commonChatsPage`, "More"
+  `?from=`); the app: `/api/v1/chat/:id/common` (apiChat rows +
+  `status`), `RGCommonChatsViewController`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -90,6 +90,8 @@ function infoPage(opts) {
   }
 
   const media = Object.keys(TYPES).map(function (t) { return row(base + '/' + t + bq, TYPES[t]); });
+  // 1.9.2: the groups and channels shared with them, after Links.
+  if (user && info.common > 0) media.push(row(base + '/common' + bq, 'Groups', String(info.common)));
 
   const members = !user && info.memberList.length ? html`
 <p class="group-title">${info.members ? info.members + ' members' : 'Members'}</p>
@@ -257,6 +259,29 @@ ${opts.next ? html`<p class="more" id="shared-more"><a href="${base}/${opts.type
   });
 }
 
+// 1.9.2: the groups and channels shared with a person (tg.commonChats),
+// each opening the chat; "More" from `next`.
+function commonChatsPage(opts) {
+  const chat = opts.chat;
+  const base = '/chat/' + chat.id + '/info';
+  const rows = opts.chats.map(function (c) {
+    const status = opts.peers.chatSubtitle(c) || '';
+    return html`<a href="/chat/${c.id}#bottom" class="item member">
+  ${avatar(c.title, c.accent_color_id, c.id, 'small', chatPhoto(c))}
+  <span class="member-name">${c.title || 'Chat'}</span>
+  <span class="member-status">${status}</span>
+</a>`;
+  });
+  return layout({
+    title: 'Groups',
+    platform: opts.platform,
+    bodyClass: 'settings-page info-page',
+    back: { href: base + backQuery(opts.back), label: 'Info' },
+    body: html`${rows.length ? html`<div class="group members">${rows}</div>` : html`<p class="group-note center">No chats in common.</p>`}
+${opts.next ? html`<p class="more"><a href="${base}/common?from=${opts.next}${opts.back ? '&back=' + encodeURIComponent(opts.back) : ''}">More</a></p>` : ''}`
+  });
+}
+
 // Edit contact / Add to contacts. info: tg.profile(chat).
 function contactPage(platform, csrf, chat, info, error, back) {
   return layout({
@@ -300,4 +325,4 @@ ${saved ? savedMessagesAvatar() : avatar(c.title, c.accent_color_id, c.id, '', c
   });
 }
 
-module.exports = { infoPage, mediaListPage, mediaItems, contactPage, sharePage, TYPES, linksOf };
+module.exports = { infoPage, commonChatsPage, mediaListPage, mediaItems, contactPage, sharePage, TYPES, linksOf };

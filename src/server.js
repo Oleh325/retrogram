@@ -1634,6 +1634,7 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
     Object.assign(out, {
       userId: info.userId, first: info.first, last: info.last, phone: info.phone, username: info.username,
       bio: info.bio, contact: info.isContact, bot: info.isBot, deleted: info.deleted, blocked: info.blocked, self: info.self,
+      common: info.common || 0,
       canShare: !info.deleted && !info.self
     });
   } else {
@@ -1655,6 +1656,21 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
 
 // Shared photos and videos, voice messages, files or links (?from= for
 // more): { items (messages; links: their links), next }.
+// 1.9.2: the groups and channels shared with a person: { chats (apiChat
+// rows), next (?from= for more, 0 at the end) }.
+app.get('/api/v1/chat/:id/common', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const t = c.chat.type || {};
+  if (t._ !== 'chatTypePrivate') return res.json({ chats: [], next: 0 });
+  try {
+    const found = await c.tg.commonChats(t.user_id, parseId(String(req.query.from || '')) || 0);
+    res.json({ chats: found.chats.map(function (x) { return Object.assign(apiChat(c.tg, x), { status: c.tg.chatSubtitle(x) || '' }); }), next: found.next });
+  } catch (err) {
+    res.status(502).json({ error: 'telegram', message: describeError(err) });
+  }
+});
+
 app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
@@ -3680,6 +3696,21 @@ app.get('/chat/:id/info', async function (req, res) {
 });
 
 // Shared photos, voice messages, files or links (?from= for more).
+// 1.9.2: Chats in common (a person's info).
+app.get('/chat/:id/info/common', async function (req, res) {
+  const c = await infoChat(req, res);
+  if (!c) return;
+  const t = c.chat.type || {};
+  let found = { chats: [], next: 0 };
+  if (t._ === 'chatTypePrivate') {
+    found = await c.tg.commonChats(t.user_id, parseId(String(req.query.from || '')) || 0).catch(function () { return found; });
+  }
+  send(res, profileViews.commonChatsPage({
+    back: infoBack(req), platform: res.locals.platform, peers: c.tg,
+    chat: c.chat, chats: found.chats, next: found.next
+  }));
+});
+
 app.get('/chat/:id/info/:type', async function (req, res, next) {
   // (contact and share have their own routes below; Express 5 has no
   // patterns in route paths.)

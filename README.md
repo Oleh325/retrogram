@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.9.1**
+**Current version: 1.9.2**
 
 ## Features
 
@@ -24,6 +24,7 @@ light server-rendered HTML that works in Safari 6.
 - Search in a chat (Search messages on its info, under Send message): results with the match
   in bold; a result opens the chat there, with ▲ / ▼ to step through the
   matches
+- Chats in common ("Groups" on a person's info page, after Links): the groups and channels you share with them
 - The chat list loads more chats as you scroll down
 - Folders (tabs above the chat list; create and edit them from the menu) and
   archived chats; hold a chat to pin it, archive it or add it to a folder
@@ -360,6 +361,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.9.2 | Chats in common on a person's info page (app and website) |
 | 1.9.1 | "Updating..." / "Waiting for network..." under a chat's name; pinned messages in topics; poll fixes (100%, room under the footer); service messages get marked read in the app |
 | 1.9.0 | Polls and quizzes, in the app and on the website: vote, retract, results with who voted, the quiz's answer and explanation, adding options, stopping; creating a poll with every setting. Folder tabs keep their scroll after a reorder |
 | 1.8.1 | In the app: separate Settings switches to turn off GIFs and video messages playing by themselves in chats (a tap still plays them) |

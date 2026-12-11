@@ -1540,7 +1540,8 @@ function create(cfg, dir) {
           kind: 'user', userId: t.user_id, name: u.name || chat.title, first: u.first || '', last: u.last || '',
           phone: u.phone || '', username: u.username || '', bio: full.bio ? full.bio.text : '',
           isContact: !!u.isContact, isBot: !!u.isBot, deleted: !!u.deleted,
-          blocked: !!full.block_list, self: t.user_id === myId
+          blocked: !!full.block_list, self: t.user_id === myId,
+          common: full.group_in_common_count || 0   // (1.9.2) groups and channels shared with them
         };
       }
       const out = { kind: t._ === 'chatTypeSupergroup' && t.is_channel ? 'channel' : 'group', description: '', username: '',
@@ -2516,6 +2517,19 @@ function create(cfg, dir) {
       pinnedLists.set(key, all);
       if (pinnedLists.size > 100) pinnedLists.delete(pinnedLists.keys().next().value);
       return all;
+    },
+
+    // 1.9.2: the groups and channels we share with a person, 50 at a
+    // time from `from` (a chat id; 0 = the start): { chats, next }.
+    async commonChats(userId, from) {
+      const r = await client.invoke({ _: 'getGroupsInCommon', user_id: userId, offset_chat_id: from || 0, limit: 50 });
+      const ids = r.chat_ids || [];
+      const list = [];
+      for (const id of ids) {
+        if (!chats.has(id)) await client.invoke({ _: 'getChat', chat_id: id }).catch(function () {});
+        if (chats.has(id)) list.push(chats.get(id));
+      }
+      return { chats: list, next: ids.length === 50 ? ids[ids.length - 1] : 0 };
     },
 
     // The newest pinned message of a chat, or null.

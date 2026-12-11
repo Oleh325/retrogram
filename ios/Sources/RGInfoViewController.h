@@ -23,6 +23,11 @@
 
 // Shared media of a chat (0.9.8): type photos (a grid of photos and
 // videos), voice, files or links; more load near the end.
+// 1.9.2: the groups and channels shared with a person.
+@interface RGCommonChatsViewController : UITableViewController
+- (id)initWithChat:(NSDictionary *)chat;
+@end
+
 @interface RGSharedViewController : UITableViewController
 - (id)initWithChat:(NSDictionary *)chat type:(NSString *)type title:(NSString *)title;
 @end
