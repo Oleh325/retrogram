@@ -161,6 +161,18 @@ function create(cfg, dir) {
     }
   });
 
+  // A closed client's invoke throws instead of rejecting (tdl), and calls
+  // left over from timers or `.catch()` chains then crashed the whole
+  // server (a logout in 1.7.2): make it reject, so their handlers take it.
+  const rawInvoke = client.invoke.bind(client);
+  client.invoke = function (request) {
+    try {
+      return rawInvoke(request);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  };
+
   client.on('error', function (err) {
     console.error('[tdl] error:', err && err.message ? err.message : err);
   });
@@ -283,6 +295,8 @@ function create(cfg, dir) {
   function refreshForumUnread(chatId) {
     if (forumTimers.has(chatId) || closed) return;
     forumTimers.set(chatId, setTimeout(function () {
+      // (Closed meanwhile, e.g. logged out: tdl throws, not rejects, 1.7.2.)
+      if (closed) { forumTimers.delete(chatId); return; }
       client.invoke({
         _: 'getForumTopics', chat_id: chatId, query: '', offset_date: 0, offset_message_id: 0,
         offset_forum_topic_id: 0, limit: 100
@@ -946,6 +960,13 @@ function create(cfg, dir) {
 
     submitPhone(phone) {
       return authStep({ _: 'setAuthenticationPhoneNumber', phone_number: phone });
+    },
+
+    // 1.7.2: log in by scanning a QR code with Telegram on another device
+    // (authorizationStateWaitOtherDeviceConfirmation, its link renewed by
+    // TDLib as it expires).
+    requestQr() {
+      return authStep({ _: 'requestQrCodeAuthentication', other_user_ids: [] });
     },
 
     submitCode(code) {

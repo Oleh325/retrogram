@@ -58,7 +58,7 @@ function previewBody(msg, peers) {
   if (!media) return shorten(previewText(msg, who, peers, { channel: channel }));
   const url = fileUrl(media.file);
   const style = media.mini ? 'background-image:url(data:image/jpeg;base64,' + media.mini.data + ')' : '';
-  return html`<span class="thumb"${style ? html` style="${style}"` : ''}>${url
+  return html`<span class="thumb${media.round ? ' round' : ''}"${style ? html` style="${style}"` : ''}>${url
     ? html`<img src="${url}" alt="" onerror="this.parentNode.removeChild(this)">`
     : ''}</span>${shorten(media.text)}`;
 }

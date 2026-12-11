@@ -946,6 +946,14 @@ their own session.
   `tg.unreadChatCount(key)` (`updateUnreadChatCount`'s
   unread_unmuted_count, else counted from loaded chats) on the API's
   folders / `allUnread`; rows carry `marked` (`is_marked_as_unread`).
+- **1.7.2 (QR login, app):** `POST /api/v1/login/qr` (`tg.requestQr`:
+  `requestQrCodeAuthentication`) moves to `authorizationStateWaitOtherDeviceConfirmation`,
+  API state `qr` with `qr` = the code's rows of 0 / 1 (`qrRows`, npm
+  `qrcode`, no quiet zone): iOS 6 has no QR generator, so
+  `RGLoginViewController showQr` draws them (whole pixels, quiet zone 4)
+  and `pollQr` asks `/api/v1/state` every 2 s while it shows (TDLib
+  renews the link). The website shows its "finish in another app" note
+  in that state.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const QRCode = require('qrcode');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const http = require('node:http');
@@ -328,6 +329,7 @@ const API_STATES = {
   authorizationStateWaitPhoneNumber: 'phone',
   authorizationStateWaitCode: 'code',
   authorizationStateWaitPassword: 'password',
+  authorizationStateWaitOtherDeviceConfirmation: 'qr',
   authorizationStateReady: 'ready'
 };
 
@@ -346,6 +348,9 @@ function apiState(req, tg) {
     out.canResend = !!state.code_info.next_type;
   }
   if (state._ === 'authorizationStateWaitPassword') out.hint = state.password_hint || '';
+  // 1.7.2: the QR code as rows of 0 / 1 (the app draws it: iOS 6 can't
+  // make one), and the link it holds (tg://login?token=...).
+  if (state._ === 'authorizationStateWaitOtherDeviceConfirmation' && state.link) out.qr = qrRows(state.link);
   if (out.state === 'ready') {
     const me = tg.me();
     out.me = me ? { id: me.id, name: me.name, username: me.username || '', phone: me.phone || '',
@@ -370,7 +375,7 @@ function apiLoginStep(expectedState, method) {
     if ((!tg && !isPhone) || state._ !== expectedState) {
       return res.status(409).json(Object.assign(apiState(req, tg), { error: 'state', message: 'The login moved on. Try again.' }));
     }
-    if (method !== 'resendCode' && !value) return res.status(400).json(Object.assign(apiState(req, tg), { error: 'empty', message: 'This field is required.' }));
+    if (method !== 'resendCode' && method !== 'requestQr' && !value) return res.status(400).json(Object.assign(apiState(req, tg), { error: 'empty', message: 'This field is required.' }));
     try {
       if (!tg) tg = await sessions.getClient(req.rgSession, { create: true, ip: req.ip });
       const before = tg.getAuthState();
@@ -386,7 +391,20 @@ function apiLoginStep(expectedState, method) {
   };
 }
 
+// The QR code's squares, one string of 0 / 1 per row (no quiet zone).
+function qrRows(link) {
+  const m = QRCode.create(link, { errorCorrectionLevel: 'M' }).modules;
+  const rows = [];
+  for (let y = 0; y < m.size; y++) {
+    let row = '';
+    for (let x = 0; x < m.size; x++) row += m.get(x, y) ? '1' : '0';
+    rows.push(row);
+  }
+  return rows;
+}
+
 app.post('/api/v1/login/phone', apiLoginStep(WAIT_PHONE._, 'submitPhone'));
+app.post('/api/v1/login/qr', apiLoginStep(WAIT_PHONE._, 'requestQr'));
 app.post('/api/v1/login/code', apiLoginStep('authorizationStateWaitCode', 'submitCode'));
 app.post('/api/v1/login/password', apiLoginStep('authorizationStateWaitPassword', 'submitPassword'));
 app.post('/api/v1/login/resend', apiLoginStep('authorizationStateWaitCode', 'resendCode'));
@@ -1914,7 +1932,7 @@ function apiChat(tg, chat, key) {
     const media = mediaPreview(msg);
     // A photo / video's small picture before the preview (app 0.3.3).
     if (media && (media.mini || media.file)) {
-      thumb = { mini: media.mini && media.mini.data ? media.mini.data : '', src: apiFileUrl(media.file) };
+      thumb = { mini: media.mini && media.mini.data ? media.mini.data : '', src: apiFileUrl(media.file), round: !!media.round };
     }
     const service = contentText(msg.content) === null;
     preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });

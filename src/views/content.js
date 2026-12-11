@@ -306,6 +306,12 @@ function mediaPreview(msg) {
     const jpeg = t && t.format && t.format._ === 'thumbnailFormatJpeg';
     return { mini: c.video.minithumbnail, file: jpeg ? t.file : null, text: caption || (album ? 'Album' : 'Video') };
   }
+  // 1.7.2: a video message's picture, round.
+  if (c._ === 'messageVideoNote' && c.video_note) {
+    const t = c.video_note.thumbnail;
+    const jpeg = t && t.format && t.format._ === 'thumbnailFormatJpeg';
+    return { mini: c.video_note.minithumbnail, file: jpeg ? t.file : null, text: 'Video message', round: true };
+  }
   return null;
 }
 

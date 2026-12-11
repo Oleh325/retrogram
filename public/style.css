@@ -477,6 +477,12 @@ input[type="password"] {
   overflow: hidden;
 }
 
+.row-bottom .thumb.round,
+.row-bottom .thumb.round img {
+  -webkit-border-radius: 50%;
+  border-radius: 50%;
+}
+
 .row-bottom .thumb img {
   position: absolute;
   left: 0;

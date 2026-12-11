@@ -237,7 +237,9 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     self.rgThumb.hidden = !thumb;
     self.rgThumbURL = nil;
     if (thumb) {
-        UIEdgeInsets corners = UIEdgeInsetsMake(3, 3, 3, 3);
+        // (1.7.2: a video message's is round.)
+        CGFloat r = [thumb[@"round"] boolValue] ? 9 : 3;
+        UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
         CGSize size = CGSizeMake(18, 18);
         NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] ? thumb[@"src"] : @"";
         UIImage *pic = [RGImages cachedPhoto:src size:size corners:corners];

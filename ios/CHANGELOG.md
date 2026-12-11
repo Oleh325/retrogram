@@ -3,6 +3,27 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.7.2
+
+Log in with a QR code. (Needs server 1.7.2.)
+
+- "Log in with QR Code" under the phone number's Server field shows
+  Telegram's login code, drawn by the app (iOS 6 can't make QR codes:
+  the server sends its squares as rows of 0 / 1, `qr` in
+  `/api/v1/state`, made with npm's `qrcode`). Scan it from Telegram on
+  another device (Settings > Devices > Link Desktop Device). Telegram
+  renews it as it expires; the screen asks the state every 2 s and goes
+  on to the password, or the chats, once it's scanned. Start Over goes
+  back to the phone number. (`POST /api/v1/login/qr`:
+  `requestQrCodeAuthentication`.)
+- Video messages show a small round picture in the chat list, like
+  photos and videos (`round` on `thumb`; the website too).
+- The phone number screen opens without the keyboard (it covered the QR
+  row); the code is a rounded light card, also in the dark theme.
+- Server: logging out no longer crashes it. A forum's unread refresh,
+  6 s after a change, called the closed TDLib client, and tdl throws
+  there instead of rejecting; `invoke` on a closed client now rejects.
+
 ## 1.7.1
 
 Swipe gestures in the chat list, unread counts on the folder tabs.
