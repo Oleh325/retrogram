@@ -299,7 +299,8 @@ static NSMutableSet *cancelledPhotos(void) {
     }
     // GIFs and video messages loop silently in place (0.8.1): any GIF
     // that's on the phone, in view (1.1.18: not only with auto-download on).
-    if (gif && file && !self.rgPlayer && !loading) {
+    // (1.8.1: unless turned off in Settings; a tap still plays it.)
+    if (gif && file && !self.rgPlayer && !loading && [RGTheme autoplayGifs]) {
         self.rgWantPlay = NO;
         if (self.rgMayStart) [self startInline:file];
         else [self startWhenStill];
@@ -307,12 +308,12 @@ static NSMutableSet *cancelledPhotos(void) {
     if ([self isNote]) {
         AVPlayer *shared = [m videoPlayerFor:media];
         if (shared) {
-            if (self.rgSound && self.rgSoundPlayer == shared) [self takeVideo];
+            if (self.rgSound && self.rgSoundPlayer == shared) { [self takeVideo]; [self revealVideo]; }
             else if (self.rgMayStart) [self soundOn:shared];
             else [self startWhenStill];
         } else {
             [self soundOff];
-            if (file && !self.rgPlayer && !loading) {
+            if (file && !self.rgPlayer && !loading && [RGTheme autoplayNotes]) {
                 if (self.rgMayStart) [self startInline:file];
                 else [self startWhenStill];
             }
@@ -431,13 +432,14 @@ static NSMutableSet *cancelledPhotos(void) {
 - (void)soundOn:(AVPlayer *)shared {
     if (self.rgSound && self.rgSoundPlayer == shared) { [self takeVideo]; return; }
     [self soundOff];
-    [self stopInline];
     self.rgSound = YES;
     self.rgSoundPlayer = shared;
     CALayer *clip = [CALayer layer];
     clip.frame = self.bounds;
     clip.masksToBounds = YES;
-    [self.layer insertSublayer:clip atIndex:0];
+    clip.hidden = YES;   // (until the video has a frame: revealVideo)
+    if (self.rgPlayerLayer.superlayer) [self.layer insertSublayer:clip above:self.rgPlayerLayer.superlayer];
+    else [self.layer insertSublayer:clip atIndex:0];
     self.rgSoundClip = clip;
     [self takeVideo];
     CALayer *cover = [self cornerCover];
@@ -466,11 +468,26 @@ static NSMutableSet *cancelledPhotos(void) {
 - (void)takeVideo {
     AVPlayerLayer *l = [RGMedia shared].videoLayer;
     if (!self.rgSound || !self.rgSoundClip || !l || l.player != self.rgSoundPlayer || l.superlayer == self.rgSoundClip) return;
+    if ([RGNowPlaying circleShown]) return;   // (1.8.1: it gives it back when it goes)
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     l.frame = self.rgSoundClip.bounds;
     [self.rgSoundClip addSublayer:l];
     [CATransaction commit];
+    [self revealVideo];
+}
+
+// (1.8.1) The video shows once it has a frame: until then the silent loop
+// (or the picture) stays (a white square flashed while it started).
+- (void)revealVideo {
+    AVPlayerLayer *l = [RGMedia shared].videoLayer;
+    BOOL ready = self.rgSoundClip && l.superlayer == self.rgSoundClip && l.readyForDisplay;
+    if (ready == !self.rgSoundClip.hidden) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.rgSoundClip.hidden = !ready;
+    [CATransaction commit];
+    if (ready) [self stopInline];
 }
 
 // (The chat's swipe to reply leaves a playing circle's ring to it.)

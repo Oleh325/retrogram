@@ -11,6 +11,12 @@
 // and animated (1.5.0; off by default: big, like Telegram).
 + (BOOL)smallEmoji;
 + (void)setSmallEmoji:(BOOL)on;
+// (1.8.1) GIFs and video messages loop silently in chats by themselves
+// (on by default); off, they show their picture and play when tapped.
++ (BOOL)autoplayGifs;
++ (void)setAutoplayGifs:(BOOL)on;
++ (BOOL)autoplayNotes;
++ (void)setAutoplayNotes:(BOOL)on;
 // Winter holidays (1.6.3): snow in the chat list's bar and a snowman
 // before "Chats", in December and January, unless turned off.
 + (BOOL)snowOn;           // the setting (on by default)

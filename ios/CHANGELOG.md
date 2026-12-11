@@ -3,6 +3,24 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.8.1
+
+Autoplay settings. (Works with server 1.8.0 and later.)
+
+- Settings > Media has **Autoplay GIFs** and **Autoplay video messages**
+  (`[RGTheme autoplayGifs]` / `autoplayNotes`, on by default, kept on the
+  phone as `RGNoAutoGifs` / `RGNoAutoNotes`). Off, a chat shows the
+  GIF's picture (with its GIF label) or the video message's picture (with
+  the play mark) instead of looping it silently; a tap plays it as before.
+- A video message scrolled away while another one was on screen flickered
+  between its video and a black circle (with the floating one): its
+  bubble took the shared video layer back on every refresh. The floating
+  circle keeps it while it shows (`[RGNowPlaying circleShown]`).
+- A video message starting to play flashed a white square for a moment:
+  its circle switched to the video before the first frame. The silent loop
+  (or the picture) now stays until the video layer is `readyForDisplay`
+  (`revealVideo`).
+
 ## 1.8.0
 
 Listening: a Now playing strip, a floating video message circle, and

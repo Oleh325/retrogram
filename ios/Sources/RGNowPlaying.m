@@ -141,6 +141,11 @@ static char kInsetKey;   // on a scroll view: the room it was given
     if (![RGMedia shared].currentMedia) [self setStripShown:NO];
 }
 
++ (BOOL)circleShown {
+    RGNowPlaying *s = [self shared];
+    return s.rgCircle.superview != nil;
+}
+
 + (void)tile:(UIView *)tile showsVideo:(BOOL)shows {
     RGNowPlaying *s = [self shared];
     if (!s.rgTiles) s.rgTiles = [NSHashTable weakObjectsHashTable];

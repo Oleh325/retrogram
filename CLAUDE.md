@@ -974,6 +974,9 @@ their own session.
   and following the bottom waits for `rgPlacedAt`. The ↓ count is
   `unreadBelow` (around pages: `rgUnreadAtOpen` less what was read; no
   unread at opening: `rgReadFloor`). Downloaded media isn't deleted by age.
+- **1.8.1 (app):** `[RGTheme autoplayGifs]` / `autoplayNotes`
+  (Settings > Media, on by default; `RGNoAutoGifs` / `RGNoAutoNotes`):
+  off, `refreshMedia` doesn't start a tile's silent loop; a tap plays.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -24,4 +24,7 @@
 // A video message playing with sound shows in a chat's tile (or no longer):
 // while none shows it, it plays in a small floating circle under the strip.
 + (void)tile:(UIView *)tile showsVideo:(BOOL)shows;
+// The floating circle shows (it keeps the video layer meanwhile: tiles
+// taking it back on every refresh made both flicker black).
++ (BOOL)circleShown;
 @end

@@ -66,6 +66,18 @@ static void load(void) {
     return month == 12 || month == 1;
 }
 
+// (Kept as "no" keys, so a missing one means on.)
++ (BOOL)autoplayGifs { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGNoAutoGifs"]; }
++ (void)setAutoplayGifs:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoAutoGifs"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
++ (BOOL)autoplayNotes { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGNoAutoNotes"]; }
++ (void)setAutoplayNotes:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoAutoNotes"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 + (BOOL)smallEmoji { load(); return smallEmoji; }
 
 + (void)setSmallEmoji:(BOOL)on {

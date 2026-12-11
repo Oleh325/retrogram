@@ -13,7 +13,7 @@ static NSDictionary *lastSettings;
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch;
+@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch;
 @end
 
 @implementation RGSettingsViewController
@@ -62,6 +62,12 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgEmojiSwitch = [[UISwitch alloc] init];
     self.rgEmojiSwitch.on = ![RGTheme smallEmoji];
     [self.rgEmojiSwitch addTarget:self action:@selector(emojiChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgGifSwitch = [[UISwitch alloc] init];
+    self.rgGifSwitch.on = [RGTheme autoplayGifs];
+    [self.rgGifSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgNoteSwitch = [[UISwitch alloc] init];
+    self.rgNoteSwitch.on = [RGTheme autoplayNotes];
+    [self.rgNoteSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
     self.rgSnowSwitch = [[UISwitch alloc] init];
     self.rgSnowSwitch.on = [RGTheme snowOn];
     [self.rgSnowSwitch addTarget:self action:@selector(snowChanged) forControlEvents:UIControlEventValueChanged];
@@ -90,6 +96,11 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     });
 }
 
+- (void)autoplayChanged {
+    [RGTheme setAutoplayGifs:self.rgGifSwitch.on];
+    [RGTheme setAutoplayNotes:self.rgNoteSwitch.on];
+}
+
 - (void)autoChanged {
     [RGTheme setAutoDownload:self.rgAutoSwitch.on];
 }
@@ -102,7 +113,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 4 : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -125,7 +136,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         return [[RGTheme swipeAction] isEqual:@"folders"] ? @"Swipe the chat list left or right to go to the next or previous folder."
             : @"Swipe a chat to the left to do this.";
     if (section == kMediaSection)
-        return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. For this phone.";
+        return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.";
     if (section == kAdvancedSection)
         return @"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.";
     if (section == kLogOutSection) {
@@ -169,7 +180,11 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.textLabel.text = @[@"Dark theme", @"Big animated emoji", @"Winter snow"][MIN(indexPath.row, 2)];
         cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgSnowSwitch][MIN(indexPath.row, 2)];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else if (indexPath.section == kMediaSection && indexPath.row == 1) {
+    } else if (indexPath.section == kMediaSection && (indexPath.row == 1 || indexPath.row == 2)) {
+        cell.textLabel.text = indexPath.row == 1 ? @"Autoplay GIFs" : @"Autoplay video messages";
+        cell.accessoryView = indexPath.row == 1 ? self.rgGifSwitch : self.rgNoteSwitch;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
         cell.textLabel.text = @"Sticker Packs";   // (1.7.0: their order)
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == kMediaSection) {
@@ -224,7 +239,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == kProfileSection) {
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
-    } else if (indexPath.section == kMediaSection && indexPath.row == 1) {
+    } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
         [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
     } else if (indexPath.section == kChatListSection) {
         // (1.7.1) What a swipe in the chat list does.
