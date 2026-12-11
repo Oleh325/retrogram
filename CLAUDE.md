@@ -914,6 +914,26 @@ their own session.
   index 1, only while the list shows) and "🎄 Chats" as the title view
   (`plainTitle`), when `[RGTheme snowNow]` (setting `RGNoSnow`, months 12
   and 1).
+- **1.7.0 (app):** reordering by holding and dragging. `RGRowDrag`
+  (RGDrag.m) is driven by the owner's long press (begin / move / end: a
+  hold without a move can still open a sheet), lifts a picture of the
+  row, moves rows with `moveRowAtIndexPath:` (the owner's `moved` updates
+  its array first), scrolls near the edges (a 30 / s timer); the owner
+  turns `scrollEnabled` off meanwhile, and the chat list counts a drag as
+  moving (`isMoving`: no row changes). Pinned chats (`pinnedRow:`, POST
+  `/api/v1/pins/order` with the list's `list=` / `folder=`), folder tabs
+  (`tabHeld:`, `rgTabOrder`, `takeLists` waits; POST
+  `/api/v1/folders/order`, `reorderChatFolders` keeping
+  `main_chat_list_position`), sticker packs (`RGStickerSetsViewController`,
+  Settings > Media > Sticker Packs; and the panel's pack tabs,
+  `packTabHeld:`, slots of `kTabStep`; POST `/api/v1/stickers/order`).
+  Tabs in a scroll view pause its `panGestureRecognizer` (and the list's)
+  while dragged: turning `scrollEnabled` off cancelled the hold, and the
+  chat list's own hold doesn't start over its floating header
+  (`gestureRecognizerShouldBegin:`: once it had started, the tab's hold
+  couldn't, and it fired first, 0.45 s against 0.5). The
+  server's `setPinOrder` / `setFolderOrder` / `setStickerSetOrder` take
+  only the same items in a new order (`sameItems`), and count as actions.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

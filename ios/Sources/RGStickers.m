@@ -225,6 +225,11 @@ static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
 @property (nonatomic, strong) UIScrollView *rgGrid;
 @property (nonatomic, strong) UIScrollView *rgTabs;
 @property (nonatomic, strong) NSArray *rgSets;          // installed packs
+@property (nonatomic, strong) NSMutableArray *rgTabOrder; // pack tabs while one is dragged (1.7.0)
+@property (nonatomic, weak) UIButton *rgTabMoving;
+@property (nonatomic, assign) CGFloat rgTabGrab, rgTabFinger;
+@property (nonatomic, assign) BOOL rgTabDragged;
+@property (nonatomic, strong) NSTimer *rgTabTimer;
 @property (nonatomic, copy) NSString *rgTab;            // recent / gifs / a set's id
 @property (nonatomic, strong) NSMutableArray *rgItems;  // by button tag
 @property (nonatomic, strong) NSArray *rgSections;
@@ -421,6 +426,7 @@ static int sharedTheme = -1;
 }
 
 - (void)showTabs {
+    if (self.rgTabOrder) return;   // (not while a pack's tab is dragged)
     for (UIView *v in self.rgTabs.subviews) if (v.tag >= 100) [v removeFromSuperview];
     NSMutableArray *keys = [NSMutableArray arrayWithObjects:@"recent", @"gifs", nil];
     for (NSDictionary *set in self.rgSets) [keys addObject:str(set[@"id"])];
@@ -442,6 +448,10 @@ static int sharedTheme = -1;
             [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
         } else {
             NSDictionary *set = self.rgSets[i - 2];
+            // Holding a pack's tab moves it (1.7.0).
+            UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(packTabHeld:)];
+            hold.minimumPressDuration = 0.35;
+            [t addGestureRecognizer:hold];
             NSString *cover = str(set[@"cover"]);
             if (cover.length) {
                 UIImageView *pic = [[UIImageView alloc] initWithFrame:CGRectMake(8, 4, 28, 28)];
@@ -466,6 +476,113 @@ static int sharedTheme = -1;
     if (shown) [self.rgTabs scrollRectToVisible:CGRectInset(shown.frame, -20, 0) animated:NO];
     // A remembered pack that's gone: back to Recent.
     if (self.rgSets && ![keys containsObject:self.rgTab]) { self.rgTab = @"recent"; [self loadGrid]; [self showTabs]; }
+}
+
+// A pack's tab, held and dragged sideways (1.7.0): the packs' order
+// (reorderInstalledStickerSets), like the chat list's folder tabs. Recent
+// and GIFs stay first; near the strip's edges it scrolls along.
+static const CGFloat kTabStep = 46;   // (a tab and its gap)
+
+- (void)packTabHeld:(UILongPressGestureRecognizer *)g {
+    UIButton *b = (UIButton *)g.view;
+    UIScrollView *tabs = self.rgTabs;
+    CGFloat x = [g locationInView:tabs].x;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        self.rgTabOrder = [NSMutableArray array];
+        for (UIView *v in tabs.subviews) if ([v isKindOfClass:[UIButton class]] && v.tag >= 102) [self.rgTabOrder addObject:v];
+        [self.rgTabOrder sortUsingComparator:^NSComparisonResult(UIView *a, UIView *c) { return [@(a.frame.origin.x) compare:@(c.frame.origin.x)]; }];
+        self.rgTabMoving = b;
+        self.rgTabGrab = x - b.center.x;
+        self.rgTabFinger = [g locationInView:self].x;
+        self.rgTabDragged = NO;
+        tabs.panGestureRecognizer.enabled = NO;   // (paused, not scrollEnabled: that cancels the hold)
+        [tabs bringSubviewToFront:b];
+        [UIView animateWithDuration:0.15 animations:^{ b.transform = CGAffineTransformMakeScale(1.2f, 1.2f); b.alpha = 0.85f; }];
+        self.rgTabTimer = [NSTimer timerWithTimeInterval:1.0 / 30 target:self selector:@selector(tabEdgeScroll) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.rgTabTimer forMode:NSRunLoopCommonModes];
+        return;
+    }
+    if (!self.rgTabOrder) return;
+    if (g.state == UIGestureRecognizerStateChanged) {
+        self.rgTabFinger = [g locationInView:self].x;
+        [self dragTabTo:x];
+        return;
+    }
+    [self.rgTabTimer invalidate];
+    self.rgTabTimer = nil;
+    NSArray *order = self.rgTabOrder;
+    tabs.panGestureRecognizer.enabled = YES;
+    BOOL dragged = self.rgTabDragged;
+    [UIView animateWithDuration:0.2 animations:^{
+        b.transform = CGAffineTransformIdentity;
+        b.alpha = 1;
+        [self layPackTabs:nil];
+    } completion:^(BOOL done) {
+        self.rgTabOrder = nil;
+        if (dragged) [self savePackOrder:order];
+    }];
+}
+
+- (void)dragTabTo:(CGFloat)x {
+    UIButton *b = self.rgTabMoving;
+    if (!b) return;
+    CGFloat first = 4 + 2 * kTabStep + 22;   // (the first pack slot's middle)
+    CGFloat last = first + (self.rgTabOrder.count - 1) * kTabStep;
+    CGFloat cx = MAX(first, MIN(last, x - self.rgTabGrab));
+    if (!self.rgTabDragged && fabsf(cx - b.center.x) > 6) self.rgTabDragged = YES;
+    if (!self.rgTabDragged) return;
+    b.center = CGPointMake(cx, b.center.y);
+    NSUInteger place = (NSUInteger)MAX(0, MIN((NSInteger)self.rgTabOrder.count - 1, (NSInteger)roundf((cx - first) / kTabStep)));
+    if ([self.rgTabOrder indexOfObject:b] != place) {
+        [self.rgTabOrder removeObject:b];
+        [self.rgTabOrder insertObject:b atIndex:place];
+        [UIView animateWithDuration:0.2 animations:^{ [self layPackTabs:b]; }];
+    }
+}
+
+// The pack tabs in their slots, after Recent and GIFs (except the one
+// following the finger).
+- (void)layPackTabs:(UIView *)moving {
+    for (NSUInteger i = 0; i < self.rgTabOrder.count; i++) {
+        UIView *v = self.rgTabOrder[i];
+        if (v == moving) continue;
+        v.center = CGPointMake(4 + (2 + i) * kTabStep + 22, v.center.y);
+    }
+}
+
+- (void)tabEdgeScroll {
+    UIScrollView *tabs = self.rgTabs;
+    if (!self.rgTabOrder || !tabs.window) return;
+    CGFloat w = self.bounds.size.width, fx = self.rgTabFinger, dx = 0;
+    if (fx < 36) dx = -MIN(8, (36 - fx) / 3);
+    else if (fx > w - 36) dx = MIN(8, (fx - w + 36) / 3);
+    if (!dx) return;
+    CGFloat maxX = MAX(0, tabs.contentSize.width - tabs.bounds.size.width);
+    CGFloat nx = MAX(0, MIN(maxX, tabs.contentOffset.x + dx));
+    if (nx == tabs.contentOffset.x) return;
+    CGFloat moved = nx - tabs.contentOffset.x;
+    tabs.contentOffset = CGPointMake(nx, 0);
+    // (The finger stays put on the screen: the tab goes along in the strip.)
+    [self dragTabTo:self.rgTabMoving.center.x + self.rgTabGrab + moved];
+}
+
+- (void)savePackOrder:(NSArray *)order {
+    NSMutableArray *sets = [NSMutableArray array];
+    for (UIView *v in order) {
+        NSInteger i = v.tag - 102;
+        if (i >= 0 && i < (NSInteger)self.rgSets.count) [sets addObject:self.rgSets[i]];
+    }
+    if (sets.count != self.rgSets.count) { [self showTabs]; return; }
+    self.rgSets = sets;
+    [self showTabs];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSDictionary *set in sets) [ids addObject:str(set[@"id"])];
+    [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't move it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        // (Both ways: the server's order, here and on Sticker Packs.)
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
+    }];
 }
 
 - (void)tabTapped:(UIButton *)t {

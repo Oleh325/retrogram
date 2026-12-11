@@ -83,6 +83,7 @@ function create(cfg, dir) {
   let chatsLoaded = false;
   const allLoaded = new Set(); // list keys TDLib said have no more chats to load
   let folders = []; // [{ id, name }] from updateChatFolders
+  let mainListPosition = 0; // where "All" sits among the folder tabs
   // Folder id -> its pinned chat ids, in order, from the folder itself
   // (getChatFolder). Chat positions alone didn't show a folder's existing
   // pins (0.7.3), so the folder's own list decides. Cleared on
@@ -464,6 +465,7 @@ function create(cfg, dir) {
         break;
 
       case 'updateChatFolders':
+        mainListPosition = u.main_chat_list_position || 0;
         folders = u.chat_folders.map(function (f) {
           return { id: f.id, name: f.name && f.name.text ? f.name.text.text : 'Folder' };
         });
@@ -555,7 +557,14 @@ function create(cfg, dir) {
 
   // Chat lists are named by key: 'chatListMain', 'chatListArchive' or
   // 'folder:<id>' (like listKey). This is the TDLib chatList for a key.
-  function chatListOf(key) {
+  // Do two lists hold the same items (any order, no repeats)?
+function sameItems(a, b) {
+  if (a.length !== b.length) return false;
+  const set = new Set(a.map(String));
+  return set.size === a.length && b.every(function (x) { return set.delete(String(x)); });
+}
+
+function chatListOf(key) {
     if (key === 'chatListArchive') return { _: 'chatListArchive' };
     if (/^folder:\d+$/.test(key)) return { _: 'chatListFolder', chat_folder_id: Number(key.slice(7)) };
     return { _: 'chatListMain' };
@@ -1980,7 +1989,7 @@ function create(cfg, dir) {
         const thumbOk = t && t.format && /^thumbnailFormat(Webp|Png|Webm)$/.test(t.format._);
         const coverOk = cover && (cover.format._ !== 'stickerFormatTgs' || (cover.thumbnail && /^thumbnailFormat(Webp|Jpeg|Png)$/.test(cover.thumbnail.format._)));
         if (!coverOk && !thumbOk && !setCovers.has(id)) missing.push(id);
-        return { id: id, title: set.title, cover: coverOk ? cover : null, thumbnail: thumbOk ? t : null };
+        return { id: id, title: set.title, size: set.size || 0, cover: coverOk ? cover : null, thumbnail: thumbOk ? t : null };
       });
       fetchSetCovers(missing);
       return out;
@@ -2488,6 +2497,30 @@ function create(cfg, dir) {
       countAction();
       await client.invoke({ _: 'toggleChatIsPinned', chat_list: chatListOf(key), chat_id: chatId, is_pinned: pinned });
       await this.refreshPins(key);
+    },
+
+    // 1.7.0, reordering by dragging. Each takes the whole new order, which
+    // must hold exactly what's there now (a page can't add or drop any).
+    async setPinOrder(key, ids) {
+      const pins = pinnedIds(key);
+      if (!sameItems(pins, ids)) throw new UserError('The pinned chats changed meanwhile. Try again.');
+      countAction();
+      await client.invoke({ _: 'setPinnedChats', chat_list: chatListOf(key), chat_ids: ids });
+      await this.refreshPins(key);
+    },
+
+    async setFolderOrder(ids) {
+      if (!sameItems(folders.map(function (f) { return f.id; }), ids)) throw new UserError('The folders changed meanwhile. Try again.');
+      countAction();
+      await client.invoke({ _: 'reorderChatFolders', chat_folder_ids: ids, main_chat_list_position: mainListPosition });
+    },
+
+    async setStickerSetOrder(ids) {
+      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
+      const have = r.sets.filter(function (set) { return !set.is_archived; }).map(function (set) { return String(set.id); });
+      if (!sameItems(have, ids)) throw new UserError('Your sticker packs changed meanwhile. Try again.');
+      countAction();
+      await client.invoke({ _: 'reorderInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' }, sticker_set_ids: ids });
     },
 
     // Moves a pinned chat one place up (dir -1) or down (+1) among the pins.

@@ -1364,8 +1364,47 @@ app.get('/api/v1/stickers/tabs', async function (req, res) {
   if (!tg) return;
   const sets = await tg.stickerSets().catch(function () { return []; });
   res.json({ sets: sets.map(function (set) {
-    return { id: set.id, title: set.title, cover: packCover(set) };
+    return { id: set.id, title: set.title, count: set.size || 0, cover: packCover(set) };
   }) });
+});
+
+// 1.7.0: new orders, dragged in the app. ids: comma-separated, the whole
+// list in its new order. { ok }.
+app.post('/api/v1/stickers/order', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const ids = String(req.body.ids || '').split(',').filter(function (s) { return /^-?\d{1,20}$/.test(s); }).slice(0, 500);
+  try {
+    await tg.setStickerSetOrder(ids);
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/folders/order', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const ids = String(req.body.ids || '').split(',').map(Number).filter(function (n) { return Number.isInteger(n) && n > 0; }).slice(0, 100);
+  try {
+    await tg.setFolderOrder(ids);
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
+// The pins of a list (list=archive / folder=<id>, else All).
+app.post('/api/v1/pins/order', async function (req, res) {
+  const tg = await apiClient(req, res);
+  if (!tg) return;
+  const ids = idList(req.body.ids);
+  try {
+    await tg.setPinOrder(chatListOf(req.body, tg).key, ids);
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
 });
 
 // ?tab=recent|gifs|search|<set id>, q (search), offset (more GIF results),

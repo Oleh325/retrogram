@@ -4,6 +4,7 @@
 #import "RGFormat.h"
 #import "RGChatCell.h"
 #import "RGSnow.h"
+#import "RGDrag.h"
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
 #import "RGChatViewController.h"
@@ -19,8 +20,14 @@ static const NSInteger kFirst = 50;    // chats shown at first
 static const NSInteger kMore = 20;     // more per batch while scrolling
 static const NSTimeInterval kPoll = 3; // seconds between refreshes
 
-@interface RGChatListViewController ()
+@interface RGChatListViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) NSArray *rgChats;
+@property (nonatomic, strong) RGRowDrag *rgDrag;      // a pinned chat being moved (1.7.0)
+@property (nonatomic, assign) CGPoint rgHoldStart;
+@property (nonatomic, strong) UILongPressGestureRecognizer *rgHold;   // the list's (a chat held)
+@property (nonatomic, strong) NSMutableArray *rgTabOrder;  // folder tab buttons while one is dragged (1.7.0)
+@property (nonatomic, assign) CGFloat rgTabGrab;            // finger to the dragged tab's center
+@property (nonatomic, assign) BOOL rgTabDragged;
 @property (nonatomic, copy) NSString *rgVersion;
 @property (nonatomic, assign) NSInteger rgCount;
 @property (nonatomic, assign) BOOL rgHasMore;
@@ -110,6 +117,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     // Holding a chat (0.7.5): Pin, Archive, Add to folder...
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
     hold.minimumPressDuration = 0.45;
+    hold.delegate = self;
+    self.rgHold = hold;
     [self.tableView addGestureRecognizer:hold];
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
@@ -327,7 +336,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // Moving: moved within the last 150 ms, or coasting (see the chat's).
 - (BOOL)isMoving {
-    return self.rgScrolling || self.tableView.isDecelerating;
+    return self.rgScrolling || self.tableView.isDecelerating || self.rgDrag.active;
 }
 
 - (void)scrollQuiet {
@@ -624,7 +633,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // The answer's folders (tabs) and Archived Chats summary.
 - (void)takeLists:(NSDictionary *)json {
-    if (self.rgArchiveScreen) return;
+    if (self.rgArchiveScreen || self.rgTabOrder) return;   // (not while a tab is dragged)
     NSArray *folders = [json[@"folders"] isKindOfClass:[NSArray class]] ? json[@"folders"] : @[];
     self.rgArchive = [json[@"archive"] isKindOfClass:[NSDictionary class]] ? json[@"archive"] : nil;
     if (![folders isEqual:self.rgFolders]) {
@@ -801,7 +810,11 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         b.frame = CGRectMake(x, 0, w, 38);
         b.tag = [fo[@"id"] integerValue];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
-        if (b.tag) [b addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tabHeld:)]];
+        if (b.tag) {
+            UILongPressGestureRecognizer *tabHold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tabHeld:)];
+            tabHold.minimumPressDuration = 0.35;
+            [b addGestureRecognizer:tabHold];
+        }
         if (on) {
             UIView *line = [[UIView alloc] initWithFrame:CGRectMake(8, 35, w - 16, 3)];
             line.backgroundColor = RGColor(0x2481cc, 0x6fb0f0);
@@ -882,11 +895,103 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [self load:YES];
 }
 
+// Holding a folder tab (1.7.0) lifts it: dragged sideways, it moves
+// among the folders (reorderChatFolders; All stays first); let go where
+// it was, Edit Folder / New Folder as before.
 - (void)tabHeld:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    self.rgHeldFolder = g.view.tag;
+    UIButton *b = (UIButton *)g.view;
+    UIScrollView *tabs = self.rgTabs;
+    CGFloat x = [g locationInView:tabs].x;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        self.rgTabOrder = [NSMutableArray array];
+        for (UIView *v in tabs.subviews) if ([v isKindOfClass:[UIButton class]] && v.tag) [self.rgTabOrder addObject:v];
+        [self.rgTabOrder sortUsingComparator:^NSComparisonResult(UIView *a, UIView *c) { return [@(a.frame.origin.x) compare:@(c.frame.origin.x)]; }];
+        self.rgTabGrab = x - b.center.x;
+        self.rgTabDragged = NO;
+        // (Neither the tabs nor the list scroll meanwhile. Their pans are
+        // paused, not scrollEnabled: that cancelled the hold itself.)
+        tabs.panGestureRecognizer.enabled = NO;
+        self.tableView.panGestureRecognizer.enabled = NO;
+        [tabs bringSubviewToFront:b];
+        [UIView animateWithDuration:0.15 animations:^{ b.transform = CGAffineTransformMakeScale(1.12f, 1.12f); b.alpha = 0.85f; }];
+        return;
+    }
+    if (!self.rgTabOrder) return;
+    if (g.state == UIGestureRecognizerStateChanged) {
+        UIView *first = self.rgTabOrder.firstObject, *last = self.rgTabOrder.lastObject;
+        CGFloat cx = MAX(CGRectGetMinX(first.frame) + 10, MIN(CGRectGetMaxX(last.frame) - 10, x - self.rgTabGrab));
+        if (!self.rgTabDragged && fabsf(x - self.rgTabGrab - b.center.x) > 6) self.rgTabDragged = YES;
+        if (!self.rgTabDragged) return;
+        b.center = CGPointMake(cx, b.center.y);
+        // Its place: after the tabs whose middle it passed.
+        NSUInteger place = 0;
+        for (UIView *v in self.rgTabOrder) if (v != b && v.center.x < cx) place++;
+        if ([self.rgTabOrder indexOfObject:b] != place) {
+            [self.rgTabOrder removeObject:b];
+            [self.rgTabOrder insertObject:b atIndex:place];
+            [UIView animateWithDuration:0.2 animations:^{ [self layTabsExcept:b]; }];
+        }
+        return;
+    }
+    // Ended / cancelled.
+    NSArray *order = self.rgTabOrder;
+    self.rgTabOrder = nil;
+    tabs.panGestureRecognizer.enabled = YES;
+    self.tableView.panGestureRecognizer.enabled = YES;
+    BOOL dragged = self.rgTabDragged;
+    [UIView animateWithDuration:0.2 animations:^{
+        b.transform = CGAffineTransformIdentity;
+        b.alpha = 1;
+        [self layTabs:order];
+    }];
+    if (dragged) { [self saveFolderOrder:order]; return; }
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    self.rgHeldFolder = b.tag;
     self.rgHeld = nil;
     [self sheet:nil actions:@[@[@"Edit Folder", @"editFolder"], @[@"New Folder", @"newFolder"]] destructive:nil];
+}
+
+// The folder tabs side by side in this order, after All.
+- (void)layTabs:(NSArray *)order {
+    CGFloat x = CGRectGetMinX([order.firstObject frame]);
+    for (UIView *v in order) x = MIN(x, CGRectGetMinX(v.frame));
+    for (UIView *v in order) {
+        CGPoint c = v.center;
+        c.x = x + v.bounds.size.width / 2;
+        v.center = c;
+        x += v.bounds.size.width;
+    }
+}
+
+- (void)layTabsExcept:(UIView *)moving {
+    // (From where the first folder's tab starts: All's end.)
+    UIView *all = nil;
+    for (UIView *v in self.rgTabs.subviews) if ([v isKindOfClass:[UIButton class]] && !v.tag) all = v;
+    CGFloat x = all ? CGRectGetMaxX(all.frame) : 6;
+    for (UIView *v in self.rgTabOrder) {
+        if (v != moving) v.center = CGPointMake(x + v.bounds.size.width / 2, v.center.y);
+        x += v.bounds.size.width;
+    }
+}
+
+- (void)saveFolderOrder:(NSArray *)order {
+    NSMutableArray *ids = [NSMutableArray array];
+    for (UIView *v in order) [ids addObject:[@(v.tag) description]];
+    // Shown in the new order at once (the server's comes with the next answer).
+    NSMutableArray *folders = [NSMutableArray array];
+    for (UIView *v in order) {
+        for (NSDictionary *f in self.rgFolders) if ([f[@"id"] integerValue] == v.tag) [folders addObject:f];
+    }
+    if (folders.count == self.rgFolders.count) self.rgFolders = folders;
+    [[RGAPI shared] post:@"/api/v1/folders/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue]) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't move it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            self.rgVersion = nil;
+            [self load:YES];
+            return;
+        }
+        [self buildTabs];
+    }];
 }
 
 - (void)editFolder {
@@ -899,9 +1004,86 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 #pragma mark - holding a chat (0.7.5)
 
+// Holding a pinned chat (1.7.0) lifts it: dragged, it moves among the
+// pins (setPinnedChats with the new order); let go where it was, the
+// sheet opens as for any chat.
 - (void)held:(UILongPressGestureRecognizer *)g {
+    CGPoint point = [g locationInView:self.tableView];
+    if (g.state == UIGestureRecognizerStateChanged) {
+        if (self.rgDrag.active) [self.rgDrag move:point];
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        if (!self.rgDrag.active) return;
+        BOOL changed = self.rgDrag.changed;
+        [self.rgDrag end];
+        self.tableView.scrollEnabled = YES;
+        if (changed) [self savePinOrder];
+        else if (g.state == UIGestureRecognizerStateEnded) [self openHeld:[self.tableView indexPathForRowAtPoint:self.rgHoldStart]];
+        [self performSelector:@selector(showPendingList) withObject:nil afterDelay:0.3];
+        return;
+    }
     if (g.state != UIGestureRecognizerStateBegan) return;
-    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]];
+    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:point];
+    if (!p || p.row >= (NSInteger)self.rgChats.count) return;
+    if ([self pinnedRow:p.row] && [self pinnedCount] > 1) {
+        if (!self.rgDrag) {
+            self.rgDrag = [[RGRowDrag alloc] initWithTable:self.tableView];
+            __weak RGChatListViewController *weakSelf = self;
+            self.rgDrag.canMove = ^BOOL(NSIndexPath *path) { return [weakSelf pinnedRow:path.row]; };
+            self.rgDrag.moved = ^(NSInteger from, NSInteger to) {
+                RGChatListViewController *me = weakSelf;
+                NSMutableArray *rows = [me.rgChats mutableCopy];
+                id row = rows[from];
+                [rows removeObjectAtIndex:from];
+                [rows insertObject:row atIndex:to];
+                me.rgChats = rows;
+            };
+        }
+        self.rgHoldStart = point;
+        // (The finger moves the row, not the list.)
+        if ([self.rgDrag begin:point]) { self.tableView.scrollEnabled = NO; return; }
+    }
+    [self openHeld:p];
+}
+
+// (1.7.0) The list's hold never starts over the search bar and folder
+// tabs, which float over the rows: once it had, the tab's own hold (a
+// drag, Edit Folder) couldn't start any more.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (g != self.rgHold) return YES;
+    UIView *box = self.rgHeaderBox;
+    return !(box && !box.hidden && CGRectContainsPoint(box.frame, [g locationInView:self.tableView]));
+}
+
+- (BOOL)pinnedRow:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)self.rgChats.count) return NO;
+    NSDictionary *c = self.rgChats[row];
+    return [c[@"pinned"] boolValue] && ![c[@"archive"] boolValue];
+}
+
+- (NSInteger)pinnedCount {
+    NSInteger n = 0;
+    for (NSInteger i = 0; i < (NSInteger)self.rgChats.count; i++) if ([self pinnedRow:i]) n++;
+    return n;
+}
+
+- (void)savePinOrder {
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSInteger i = 0; i < (NSInteger)self.rgChats.count; i++) if ([self pinnedRow:i]) [ids addObject:[self.rgChats[i][@"id"] description]];
+    NSMutableDictionary *fields = [@{ @"ids": [ids componentsJoinedByString:@","] } mutableCopy];
+    // (The list shown: its own pins. rgList is "list=archive" / "folder=<id>".)
+    NSArray *kv = [self.rgList componentsSeparatedByString:@"="];
+    if (kv.count == 2) fields[kv[0]] = kv[1];
+    [[RGAPI shared] post:@"/api/v1/pins/order" fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't move it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        self.rgVersion = nil;   // (the server's order, either way)
+        [self load:YES];
+    }];
+}
+
+- (void)openHeld:(NSIndexPath *)p {
     if (!p || p.row >= (NSInteger)self.rgChats.count) return;
     NSDictionary *chat = self.rgChats[p.row];
     self.rgHeld = chat;
@@ -921,8 +1103,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         BOOL pinned = [json[@"pinned"] boolValue], archived = [json[@"archived"] boolValue];
         NSMutableArray *actions = [NSMutableArray array];
         [actions addObject:@[pinned ? @"Unpin" : @"Pin", @"togglePin"]];
-        if ([json[@"canMoveUp"] boolValue]) [actions addObject:@[@"Move Up", @"moveUp"]];
-        if ([json[@"canMoveDown"] boolValue]) [actions addObject:@[@"Move Down", @"moveDown"]];
+        // (1.7.0: no Move Up / Move Down: pinned chats are dragged.)
         [actions addObject:@[archived ? @"Unarchive" : @"Archive", @"toggleArchive"]];
         [actions addObject:@[@"Add to Folder...", @"folderSheet"]];
         [self sheet:[chat[@"title"] description] actions:actions destructive:nil];

@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.6.3**
+**Current version: 1.7.0**
 
 ## Features
 
@@ -359,6 +359,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.7.0 | Reordering in the app by holding and dragging: pinned chats, folder tabs, sticker packs (Settings > Sticker Packs, or their tabs in the sticker panel) |
 | 1.6.3 | Winter snow in the app's chat list bar (December and January, with a setting); GIFs no longer stop the phone's music; "View Channel" in a channel's menu |
 | 1.6.2 | Chat list rows like Telegram's (no "You:" in private chats, kinds of messages and file names in blue, emoji as pictures); read counts on the phone first; topics open at their unread line; "Forwarded from" in the app (the name opens their info); profile picture galleries (on the info); no name bubble over stickers |
 | 1.6.1 | Search in "Forward to..." (the list filtered at once, then Telegram's search, archived chats too); in Select, holding and sliding selects every message slid over, scrolling slowly near the list's edges; deleting the album photo that has the caption moves the caption to a photo that stays; app: emoji are all Apple's current pictures from the pack (with `EMOJI_SET=apple` the pack has every emoji, also those iOS 6 has, e.g. its old 🔥), video messages with a name or reply over them have no bubble (groups, topics), the sticker panel's pictures load top-down, older messages no longer stay on the loader at the top |

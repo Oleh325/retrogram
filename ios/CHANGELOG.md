@@ -3,6 +3,24 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.7.0
+
+Reordering by holding and dragging. (Needs server 1.7.0.)
+
+- Pinned chats: hold one and drag it among the pins of the list shown
+  (All, the archive, a folder); let go without moving and the chat's
+  sheet opens as before, without Move Up / Move Down now (`RGRowDrag`,
+  POST `/api/v1/pins/order`).
+- Folder tabs: hold one and drag it sideways (All stays first); let go
+  without moving for Edit Folder / New Folder (POST
+  `/api/v1/folders/order`).
+- Sticker packs: Settings > Sticker Packs lists them in the panel's order
+  (cover, name, count); hold one and drag it; a tap opens the pack (POST
+  `/api/v1/stickers/order`; the panel's tabs follow). In the sticker
+  panel, hold a pack's tab and drag it sideways (Recent and GIFs stay
+  first; the strip scrolls near its edges).
+- The server only takes a new order that holds exactly what's there now.
+
 ## 1.6.3
 
 Winter holidays, fixes. (Needs server 1.6.2 or later: the server didn't change.)

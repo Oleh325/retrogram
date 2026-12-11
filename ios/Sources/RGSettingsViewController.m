@@ -6,6 +6,7 @@
 #import "RGImages.h"
 #import "RGTheme.h"
 #import "RGChatViewController.h"
+#import "RGStickerSetsViewController.h"
 
 static NSDictionary *lastSettings;
 
@@ -101,7 +102,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 2 : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -157,6 +158,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.textLabel.text = @[@"Dark theme", @"Big animated emoji", @"Winter snow"][MIN(indexPath.row, 2)];
         cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgSnowSwitch][MIN(indexPath.row, 2)];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == kMediaSection && indexPath.row == 1) {
+        cell.textLabel.text = @"Sticker Packs";   // (1.7.0: their order)
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == kMediaSection) {
         cell.textLabel.text = @"Auto-download media";
         cell.accessoryView = self.rgAutoSwitch;
@@ -209,6 +213,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == kProfileSection) {
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kMediaSection && indexPath.row == 1) {
+        [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
     } else if (indexPath.section == kAdvancedSection) {
         UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:@"Changing it logs you out of this server."
             delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Change", nil];
