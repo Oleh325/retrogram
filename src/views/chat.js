@@ -20,6 +20,7 @@ const icons = require('./icons');
 const { formatText } = require('./entities');
 const { mediaBlock } = require('./media');
 const { stickerBlock, animatedEmojiBlock } = require('./stickers');
+const { pollBlock } = require('./poll');
 const { emojiImage } = require('../emoji');
 
 const crypto = require('node:crypto');
@@ -378,6 +379,10 @@ function bubble(unit, chat, peers, pos) {
   } else if (m.content._ === 'messageAnimatedEmoji' && (media = animatedEmojiBlock(m))) {
     // One animated emoji (1.5.0): big, like a sticker.
     text = '';
+  } else if (m.content._ === 'messagePoll' && m.content.poll) {
+    // A poll or quiz (1.9.0): its block instead of text.
+    inline = pollBlock(m, chat);
+    text = '';
   } else if (m.content._ === 'messagePhoto') {
     media = photoBlock(m);
     formatted = m.content.caption && m.content.caption.text ? m.content.caption : null;
@@ -413,7 +418,7 @@ function bubble(unit, chat, peers, pos) {
     ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments || reactions ? ' media-above' : '')
     : '';
   const bubbleClass = media && media.sticker ? 'bubble sticker-bubble' + (reactions ? ' has-reactions' : '') + (fromLine || head.forward_info || quote ? ' with-head' : '') : 'bubble' + (media ? ' media' + (text || reactions ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
-    (inline ? ' with-player' + (text ? '' : ' player-only') : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '');
+    (inline ? (m.content._ === 'messagePoll' ? ' with-poll' : ' with-player' + (text ? '' : ' player-only')) : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '');
   const sign = signature(m);
   // Exactly as wide as the photo (the bubble's 3 px padding comes on top),
   // so the gap around it is the same on every side; a caption wraps under
@@ -636,7 +641,9 @@ ${error ? html`<p class="group-message error">${error}</p>` : ''}
   <p class="group-title">Caption</p>
   <div class="group fields"><input type="text" name="caption" maxlength="1024" placeholder="Add a caption (optional)"></div>
   <div class="actions"><button type="submit" class="button">Send</button></div>
-</form>`
+</form>
+<p class="group-title">Or</p>
+<div class="group"><a class="item" href="/chat/${chat.id}/poll${q}">Create a poll</a></div>`
   });
 }
 

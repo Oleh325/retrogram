@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.9.0
+
+Polls and quizzes. (Needs server 1.9.0.)
+
+- Messages carry `poll` (the server's `pollData` in views/poll.js:
+  question, description, kind, options with votes / percent / chosen /
+  correct, and what may be done). `RGPollView` (RGPoll.m) draws it in the
+  bubble, measured with CoreText (`layoutPoll`, also on the background
+  measuring thread): a tap on an option votes (several answers: ticks,
+  then Vote), results show bars, ✓ / ✗ and the quiz's explanation, the
+  footer opens who voted (`RGPollVotersViewController`,
+  `/api/v1/chat/:id/poll/:mid/voters`), "+ Add an option" asks for one. A vote shows
+  faded until the poll changes.
+- The message menu adds Poll / Quiz Results, Retract Vote and Stop Poll
+  (asked first). The paperclip's sheet has Poll where one may be sent
+  (`polls` on chat answers: groups, channels, bots, Saved Messages):
+  `RGPollComposeViewController` (question, description, up to 10
+  options, show who voted, multiple answers, adding options, changing
+  the vote, shuffling, quiz with its right answer and explanation, a
+  duration), sent as a reply when one is set up.
+- Folder tabs keep their scroll position when they're rebuilt (after a
+  reorder they snapped back to the left).
+
 ## 1.8.1
 
 Autoplay settings. (Works with server 1.8.0 and later.)

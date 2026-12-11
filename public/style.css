@@ -4483,3 +4483,297 @@ a.from {
 .dark .chats .topic-name {
   color: #d0d6dc;
 }
+
+/* ---- Polls (1.9.0, views/poll.js) ---- */
+.bubble.with-poll {
+  width: 240px;
+}
+
+.poll {
+  padding: 2px 2px 0;
+}
+
+.poll-q {
+  font-weight: bold;
+  font-size: 15px;
+  line-height: 19px;
+}
+
+.poll-desc {
+  margin-top: 3px;
+  font-size: 14px;
+}
+
+.poll-kind {
+  margin-top: 2px;
+  color: #8e8e93;
+  font-size: 12px;
+}
+
+.out .poll-kind {
+  color: #5c9a4c;
+}
+
+.poll-options {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.poll-options li {
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+
+.poll-opt a {
+  display: block;
+  position: relative;
+  padding: 7px 0 7px 28px;
+  color: inherit;
+  text-decoration: none;
+  line-height: 18px;
+}
+
+.poll-radio {
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #b4bcc4;
+  border-radius: 9px;
+}
+
+.poll-radio.multi {
+  border-radius: 4px;
+}
+
+.out .poll-radio {
+  border-color: #9cc68a;
+}
+
+.poll-opt.ticked .poll-radio {
+  background: #2481cc;
+  border-color: #2481cc;
+}
+
+.out .poll-opt.ticked .poll-radio {
+  background: #5fb04a;
+  border-color: #5fb04a;
+}
+
+.poll.voting {
+  opacity: 0.6;
+}
+
+/* Results: the percentage, the text and a bar under it */
+.poll-res {
+  padding: 5px 0 9px 40px;
+  line-height: 18px;
+}
+
+.poll-pct {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 36px;
+  font-weight: bold;
+  font-size: 13px;
+  text-align: right;
+}
+
+.poll-bar {
+  position: absolute;
+  left: 40px;
+  bottom: 2px;
+  height: 3px;
+  background: #2481cc;
+  border-radius: 2px;
+}
+
+.out .poll-bar {
+  background: #5fb04a;
+}
+
+.poll-res.chosen .poll-text:after {
+  content: " \2713";
+  color: #2481cc;
+  font-weight: bold;
+}
+
+.out .poll-res.chosen .poll-text:after {
+  color: #4a9a36;
+}
+
+.poll-res.correct .poll-bar {
+  background: #3fa63f;
+}
+
+.poll-res.correct .poll-text:after {
+  content: " \2713";
+  color: #3fa63f;
+  font-weight: bold;
+}
+
+.poll-res.wrong .poll-bar {
+  background: #d9383a;
+}
+
+.poll-res.wrong .poll-text:after,
+.out .poll-res.wrong .poll-text:after {
+  content: " \2717";
+  color: #d9383a;
+}
+
+.poll-expl,
+.poll-note {
+  margin-top: 4px;
+  padding: 5px 7px;
+  font-size: 13px;
+  background: rgba(36, 129, 204, 0.08);
+  border-left: 2px solid #2481cc;
+}
+
+.poll-note {
+  border-left-color: #d9383a;
+}
+
+/* The footer: "N votes" / "View results" in the middle; room for the time */
+.poll-foot {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 56px 2px;
+  color: #2481cc;
+  font-size: 14px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.out .poll-foot {
+  color: #4a9a36;
+}
+
+.poll-submit {
+  display: none;
+  font-weight: bold;
+}
+
+.poll.has-ticks .poll-submit {
+  display: inline;
+}
+
+.poll.has-ticks .poll-count {
+  display: none;
+}
+
+.dark .poll-kind {
+  color: #8b96a2;
+}
+
+.dark .poll-radio {
+  border-color: #56616d;
+}
+
+.dark .out .poll-kind {
+  color: #8fc29a;
+}
+
+.dark .poll-foot,
+.dark .poll-res.chosen .poll-text:after {
+  color: #6fb0f0;
+}
+
+.dark .out .poll-foot {
+  color: #8fd29a;
+}
+
+.dark .poll-bar {
+  background: #6fb0f0;
+}
+
+.dark .out .poll-bar {
+  background: #6cc47a;
+}
+
+.dark .poll-expl,
+.dark .poll-note {
+  background: rgba(111, 176, 240, 0.1);
+}
+
+/* The poll's page and the new poll form */
+.poll-page-q {
+  margin: 16px 20px 0;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.dark .poll-page-q {
+  color: #e8eaed;
+}
+
+.poll-page-bar {
+  position: relative;
+  height: 6px;
+  background: #eef1f4;
+}
+
+.poll-page-bar .poll-bar {
+  left: 0;
+  bottom: 0;
+  height: 6px;
+  max-width: none;
+  border-radius: 0;
+}
+
+.poll-page-bar .poll-text:after {
+  display: none;
+}
+
+.dark .poll-page-bar {
+  background: #1f262e;
+}
+
+.group .check-row {
+  padding-left: 40px;
+}
+
+.group .check-row input {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  margin: 0;
+}
+
+.group .voter {
+  padding-left: 52px;
+  min-height: 18px;
+}
+
+.group .voter .avatar {
+  position: absolute;
+  left: 12px;
+  top: 6px;
+}
+
+.group .voter span {
+  line-height: 18px;
+}
+
+.group .more {
+  color: #2481cc;
+}
+
+.poll-new .group.fields select + input {
+  border-top: 1px solid #d9dcdf;
+}
+
+.poll-new .group.fields select {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 16px;
+  background: transparent;
+  border: 0;
+}

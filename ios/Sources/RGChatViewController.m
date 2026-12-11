@@ -24,7 +24,9 @@
 #import "RGStickers.h"
 #import "RGPhotoTile.h"
 #import "RGCompose.h"
+#import "RGPoll.h"
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
 
 // Views that take drags themselves (0.8.2: a waveform, a playing circle's ring).
 @interface UIView (RGTakesDrags)
@@ -32,7 +34,7 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86, kStopPollSheet = 87 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -48,7 +50,7 @@ static const NSUInteger kMaxAttachments = 10;
 
 static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
 
-@interface RGChatViewController () <RGNowPlayingHost, UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@interface RGChatViewController () <RGNowPlayingHost, UIAlertViewDelegate, UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /
@@ -197,6 +199,8 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // read-only chats (0.5.5): Join, or Mute / Unmute in a channel you read
 @property (nonatomic, strong) UIButton *rgBarButton;
 @property (nonatomic, assign) BOOL rgJoin, rgMuteBar, rgMuted;
+@property (nonatomic, assign) BOOL rgPolls, rgChannel;   // (1.9.0) a poll may be sent here; a channel
+@property (nonatomic, assign) long long rgStopPoll;      // the poll Stop's sheet asks about
 @property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
 @property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
@@ -1371,6 +1375,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)apply:(NSDictionary *)json {
     BOOL first = !self.rgLoaded;
+    if (json[@"polls"]) self.rgPolls = [json[@"polls"] boolValue];
+    if (json[@"channel"]) self.rgChannel = [json[@"channel"] boolValue];
     // The server's first answer (kept ones have no version) decides where
     // the chat opens: at the "Unread messages" line, the post atop its
     // comments, or the bottom. The line then stays put while it's open.
@@ -2467,9 +2473,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // The paperclip (1.1.17): the camera or the library (iOS's own words).
 - (void)attachTapped {
     if (![self canAttach]) return;
-    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) { [self chooseExisting]; return; }
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil
-        otherButtonTitles:@"Take Photo or Video", @"Choose Existing", nil];
+    BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    if (!camera && !self.rgPolls) { [self chooseExisting]; return; }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    if (camera) [sheet addButtonWithTitle:@"Take Photo or Video"];
+    [sheet addButtonWithTitle:@"Choose Existing"];
+    if (self.rgPolls) [sheet addButtonWithTitle:@"Poll"];   // (1.9.0)
     sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
     sheet.tag = kAttachSheet;
     [self.rgInput resignFirstResponder];
@@ -3346,6 +3355,85 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // A tap on a message (or beside it): Telegram says what may be done
 // (/msg/:id), then an action sheet with just that (and Copy for text,
 // which the app can do, unlike Safari 6).
+#pragma mark - polls (1.9.0)
+
+// A tap in a poll: a vote, its results, or adding an option.
+- (void)messageCell:(RGMessageCell *)cell poll:(NSString *)action options:(NSArray *)options {
+    NSDictionary *m = cell.rgMessage;
+    long long mid = [m[@"id"] longLongValue];
+    if (!mid) return;
+    if ([action isEqual:@"vote"]) {
+        [self pollRequest:mid action:@"vote" fields:@{ @"options": [options componentsJoinedByString:@","] } failure:@"Couldn't vote."];
+    } else if ([action isEqual:@"results"]) {
+        [self showPollResults:m];
+    } else if ([action isEqual:@"add"]) {
+        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Add an option" message:nil delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Add", nil];
+        ask.alertViewStyle = UIAlertViewStylePlainTextInput;
+        ask.tag = 870;
+        objc_setAssociatedObject(ask, "rgPollMessage", @(mid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [ask show];
+    }
+}
+
+- (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
+    if (alert.tag != 870 || index == alert.cancelButtonIndex) return;
+    long long mid = [objc_getAssociatedObject(alert, "rgPollMessage") longLongValue];
+    NSString *text = [[alert textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (mid && text.length) [self pollRequest:mid action:@"add" fields:@{ @"text": text } failure:@"Couldn't add it."];
+}
+
+// POST /api/v1/chat/:id/poll/:mid/<action>; the chat refreshes after it.
+- (void)pollRequest:(long long)mid action:(NSString *)action fields:(NSDictionary *)fields failure:(NSString *)failure {
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/poll/%lld/%@", self.rgChatId, mid, action];
+    __weak RGChatViewController *weakSelf = self;
+    [[RGAPI shared] post:path fields:fields done:^(NSInteger status, id json, NSString *error) {
+        RGChatViewController *me = weakSelf;
+        if (!me) return;
+        if (status >= 300 || status == 0 || ![json isKindOfClass:[NSDictionary class]]) {
+            [RGPollView voteFailed:mid];
+            [me tell:error ?: failure];
+        }
+        [me load:YES];
+    }];
+}
+
+- (void)showPollResults:(NSDictionary *)m {
+    NSDictionary *poll = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
+    if (!poll) return;
+    RGPollVotersViewController *vc = [[RGPollVotersViewController alloc] initWithChat:self.rgChatId message:[m[@"id"] longLongValue] poll:poll];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+// The paperclip's Poll: the form, then sent like a message (a reply when
+// one is set up).
+- (void)newPoll {
+    RGPollComposeViewController *form = [[RGPollComposeViewController alloc] initWithChannel:self.rgChannel];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:form];
+    __weak RGChatViewController *weakSelf = self;
+    __weak RGPollComposeViewController *weakForm = form;
+    form.onSend = ^(NSDictionary *f) {
+        RGChatViewController *me = weakSelf;
+        if (!me) return;
+        NSMutableDictionary *fields = [f mutableCopy];
+        if ([me.rgMode isEqualToString:@"reply"]) fields[@"reply_to"] = @(me.rgModeId);
+        fields[@"client_id"] = [[NSUUID UUID] UUIDString];
+        weakForm.navigationItem.rightBarButtonItem.enabled = NO;
+        [[RGAPI shared] post:[me path:@"/poll"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+            weakForm.navigationItem.rightBarButtonItem.enabled = YES;
+            if (status >= 300 || status == 0 || ![json isKindOfClass:[NSDictionary class]]) {
+                [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send the poll." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                return;
+            }
+            if ([me.rgMode isEqualToString:@"reply"]) [me cancelMode];
+            [me dismissViewControllerAnimated:YES completion:nil];
+            [me apply:json];
+            [me scrollToBottom:YES];
+        }];
+    };
+    [self.rgInput resignFirstResponder];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)openMenu:(NSDictionary *)m {
     if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
@@ -3402,6 +3490,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
     if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
     if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+    // 1.9.0: a poll's results (who voted), taking our vote back, stopping it.
+    NSDictionary *pollProps = [p[@"poll"] isKindOfClass:[NSDictionary class]] ? p[@"poll"] : nil;
+    NSDictionary *pollData = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
+    if (pollData && [pollData[@"canVoters"] boolValue]) [actions addObject:[pollData[@"quiz"] boolValue] ? @"Quiz Results" : @"Poll Results"];
+    if ([pollProps[@"retract"] boolValue]) [actions addObject:@"Retract Vote"];
+    if ([pollProps[@"stop"] boolValue]) [actions addObject:[pollProps[@"quiz"] boolValue] ? @"Stop Quiz" : @"Stop Poll"];
     if ([m[@"id"] longLongValue]) [actions addObject:@"Select"];   // (1.6.0)
     // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
     if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
@@ -3448,6 +3542,19 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [next showInView:self.view];
         return;
     }
+    if ([title hasSuffix:@" Results"]) { [self showPollResults:m]; return; }
+    if ([title isEqualToString:@"Retract Vote"]) {
+        [self pollRequest:[m[@"id"] longLongValue] action:@"retract" fields:@{} failure:@"Couldn't take the vote back."];
+        return;
+    }
+    if ([title hasPrefix:@"Stop "]) {
+        self.rgStopPoll = [m[@"id"] longLongValue];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Nobody can vote after it's stopped." delegate:self cancelButtonTitle:@"Cancel"
+            destructiveButtonTitle:title otherButtonTitles:nil];
+        sheet.tag = kStopPollSheet;
+        [sheet showInView:self.view];
+        return;
+    }
     if ([title isEqualToString:@"Select"]) [self startSelecting:m];
     else if ([title isEqualToString:@"Reply"]) [self startReply:m];
     else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
@@ -3485,8 +3592,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         return;
     }
     if (sheet.tag == kAttachSheet) {
-        if (index == sheet.firstOtherButtonIndex) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
-        else if (index == sheet.firstOtherButtonIndex + 1) [self chooseExisting];
+        NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
+        if ([title isEqualToString:@"Take Photo or Video"]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
+        else if ([title isEqualToString:@"Choose Existing"]) [self chooseExisting];
+        else if ([title isEqualToString:@"Poll"]) [self newPoll];
+        return;
+    }
+    if (sheet.tag == kStopPollSheet) {
+        long long mid = self.rgStopPoll;
+        self.rgStopPoll = 0;
+        if (mid && index == sheet.destructiveButtonIndex) [self pollRequest:mid action:@"stop" fields:@{} failure:@"Couldn't stop it."];
         return;
     }
     // Delete's second step.
@@ -3499,7 +3614,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet || sheet.tag == kSelectDeleteSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet || sheet.tag == kSelectDeleteSheet || sheet.tag == kStopPollSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 

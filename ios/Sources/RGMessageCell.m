@@ -6,6 +6,7 @@
 #import "RGPhotoTile.h"
 #import "RGTextView.h"
 #import "RGMediaRow.h"
+#import "RGPoll.h"
 
 static const CGFloat kMaxBubble = 236;  // widest bubble (of 320)
 static const CGFloat kPadX = 10;        // text inside the bubble
@@ -159,6 +160,7 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, assign) long long rgCommentsId;
 @property (nonatomic, strong) UILabel *rgDivider;     // "Unread messages" (0.7.5)
 @property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
+@property (nonatomic, strong) RGPollView *rgPoll;      // a poll or quiz (1.9.0)
 @property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
 @property (nonatomic, strong) NSDictionary *rgMessage;
 @property (nonatomic, strong) UIView *rgNameTap;
@@ -660,6 +662,15 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
             if (bareMedia) bh = nameH + quoteH + 2 * kPadY + kMediaRowH;
             else bh += mediaH;
         }
+        // A poll (1.9.0): the whole bubble wide, instead of text; its footer
+        // line shares the bottom with the time.
+        NSDictionary *poll = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
+        CGFloat pollW = maxBubble - 2 * kPadX, pollH = 0;
+        if (poll) {
+            pollH = [RGPollView heightFor:poll width:pollW];
+            bw = maxBubble;
+            bh = nameH + quoteH + 2 * kPadY + pollH;
+        }
         NSArray *pillFrames = nil;
         BOOL pillsBeside = NO;
         if (reacts) {
@@ -695,6 +706,10 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
             row[@"mediaFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH, bw - 2 * kPadX + 3, kMediaRowH)];
             row[@"mediaRoom"] = @(bareMedia && !reacts ? ceilf(timeSize.width) + 8 : 0);
             if (bareMedia) [row removeObjectForKey:@"textFrame"];
+        }
+        if (poll) {
+            row[@"pollFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH, pollW, pollH)];
+            [row removeObjectForKey:@"textFrame"];
         }
         if (pillFrames) row[@"pillFrames"] = offsetFrames(pillFrames, x + kPadX, top + [row[@"pillsTop"] floatValue]);
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
@@ -784,6 +799,14 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgFwd, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
         // Over the bubble (added before it, the bubble hid it: 0.8.1's first build).
         [self.contentView insertSubview:_rgMediaRow aboveSubview:_rgText];
+        _rgPoll = [[RGPollView alloc] initWithFrame:CGRectZero];
+        _rgPoll.hidden = YES;
+        _rgPoll.onAction = ^(NSString *action, NSArray *options) {
+            RGMessageCell *me = weakCell;
+            if (me && [me.rgDelegate respondsToSelector:@selector(messageCell:poll:options:)])
+                [me.rgDelegate messageCell:me poll:action options:options];
+        };
+        [self.contentView insertSubview:_rgPoll aboveSubview:_rgText];
         _rgPills = [NSMutableArray array];
         // A sender's name or picture opens their info (0.9.8).
         _rgAvatar.userInteractionEnabled = YES;
@@ -888,6 +911,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgDivider.hidden = !divider;
     self.rgMediaRow.hidden = YES;
+    self.rgPoll.hidden = YES;
     self.rgComments.hidden = YES;
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
@@ -934,6 +958,11 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
                                          : [RGFormat bubbleImageOut:out first:first last:last];
     self.rgBubble.frame = bubble;
     if ([row[@"bare"] boolValue]) self.rgBubble.hidden = YES;   // (a video message alone)
+    if (row[@"pollFrame"]) {
+        self.rgPoll.frame = [row[@"pollFrame"] CGRectValue];
+        self.rgPoll.hidden = NO;
+        [self.rgPoll showPoll:m[@"poll"] message:[m[@"id"] longLongValue] out:out];
+    }
     if (row[@"mediaFrame"]) {
         self.rgMediaRow.frame = [row[@"mediaFrame"] CGRectValue];
         self.rgMediaRow.hidden = NO;

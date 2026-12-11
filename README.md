@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.8.1**
+**Current version: 1.9.0**
 
 ## Features
 
@@ -40,6 +40,7 @@ light server-rendered HTML that works in Safari 6.
 - A blue dot on the picture of people who are online (chat list)
 - Unread reactions to your messages: a ♥ badge and a button that jumps to them
 - Scheduled messages: hold Send to send later; see, send now or delete them
+- Polls and quizzes: vote (one or several answers), take a vote back, see the results and who voted, the right answer and its explanation, add an option, stop a poll; create one with all of Telegram's settings (website: Create a poll on the chat's info or the attach page; app: the paperclip)
 - Drafts: unsent text stays in the box (and syncs with your other devices)
 - Stickers: shown in chats (video and animated stickers move while
   they're on screen; animated ones are drawn on the server), and sent from the smiley next to the
@@ -359,6 +360,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.9.0 | Polls and quizzes, in the app and on the website: vote, retract, results with who voted, the quiz's answer and explanation, adding options, stopping; creating a poll with every setting. Folder tabs keep their scroll after a reorder |
 | 1.8.1 | In the app: separate Settings switches to turn off GIFs and video messages playing by themselves in chats (a tap still plays them) |
 | 1.8.0 | In the app: a Now playing strip on every screen (play / pause, progress, a tap opens the message), playing goes on after leaving a chat (and on to the next voice / video message), a floating circle for a video message playing off screen, the "not listened" dot, an unread count on the ↓ button, messages read only once on screen; forwards of downloaded media aren't downloaded again |
 | 1.7.2 | In the app: log in with a QR code (scanned from Telegram on another device); video messages show a small round picture in the chat list; logging out no longer crashes the server |

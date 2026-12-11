@@ -800,6 +800,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         self.rgReveal = h;
     }
     [[box viewWithTag:77] removeFromSuperview];
+    // (1.9.0) Where the tabs were scrolled: rebuilt (after a reorder, a
+    // count change) they stay there instead of snapping to the left.
+    CGFloat keptX = self.rgTabs ? self.rgTabs.contentOffset.x : -1;
     [self.rgTabs removeFromSuperview];
     self.rgTabs = nil;
     CGRect f = box.frame;
@@ -864,7 +867,11 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         x += w;
     }
     tabs.contentSize = CGSizeMake(x + 6, 38);
-    if (current && CGRectGetMaxX(current.frame) > 320) tabs.contentOffset = CGPointMake(MIN(x + 6 - 320, current.frame.origin.x - 20), 0);
+    CGFloat maxX = MAX(0, x + 6 - 320), offX = keptX >= 0 ? MIN(keptX, maxX) : 0;
+    // (The folder shown stays in view.)
+    if (current && CGRectGetMaxX(current.frame) > offX + 320) offX = MIN(maxX, current.frame.origin.x - 20);
+    if (current && current.frame.origin.x < offX) offX = MAX(0, current.frame.origin.x - 20);
+    tabs.contentOffset = CGPointMake(offX, 0);
     UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 44 + 37, 320, 1)];
     line.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     line.backgroundColor = RGColor(0xd9d9d9, 0x0b0f14);

@@ -79,6 +79,8 @@ function infoPage(opts) {
 
   // 1.4.0: Search messages right under it.
   const actions = [row('/chat/' + chat.id + '#bottom', user ? 'Send message' : 'Open chat'), row('/chat/' + chat.id + '/search', 'Search messages')];
+  // 1.9.0: a poll, where one may be sent (groups, channels, bots, Saved Messages).
+  if (opts.polls) actions.push(row('/chat/' + chat.id + '/poll', 'Create a poll'));
   if (!opts.saved) actions.push(muteSwitch(chat, opts.csrf, opts.muted));
   if (user && !info.self && !info.deleted && !info.isBot) {
     actions.push(row(base + '/contact' + bq, info.isContact ? 'Edit contact' : 'Add to contacts'));

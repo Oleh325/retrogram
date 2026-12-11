@@ -2979,6 +2979,70 @@
     }, false);
   }
 
+  // Polls (1.9.0): a tap on an option votes; with several answers allowed
+  // it ticks, and "Vote" sends the ticked ones. The refresh brings the
+  // results. (Without JavaScript the links open the poll's page.)
+  if (stick) {
+    document.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== document && !(el.getAttribute && (el.getAttribute('data-vote') || el.getAttribute('data-submit')))) {
+        el = el.parentNode;
+      }
+      if (!el || el === document) {
+        return;
+      }
+      var box = el;
+      while (box && box !== document && !(box.className && /(^| )poll( |$)/.test(box.className))) {
+        box = box.parentNode;
+      }
+      if (!box || box === document) {
+        return;
+      }
+      e.preventDefault();
+      if (box.classList.contains('voting')) {
+        return;
+      }
+      var msg = box.getAttribute('data-msg');
+      if (el.getAttribute('data-submit')) {
+        var ticked = [];
+        Array.prototype.forEach.call(box.querySelectorAll('li.ticked [data-vote]'), function (a) {
+          ticked.push(a.getAttribute('data-vote'));
+        });
+        if (ticked.length) {
+          vote(msg, ticked, box);
+        }
+        return;
+      }
+      var row = el.parentNode;
+      if (box.getAttribute('data-multi')) {
+        if (row.classList.contains('ticked')) {
+          row.classList.remove('ticked');
+        } else {
+          row.classList.add('ticked');
+        }
+        if (box.querySelector('li.ticked')) {
+          box.classList.add('has-ticks');
+        } else {
+          box.classList.remove('has-ticks');
+        }
+        return;
+      }
+      row.classList.add('ticked');
+      vote(msg, [el.getAttribute('data-vote')], box);
+    }, false);
+  }
+
+  function vote(msg, options, box) {
+    box.classList.add('voting');
+    post('/poll/' + msg + '/vote', { options: options.join(',') }, function (xhr) {
+      box.classList.remove('voting');
+      if (xhr.status !== 204) {
+        alert(xhr.responseText || 'Could not vote.');
+      }
+      poll();
+    });
+  }
+
   function sheetFor(li, p) {
     var ids = li.getAttribute('data-ids');
     var id = ids.split(',')[0];
@@ -3010,6 +3074,29 @@
       buttons.push({ label: 'Forward', run: function () {
         window.location.href = '/forward?from=' + encodeURIComponent(chatUrl.split('/').pop()) + '&ids=' + encodeURIComponent(ids);
       } });
+    }
+    if (p.poll) {
+      // (1.9.0) A poll: its page (results, who voted), retract, stop.
+      buttons.push({ label: p.poll.quiz ? 'Quiz Results' : 'Poll Results', run: function () {
+        window.location.href = chatUrl + '/poll/' + id;
+      } });
+      if (p.poll.retract) {
+        buttons.push({ label: 'Retract Vote', run: function () {
+          post('/poll/' + id + '/retract', {}, function (xhr) {
+            if (xhr.status !== 204) alert(xhr.responseText || 'Could not retract the vote.');
+            poll();
+          });
+        } });
+      }
+      if (p.poll.stop) {
+        buttons.push({ label: p.poll.quiz ? 'Stop Quiz' : 'Stop Poll', danger: true, run: function () {
+          if (!confirm('Stop it? Nobody can vote after that.')) return;
+          post('/poll/' + id + '/stop', {}, function (xhr) {
+            if (xhr.status !== 204) alert(xhr.responseText || 'Could not stop it.');
+            poll();
+          });
+        } });
+      }
     }
     if (p.pin || p.unpin) {
       buttons.push({ label: p.pin ? 'Pin' : 'Unpin', run: function () {

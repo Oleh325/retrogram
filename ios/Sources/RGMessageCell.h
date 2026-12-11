@@ -29,6 +29,8 @@
 @optional
 // 1.1.17: a tap on a sticker (its pack; set: its id).
 - (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set;
+// 1.9.0: a poll's "vote" (options: indexes), "results" or "add".
+- (void)messageCell:(RGMessageCell *)cell poll:(NSString *)action options:(NSArray *)options;
 @end
 
 // Photos (app 0.3.0): msg.photo = { w, h, mini, src, full, cached }. Shown
@@ -37,6 +39,7 @@
 // Photos loaded once (or downloaded on the server) show right away.
 @interface RGMessageCell : UITableViewCell <RGTextViewDelegate>
 @property (nonatomic, weak) id<RGMessageCellDelegate> rgDelegate;
+@property (nonatomic, strong, readonly) NSDictionary *rgMessage;   // the row's message
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width;
 - (void)showRow:(NSDictionary *)row;
 // Lights the row up and fades (it was jumped to).

@@ -270,8 +270,18 @@ function create(cfg, dir) {
     return m && m.topic_id && m.topic_id._ === 'messageTopicForum' ? m.topic_id.forum_topic_id : 0;
   }
 
+  // 1.9.0: which message a poll is in (updatePoll names only the poll),
+  // noted wherever messages pass, so a vote refreshes its chat.
+  const pollPlaces = new Map();    // poll id -> { chat, msg }
+  function notePoll(chatId, m) {
+    if (!m || !m.content || m.content._ !== 'messagePoll' || !m.content.poll) return;
+    pollPlaces.set(String(m.content.poll.id), { chat: chatId, msg: m.id });
+    if (pollPlaces.size > 5000) pollPlaces.delete(pollPlaces.keys().next().value);
+  }
+
   function noteTopics(chatId, messages) {
     (messages || []).forEach(function (m) {
+      notePoll(chatId, m);
       const t = topicIdOf(m);
       if (!t) return;
       msgTopics.set(chatId + ':' + m.id, t);
@@ -447,6 +457,18 @@ function create(cfg, dir) {
         if (cached) cached.content = u.new_content;
         bumpMessages(u.chat_id);
         bumpTopicOf(u.chat_id, u.message_id);
+        break;
+      }
+
+      // 1.9.0: a poll's votes changed: its chat refreshes (the message's
+      // content in the reply cache too).
+      case 'updatePoll': {
+        const place = pollPlaces.get(String(u.poll.id));
+        if (!place) break;
+        const cached = replyCache.get(place.chat + ':' + place.msg);
+        if (cached && cached.content && cached.content._ === 'messagePoll') cached.content.poll = u.poll;
+        bumpMessages(place.chat);
+        bumpTopicOf(place.chat, place.msg);
         break;
       }
 
@@ -1940,7 +1962,9 @@ function create(cfg, dir) {
     // One message, or null if it's not available.
     async getMessage(chatId, messageId) {
       try {
-        return await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId });
+        const m = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId });
+        notePoll(chatId, m);
+        return m;
       } catch (err) {
         return null;
       }
@@ -2351,6 +2375,87 @@ function create(cfg, dir) {
           console.error('[tdl] editMessageCaption failed:', err.message || err);
         });
       }
+    },
+
+    // ---- polls (1.9.0) ----
+
+    // Whether a poll may be sent here: not to people (only bots and Saved
+    // Messages, Telegram's rule), and only where we may post.
+    canSendPoll(chat) {
+      const t = chat.type || {};
+      if (t._ === 'chatTypeSecret') return false;
+      if (t._ === 'chatTypePrivate') {
+        const u = users.get(t.user_id);
+        if (!(t.user_id === myId || (u && u.isBot))) return false;
+      }
+      if (t._ === 'chatTypeBasicGroup' || (t._ === 'chatTypeSupergroup' && !t.is_channel)) {
+        const status = memberStatus(chat);
+        const admin = status && (status._ === 'chatMemberStatusCreator' || status._ === 'chatMemberStatusAdministrator');
+        if (!admin && chat.permissions && chat.permissions.can_send_polls === false) return false;
+      }
+      return !this.postBlock(chat);
+    },
+
+    // Votes (option indexes; [] takes the vote back).
+    async votePoll(chatId, messageId, optionIds) {
+      countAction();
+      await client.invoke({ _: 'setPollAnswer', chat_id: chatId, message_id: messageId, option_ids: optionIds });
+    },
+
+    async stopPoll(chatId, messageId) {
+      countAction();
+      await client.invoke({ _: 'stopPoll', chat_id: chatId, message_id: messageId });
+    },
+
+    async addPollOption(chatId, messageId, text) {
+      countAction();
+      text = String(text || '').trim();
+      if (!text || text.length > 100) throw new UserError('An option is 1 to 100 characters.');
+      await client.invoke({ _: 'addPollOption', chat_id: chatId, message_id: messageId,
+        option: { _: 'inputPollOption', text: { _: 'formattedText', text: text, entities: [] } } });
+    },
+
+    // Who voted for an option: { voters: [{ id, chat, name, accent, photo }], next }.
+    async pollVoters(chatId, messageId, option, offset) {
+      const r = await client.invoke({ _: 'getPollVoters', chat_id: chatId, message_id: messageId,
+        option_id: option, offset: offset, limit: 50 });
+      const self = this;
+      const voters = (r.voters || []).map(function (v) {
+        const s = v.voter_id || {};
+        const msg = { sender_id: s };
+        return { id: s.user_id || s.chat_id || 0, chat: s._ === 'messageSenderChat', name: self.senderName(msg),
+          accent: self.senderAccent(msg), photo: self.senderPhoto(msg) };
+      });
+      const next = voters.length && offset + voters.length < (r.total_count || 0) ? offset + voters.length : 0;
+      return { voters: voters, total: r.total_count || 0, next: next };
+    },
+
+    // Sends a poll. p: { question, description, options [text], anonymous,
+    // multiple, adding, revote, shuffle, quiz, correct (index),
+    // explanation, period (seconds, 0 = none) }, checked by the caller.
+    async sendPoll(chatId, p, replyToId, thread) {
+      countSend();
+      const ft = function (text) { return { _: 'formattedText', text: text, entities: [] }; };
+      const content = {
+        _: 'inputMessagePoll',
+        question: ft(p.question),
+        options: p.options.map(function (o) { return { _: 'inputPollOption', text: ft(o) }; }),
+        is_anonymous: p.anonymous,
+        allows_multiple_answers: p.multiple && !p.quiz,
+        allows_revoting: p.revote && !p.quiz,
+        shuffle_options: p.shuffle,
+        type: p.quiz
+          ? { _: 'inputPollTypeQuiz', correct_option_ids: [p.correct], explanation: ft(p.explanation || '') }
+          : { _: 'inputPollTypeRegular', allow_adding_options: p.adding && !p.anonymous },
+        open_period: p.period || 0
+      };
+      if (p.description) content.description = ft(p.description);
+      const request = { _: 'sendMessage', chat_id: chatId, input_message_content: content };
+      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+      if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      const pending = await client.invoke(request);
+      await waitForSent(pending.id);
     },
 
     async setPinned(chatId, messageId, pinned) {

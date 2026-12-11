@@ -977,6 +977,21 @@ their own session.
 - **1.8.1 (app):** `[RGTheme autoplayGifs]` / `autoplayNotes`
   (Settings > Media, on by default; `RGNoAutoGifs` / `RGNoAutoNotes`):
   off, `refreshMedia` doesn't start a tile's silent loop; a tap plays.
+- **1.9.0 (polls):** `views/poll.js`: `pollData(msg)` (shared by the
+  page and the API's `poll` on messages), `pollBlock` in the bubble
+  (`.with-poll`; app.js: `data-vote` taps vote, `data-multi` ticks then
+  `data-submit`; without JS the links open `/chat/:id/poll/:mid`, a page
+  of plain forms with results and voters), `newPollPage` /
+  `readNewPoll` (`/chat/:id/poll`, on the info page and the attach
+  page; the app sends `options` as JSON). Routes (page + `/api/v1`):
+  `/poll/:mid/vote|retract|stop|add`, `/api/v1/chat/:id/poll/:mid/voters`,
+  POST `/chat/:id/poll` (answered like send). `tg.votePoll` /
+  `stopPoll` / `addPollOption` count as actions, `sendPoll` as a send;
+  `tg.canSendPoll` (not to people: bots and Saved Messages only);
+  `updatePoll` bumps the chat through `pollPlaces` (poll id -> message,
+  noted wherever messages pass). `/msg/:mid` has `poll` { retract, stop,
+  quiz }. App: `RGPollView` / `RGPollVotersViewController` /
+  `RGPollComposeViewController` (RGPoll.m), `pollFrame` in RGMessageCell.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
