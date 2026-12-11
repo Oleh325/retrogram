@@ -10,10 +10,9 @@
 #import "RGChatListViewController.h"
 #import "RGCreateViewController.h"
 #import "RGStorageViewController.h"
+#import "RGAccounts.h"
 
 static const CGFloat kWidth = 260;
-static NSDictionary *lastMe;       // shown at once next time, then refreshed
-static NSString *lastServer;
 
 @interface RGSidebar ()
 @property (nonatomic, strong) UIView *rgBackdrop;
@@ -25,6 +24,7 @@ static NSString *lastServer;
 @property (nonatomic, strong) UIScrollView *rgContent;
 @property (nonatomic, copy) NSString *rgPhotoURL;
 @property (nonatomic, weak) UINavigationController *rgNav;
+@property (nonatomic, strong) NSArray *rgAccounts;   // (1.10.0) the other accounts' keys, by button tag
 @end
 
 @implementation RGSidebar
@@ -121,6 +121,11 @@ static NSString *lastServer;
         [p addLineToPoint:CGPointMake(19.5, 9)];
         [p moveToPoint:CGPointMake(9.5, 13)];
         [p addLineToPoint:CGPointMake(14.5, 13)];
+    } else if ([name isEqualToString:@"add"]) {
+        [p moveToPoint:CGPointMake(12, 4.5)];
+        [p addLineToPoint:CGPointMake(12, 19.5)];
+        [p moveToPoint:CGPointMake(4.5, 12)];
+        [p addLineToPoint:CGPointMake(19.5, 12)];
     } else {   // logout
         [p moveToPoint:CGPointMake(13, 4)];
         [p addLineToPoint:CGPointMake(5, 4)];
@@ -225,6 +230,38 @@ static NSString *lastServer;
         [self lineAt:y];
         y += 2;
 
+        // 1.10.0: the other accounts (a tap switches), then Add Account.
+        NSArray *others = [RGAccounts others];
+        NSMutableArray *keys = [NSMutableArray array];
+        for (NSDictionary *e in others) {
+            NSDictionary *me = e[@"me"];
+            NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
+            UIButton *b = [self item:name y:y];
+            b.tag = keys.count;
+            [keys addObject:e[@"key"]];
+            b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+            b.titleEdgeInsets = UIEdgeInsetsMake(0, 12, 0, -12);
+            NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
+            UIImage *pic = [RGImages cachedCircle:url side:30];
+            [b setImage:pic ?: [RGFormat avatarForTitle:name colorId:[me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5
+                chatId:[me[@"id"] longLongValue] saved:NO side:30] forState:UIControlStateNormal];
+            if (url.length && !pic) {
+                __weak UIButton *weakButton = b;
+                [RGImages circle:url side:30 done:^(UIImage *image) { if (image) [weakButton setImage:image forState:UIControlStateNormal]; }];
+            }
+            [b addTarget:self action:@selector(switchAccount:) forControlEvents:UIControlEventTouchUpInside];
+            y += 48;
+        }
+        self.rgAccounts = keys;
+        if ([RGAccounts canAdd]) {
+            UIButton *add = [self item:@"Add Account" y:y];
+            [add setImage:[RGSidebar menuIcon:@"add" color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
+            [add addTarget:self action:@selector(addAccount) forControlEvents:UIControlEventTouchUpInside];
+            y += 48;
+        }
+        [self lineAt:y];
+        y += 2;
+
         // The website's menu items (0.6.2).
         // 0.7.5: Folders, and Archived Chats while its row is hidden.
         NSMutableArray *items = [@[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
@@ -264,7 +301,7 @@ static NSString *lastServer;
         CGFloat vy = MAX(h - 14 - 32, y + 14);
         self.rgVersion.frame = CGRectMake(16, vy, kWidth - 32, 32);
         content.contentSize = CGSizeMake(kWidth, vy + 32 + 14);
-        [self showMe:lastMe ?: [RGSettingsViewController lastSettings] server:lastServer];
+        [self showMe:[RGAccounts currentMe] ?: [RGSettingsViewController lastSettings] server:nil];
     }
     return self;
 }
@@ -291,6 +328,18 @@ static NSString *lastServer;
     UINavigationController *nav = self.rgNav;
     [self close];
     [nav pushViewController:vc animated:YES];
+}
+
+- (void)switchAccount:(UIButton *)b {
+    if (b.tag < 0 || b.tag >= (NSInteger)self.rgAccounts.count) return;
+    NSString *key = self.rgAccounts[b.tag];
+    [self removeFromSuperview];
+    [(RGAppDelegate *)[UIApplication sharedApplication].delegate switchToAccount:key];
+}
+
+- (void)addAccount {
+    [self removeFromSuperview];
+    [(RGAppDelegate *)[UIApplication sharedApplication].delegate addAccount];
 }
 
 - (void)openSettings { [self push:[[RGSettingsViewController alloc] init]]; }
@@ -365,9 +414,8 @@ static NSString *lastServer;
     __weak RGSidebar *weakSelf = self;
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"me"] isKindOfClass:[NSDictionary class]]) return;
-        lastMe = json[@"me"];
-        lastServer = [json[@"server"] isKindOfClass:[NSString class]] ? json[@"server"] : nil;
-        [weakSelf showMe:lastMe server:lastServer];
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate noteState:json];
+        [weakSelf showMe:json[@"me"] server:nil];
     }];
 }
 
@@ -394,10 +442,8 @@ static NSString *lastServer;
             [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;
         }
-        lastMe = nil;
-        lastServer = nil;
         [self removeFromSuperview];
-        [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:[json isKindOfClass:[NSDictionary class]] ? json : nil];
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate loggedOut:json];   // (1.10.0: another account, if any)
     }];
 }
 

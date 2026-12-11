@@ -13,6 +13,7 @@
 #import "RGImages.h"
 #import "RGMedia.h"
 #import "RGStickers.h"
+#import "RGAccounts.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -204,6 +205,7 @@ static BOOL keepOutbox;
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
         if ([json isKindOfClass:[NSDictionary class]] && [json[@"state"] isEqualToString:@"ready"]) {
             [self showChats];
+            [self noteState:json];
         } else if ([json isKindOfClass:[NSDictionary class]] && json[@"state"]) {
             [self showLogin:json];
         } else {
@@ -223,6 +225,78 @@ static BOOL keepOutbox;
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
         if ([json isKindOfClass:[NSDictionary class]] && json[@"state"] && ![json[@"state"] isEqualToString:@"ready"])
             [self showLogin:json];
+        else [self noteState:json];
+    }];
+}
+
+#pragma mark - accounts (1.10.0)
+
+// Another account is live (RGAccounts has swapped the cookies): nothing
+// of the one before stays in memory, and its screens are made again.
+- (void)accountSwitched {
+    [[RGMedia shared] accountChanged];
+    [RGImages accountChanged];
+    [RGChatViewController accountChanged];
+    [RGCache accountChanged];
+    [RGStickerPanel accountChanged];
+    [RGSettingsViewController setLastSettings:nil];
+    [[RGOutbox shared] accountChanged];
+    if ([RGCache chatList]) {
+        [self showChats];
+        [self checkStateQuietly];
+    } else {
+        [self showStart];
+    }
+}
+
+- (void)addAccount {
+    if (![RGAccounts canAdd]) return;
+    [RGAccounts startAdding];
+    [self accountSwitched];
+}
+
+- (void)switchToAccount:(NSString *)key {
+    if ([key isEqualToString:[RGAccounts current]]) return;
+    [RGAccounts switchTo:key];
+    [self accountSwitched];
+}
+
+- (void)cancelAdding {
+    if ([RGAccounts dropCurrent]) [self accountSwitched];
+}
+
+- (void)loggedOut:(NSDictionary *)state {
+    [RGSettingsViewController setLastSettings:nil];
+    if ([RGAccounts dropCurrent]) [self accountSwitched];
+    else [self showLogin:[state isKindOfClass:[NSDictionary class]] ? state : nil];
+}
+
+- (void)noteState:(NSDictionary *)state {
+    [self noteState:state tries:3];
+}
+
+- (void)noteState:(NSDictionary *)state tries:(int)tries {
+    if (![state isKindOfClass:[NSDictionary class]] || ![state[@"state"] isEqual:@"ready"]) return;
+    NSDictionary *me = [state[@"me"] isKindOfClass:[NSDictionary class]] ? state[@"me"] : nil;
+    if (!me) {
+        // (Just logged in: Telegram may not have said who we are yet.)
+        if (tries > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
+                [self noteState:json tries:tries - 1];
+            }];
+        });
+        return;
+    }
+    NSString *same = [RGAccounts otherWithUser:[me[@"id"] longLongValue]];
+    if (!same) { [RGAccounts noteState:state]; return; }
+    // Logged in again to an account that's already here: this session
+    // goes (logged out on the server), and that account shows.
+    [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
+        [RGAccounts dropCurrent];
+        [RGAccounts switchTo:same];
+        [self accountSwitched];
+        [[[UIAlertView alloc] initWithTitle:nil message:@"This account is already logged in." delegate:nil
+            cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
     }];
 }
 
@@ -260,8 +334,9 @@ static BOOL chatsShown, preparingShown;
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
     NSFileManager *fm = [NSFileManager defaultManager];
     unsigned long long before = 0;
-    for (NSString *dir in @[@"images2", @"media", @"data", @"stickers"]) {
-        NSString *root = [caches stringByAppendingPathComponent:dir];
+    // (1.10.0: the live account's media, chats and sticker lists; pictures are shared)
+    for (NSString *root in @[[caches stringByAppendingPathComponent:@"images2"], [RGAccounts folder:@"media" caches:YES],
+                             [RGAccounts folder:@"data" caches:YES], [RGAccounts folder:@"stickers" caches:YES]]) {
         NSDirectoryEnumerator *e = [fm enumeratorAtPath:root];
         while ([e nextObject]) before += [[e fileAttributes] fileSize];
     }

@@ -1,5 +1,6 @@
 #import "RGMedia.h"
 #import "RGAPI.h"
+#import "RGAccounts.h"
 #import "RGTheme.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -83,8 +84,25 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 }
 
 + (NSString *)folder {
-    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
-    return [caches stringByAppendingPathComponent:@"media"];
+    return [RGAccounts folder:@"media" caches:YES];   // (1.10.0: the live account's)
+}
+
+// 1.10.0: another account: nothing plays or loads for the one before.
+- (void)accountChanged {
+    [self stopAudio];
+    for (RGMediaJob *job in [self.jobs allValues]) {
+        job.cancelled = YES;
+        [job.connection cancel];
+        job.connection = nil;
+        [self dropTemp:job];
+    }
+    [self.jobs removeAllObjects];
+    [self.files removeAllObjects];
+    [self.absent removeAllObjects];
+    [self.stopped removeAllObjects];
+    [self.waitingAuto removeAllObjects];
+    self.playWhenReady = nil;
+    self.upNext = nil;
 }
 
 // /media/-100123/456?as=video -> Caches/media/media_-100123_456_as_video/

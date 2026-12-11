@@ -1,4 +1,5 @@
 #import "RGChatListViewController.h"
+#import "RGAccounts.h"
 #import "RGTheme.h"
 #import "RGLoader.h"
 #import "RGFormat.h"
@@ -111,8 +112,16 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
+- (void)accountGone {
+    [self.rgTimer invalidate];
+    self.rgTimer = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // (1.10.0: another account went live: this screen is done.)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountGone) name:RGAccountChanged object:nil];
     self.tableView.rowHeight = kRGChatRowHeight;
     // 1.3.1: a chat's message waiting to be sent shows as its last one.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(outboxChanged) name:RGOutboxChanged object:nil];

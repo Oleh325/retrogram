@@ -1002,6 +1002,18 @@ their own session.
   after Links opens `/chat/:id/info/common` (`commonChatsPage`, "More"
   `?from=`); the app: `/api/v1/chat/:id/common` (apiChat rows +
   `status`), `RGCommonChatsViewController`.
+- **1.10.0 (several accounts, app only):** `RGAccounts` (NSUserDefaults
+  `RGAccountList` / `RGAccountKey`): each account = its own `rg_sid`
+  session (cookies kept in its entry while another is live) and its own
+  folders, `[RGAccounts folder:caches:]` ("main" = the old root folders,
+  others `Caches|Library/Accounts/<key>/`); never build a per-account
+  path from NSSearchPath directly (images2 and the emoji pack are
+  shared). A switch: `[RGAPI accountSwitched]` (generation: older
+  answers are dropped), `RGAccountChanged` (old screens stop polling:
+  `accountGone`), then `[RGAppDelegate accountSwitched]` calls each
+  store's `accountChanged` and rebuilds. Logout goes through
+  `loggedOut:` (another account if any); `noteState:` keeps the profile
+  and logs out a second login of the same account. At most 3.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

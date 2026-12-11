@@ -21,6 +21,7 @@ typedef void (^RGStickerSend)(NSDictionary *fields);
 + (RGStickerPanel *)shared;
 // Clear cache (1.1.18): the kept lists go, and the panel starts afresh.
 + (void)forget;
++ (void)accountChanged;   // (1.10.0)
 @property (nonatomic, assign) long long chatId;     // where GIF search runs
 @property (nonatomic, copy) RGStickerSend onSend;
 // The search box got / lost the keyboard: the chat lays the panel out again

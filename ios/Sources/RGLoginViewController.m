@@ -1,4 +1,5 @@
 #import "RGLoginViewController.h"
+#import "RGAccounts.h"
 #import "RGAPI.h"
 #import "RGImages.h"
 #import "RGAppDelegate.h"
@@ -94,6 +95,11 @@
         style:UIBarButtonItemStyleDone target:self action:@selector(next)];
     self.navigationItem.leftBarButtonItem = [self isPhone] ? nil : [[UIBarButtonItem alloc]
         initWithTitle:@"Start Over" style:UIBarButtonItemStyleBordered target:self action:@selector(startOver)];
+    // (1.10.0) Adding an account (or this one's session ended) while
+    // there's another: back to it.
+    if ([self isPhone] && [RGAccounts canGoBack])
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Cancel"
+            style:UIBarButtonItemStyleBordered target:self action:@selector(cancelAdding)];
 
     UITextField *f = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 280, 24)];
     f.font = [UIFont systemFontOfSize:17];
@@ -126,6 +132,9 @@
         s.clearButtonMode = UITextFieldViewModeWhileEditing;
         s.delegate = self;
         RGStyleField(s);
+        // (1.10.0: every account on the phone uses the same server; it's
+        // changed in Settings, which logs them all out.)
+        if ([RGAccounts canGoBack]) { s.enabled = NO; s.alpha = 0.5; }
         self.rgServerField = s;
     } else {
         self.rgServerField = nil;
@@ -390,7 +399,9 @@
 - (void)showState:(NSDictionary *)state {
     @try {
         if ([state[@"state"] isEqualToString:@"ready"]) {
-            [(RGAppDelegate *)[UIApplication sharedApplication].delegate showChats];
+            RGAppDelegate *app = (RGAppDelegate *)[UIApplication sharedApplication].delegate;
+            [app showChats];
+            [app noteState:state];   // (1.10.0: the account's profile; the same account twice goes)
             return;
         }
         if ([state[@"state"] isEqualToString:[self step]]) {
@@ -407,6 +418,12 @@
         [[[UIAlertView alloc] initWithTitle:@"Something went wrong" message:[NSString stringWithFormat:@"%@: %@", e.name, e.reason]
             delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
     }
+}
+
+- (void)cancelAdding {
+    if (self.rgBusy) return;
+    [self.view.window endEditing:YES];
+    [(RGAppDelegate *)[UIApplication sharedApplication].delegate cancelAdding];
 }
 
 - (void)startOver {

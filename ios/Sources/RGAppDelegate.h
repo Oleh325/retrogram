@@ -8,4 +8,11 @@
 // Clear cache (1.1.18): kept chats, pictures, media and sticker lists go
 // (they load from the server again). Returns the bytes freed.
 - (unsigned long long)clearKept;
+// Several accounts (1.10.0, RGAccounts).
+- (void)addAccount;
+- (void)switchToAccount:(NSString *)key;
+- (void)cancelAdding;                       // the login screen's Cancel: back to another account
+- (void)loggedOut:(NSDictionary *)state;    // after /logout: another account, else the login screen
+- (void)noteState:(NSDictionary *)state;    // a /state answer: the profile kept; the same Telegram account twice goes
+
 @end

@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.0
+
+Several accounts. (Works with server 1.10.0; nothing new on the server.)
+
+- Up to 3 Telegram accounts (Telegram's own limit without Premium):
+  the sidebar lists the others under your profile (a tap switches) and
+  "Add Account" (a new session; the login screen's Cancel goes back).
+  Logging out of one goes to another. Logging in to one that's already
+  here logs the new session out and shows that one.
+- `RGAccounts`: each account is its own session cookie (kept in its
+  entry while another is live, swapped in iOS's cookie storage) and its
+  own folders (`folder:caches:`): kept chats (`data`), media, sticker
+  lists, the outbox. The account from before 1.10 is "main" and keeps
+  the old places; others live in `Caches|Library/Accounts/<key>/`.
+  Pictures kept by `?u=` stay shared.
+- A switch: `[RGAPI accountSwitched]` (answers to earlier requests are
+  dropped), `RGAccountChanged` (open screens stop polling), every store's
+  `accountChanged` (memory, playing, downloads, the outbox's queue: what
+  was waiting goes on when that account is live again), then the
+  screens again.
+- The server field on the login screen is fixed while there are other
+  accounts; changing the server in Settings logs them all out.
+
 ## 1.9.2
 
 Chats in common. (Needs server 1.9.2.)

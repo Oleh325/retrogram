@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.9.2**
+**Current version: 1.10.0**
 
 ## Features
 
@@ -77,6 +77,7 @@ light server-rendered HTML that works in Safari 6.
 - Create groups (pick members from your contacts) and channels, from the menu
 - Your profile photos: crop a new one before it's set ("Move and Scale"),
   browse all of them ("1 of 4", swipe), hold one to download or delete it
+- In the app, several Telegram accounts (up to 3): the menu lists the others under your profile (a tap switches) and Add Account; each keeps its own session and chats
 - In the app, a chat's picture on its info opens all of a person's,
   group's or channel's pictures to swipe through
 - Chat list photo/video messages show a small thumbnail with the caption
@@ -361,6 +362,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.0 | Several accounts in the app (up to 3): switch in the sidebar, Add Account, each with its own session and kept chats |
 | 1.9.2 | Chats in common on a person's info page (app and website) |
 | 1.9.1 | "Updating..." / "Waiting for network..." under a chat's name; pinned messages in topics; poll fixes (100%, room under the footer); service messages get marked read in the app |
 | 1.9.0 | Polls and quizzes, in the app and on the website: vote, retract, results with who voted, the quiz's answer and explanation, adding options, stopping; creating a poll with every setting. Folder tabs keep their scroll after a reorder |

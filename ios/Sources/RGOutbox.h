@@ -32,6 +32,7 @@ extern NSString * const RGAttachmentChanged;  // object: the attachment; userInf
 - (NSDictionary *)itemWithId:(NSString *)uid;
 - (void)retry:(NSString *)uid;
 - (void)cancel:(NSString *)uid;
+- (void)accountChanged;   // (1.10.0)
 - (void)clear;     // logging out, another server
 // A picked photo or video (kind, file, preview, w, h): uploaded now, so it's
 // usually ready when sent. state: preparing / uploading / waiting (no

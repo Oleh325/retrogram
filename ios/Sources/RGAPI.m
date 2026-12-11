@@ -58,7 +58,26 @@ NSString * const RGDefaultServer = @"";
 
 @end
 
+@interface RGAPI ()
+@property (nonatomic, assign) NSUInteger rgGeneration;
+@end
+
 @implementation RGAPI
+
+- (void)accountSwitched {
+    self.rgGeneration++;
+    self.csrf = nil;
+    [self saveCookies];
+}
+
+// An answer for the account that asked: dropped after a switch.
+- (RGAPIDone)guarded:(RGAPIDone)done {
+    NSUInteger generation = self.rgGeneration;
+    return ^(NSInteger status, id json, NSString *error) {
+        if (self.rgGeneration != generation) return;
+        done(status, json, error);
+    };
+}
 
 + (RGAPI *)shared {
     static RGAPI *api = nil;
@@ -116,6 +135,7 @@ static NSString *formEscape(NSString *s) {
 }
 
 - (void)send:(NSMutableURLRequest *)req done:(RGAPIDone)done {
+    done = [self guarded:done];
     if (req.timeoutInterval == 60) req.timeoutInterval = 45;   // (60 = not chosen; uploads choose more)
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
@@ -229,6 +249,7 @@ static NSString *formEscape(NSString *s) {
     [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
     RGUploadTask *task = [[RGUploadTask alloc] init];
     task.progress = progress;
+    done = [self guarded:done];
     task.finished = ^(NSURLResponse *response, NSData *body, NSError *error) {
         id parsed = body.length && !error ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
         [self finish:response data:body error:error json:parsed done:done];

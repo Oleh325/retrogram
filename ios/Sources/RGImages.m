@@ -203,6 +203,15 @@ static void setPackState(NSString *state, long long got, long long total) {
     });
 }
 
+// 1.10.0: another account. Files kept by their unique id are the same for
+// everyone; what's drawn in memory goes (a link without one names another
+// file in another session).
++ (void)accountChanged {
+    [drawn removeAllObjects];
+    [fulls removeAllObjects];
+    [animations removeAllObjects];
+}
+
 + (void)clearAll {
     [drawn removeAllObjects];
     [fulls removeAllObjects];

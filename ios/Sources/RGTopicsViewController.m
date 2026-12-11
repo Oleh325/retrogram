@@ -1,4 +1,5 @@
 #import "RGTopicsViewController.h"
+#import "RGAccounts.h"
 #import "RGChatViewController.h"
 #import "RGChatCell.h"
 #import "RGAPI.h"
@@ -147,8 +148,16 @@ static BOOL forumsAsking;
     return self;
 }
 
+- (void)accountGone {
+    [self.rgTimer invalidate];
+    self.rgTimer = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // (1.10.0: another account went live: this screen is done.)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountGone) name:RGAccountChanged object:nil];
     self.tableView.rowHeight = 72;
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);

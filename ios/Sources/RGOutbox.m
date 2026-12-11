@@ -1,5 +1,6 @@
 #import "RGOutbox.h"
 #import "RGAPI.h"
+#import "RGAccounts.h"
 #import "RGImages.h"
 #import "RGMedia.h"
 #import <SystemConfiguration/SystemConfiguration.h>
@@ -43,14 +44,27 @@ static NSString * const kQueueFile = @"queue.json";
 }
 
 + (NSString *)folder {
-    static NSString *dir;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSArray *lib = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
-        dir = [lib[0] stringByAppendingPathComponent:@"Outbox"];
-        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
-    });
-    return dir;
+    return [RGAccounts folder:@"Outbox" caches:NO];   // (1.10.0: the live account's)
+}
+
+// 1.10.0: another account's queue. What the one before had waiting stays
+// in its folder and goes on when it's live again (a repeat is answered
+// without sending twice: client_id).
+- (void)accountChanged {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    self.items = [NSMutableArray array];
+    self.uploads = [NSMutableArray array];
+    self.sentFiles = [NSMutableArray array];
+    self.reads = [NSMutableDictionary dictionary];
+    self.readDone = [NSMutableDictionary dictionary];
+    self.localReads = nil;
+    self.sendingItem = nil;
+    self.readBusy = NO;
+    self.retryScheduled = NO;
+    self.retryDelay = 2;
+    [self load];
+    [self updateBackground];
+    [self kick];
 }
 
 - (id)init {

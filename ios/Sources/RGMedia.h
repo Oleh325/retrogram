@@ -35,6 +35,7 @@ extern NSString * const RGMediaSoundStarted;
 
 // Clear cache (1.1.18): stops playing and deletes the files on the phone.
 - (void)clearFiles;
+- (void)accountChanged;   // (1.10.0)
 // The Clear Cache page (1.1.18): bytes per kind on the phone ("note":
 // video messages, "gif", "other"), read on any thread, and deleting kinds.
 + (NSDictionary *)usage;

@@ -1,4 +1,5 @@
 #import "RGSettingsViewController.h"
+#import "RGAccounts.h"
 #import "RGProfileViewController.h"
 #import "RGAppDelegate.h"
 #import "RGAPI.h"
@@ -250,7 +251,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         sheet.tag = 71;
         [sheet showInView:self.view.window];
     } else if (indexPath.section == kAdvancedSection) {
-        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:@"Changing it logs you out of this server."
+        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:[RGAccounts others].count ? @"Changing it logs every account out of this server." : @"Changing it logs you out of this server."
             delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Change", nil];
         ask.alertViewStyle = UIAlertViewStylePlainTextInput;
         UITextField *field = [ask textFieldAtIndex:0];
@@ -280,6 +281,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [[RGAPI shared] setServer:old];
     [RGAPI shared].csrf = csrf;
     if ([now isEqualToString:old]) return;
+    // (1.10.0: the other accounts are logged out of the old server too.)
+    [RGAccounts logOutOthers];
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         RGAppDelegate *app = (RGAppDelegate *)[UIApplication sharedApplication].delegate;
         [app clearKept];
@@ -301,8 +304,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
             [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
             return;
         }
-        [RGSettingsViewController setLastSettings:nil];
-        [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:[json isKindOfClass:[NSDictionary class]] ? json : nil];
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate loggedOut:json];   // (1.10.0: another account, if any)
     }];
 }
 

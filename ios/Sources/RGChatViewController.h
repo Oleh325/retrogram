@@ -18,6 +18,7 @@
 // Opens with a "Forward message" strip (0.4.1): sending forwards these.
 // Forgets the chats kept in memory (at log out).
 + (void)clearCache;
++ (void)accountChanged;   // (1.10.0)
 // Forgets only the rows kept in memory (a theme change: they hold its colors).
 + (void)clearMemory;
 // Opens at this message once loaded (0.5.5: search results, t.me posts).

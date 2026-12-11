@@ -1,5 +1,6 @@
 #import "RGOutbox.h"
 #import "RGStorageViewController.h"
+#import "RGAccounts.h"
 #import "RGImages.h"
 #import "RGMedia.h"
 #import "RGStickers.h"
@@ -137,15 +138,16 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
     [self show];
     // (Sent photos and videos still waiting to go into the cache, 1.3.1.)
     NSDictionary *sentFiles = [[RGOutbox shared] sentFilePaths];
+    // (1.10.0: the live account's)
+    NSString *stickersDir = [RGAccounts folder:@"stickers" caches:YES], *dataDir = [RGAccounts folder:@"data" caches:YES];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSFileManager *fm = [[NSFileManager alloc] init];
         unsigned long long sentPhotos = 0, sentVideos = 0;
         for (NSString *p in sentFiles[@"photo"]) sentPhotos += [[fm attributesOfItemAtPath:p error:NULL] fileSize];
         for (NSString *p in sentFiles[@"video"]) sentVideos += [[fm attributesOfItemAtPath:p error:NULL] fileSize];
-        NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
         NSDictionary *images = [RGImages usage], *media = [RGMedia usage];
-        unsigned long long lists = folderSize([caches stringByAppendingPathComponent:@"stickers"], fm);
-        unsigned long long kept = folderSize([caches stringByAppendingPathComponent:@"data"], fm);
+        unsigned long long lists = folderSize(stickersDir, fm);
+        unsigned long long kept = folderSize(dataDir, fm);
         NSArray *sizes = @[@([images[@"images"] unsignedLongLongValue] + sentPhotos), @([images[@"stickers"] unsignedLongLongValue] + lists),
                            media[@"note"], media[@"gif"], @([media[@"other"] unsignedLongLongValue] + sentVideos)];
         dispatch_async(dispatch_get_main_queue(), ^{

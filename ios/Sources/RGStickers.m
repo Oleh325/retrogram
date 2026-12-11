@@ -1,4 +1,5 @@
 #import "RGStickers.h"
+#import "RGAccounts.h"
 #import "RGAPI.h"
 #import "RGImages.h"
 #import "RGTheme.h"
@@ -50,8 +51,7 @@
 static NSMutableDictionary *keptLists;
 
 static NSString *keptPath(NSString *key) {
-    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"stickers"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *dir = [RGAccounts folder:@"stickers" caches:YES];   // (1.10.0: the live account's)
     NSString *name = [NSString stringWithFormat:@"%lu-%lu.json", (unsigned long)[[RGAPI shared].server hash], (unsigned long)[key hash]];
     return [dir stringByAppendingPathComponent:name];
 }
@@ -249,9 +249,16 @@ static int sharedTheme = -1;
 
 + (void)forget {
     [keptLists removeAllObjects];
-    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"stickers"];
-    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
+    NSString *dir = [RGAccounts folder:@"stickers" caches:YES];
+    for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL])
+        [[NSFileManager defaultManager] removeItemAtPath:[dir stringByAppendingPathComponent:name] error:NULL];
     if (!sharedPanel.superview) sharedPanel = nil;
+}
+
+// 1.10.0: another account (its packs, its recent ones): a new panel.
++ (void)accountChanged {
+    [keptLists removeAllObjects];
+    sharedPanel = nil;
 }
 
 + (RGStickerPanel *)shared {

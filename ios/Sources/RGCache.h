@@ -20,4 +20,5 @@
 + (NSDictionary *)topics:(long long)chatId;
 + (void)saveTopics:(long long)chatId answer:(NSDictionary *)json;
 + (void)clear;
++ (void)accountChanged;   // (1.10.0) another account's files from now on
 @end

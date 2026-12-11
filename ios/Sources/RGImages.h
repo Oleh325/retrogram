@@ -31,6 +31,7 @@ extern NSString * const RGEmojiPackChanged;
 
 // Clear cache (1.1.18): everything kept, in memory and on disk.
 + (void)clearAll;
++ (void)accountChanged;   // (1.10.0)
 // The Clear Cache page: bytes on disk { images, stickers } (any thread),
 // and deleting either (memory is cleared too).
 + (NSDictionary *)usage;

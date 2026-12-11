@@ -14,6 +14,10 @@ typedef void (^RGAPIDone)(NSInteger status, id json, NSString *error);
 + (RGAPI *)shared;
 @property (nonatomic, copy) NSString *csrf;
 
+// (1.10.0) Another account went live: the token goes, and answers to
+// requests made before it are dropped (their `done` is never called).
+- (void)accountSwitched;
+
 - (NSString *)server;
 - (void)setServer:(NSString *)server;
 

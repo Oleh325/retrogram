@@ -1,4 +1,5 @@
 #import "RGCache.h"
+#import "RGAccounts.h"
 
 static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
 
@@ -11,14 +12,9 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
     return q;
 }
 
+// (1.10.0: the live account's.)
 + (NSString *)folder {
-    static NSString *dir;
-    if (!dir) {
-        NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0];
-        dir = [caches stringByAppendingPathComponent:@"data"];
-        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
-    }
-    return dir;
+    return [RGAccounts folder:@"data" caches:YES];
 }
 
 + (NSDictionary *)read:(NSString *)name {
@@ -104,13 +100,18 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
 
 // Each kept chat's newest message id (index.json), so the list knows which
 // chats have something new to preload without reading their files.
+static NSMutableDictionary *keptIndex;
+
++ (void)accountChanged {
+    keptIndex = nil;
+}
+
 + (NSMutableDictionary *)index {
-    static NSMutableDictionary *index;
-    if (!index) {
+    if (!keptIndex) {
         NSDictionary *have = [self read:@"index.json"];
-        index = have ? [have mutableCopy] : [NSMutableDictionary dictionary];
+        keptIndex = have ? [have mutableCopy] : [NSMutableDictionary dictionary];
     }
-    return index;
+    return keptIndex;
 }
 
 + (long long)newestId:(long long)chatId {

@@ -1,4 +1,5 @@
 #import "RGChatViewController.h"
+#import "RGAccounts.h"
 #import "RGNowPlaying.h"
 #import "RGTheme.h"
 #import "RGCache.h"
@@ -244,6 +245,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [rowsCacheOrder removeAllObjects];
 }
 
+// 1.10.0: another account went live.
++ (void)accountChanged {
+    [self clearMemory];
+    rgPremium = NO;
+}
+
 + (void)clearCache {
     [self clearMemory];
     [RGCache clear];
@@ -373,7 +380,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 #pragma mark - view
 
+// (1.10.0: another account went live: this screen is done.)
+- (void)accountGone {
+    [self.rgTimer invalidate];
+    self.rgTimer = nil;
+    [self.rgDragTimer invalidate];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+}
+
 - (void)loadView {
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountGone) name:RGAccountChanged object:nil];
     UIView *view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].applicationFrame];
     view.backgroundColor = RGChatBackground();
     self.view = view;
