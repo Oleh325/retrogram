@@ -33,6 +33,13 @@ extern const NSUInteger RGMaxAccounts;
 // The key of another account logged in as this Telegram user, or nil.
 + (NSString *)otherWithUser:(long long)userId;
 
+// 1.10.1: another account's unread chats (notifications on), as last
+// heard (-1: not yet). refreshUnread asks each other account's session
+// (at most once a minute each); `changed` runs on the main thread when
+// a count changed.
++ (NSInteger)unreadOf:(NSString *)key;
++ (void)refreshUnread:(void (^)(void))changed;
+
 // A new account: a fresh session (no cookie), its own empty folders.
 + (void)startAdding;
 // Makes `key` the live account. Posts RGAccountChanged.

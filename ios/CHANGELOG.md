@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.1
+
+Sidebar fixes. (Needs server 1.10.1.)
+
+- The sidebar scrolls (`RGSidebarScroll`: a drag that starts on one of
+  its buttons scrolls it; before, nothing below the screen could be
+  reached).
+- The other accounts show their unread chats (notifications on, like
+  Telegram's badge): `[RGAccounts refreshUnread:]` asks
+  `/api/v1/unread` with each account's own cookies when the sidebar
+  opens (at most once a minute each); the last counts show at once.
+
 ## 1.10.0
 
 Several accounts. (Works with server 1.10.0; nothing new on the server.)

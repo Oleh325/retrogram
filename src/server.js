@@ -360,6 +360,17 @@ function apiState(req, tg) {
   return out;
 }
 
+// 1.10.1: the app's other accounts in its sidebar: how many chats with
+// notifications on are unread in All (Telegram's unread_unmuted_count).
+// Asked with that account's own cookie, at most once a minute.
+app.get('/api/v1/unread', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg.unreadKnown('chatListMain')) await tg.ensureChats(20, 'chatListMain').catch(function () {});
+  res.set('Cache-Control', 'no-store');
+  res.json({ unread: tg.unreadChatCount('chatListMain') });
+});
+
 app.get('/api/v1/state', async function (req, res) {
   res.set('Cache-Control', 'no-store');
   res.json(apiState(req, await currentClient(req)));

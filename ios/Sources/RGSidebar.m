@@ -14,6 +14,15 @@
 
 static const CGFloat kWidth = 260;
 
+// (1.10.1) Every row is a button, and a scroll view doesn't take a drag
+// that starts on a control unless asked: the panel never scrolled.
+@interface RGSidebarScroll : UIScrollView
+@end
+
+@implementation RGSidebarScroll
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view { return YES; }
+@end
+
 @interface RGSidebar ()
 @property (nonatomic, strong) UIView *rgBackdrop;
 @property (nonatomic, strong) UIView *rgPanel;
@@ -25,6 +34,7 @@ static const CGFloat kWidth = 260;
 @property (nonatomic, copy) NSString *rgPhotoURL;
 @property (nonatomic, weak) UINavigationController *rgNav;
 @property (nonatomic, strong) NSArray *rgAccounts;   // (1.10.0) the other accounts' keys, by button tag
+@property (nonatomic, strong) NSMutableArray *rgUnreadPills;   // (1.10.1) their unread counts, by tag
 @end
 
 @implementation RGSidebar
@@ -197,7 +207,7 @@ static const CGFloat kWidth = 260;
         panel.layer.shadowPath = [UIBezierPath bezierPathWithRect:panel.bounds].CGPath;
         [self addSubview:panel];
         self.rgPanel = panel;
-        UIScrollView *content = [[UIScrollView alloc] initWithFrame:panel.bounds];
+        UIScrollView *content = [[RGSidebarScroll alloc] initWithFrame:panel.bounds];
         content.autoresizingMask = UIViewAutoresizingFlexibleHeight;
         content.backgroundColor = [UIColor clearColor];
         content.scrollsToTop = NO;
@@ -233,13 +243,24 @@ static const CGFloat kWidth = 260;
         // 1.10.0: the other accounts (a tap switches), then Add Account.
         NSArray *others = [RGAccounts others];
         NSMutableArray *keys = [NSMutableArray array];
+        self.rgUnreadPills = [NSMutableArray array];
         for (NSDictionary *e in others) {
             NSDictionary *me = e[@"me"];
             NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
             UIButton *b = [self item:name y:y];
             b.tag = keys.count;
             [keys addObject:e[@"key"]];
-            b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+            b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 56);   // (room for the count)
+            UIButton *pill = [UIButton buttonWithType:UIButtonTypeCustom];
+            pill.userInteractionEnabled = NO;
+            pill.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+            pill.contentEdgeInsets = UIEdgeInsetsMake(1, 6, 0, 6);
+            [pill setBackgroundImage:[RGFormat badgeImageWithColor:[UIColor colorWithRed:0.24 green:0.56 blue:0.90 alpha:1]] forState:UIControlStateNormal];
+            [pill setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            pill.frame = CGRectMake(0, y + 14, 20, 20);
+            pill.hidden = YES;
+            [content addSubview:pill];
+            [self.rgUnreadPills addObject:pill];
             b.titleEdgeInsets = UIEdgeInsetsMake(0, 12, 0, -12);
             NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
             UIImage *pic = [RGImages cachedCircle:url side:30];
@@ -253,6 +274,7 @@ static const CGFloat kWidth = 260;
             y += 48;
         }
         self.rgAccounts = keys;
+        [self showUnread];
         if ([RGAccounts canAdd]) {
             UIButton *add = [self item:@"Add Account" y:y];
             [add setImage:[RGSidebar menuIcon:@"add" color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
@@ -328,6 +350,21 @@ static const CGFloat kWidth = 260;
     UINavigationController *nav = self.rgNav;
     [self close];
     [nav pushViewController:vc animated:YES];
+}
+
+// The other accounts' unread chats (notifications on), as last heard.
+- (void)showUnread {
+    for (NSUInteger i = 0; i < self.rgUnreadPills.count && i < self.rgAccounts.count; i++) {
+        UIButton *pill = self.rgUnreadPills[i];
+        NSInteger n = [RGAccounts unreadOf:self.rgAccounts[i]];
+        pill.hidden = n <= 0;
+        if (n <= 0) continue;
+        [pill setTitle:n > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)n] forState:UIControlStateNormal];
+        CGSize s = [pill sizeThatFits:CGSizeMake(80, 20)];
+        CGFloat w = MAX(20, ceilf(s.width));
+        CGRect f = pill.frame;
+        pill.frame = CGRectMake(kWidth - 16 - w, f.origin.y, w, 20);
+    }
 }
 
 - (void)switchAccount:(UIButton *)b {
@@ -412,6 +449,7 @@ static const CGFloat kWidth = 260;
         self.rgPanel.transform = CGAffineTransformIdentity;
     } completion:nil];
     __weak RGSidebar *weakSelf = self;
+    [RGAccounts refreshUnread:^{ [weakSelf showUnread]; }];   // (1.10.1)
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"me"] isKindOfClass:[NSDictionary class]]) return;
         [(RGAppDelegate *)[UIApplication sharedApplication].delegate noteState:json];

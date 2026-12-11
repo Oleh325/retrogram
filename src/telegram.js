@@ -2603,6 +2603,11 @@ function create(cfg, dir) {
     // How many of a list's chats are unread, counting only ones with
     // notifications on (1.7.1, the folder tabs' badges). TDLib's count
     // (updateUnreadChatCount) when it sent one, else the chats loaded.
+    // Whether Telegram has said the list's count (updateUnreadChatCount).
+    unreadKnown(key) {
+      return unreadChats.has(key);
+    },
+
     unreadChatCount(key) {
       if (unreadChats.has(key)) return unreadChats.get(key);
       let n = 0;

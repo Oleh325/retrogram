@@ -13,6 +13,30 @@ static NSString * const kMain = @"main";
 
 static NSString *currentKey;
 
+// A request with a session's own cookies, not the live one's (nothing
+// from its answer is kept).
+static NSMutableURLRequest *requestAs(NSString *server, NSArray *cookies, NSString *path) {
+    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[server stringByAppendingString:path]]];
+    r.HTTPShouldHandleCookies = NO;
+    r.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    r.timeoutInterval = 30;
+    [r setAllHTTPHeaderFields:[NSHTTPCookie requestHeaderFieldsWithCookies:cookies]];
+    [r setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    [r setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    return r;
+}
+
+static NSArray *cookiesOf(NSDictionary *entry) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *props in ([entry[@"cookies"] isKindOfClass:[NSArray class]] ? entry[@"cookies"] : @[])) {
+        NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:props];
+        if (c) [out addObject:c];
+    }
+    return out;
+}
+
+static NSMutableDictionary *unreadCounts, *unreadAskedAt;
+
 @implementation RGAccounts
 
 + (NSString *)current {
@@ -94,6 +118,34 @@ static NSString *currentKey;
 + (NSDictionary *)currentMe {
     NSDictionary *me = [self entry:[self current] in:[self list]][@"me"];
     return [me isKindOfClass:[NSDictionary class]] ? me : nil;
+}
+
++ (NSInteger)unreadOf:(NSString *)key {
+    NSNumber *n = unreadCounts[key];
+    return n ? [n integerValue] : -1;
+}
+
++ (void)refreshUnread:(void (^)(void))changed {
+    if (!unreadCounts) { unreadCounts = [NSMutableDictionary dictionary]; unreadAskedAt = [NSMutableDictionary dictionary]; }
+    NSString *server = [[RGAPI shared] server];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    for (NSDictionary *e in [self others]) {
+        NSString *key = e[@"key"];
+        NSArray *cookies = cookiesOf(e);
+        if (!cookies.count || now - [unreadAskedAt[key] doubleValue] < 60) continue;
+        unreadAskedAt[key] = @(now);
+        [NSURLConnection sendAsynchronousRequest:requestAs(server, cookies, @"/api/v1/unread") queue:[NSOperationQueue mainQueue]
+                               completionHandler:^(NSURLResponse *res, NSData *data, NSError *error) {
+            id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+            if (![json isKindOfClass:[NSDictionary class]] || ![json[@"unread"] isKindOfClass:[NSNumber class]]) {
+                [unreadAskedAt removeObjectForKey:key];   // (asked again next time)
+                return;
+            }
+            if ([unreadCounts[key] isEqual:json[@"unread"]]) return;
+            unreadCounts[key] = json[@"unread"];
+            if (changed) changed();
+        }];
+    }
 }
 
 + (BOOL)canGoBack {
@@ -202,11 +254,7 @@ static NSString *currentKey;
     NSString *server = [[RGAPI shared] server];
     for (NSDictionary *e in [list copy]) {
         if ([e[@"key"] isEqualToString:[self current]]) continue;
-        NSMutableArray *cookies = [NSMutableArray array];
-        for (NSDictionary *props in ([e[@"cookies"] isKindOfClass:[NSArray class]] ? e[@"cookies"] : @[])) {
-            NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:props];
-            if (c) [cookies addObject:c];
-        }
+        NSArray *cookies = cookiesOf(e);
         if (cookies.count) [self logOut:server cookies:cookies];
         [list removeObject:e];
         [self deleteFilesOf:e[@"key"]];
@@ -217,17 +265,7 @@ static NSString *currentKey;
 // A session that isn't live: its state (for the token), then /logout,
 // with its own cookie and nothing kept from the answers.
 + (void)logOut:(NSString *)server cookies:(NSArray *)cookies {
-    NSDictionary *headers = [NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
-    NSMutableURLRequest *(^request)(NSString *) = ^NSMutableURLRequest *(NSString *path) {
-        NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[server stringByAppendingString:path]]];
-        r.HTTPShouldHandleCookies = NO;
-        r.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-        r.timeoutInterval = 30;
-        [r setAllHTTPHeaderFields:headers];
-        [r setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-        [r setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
-        return r;
-    };
+    NSMutableURLRequest *(^request)(NSString *) = ^NSMutableURLRequest *(NSString *path) { return requestAs(server, cookies, path); };
     NSOperationQueue *queue = [[NSOperationQueue alloc] init];
     [NSURLConnection sendAsynchronousRequest:request(@"/api/v1/state") queue:queue completionHandler:^(NSURLResponse *res, NSData *data, NSError *error) {
         id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;

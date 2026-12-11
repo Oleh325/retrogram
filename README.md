@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.10.0**
+**Current version: 1.10.1**
 
 ## Features
 
@@ -362,6 +362,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.1 | The app's sidebar scrolls; other accounts show their unread count |
 | 1.10.0 | Several accounts in the app (up to 3): switch in the sidebar, Add Account, each with its own session and kept chats |
 | 1.9.2 | Chats in common on a person's info page (app and website) |
 | 1.9.1 | "Updating..." / "Waiting for network..." under a chat's name; pinned messages in topics; poll fixes (100%, room under the footer); service messages get marked read in the app |

@@ -1014,6 +1014,11 @@ their own session.
   store's `accountChanged` and rebuilds. Logout goes through
   `loggedOut:` (another account if any); `noteState:` keeps the profile
   and logs out a second login of the same account. At most 3.
+- **1.10.1:** `GET /api/v1/unread` ({ unread }: `tg.unreadChatCount`
+  of All, loading chats first when Telegram hasn't said it,
+  `unreadKnown`), asked by `[RGAccounts refreshUnread:]` with another
+  account's cookies (`requestAs`: the live session isn't touched).
+  The sidebar's scroll view cancels button touches (`RGSidebarScroll`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
