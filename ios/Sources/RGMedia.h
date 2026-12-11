@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 @class AVPlayer;
+@class AVPlayerLayer;
 
 // Videos, GIFs, video and voice messages, music and files (app 0.8.1, the
 // website's 0.8.0). A message's `media` is the API's { kind (video | gif |
@@ -61,12 +62,21 @@ extern NSString * const RGMediaSoundStarted;
 - (void)stopAudio;
 - (BOOL)isPlaying:(NSDictionary *)media;   // playing now (not paused)
 - (BOOL)isCurrent:(NSDictionary *)media;   // playing or paused
+// The one playing or paused (1.8.0: the Now playing strip), or nil.
+@property (nonatomic, readonly) NSDictionary *currentMedia;
+// 1.8.0: what plays after it once the chat it came from isn't on screen
+// (that chat goes on with its voice and video messages: set when it's left).
+@property (nonatomic, strong) NSArray *upNext;
 - (NSTimeInterval)audioTime;               // of the current one
 - (NSTimeInterval)audioDuration;
 - (float)audioProgress;                    // 0-1
 - (void)seekTo:(float)fraction;            // the current one
 // The player of a video message playing with sound, for its circle.
 - (AVPlayer *)videoPlayerFor:(NSDictionary *)media;
+// (1.8.0) The one layer showing the playing video message: hooking a player
+// to a layer blocks the 4S for ~200 ms, so it's done once per video message
+// and the tiles / the floating circle only move this layer between them.
+@property (nonatomic, strong, readonly) AVPlayerLayer *videoLayer;
 
 // Does auto-download (Settings) take this one? Like the website's limits:
 // videos, GIFs and video messages up to 10 MB, the rest up to 1 MB.

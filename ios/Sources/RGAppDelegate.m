@@ -1,4 +1,5 @@
 #import "RGAppDelegate.h"
+#import "RGNowPlaying.h"
 #import "RGChatViewController.h"
 #import "RGAPI.h"
 #import "RGLoginViewController.h"
@@ -170,6 +171,7 @@ static BOOL keepOutbox;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
     [nav pushViewController:[[RGSettingsViewController alloc] init] animated:NO];
     self.window.rootViewController = nav;
+    [RGNowPlaying attach:nav];
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)index {
@@ -225,7 +227,9 @@ static BOOL keepOutbox;
 }
 
 - (void)showChats {
-    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
+    self.window.rootViewController = nav;
+    [RGNowPlaying attach:nav];   // (1.8.0)
     // (A server just chosen at login may have a pack of its own.)
     [RGImages updateEmojiPack];
     [self showPreparing];

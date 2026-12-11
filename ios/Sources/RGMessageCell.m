@@ -1383,6 +1383,8 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
 - (void)flash {
     self.rgFlash.frame = self.contentView.bounds;
     self.rgFlash.alpha = 1;
+    // (1.8.0) A playing circle's corners are painted over the highlight.
+    for (RGPhotoTile *t in self.rgTiles) if (!t.hidden) [t flash:self.rgFlash.backgroundColor delay:0.4 duration:1.4];
     [UIView animateWithDuration:1.4 delay:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
         self.rgFlash.alpha = 0;
     } completion:nil];

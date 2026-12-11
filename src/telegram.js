@@ -450,6 +450,12 @@ function create(cfg, dir) {
         break;
       }
 
+      // 1.8.0: our voice / video message was played (the dot goes).
+      case 'updateMessageContentOpened':
+        bumpMessages(u.chat_id);
+        bumpTopicOf(u.chat_id, u.message_id);
+        break;
+
       case 'updateMessageEdited':
         bumpMessages(u.chat_id);
         bumpTopicOf(u.chat_id, u.message_id);

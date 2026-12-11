@@ -50,7 +50,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 @property (nonatomic, assign) BOOL rgSeeking;
 @property (nonatomic, strong) AVAudioPlayer *player;
 @property (nonatomic, strong) AVPlayer *videoPlayer;   // a video message with sound (0.8.2)
+@property (nonatomic, strong, readwrite) AVPlayerLayer *videoLayer;
 @property (nonatomic, copy) NSString *playerKey;
+@property (nonatomic, strong, readwrite) NSDictionary *currentMedia;
 @property (nonatomic, copy) NSString *playWhenReady;         // audio tapped before it was here
 @property (nonatomic, strong) NSTimer *ticker;
 @end
@@ -97,18 +99,9 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     return [[self folder] stringByAppendingPathComponent:safe];
 }
 
-// Files older than 3 days go (like the server's conversions).
+// (1.8.0) Downloaded media stays until Clear Cache (the user's choice:
+// nothing is deleted by age). Before, files older than 3 days went.
 - (void)cleanup {
-    @autoreleasepool {
-        NSFileManager *fm = [[NSFileManager alloc] init];
-        NSString *root = [RGMedia folder];
-        NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-3 * 24 * 3600];
-        for (NSString *name in [fm contentsOfDirectoryAtPath:root error:NULL]) {
-            NSString *dir = [root stringByAppendingPathComponent:name];
-            NSDate *made = [fm attributesOfItemAtPath:dir error:NULL][NSFileModificationDate];
-            if (made && [made compare:cutoff] == NSOrderedAscending) [fm removeItemAtPath:dir error:NULL];
-        }
-    }
 }
 
 - (void)useLocal:(NSString *)file for:(NSDictionary *)media {
@@ -120,6 +113,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     if (![fm copyItemAtPath:file toPath:to error:NULL]) return;
     [RGMedia markKind:media in:dir];
+    [self noteUid:media key:key];
     self.files[key] = to;
     [self.absent removeObject:key];
     [self changed:key];
@@ -202,7 +196,44 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         self.files[key] = path;
         return path;
     }
+    // (1.8.0) The same file under another message (a forward): Telegram's
+    // unique id says which download holds it.
+    NSString *other = [self fileWithUid:media];
+    if (other) {
+        self.files[key] = other;
+        return other;
+    }
     [self.absent addObject:key];
+    return nil;
+}
+
+// Caches/media/_uids/<unique id>: the name of the folder holding that file.
++ (NSString *)uidPath:(NSDictionary *)media {
+    NSString *uid = [media[@"uid"] isKindOfClass:[NSString class]] ? media[@"uid"] : nil;
+    if (!uid.length) return nil;
+    NSCharacterSet *bad = [[NSCharacterSet alphanumericCharacterSet] invertedSet];
+    NSString *safe = [[uid componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+    NSString *kind = [media[@"kind"] isEqual:@"gif"] ? @"_gif" : @"";   // (GIFs come converted)
+    return [[[RGMedia folder] stringByAppendingPathComponent:@"_uids"] stringByAppendingPathComponent:[safe stringByAppendingString:kind]];
+}
+
+- (void)noteUid:(NSDictionary *)media key:(NSString *)key {
+    NSString *path = [RGMedia uidPath:media];
+    if (!path) return;
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
+    [[[[RGMedia folderFor:key] lastPathComponent] dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:YES];
+    [self.absent removeAllObjects];   // (other messages with this file may have it now)
+}
+
+- (NSString *)fileWithUid:(NSDictionary *)media {
+    NSString *path = [RGMedia uidPath:media];
+    NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    NSString *name = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (!name.length || [name rangeOfString:@"/"].location != NSNotFound) return nil;
+    NSString *dir = [[RGMedia folder] stringByAppendingPathComponent:name];
+    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+        if (![f hasPrefix:@"."]) return [dir stringByAppendingPathComponent:f];
+    }
     return nil;
 }
 
@@ -411,6 +442,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         return;
     }
     [RGMedia markKind:job.media in:[RGMedia folderFor:job.key]];
+    [self noteUid:job.media key:job.key];
     self.files[job.key] = path;
     [self.absent removeObject:job.key];
     [self.jobs removeObjectForKey:job.key];
@@ -479,6 +511,10 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 - (float)audioProgress {
     NSTimeInterval d = [self audioDuration];
     return d > 0 ? MAX(0, MIN(1, [self audioTime] / d)) : 0;
+}
+
+- (void)releaseVideoLayer {
+    if (!self.videoPlayer) self.videoLayer.player = nil;
 }
 
 - (AVPlayer *)videoPlayerFor:(NSDictionary *)media {
@@ -571,7 +607,14 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         self.videoPlayer = [AVPlayer playerWithPlayerItem:item];
         self.videoPlayer.actionAtItemEnd = AVPlayerActionAtItemEndPause;
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(videoEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
+        if (!self.videoLayer) {
+            self.videoLayer = [AVPlayerLayer layer];
+            self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        }
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(releaseVideoLayer) object:nil];
+        self.videoLayer.player = self.videoPlayer;   // (once per video message)
         self.playerKey = [RGMedia keyOf:media];
+        self.currentMedia = media;
         [self.videoPlayer play];
     } else {
         NSError *error = nil;
@@ -583,6 +626,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         player.delegate = self;
         self.player = player;
         self.playerKey = [RGMedia keyOf:media];
+        self.currentMedia = media;
         [player play];
     }
     [self tick:YES];
@@ -597,8 +641,13 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:self.videoPlayer.currentItem];
         [self.videoPlayer pause];
         self.videoPlayer = nil;
+        [self.videoLayer removeFromSuperlayer];
+        // (Let go of the old player a little later, when nothing came next:
+        // unhooking costs as much as hooking.)
+        [self performSelector:@selector(releaseVideoLayer) withObject:nil afterDelay:3];
     }
     self.playerKey = nil;
+    self.currentMedia = nil;
     [self tick:NO];
     if (key) [self changed:key];
 }
@@ -624,6 +673,12 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [self stopAudio];
     // (The next voice may start right away: it takes the session again.)
     [self quietIfIdle];
+    // (1.8.0) Its chat isn't on screen: the next one it handed over.
+    NSArray *next = self.upNext;
+    if (next.count) {
+        self.upNext = [next subarrayWithRange:NSMakeRange(1, next.count - 1)];
+        [self play:next[0]];
+    }
     if (key) [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaFinished object:key];
 }
 

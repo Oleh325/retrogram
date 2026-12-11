@@ -15,6 +15,7 @@
 @property (nonatomic, strong) RGRichLabel *rgPreview;
 @property (nonatomic, strong) UIImageView *rgThumb;   // a photo / video's picture before the preview (0.3.3)
 @property (nonatomic, copy) NSString *rgThumbURL;
+@property (nonatomic, strong) UIImageView *rgThumbPlay;   // 1.8.0: a video message's play mark
 @property (nonatomic, strong) UIButton *rgBadge;
 @property (nonatomic, strong) UIButton *rgMention;
 @property (nonatomic, strong) UIButton *rgHeart;      // new reactions (0.7.5)
@@ -80,6 +81,27 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     return made;
 }
 
+// (1.8.0) A small white play triangle, softly shadowed, for the middle of
+// a video message's round picture, like Telegram's list.
++ (UIImage *)playMark {
+    static UIImage *mark;
+    if (mark) return mark;
+    CGSize size = CGSizeMake(10, 10);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextSetShadowWithColor(c, CGSizeZero, 1.5f, [UIColor colorWithWhite:0 alpha:0.6f].CGColor);
+    UIBezierPath *t = [UIBezierPath bezierPath];
+    [t moveToPoint:CGPointMake(3.2f, 2)];
+    [t addLineToPoint:CGPointMake(8.2f, 5)];
+    [t addLineToPoint:CGPointMake(3.2f, 8)];
+    [t closePath];
+    [[UIColor whiteColor] setFill];
+    [t fill];
+    mark = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return mark;
+}
+
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         UIView *c = self.contentView;
@@ -119,6 +141,10 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
         [c addSubview:_rgMute];
         [c addSubview:_rgPin];
         _rgThumb = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+        _rgThumbPlay = [[UIImageView alloc] initWithImage:[RGChatCell playMark]];
+        _rgThumbPlay.center = CGPointMake(9, 9);
+        _rgThumbPlay.hidden = YES;
+        [_rgThumb addSubview:_rgThumbPlay];
         for (UIView *v in @[_rgAvatar, _rgOnlineDot, _rgTitle, _rgTime, _rgTicks, _rgPreview, _rgThumb, _rgBadge, _rgMention, _rgHeart]) [c addSubview:v];
     }
     return self;
@@ -239,6 +265,7 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     if (thumb) {
         // (1.7.2: a video message's is round.)
         CGFloat r = [thumb[@"round"] boolValue] ? 9 : 3;
+        self.rgThumbPlay.hidden = ![thumb[@"round"] boolValue];
         UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
         CGSize size = CGSizeMake(18, 18);
         NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] ? thumb[@"src"] : @"";

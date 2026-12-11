@@ -1,4 +1,5 @@
 #import "RGPhotoTile.h"
+#import "RGNowPlaying.h"
 #import "RGTheme.h"
 #import "RGLoader.h"
 #import "RGImages.h"
@@ -44,7 +45,8 @@ static NSMutableSet *loadedPhotos(void) {
 // a video message playing with sound (RGMedia's player, 0.8.2): its
 // picture in the circle, the ring around it (drag it to move in it)
 @property (nonatomic, assign) BOOL rgSound;
-@property (nonatomic, strong) AVPlayerLayer *rgSoundLayer;
+@property (nonatomic, strong) CALayer *rgSoundClip;   // where RGMedia's video layer goes while shown here
+@property (nonatomic, weak) AVPlayer *rgSoundPlayer;
 @property (nonatomic, strong) CAShapeLayer *rgRing;
 @property (nonatomic, strong) RGRingControl *rgRingControl;
 @property (nonatomic, assign) BOOL rgDragging;
@@ -305,7 +307,7 @@ static NSMutableSet *cancelledPhotos(void) {
     if ([self isNote]) {
         AVPlayer *shared = [m videoPlayerFor:media];
         if (shared) {
-            if (self.rgSound && self.rgSoundLayer.player == shared) {}
+            if (self.rgSound && self.rgSoundPlayer == shared) [self takeVideo];
             else if (self.rgMayStart) [self soundOn:shared];
             else [self startWhenStill];
         } else {
@@ -315,6 +317,9 @@ static NSMutableSet *cancelledPhotos(void) {
                 else [self startWhenStill];
             }
         }
+        // (1.8.0) This circle is the one playing: no floating circle while
+        // it's on screen (RGNowPlaying checks where it is).
+        [RGNowPlaying tile:self showsVideo:[m isCurrent:media]];
         if (self.rgPlayer || self.rgSound) self.rgPlay.hidden = YES;
         if (self.rgSound && !self.rgDragging) {
             [CATransaction begin];
@@ -325,6 +330,8 @@ static NSMutableSet *cancelledPhotos(void) {
     }
     NSString *label = loading ? [NSString stringWithFormat:@"%d%%", (int)roundf(100 * [m progressOf:media])]
         : [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+    // (1.8.0) Our video message the other side hasn't watched: a dot.
+    if (!loading && label.length && [self isNote] && [media[@"unheard"] boolValue]) label = [label stringByAppendingString:@" \u2022"];
     self.rgBadge.hidden = !label.length || self.rgSound;   // (the ring says it then)
     if (label.length) [self placeBadge:label];
 }
@@ -422,15 +429,19 @@ static NSMutableSet *cancelledPhotos(void) {
 // RGMedia plays it (so the sound goes on off screen); the circle shows that
 // player's picture and the ring while it's in view.
 - (void)soundOn:(AVPlayer *)shared {
-    if (self.rgSound && self.rgSoundLayer.player == shared) return;
+    if (self.rgSound && self.rgSoundPlayer == shared) { [self takeVideo]; return; }
     [self soundOff];
     [self stopInline];
     self.rgSound = YES;
-    AVPlayerLayer *layer = [self clippedPlayerLayer:shared];
-    [self.layer insertSublayer:layer.superlayer atIndex:0];
-    self.rgSoundLayer = layer;
+    self.rgSoundPlayer = shared;
+    CALayer *clip = [CALayer layer];
+    clip.frame = self.bounds;
+    clip.masksToBounds = YES;
+    [self.layer insertSublayer:clip atIndex:0];
+    self.rgSoundClip = clip;
+    [self takeVideo];
     CALayer *cover = [self cornerCover];
-    if (cover) [self.layer insertSublayer:cover above:layer.superlayer];
+    if (cover) [self.layer insertSublayer:cover above:clip];
     self.rgSoundCover = cover;
     // The ring: from the top, clockwise, as far as it has played.
     CGSize s = self.bounds.size;
@@ -443,12 +454,23 @@ static NSMutableSet *cancelledPhotos(void) {
     ring.lineWidth = 3;
     ring.lineCap = kCALineCapRound;
     ring.strokeEnd = 0;
-    [self.layer insertSublayer:ring above:cover ?: layer.superlayer];   // (the player is in its clip layer)
+    [self.layer insertSublayer:ring above:cover ?: clip];   // (the player is in its clip layer)
     self.rgRing = ring;
     self.rgRingControl.frame = self.bounds;
     self.rgRingControl.hidden = NO;
     [self bringSubviewToFront:self.rgRingControl];
     self.rgBadge.hidden = YES;
+}
+
+// RGMedia's video layer into this tile (moved, not hooked again: cheap).
+- (void)takeVideo {
+    AVPlayerLayer *l = [RGMedia shared].videoLayer;
+    if (!self.rgSound || !self.rgSoundClip || !l || l.player != self.rgSoundPlayer || l.superlayer == self.rgSoundClip) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    l.frame = self.rgSoundClip.bounds;
+    [self.rgSoundClip addSublayer:l];
+    [CATransaction commit];
 }
 
 // (The chat's swipe to reply leaves a playing circle's ring to it.)
@@ -457,8 +479,12 @@ static NSMutableSet *cancelledPhotos(void) {
 - (void)soundOff {
     if (!self.rgSound) return;
     self.rgSound = NO;
-    [self.rgSoundLayer.superlayer removeFromSuperlayer];
-    self.rgSoundLayer = nil;
+    [RGNowPlaying tile:self showsVideo:NO];
+    AVPlayerLayer *l = [RGMedia shared].videoLayer;
+    if (l.superlayer && l.superlayer == self.rgSoundClip) [l removeFromSuperlayer];
+    [self.rgSoundClip removeFromSuperlayer];
+    self.rgSoundClip = nil;
+    self.rgSoundPlayer = nil;
     [self.rgSoundCover removeFromSuperlayer];
     self.rgSoundCover = nil;
     [self.rgRing removeFromSuperlayer];
@@ -544,6 +570,31 @@ static NSMutableSet *cancelledPhotos(void) {
     return layer;
 }
 
+- (void)flash:(UIColor *)color delay:(NSTimeInterval)delay duration:(NSTimeInterval)duration {
+    for (CALayer *cover in @[self.rgPlayerCover ?: [NSNull null], self.rgSoundCover ?: [NSNull null]]) {
+        if (![cover isKindOfClass:[CALayer class]]) continue;
+        [[cover valueForKey:@"rgFlash"] removeFromSuperlayer];
+        // The color over the corners only (the cover's picture as its mask).
+        CALayer *tint = [CALayer layer];
+        tint.frame = cover.bounds;
+        tint.backgroundColor = color.CGColor;
+        CALayer *mask = [CALayer layer];
+        mask.frame = cover.bounds;
+        mask.contents = cover.contents;
+        mask.contentsScale = cover.contentsScale;
+        tint.mask = mask;
+        tint.opacity = 0;
+        [cover addSublayer:tint];
+        [cover setValue:tint forKey:@"rgFlash"];
+        // (Held for the delay, then fading, like the row's.)
+        CAKeyframeAnimation *k = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        k.values = @[@1, @1, @0];
+        k.keyTimes = @[@0, @(delay / (delay + duration)), @1];
+        k.duration = delay + duration;
+        [tint addAnimation:k forKey:@"flash"];
+    }
+}
+
 // The corners outside the tile's shape, in the color around it: a still
 // picture (one per size, corners and color), or nil without corners.
 - (CALayer *)cornerCover {
@@ -612,13 +663,13 @@ static NSMutableSet *cancelledPhotos(void) {
 // Off screen or hidden: the GIF stops (its decoder is freed).
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) { [self stopInline]; [self soundOff]; }   // (RGMedia's goes on: the sound stays)
+    if (!self.window) { [self stopInline]; [self soundOff]; [RGNowPlaying tile:self showsVideo:NO]; }   // (RGMedia's goes on: the sound stays)
     else if (self.media) [self refreshMedia];
 }
 
 - (void)setHidden:(BOOL)hidden {
     [super setHidden:hidden];
-    if (hidden) { [self stopInline]; [self soundOff]; }
+    if (hidden) { [self stopInline]; [self soundOff]; [RGNowPlaying tile:self showsVideo:NO]; }
 }
 
 @end

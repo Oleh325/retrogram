@@ -93,6 +93,7 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
 @property (nonatomic, strong) UIImageView *rgIcon, *rgRing;
 @property (nonatomic, strong) UILabel *rgExt, *rgTitle, *rgSub;
 @property (nonatomic, strong) RGSeekView *rgSeek;
+@property (nonatomic, strong) UIView *rgUnheard;   // 1.8.0: not listened yet
 @end
 
 @implementation RGMediaRow
@@ -119,7 +120,10 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
         _rgExt.adjustsFontSizeToFitWidth = YES;
         _rgTitle = [self label:[UIFont boldSystemFontOfSize:14]];
         _rgSub = [self label:[UIFont systemFontOfSize:12]];
-        for (UIView *v in @[_rgIcon, _rgRing, _rgExt, _rgTitle, _rgSub]) { v.userInteractionEnabled = NO; [self addSubview:v]; }
+        _rgUnheard = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
+        _rgUnheard.layer.cornerRadius = 3;
+        _rgUnheard.hidden = YES;
+        for (UIView *v in @[_rgIcon, _rgRing, _rgExt, _rgTitle, _rgSub, _rgUnheard]) { v.userInteractionEnabled = NO; [self addSubview:v]; }
         _rgSeek = [[RGSeekView alloc] initWithFrame:CGRectZero];
         [self addSubview:_rgSeek];
         [self addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
@@ -225,6 +229,15 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     } else {
         self.rgSeek.hidden = ![kind isEqual:@"voice"];
         self.rgSub.textAlignment = NSTextAlignmentLeft;
+    }
+    // (1.8.0) Our voice message the other side hasn't played: a dot after
+    // its length, in the waveform's color.
+    BOOL unheard = [kind isEqual:@"voice"] && [media[@"unheard"] boolValue] && !loading && !current;
+    self.rgUnheard.hidden = !unheard;
+    if (unheard) {
+        self.rgUnheard.backgroundColor = [self tint];
+        CGFloat tw = ceilf([sub ?: @"" sizeWithFont:self.rgSub.font].width);
+        self.rgUnheard.frame = CGRectMake(self.rgSub.frame.origin.x + tw + 5, self.rgSub.frame.origin.y + 5, 6, 6);
     }
     self.rgIcon.image = [self iconImage:icon];
     self.rgExt.hidden = icon != RGIconExt;

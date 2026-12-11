@@ -3,6 +3,48 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.8.0
+
+Listening: a Now playing strip, a floating video message circle, and
+reading that works like Telegram's. (Needs server 1.8.0.)
+
+- **Now playing** (`RGNowPlaying`): while a voice message, a video
+  message with sound or music plays or is paused, a strip under the
+  navigation bar on every screen (under the pinned bar in a chat): play /
+  pause, who sent it and what it is, ✕, and a blue line of how far it
+  has played. A tap opens the chat at the message. Screens with a table
+  get room as their top inset; the chat (`RGNowPlayingHost`) lays itself
+  out. The navigation bar no longer takes touches below its edge while it
+  shows (iOS 6 gave it taps a few points under it).
+- A playing video message has one video layer (`[RGMedia videoLayer]`),
+  hooked to its player once when it starts; the chat's circle and the
+  floating one only move that layer between them. Hooking a player to a
+  layer (or letting go of one) stalled the 4S for 200-500 ms each time a
+  video message came into view, went out of it or moved to the circle.
+- Playing goes on after leaving the chat, and the chat's next voice and
+  video messages play after it (`[RGMedia upNext]`, handed over when the
+  chat is left).
+- A video message playing off screen (scrolled away, or another screen)
+  shows in a small **floating circle** under the strip, on the right (a
+  tap goes to it). When one ends on screen, the list scrolls to the next.
+- The **"not listened" dot** on our voice and video messages until the
+  other person plays them (`unheard` on media; `updateMessageContentOpened`
+  bumps the chat).
+- An **unread count on the ↓ button**, counting down while reading (a
+  page around the unread line takes Telegram's count at opening, less
+  what was read; a chat with nothing unread counts only newer messages).
+- Reading like Telegram's: the app's chat answers (and `/newer`) no
+  longer mark the newest messages read (a chat left halfway was all
+  read); only what comes on screen is (`/seen`). A chat opens at the
+  unread line / the message asked for even when the server's answer
+  overtakes the kept one (the placing is taken only by rows that show).
+- A small play mark on video messages' round pictures in the chat list.
+- Media files are found again under a forward of the same file (the
+  file's Telegram `uid`), and downloaded media is kept until Clear Cache
+  (no more 3-day deletion).
+- The highlight after a jump colors the corners around a playing video
+  message too.
+
 ## 1.7.2
 
 Log in with a QR code. (Needs server 1.7.2.)

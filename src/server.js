@@ -988,7 +988,17 @@ function apiMessage(tg, chat, m, replies) {
     ext: ((/\.([A-Za-z0-9]{1,5})$/.exec(fileName) || [])[1] || '').toLowerCase(),
     // app 0.8.2: a voice message's waveform, 0-31 each (Telegram packs
     // them as 5-bit values)
-    waveform: played.kind === 'voice' ? voiceWaveform(m.content.voice_note && m.content.voice_note.waveform) : undefined
+    waveform: played.kind === 'voice' ? voiceWaveform(m.content.voice_note && m.content.voice_note.waveform) : undefined,
+    // 1.8.0: our voice / video message the other side hasn't played yet
+    // (the "not listened" dot; not in channels or Saved Messages).
+    // 1.8.0: the file's Telegram id, so the app finds a forward's file
+    // it already has.
+    uid: (played.file.remote && played.file.remote.unique_id) || undefined,
+    // 1.8.0, the Now playing strip: who sent it, in which chat.
+    who: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (m.is_outgoing ? 'You' : tg.senderName(m)) : undefined,
+    chatTitle: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (tg.isSavedMessages(chat) ? 'Saved Messages' : chat.title || '') : undefined,
+    unheard: !!(m.is_outgoing && !isChannelChat(chat) && !tg.isSavedMessages(chat) &&
+      ((m.content._ === 'messageVoiceNote' && !m.content.is_listened) || (m.content._ === 'messageVideoNote' && !m.content.is_viewed))) || undefined
   } : null;
   // A tile that plays: what it plays, and its corner label (GIF / 0:15).
   if (photo && playable) {
@@ -1075,10 +1085,10 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   // "unchanged" for good (a topic stayed empty, without its loader).
   const hasLast = thread && thread.topic ? !!(thread.info && thread.info.last_message) : thread ? false : !!chat.last_message;
   if (!messages.length && hasLast) version = null;
-  if (!peek) {
-    await tg.viewChat(chat.id);
-    tg.markRead(chat.id, readableIds(messages.slice(-limit)), thread);
-  }
+  // (1.8.0) The app's answers mark nothing read: the app reads what comes
+  // on screen (readVisible -> /seen), like Telegram. They read the newest
+  // messages, so a chat left halfway was all read.
+  if (!peek) await tg.viewChat(chat.id);
   const block = postBlockIn(tg, chat, thread);
   const replies = await tg.replyTargets(chat.id, messages);
   const pinned = thread ? null : await tg.pinnedMessage(chat.id);
@@ -1254,8 +1264,7 @@ app.get('/api/v1/chat/:id/newer', async function (req, res) {
   const thread = await threadOf(req.query, c.tg, c.chat);
   const got = await c.tg.getHistoryAfter(c.chat.id, after, 50, thread).catch(function () { return { messages: [], hasMore: false }; });
   const replies = await c.tg.replyTargets(c.chat.id, got.messages);
-  // (Read once seen in a live chat: these are marked read here as shown.)
-  c.tg.markRead(c.chat.id, readableIds(got.messages), thread);
+  // (1.8.0: not marked read here: the app reads what it shows, /seen.)
   res.json({ hasMore: !!got.hasMore, messages: got.messages.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });
 

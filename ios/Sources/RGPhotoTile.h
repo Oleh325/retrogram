@@ -26,4 +26,9 @@
 // waits on: touches given to the tile itself were taken for scrolling).
 - (BOOL)ringContains:(CGPoint)p;
 - (void)ringDrag:(UIGestureRecognizerState)state at:(CGPoint)p;
+// The row's highlight after a jump (1.8.0): a bare circle's corners
+// (painted in the chat's color while it plays) take it too, fading like it.
+- (void)flash:(UIColor *)color delay:(NSTimeInterval)delay duration:(NSTimeInterval)duration;
+// (1.8.0) Takes RGMedia's video layer back (the floating circle let go).
+- (void)takeVideo;
 @end

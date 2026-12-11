@@ -1,4 +1,5 @@
 #import "RGChatViewController.h"
+#import "RGNowPlaying.h"
 #import "RGTheme.h"
 #import "RGCache.h"
 #import "RGLoader.h"
@@ -47,7 +48,7 @@ static const NSUInteger kMaxAttachments = 10;
 
 static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
 
-@interface RGChatViewController () <UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@interface RGChatViewController () <RGNowPlayingHost, UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /
@@ -208,6 +209,9 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UIView *rgSkeleton;
 // open at this message once loaded (search results, t.me post links)
 @property (nonatomic, assign) long long rgOpenAt;
+@property (nonatomic, assign) NSTimeInterval rgPlacedAt;
+@property (nonatomic, assign) long long rgReadFloor;     // 1.8.0: a chat opened with nothing unread: its newest then
+@property (nonatomic, assign) NSInteger rgUnreadAtOpen;  // Telegram's count when it opened   // 1.8.0: when it was opened at a line / message
 // jumping to a message that isn't loaded yet: older batches until it is
 @property (nonatomic, assign) long long rgJumpTarget;
 @property (nonatomic, assign) NSInteger rgJumpTries;
@@ -319,6 +323,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // Where the "Unread messages" line goes, from the list (0.7.5), so
         // the chat opens there at once instead of at the bottom first.
         _rgUnreadAfter = [chat[@"lastRead"] longLongValue];
+        _rgUnreadAtOpen = [chat[@"unread"] integerValue];
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         _rgTrail = [NSMutableArray array];
@@ -651,6 +656,19 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [jump setImage:[self jumpImage] forState:UIControlStateNormal];
     [jump addTarget:self action:@selector(jumpTapped) forControlEvents:UIControlEventTouchUpInside];
     jump.hidden = YES;
+    // (1.8.0) How many unread messages are below, counting down while
+    // reading, like Telegram.
+    UIImageView *jumpBadge = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[RGFormat hex:0x3a84cf]]];
+    jumpBadge.tag = 8;
+    jumpBadge.hidden = YES;
+    UILabel *jumpCount = [[UILabel alloc] init];
+    jumpCount.tag = 9;
+    jumpCount.font = [UIFont boldSystemFontOfSize:12];
+    jumpCount.textColor = [UIColor whiteColor];
+    jumpCount.backgroundColor = [UIColor clearColor];
+    jumpCount.textAlignment = NSTextAlignmentCenter;
+    [jumpBadge addSubview:jumpCount];
+    [jump addSubview:jumpBadge];
     [view addSubview:jump];
     self.rgJump = jump;
     // @ and ♥ (0.7.5): unread mentions and reactions, above ↓.
@@ -968,6 +986,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    // (1.8.0) What plays is from here: this chat goes on with it again.
+    NSString *playing = [[RGMedia shared].currentMedia[@"url"] description];
+    if ([playing hasPrefix:[NSString stringWithFormat:@"/media/%lld/", self.rgChatId]]) [RGMedia shared].upNext = nil;
     // (1.4.4: this chat's pictures and media go first.)
     NSString *focus = [NSString stringWithFormat:@"chat:%lld|%@", self.rgChatId, self.rgThread ?: @""];
     [RGImages setFocus:focus];
@@ -1045,8 +1066,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [self closeStickers:NO];
     [self saveToCache];
     [self saveDraft];
-    // Back to the list: the voice message or song stops (like the website's).
-    if (self.isMovingFromParentViewController) [[RGMedia shared] stopAudio];
+    // (1.8.0: what plays goes on after leaving: the Now playing strip
+    // stops it. The voice and video messages after it play on.)
+    [RGMedia shared].upNext = [self playablesAfterCurrent];
 }
 
 #pragma mark - keyboard
@@ -1119,10 +1141,24 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }];
 }
 
+// RGNowPlayingHost (1.8.0): the strip goes under the pinned bar / search
+// strip, and the messages below it.
+- (CGFloat)nowPlayingOffset {
+    return self.rgPinned.hidden && self.rgSearchStrip.hidden ? 0 : kPinnedHeight;
+}
+
+- (void)nowPlayingResized {
+    BOOL atBottom = [self isAtBottom];
+    [self layoutForKeyboard];
+    if (atBottom) [self scrollToBottom:NO];
+    [RGNowPlaying hostMoved];
+}
+
 - (void)layoutForKeyboard {
     CGRect b = self.view.bounds;
     CGFloat bar = self.rgSelecting ? kBarHeight : [self barHeight];
-    CGFloat top = self.rgPinned.hidden && self.rgSearchStrip.hidden ? 0 : kPinnedHeight;
+    // (1.8.0: the Now playing strip under the pinned bar.)
+    CGFloat top = [self nowPlayingOffset] + [RGNowPlaying height];
     // The sticker panel (1.1.17): in the keyboard's place, or short over
     // the keyboard while its search box is typed in.
     CGFloat panel = self.rgStickersOpen ? (self.rgStickers.searching ? [RGStickerPanel searchHeight] : [RGStickerPanel height]) : 0;
@@ -1343,8 +1379,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     BOOL fromServer = json[@"version"] != nil;
     BOOL place = !self.rgPlaced && (fromServer || self.rgUnreadAfter || self.rgOpenAt);
     if (place) {
-        self.rgPlaced = YES;
+        // (1.8.0: rgPlaced is taken only when these rows show: a kept
+        // answer overtaken by the server's before it showed took it, and
+        // the chat opened at the bottom instead of the line / message.)
         if (fromServer && !self.rgUnreadAfter) self.rgUnreadAfter = [json[@"lastRead"] longLongValue];
+        // (1.8.0) Nothing unread: what's here now is read (only newer
+        // messages count on the ↓ button).
+        if (fromServer && !self.rgUnreadAfter) {
+            NSArray *ms = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
+            for (NSDictionary *m in ms) self.rgReadFloor = MAX(self.rgReadFloor, [m[@"id"] longLongValue]);
+        }
     }
     NSArray *root = [json[@"root"] isKindOfClass:[NSArray class]] ? json[@"root"] : nil;
     if (root.count) {
@@ -1354,6 +1398,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (json[@"mentions"]) [self setUnread:[json[@"mentions"] integerValue] on:self.rgMentionButton];
     if (json[@"reactions"]) [self setUnread:[json[@"reactions"] integerValue] on:self.rgReactionButton];
     BOOL atBottom = first || [self isAtBottom];
+    NSTimeInterval began = [NSDate timeIntervalSinceReferenceDate];
     self.rgLoaded = YES;
     self.rgLastAnswer = json;
     // Kept on disk now and then while open (the app may be closed here).
@@ -1384,6 +1429,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSDictionary *pin = [json[@"pinned"] isKindOfClass:[NSDictionary class]] ? json[@"pinned"] : nil;
     BOOL pinChanged = (pin == nil) != self.rgPinned.hidden;
     self.rgPinned.hidden = !pin;
+    if (pinChanged && self.navigationController.topViewController == self) [RGNowPlaying hostMoved];
     // 1.2.0: every pin (newest first); the one shown stays shown when
     // it's still pinned.
     NSArray *pins = [json[@"pins"] isKindOfClass:[NSArray class]] && [json[@"pins"] count] ? json[@"pins"] : (pin ? @[pin] : @[]);
@@ -1409,6 +1455,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [[RGOutbox shared] useSentFiles:messages chat:self.rgChatId];   // (1.3.1)
     [self showMessages:messages anchored:NO then:^(BOOL shown) {
         if (!shown) return;
+        BOOL placeNow = place && !self.rgPlaced;
+        if (placeNow) self.rgPlaced = YES;
         // (What's on screen now counts as read, 1.4.4, also kept offline.)
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(readVisible) object:nil];
         [self performSelector:@selector(readVisible) withObject:nil afterDelay:0.5];
@@ -1418,13 +1466,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // like it jumping up.
         // (Opening at a message older than these: it stays while older
         // batches load, until jumpTo finds it.)
-        BOOL waiting = place && self.rgOpenAt && [self rowOf:self.rgOpenAt] == NSNotFound;
+        BOOL waiting = placeNow && self.rgOpenAt && [self rowOf:self.rgOpenAt] == NSNotFound;
         // 1.1.18: the unread line is older than these (100+ unread): the
         // messages around it, behind the loader, then newer ones while
         // scrolling down.
         long long oldestId = 0;
         for (NSDictionary *m in self.rgMessages) if ([m[@"id"] longLongValue]) { oldestId = [m[@"id"] longLongValue]; break; }
-        BOOL farUnread = place && !self.rgOpenAt && self.rgUnreadAfter && self.rgHasOlder && ![self isComments] &&
+        BOOL farUnread = placeNow && !self.rgOpenAt && self.rgUnreadAfter && self.rgHasOlder && ![self isComments] &&
             oldestId > self.rgUnreadAfter && ![self hasUnreadLine];
         if (farUnread) {
             if (!self.rgSkeleton) {
@@ -1438,15 +1486,17 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         if (self.rgSkeleton && !waiting) [self dropSkeleton];
         [self showOlderLoader];
-        if (place && self.rgOpenAt) {
+        if (placeNow && self.rgOpenAt) {
             // A search result / link: at that message, no scrolling there.
             long long at = self.rgOpenAt;
             self.rgOpenAt = 0;
+            self.rgPlacedAt = [NSDate timeIntervalSinceReferenceDate];
             [self jumpTo:at animated:NO];
             [self updateJump];
             return;
         }
-        if (place && [self openAtPlace]) {
+        if (placeNow && [self openAtPlace]) {
+            self.rgPlacedAt = [NSDate timeIntervalSinceReferenceDate];
             [self updateJump];
             return;
         }
@@ -1457,7 +1507,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             return;
         }
         // (Not under a finger: following the bottom would fight it.)
-        if (atBottom && !self.rgTable.isDragging && !self.rgTable.isDecelerating) [self scrollToBottom:NO];
+        // (1.8.0: not when the chat was placed since this answer came: it
+        // was "at the bottom" from before, and pulled the chat down from
+        // the unread line or a message, reading everything.)
+        if (atBottom && self.rgPlacedAt < began && !self.rgTable.isDragging && !self.rgTable.isDecelerating) [self scrollToBottom:NO];
         [self updateJump];
     }];
 }
@@ -1508,6 +1561,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         CGFloat heightBefore = t.contentSize.height, offset = t.contentOffset.y;
         self.rgMessages = messages;
         BOOL kept = [self swapRows:rows];
+        [self countJump];
         if (anchored && !kept) {
             [t layoutIfNeeded];
             t.contentOffset = CGPointMake(0, offset + t.contentSize.height - heightBefore);
@@ -1625,19 +1679,56 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
         for (NSNumber *n in ids) top = MAX(top, [n longLongValue]);
     }
-    if (top <= MAX(self.rgUnreadAfter, self.rgReadTop)) return;
+    if (top <= MAX(self.rgUnreadAfter, self.rgReadTop)) { [self countJump]; return; }
     self.rgReadTop = top;
-    NSInteger left = 0;
+    [self countJump];
     long long newest = 0;
-    for (NSDictionary *m in self.rgMessages) {
-        long long mid = [m[@"id"] longLongValue];
-        if (m[@"uid"] || !mid) continue;
-        newest = MAX(newest, mid);
-        if (mid > top && ![m[@"out"] boolValue] && ![m[@"service"] isKindOfClass:[NSString class]]) left++;
-    }
+    for (NSDictionary *m in self.rgMessages) if (!m[@"uid"]) newest = MAX(newest, [m[@"id"] longLongValue]);
+    NSInteger left = [self unreadBelow];
     [[RGOutbox shared] read:self.rgChatId thread:self.rgThread upTo:top];
     [[NSNotificationCenter defaultCenter] postNotificationName:RGChatRead object:nil userInfo:@{
         @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"upTo": @(top), @"left": @(left), @"newest": @(newest) }];
+}
+
+// The ↓ button's count (1.8.0): messages from others after the read point
+// (what the chat had read, or the newest one seen here since).
+// Messages from others in (after, upTo], or after `after` when upTo is 0.
+- (NSInteger)incomingAfter:(long long)after upTo:(long long)upTo {
+    NSInteger n = 0;
+    for (NSDictionary *m in self.rgMessages) {
+        long long mid = [m[@"id"] longLongValue];
+        if (m[@"uid"] || !mid || [m[@"out"] boolValue]) continue;   // (service messages count: Telegram's count has them)
+        // (An album is one row but several messages, as Telegram counts.)
+        NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] && [m[@"ids"] count] ? m[@"ids"] : @[@(mid)];
+        for (NSNumber *one in ids) {
+            long long i = [one longLongValue];
+            if (i > after && (!upTo || i <= upTo)) n++;
+        }
+    }
+    return n;
+}
+
+// Unread below the read point. A page that doesn't reach the newest
+// messages (around the unread line) can't count them: Telegram's count at
+// opening, less what was read here since.
+- (NSInteger)unreadBelow {
+    long long read = MAX(MAX(self.rgUnreadAfter, self.rgReadFloor), self.rgReadTop);
+    if (!self.rgUnreadAfter && !self.rgReadFloor) return 0;   // (not known yet)
+    if (self.rgAround && self.rgUnreadAfter)
+        return MAX(0, self.rgUnreadAtOpen - [self incomingAfter:self.rgUnreadAfter upTo:read]);
+    return [self incomingAfter:read upTo:0];
+}
+
+- (void)countJump {
+    NSInteger n = [self unreadBelow];
+    UIView *badge = [self.rgJump viewWithTag:8];
+    badge.hidden = n <= 0;
+    if (n <= 0) return;
+    UILabel *count = (UILabel *)[badge viewWithTag:9];
+    count.text = n > 999 ? @"999+" : [NSString stringWithFormat:@"%ld", (long)n];
+    CGFloat w = MAX(20, ceilf([count.text sizeWithFont:count.font].width) + 10);
+    badge.frame = CGRectMake(roundf((42 - w) / 2), -9, w, 20);
+    count.frame = badge.bounds;
 }
 
 - (void)runSettled {
@@ -2961,14 +3052,47 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // A voice or video message that played to its end: the next voice or
 // video message in the chat plays (the website's nextVoice; 0.8.2: video
 // messages too, both ways).
-- (void)audioFinished:(NSNotification *)note {
-    BOOL after = NO;
+// The voice and video messages after the one playing, if it's one of ours.
+- (NSArray *)playablesAfterCurrent {
+    NSString *current = [RGMedia keyOf:[RGMedia shared].currentMedia];
+    if (!current.length) return nil;
+    NSMutableArray *next = nil;
     for (NSDictionary *m in self.rgMessages) {
         NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
         if (![media[@"kind"] isEqual:@"voice"] && ![media[@"kind"] isEqual:@"note"]) continue;
-        if (after) { [[RGMedia shared] play:media]; return; }
-        if ([[RGMedia keyOf:media] isEqualToString:note.object]) after = YES;
+        if (next) [next addObject:media];
+        else if ([[RGMedia keyOf:media] isEqualToString:current]) next = [NSMutableArray array];
     }
+    return next;
+}
+
+- (void)audioFinished:(NSNotification *)note {
+    BOOL after = NO;
+    long long endedId = 0;
+    for (NSDictionary *m in self.rgMessages) {
+        NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+        if (![media[@"kind"] isEqual:@"voice"] && ![media[@"kind"] isEqual:@"note"]) continue;
+        if (after) {
+            [[RGMedia shared] play:media];
+            // (1.8.0) The list follows video messages: the one that ended
+            // was on screen, so the next one comes into view.
+            if ([media[@"kind"] isEqual:@"note"] && [self rowOnScreen:endedId]) {
+                NSInteger row = [self rowOf:[m[@"id"] longLongValue]];
+                if (row != NSNotFound && ![self isMoving])
+                    [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+            }
+            return;
+        }
+        if ([[RGMedia keyOf:media] isEqualToString:note.object]) { after = YES; endedId = [m[@"id"] longLongValue]; }
+    }
+}
+
+// Is this message's row (at least partly) on screen?
+- (BOOL)rowOnScreen:(long long)messageId {
+    NSInteger row = messageId ? [self rowOf:messageId] : NSNotFound;
+    if (row == NSNotFound) return NO;
+    for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) if (p.row == row) return YES;
+    return NO;
 }
 
 #pragma mark - Save to the Camera Roll (0.8.1)
@@ -4060,6 +4184,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (on == self.rgSearchStrip.hidden) {
         self.rgSearchStrip.hidden = !on;
         [self layoutForKeyboard];
+        [RGNowPlaying hostMoved];
     }
     if (!on) return;
     [self.rgSearchStrip.superview bringSubviewToFront:self.rgSearchStrip];

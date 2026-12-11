@@ -954,6 +954,26 @@ their own session.
   and `pollQr` asks `/api/v1/state` every 2 s while it shows (TDLib
   renews the link). The website shows its "finish in another app" note
   in that state.
+- **1.8.0 (listening, app):** `RGNowPlaying` (a strip in the
+  navigation controller's view under the bar, `+attach:` per root nav,
+  its delegate): screens with a scroll view get its height as top inset,
+  `RGNowPlayingHost` (the chat: `nowPlayingOffset` = under the pinned /
+  search strip, `nowPlayingResized`) lays out itself; the bar is
+  `RGNavBar` (`object_setClass`) refusing touches below its edge while it
+  shows. `[RGMedia currentMedia]`, `upNext` (the chat's next voice / video
+  messages, set when it's left, cleared when it shows again); media carry
+  `who`, `chatTitle`, `uid` (files found under another message:
+  `Caches/media/_uids/`), `unheard`. Tiles showing the playing note
+  register (`tile:showsVideo:`); with none on screen (checked 4 times a
+  second, after 1 s), a floating 96 pt circle (a tap plays / pauses).
+  The playing note has one `[RGMedia videoLayer]`, hooked to its player
+  once (`setPlayer:` blocks the 4S ~200 ms, letting go too: released 3 s
+  after stopping); tiles (`takeVideo`) and the circle only move it.
+  Reading: the API's chat answers mark nothing read (only `/seen` from
+  `readVisible`); `rgPlaced` is taken in the shown block (`placeNow`),
+  and following the bottom waits for `rgPlacedAt`. The ↓ count is
+  `unreadBelow` (around pages: `rgUnreadAtOpen` less what was read; no
+  unread at opening: `rgReadFloor`). Downloaded media isn't deleted by age.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
