@@ -266,10 +266,10 @@ function searchStrip(chat, query, q, qa) {
 </div>`;
 }
 
-function pinnedBar(chat, pinned, pins) {
+function pinnedBar(chat, pinned, pins, query) {
   const list = pins.length ? pins : [pinned];
   const data = JSON.stringify(list.slice(0, 300).map(function (m) { return [m.id, quoteText(m).slice(0, 100)]; }));
-  return html`<div class="pinned-bar" id="pinned-bar" data-pins="${data}"><a class="pinned-main" id="pinned-main" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message<span class="pinned-num" id="pinned-num">${list.length > 1 ? ' #' + list.length : ''}</span></span><span class="pinned-text" id="pinned-text">${quoteText(pinned)}</span></a><a class="pinned-all" href="/chat/${chat.id}/pinned" aria-label="All pinned messages">${icons.pinList}</a></div>`;
+  return html`<div class="pinned-bar" id="pinned-bar" data-pins="${data}"><a class="pinned-main" id="pinned-main" href="/chat/${chat.id}?at=${pinned.id}" data-reply="${pinned.id}"><span class="pinned-title">Pinned message<span class="pinned-num" id="pinned-num">${list.length > 1 ? ' #' + list.length : ''}</span></span><span class="pinned-text" id="pinned-text">${quoteText(pinned)}</span></a><a class="pinned-all" href="/chat/${chat.id}/pinned${query ? '?' + query : ''}" aria-label="All pinned messages">${icons.pinList}</a></div>`;
 }
 
 // The Pinned page (1.2.0): a chat's pinned messages as bubbles, oldest
@@ -688,7 +688,7 @@ function chatPage(opts) {
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
     body: html`
-${opts.search ? searchStrip(chat, opts.search, q, qa) : pinned ? pinnedBar(chat, pinned, opts.pins || []) : ''}
+${opts.search ? searchStrip(chat, opts.search, q, qa) : pinned ? pinnedBar(chat, pinned, opts.pins || [], thread && thread.topic ? thread.query : '') : ''}
 ${thread && thread.root ? html`<ul class="messages thread-root">${thread.root}</ul><p class="thread-start" id="thread-start"${opts.messages.length ? '' : html` style="display:none"`}>Comments</p>` : ''}
 ${opts.olderId ? html`<p class="more" id="older-wrap"><a href="/chat/${chat.id}?before=${opts.olderId}${qa}" id="older">Older messages</a></p>` : ''}
 <ul class="messages" ${live}>${messageItems(chat, opts.messages, peers, { replies: opts.replies, unreadAfter: opts.unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '', hideReplyTo: thread && thread.rootId, highlight: opts.aroundId || opts.gotoId, back: '/chat/' + chat.id + q })}</ul>

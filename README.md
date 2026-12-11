@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.9.0**
+**Current version: 1.9.1**
 
 ## Features
 
@@ -360,6 +360,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.9.1 | "Updating..." / "Waiting for network..." under a chat's name; pinned messages in topics; poll fixes (100%, room under the footer); service messages get marked read in the app |
 | 1.9.0 | Polls and quizzes, in the app and on the website: vote, retract, results with who voted, the quiz's answer and explanation, adding options, stopping; creating a poll with every setting. Folder tabs keep their scroll after a reorder |
 | 1.8.1 | In the app: separate Settings switches to turn off GIFs and video messages playing by themselves in chats (a tap still plays them) |
 | 1.8.0 | In the app: a Now playing strip on every screen (play / pause, progress, a tap opens the message), playing goes on after leaving a chat (and on to the next voice / video message), a floating circle for a video message playing off screen, the "not listened" dot, an unread count on the ↓ button, messages read only once on screen; forwards of downloaded media aren't downloaded again |

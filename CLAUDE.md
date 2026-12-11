@@ -992,6 +992,10 @@ their own session.
   noted wherever messages pass). `/msg/:mid` has `poll` { retract, stop,
   quiz }. App: `RGPollView` / `RGPollVotersViewController` /
   `RGPollComposeViewController` (RGPoll.m), `pollFrame` in RGMessageCell.
+- **1.9.1:** topics have their own pins (`tg.pinnedMessages(chat,
+  topic)`, cached as `chat:topic`, `dropPins`; `/pinned?topic=`). The
+  app's chat header says "Updating..." / "Waiting for network..." (like
+  the list's title). Service rows carry `readId` (readVisible reads them).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
@@ -1003,7 +1007,7 @@ their own session.
   The page carries it in `data-thread` and its form actions; `app.js` adds
   it to polls and older batches. Topics use their own read state for the
   unread line; closed topics are read-only (`tg.topicBlock`, unless you
-  manage topics). No pinned banner or @ button in threads.
+  manage topics). No pinned banner in comments (topics have their own pins, 1.9.1); no @ button in comments.
 - **Unread reactions** (0.9.5): like mentions. `unread_reaction_count`
   (`updateChatUnreadReactionCount` / `updateMessageUnreadReactions`) shows a
   red ♥ badge in the list (also when nothing else is unread) and a ♥ button

@@ -4569,7 +4569,7 @@ a.from {
 
 /* Results: the percentage, the text and a bar under it */
 .poll-res {
-  padding: 5px 0 9px 40px;
+  padding: 5px 0 9px 46px;
   line-height: 18px;
 }
 
@@ -4577,7 +4577,7 @@ a.from {
   position: absolute;
   left: 0;
   top: 5px;
-  width: 36px;
+  width: 42px;
   font-weight: bold;
   font-size: 13px;
   text-align: right;
@@ -4585,7 +4585,7 @@ a.from {
 
 .poll-bar {
   position: absolute;
-  left: 40px;
+  left: 46px;
   bottom: 2px;
   height: 3px;
   background: #2481cc;
@@ -4643,7 +4643,7 @@ a.from {
 .poll-foot {
   display: block;
   margin-top: 4px;
-  padding: 4px 56px 2px;
+  padding: 4px 56px 10px;
   color: #2481cc;
   font-size: 14px;
   text-align: center;

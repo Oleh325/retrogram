@@ -3,6 +3,22 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.9.1
+
+Fixes. (Needs server 1.9.1.)
+
+- The chat header's second line says "Updating..." while a load runs on
+  stale data (kept, or after a failure; after 0.4 s) and "Waiting for
+  network..." without a connection, instead of the status, like
+  Telegram and the chat list (`rgNetText`, `showStatus`).
+- Pinned messages in topics: the bar and the pinned list are the topic's
+  own (`tg.pinnedMessages(chat, topic)`; `initPinnedInChat:thread:`).
+- Polls: "100%" fits (a wider percentage column, `kPct`), and more room
+  under the footer.
+- A service message as the newest one ("X added an option", "X joined")
+  gets marked read once seen: its row carries `readId` for `readVisible`
+  (it stayed "1 unread" in the list).
+
 ## 1.9.0
 
 Polls and quizzes. (Needs server 1.9.0.)

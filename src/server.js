@@ -1094,8 +1094,10 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   if (!peek) await tg.viewChat(chat.id);
   const block = postBlockIn(tg, chat, thread);
   const replies = await tg.replyTargets(chat.id, messages);
-  const pinned = thread ? null : await tg.pinnedMessage(chat.id);
-  const pins = pinned && !peek ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : [];
+  // (1.9.1: a topic's own pins, newest first; none in comments.)
+  const topicPins = thread && thread.topic && !peek ? await tg.pinnedMessages(chat.id, thread.topic).catch(function () { return []; }) : null;
+  const pinned = topicPins ? topicPins[0] || null : thread ? null : await tg.pinnedMessage(chat.id);
+  const pins = topicPins || (pinned && !peek ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : []);
   const counts = unreadCounts(chat, thread);
   let root = null, title = null, status = null;
   if (thread && thread.topic) {
@@ -2748,8 +2750,9 @@ async function renderChat(req, res, tg, chat, opts, status) {
     await tg.viewChat(chat.id);
   }
   const replies = await tg.replyTargets(chat.id, messages);
-  const pinned = thread ? null : await tg.pinnedMessage(chat.id);
-  const pins = pinned ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : [];
+  const topicPins = thread && thread.topic ? await tg.pinnedMessages(chat.id, thread.topic).catch(function () { return []; }) : null;
+  const pinned = topicPins ? topicPins[0] || null : thread ? null : await tg.pinnedMessage(chat.id);
+  const pins = topicPins || (pinned ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : []);
   send(res, chatPage({
     platform: res.locals.platform,
     csrf: req.rgSession.csrf,
@@ -3261,7 +3264,8 @@ app.get(['/chat/:id/pinned', '/api/v1/chat/:id/pinned'], async function (req, re
   if (!chat) return api ? res.status(404).json({ error: 'not_found', message: 'Chat not found.' }) : chatNotFound(res);
   let list;
   try {
-    list = await tg.pinnedMessages(chat.id);
+    // (1.9.1: ?topic= a topic's own)
+    list = await tg.pinnedMessages(chat.id, /^\d{1,12}$/.test(String(req.query.topic || '')) ? Number(req.query.topic) : 0);
   } catch (err) {
     return api ? res.status(502).json({ error: 'telegram', message: describeError(err) }) : chatNotFound(res);
   }

@@ -122,6 +122,12 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UILabel *rgBlock;          // why you can't post here
 @property (nonatomic, strong) UILabel *rgTitleLabel;
 @property (nonatomic, strong) UILabel *rgStatusLabel;
+// (1.9.1) The header's second line says "Updating..." while a load runs on
+// stale data (kept, or after a failure) and "Waiting for network..."
+// without a connection, like Telegram and the chat list; else the status.
+@property (nonatomic, strong) NSString *rgServerStatus;
+@property (nonatomic, assign) BOOL rgNetStale, rgNetOffline;
+@property (nonatomic, strong) NSString *rgNetText;
 @property (nonatomic, strong) NSArray *rgMessages;      // the API's, oldest first
 @property (nonatomic, strong) NSMutableArray *rgRows;
 @property (nonatomic, copy) NSString *rgVersion;
@@ -328,6 +334,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // the chat opens there at once instead of at the bottom first.
         _rgUnreadAfter = [chat[@"lastRead"] longLongValue];
         _rgUnreadAtOpen = [chat[@"unread"] integerValue];
+        _rgNetStale = YES;   // (kept data until the first answer: "Updating...")
         _rgMessages = @[];
         _rgRows = [NSMutableArray array];
         _rgTrail = [NSMutableArray array];
@@ -742,6 +749,21 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     l.backgroundColor = [UIColor clearColor];
     l.textAlignment = NSTextAlignmentCenter;
     return l;
+}
+
+- (void)showStatus {
+    self.rgStatusLabel.text = self.rgNetText ?: self.rgServerStatus ?: @"";
+    [self layoutTitle];
+}
+
+- (void)setNetText:(NSString *)text {
+    if (text == self.rgNetText || [text isEqual:self.rgNetText]) return;
+    self.rgNetText = text;
+    [self showStatus];
+}
+
+- (void)showUpdating {
+    if (self.rgFetching && self.rgNetStale && !self.rgNetOffline) [self setNetText:@"Updating..."];
 }
 
 // Without a status line (Saved Messages), the title is centered.
@@ -1302,6 +1324,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (self.rgLoaded && [[RGOutbox shared] isSendingIn:self.rgChatId]) return;
     if (self.rgAround || self.rgLoadingAround) return;   // (not live there)
     self.rgFetching = YES;
+    // (Only when it takes a moment: a load failing at once doesn't flash it.)
+    if (self.rgNetStale) [self performSelector:@selector(showUpdating) withObject:nil afterDelay:0.4];
     NSMutableArray *query = [NSMutableArray array];
     NSString *since = [self sinceQuery];
     if (since.length) [query addObject:since]; else [query addObject:@"n=100"];
@@ -1309,6 +1333,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSString *path = [self path:query.count ? [@"?" stringByAppendingString:[query componentsJoinedByString:@"&"]] : @""];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgFetching = NO;
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showUpdating) object:nil];
+        if (status == 0) {
+            self.rgNetStale = self.rgNetOffline = YES;
+            [self setNetText:@"Waiting for network..."];
+        } else if (status == 204 || [json isKindOfClass:[NSDictionary class]]) {
+            self.rgNetStale = self.rgNetOffline = NO;
+            [self setNetText:nil];
+        } else if (!self.rgNetOffline) {
+            [self setNetText:nil];
+        }
         if (status == 401) {
             [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];
             return;
@@ -1419,8 +1453,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if ([json[@"color"] isKindOfClass:[NSNumber class]]) self.rgColor = [json[@"color"] integerValue];
     if ([json[@"photo"] isKindOfClass:[NSString class]]) self.rgPhotoURL = json[@"photo"];
     [self showHeaderAvatar];
-    self.rgStatusLabel.text = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
-    [self layoutTitle];
+    self.rgServerStatus = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
+    [self showStatus];
     self.rgGroup = [json[@"group"] boolValue];
 
     [self showBar:json];
@@ -1680,6 +1714,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     long long top = 0;
     for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
         if (p.row >= (NSInteger)self.rgRows.count) continue;
+        top = MAX(top, [self.rgRows[p.row][@"readId"] longLongValue]);
         NSDictionary *m = self.rgRows[p.row][@"msg"];
         if (![m isKindOfClass:[NSDictionary class]] || m[@"uid"] || [m[@"state"] isEqual:@"sending"]) continue;
         NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
@@ -1913,7 +1948,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         }
         BOOL service = [m[@"service"] isKindOfClass:[NSString class]];
         if (service) {
-            [rows addObject:[@{ @"kind": @"service", @"text": m[@"service"] } mutableCopy]];
+            // (1.9.1: its id, so seeing it marks it read: a service message
+            // as the newest stayed unread in the list.)
+            [rows addObject:[@{ @"kind": @"service", @"text": m[@"service"], @"readId": m[@"id"] ?: @0 } mutableCopy]];
             if (prevRow) prevRow[@"last"] = @YES;
             prev = nil;
             prevRow = nil;
@@ -3946,7 +3983,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)openPinnedList {
-    RGScheduledViewController *vc = [[RGScheduledViewController alloc] initPinnedInChat:self.rgChatId];
+    RGScheduledViewController *vc = [[RGScheduledViewController alloc] initPinnedInChat:self.rgChatId thread:self.rgThread];
     __weak RGChatViewController *weakSelf = self;
     vc.onGoTo = ^(long long messageId) {
         RGChatViewController *me = weakSelf;

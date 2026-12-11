@@ -39,7 +39,8 @@ static CGFloat textHeight(NSString *text, BOOL bold, CGFloat size, CGFloat width
 static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
 static NSArray *optionsOf(NSDictionary *poll) { return [poll[@"options"] isKindOfClass:[NSArray class]] ? poll[@"options"] : @[]; }
 
-static const CGFloat kFootH = 22, kRowPad = 12;
+static const CGFloat kFootH = 22, kFootGap = 8, kRowPad = 12;
+static const CGFloat kPct = 40;   // the percentage's column ("100%" fits: 1.9.1), then the text
 
 // The poll's parts at this width, top-down. Each item: { kind, frame,
 // text, ... }. kinds: question, description, kind, option (i), result
@@ -66,7 +67,7 @@ static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) 
         if (results) {
             if ([o[@"chosen"] boolValue] || ([poll[@"quiz"] boolValue] && [o[@"correct"] boolValue]))
                 t = [t stringByAppendingString:[poll[@"quiz"] boolValue] && [o[@"chosen"] boolValue] && ![o[@"correct"] boolValue] ? @" ✗" : @" ✓"];
-            h = MAX(18, textHeight(t, NO, 14, w - 40)) + kRowPad + 2;
+            h = MAX(18, textHeight(t, NO, 14, w - kPct - 4)) + kRowPad + 2;
             if (items) put(@{ @"kind": @"result", @"frame": [NSValue valueWithCGRect:CGRectMake(0, y, w, h)], @"text": t, @"option": o });
         } else {
             h = MAX(18, textHeight(t, NO, 14, w - 30)) + kRowPad;
@@ -88,7 +89,8 @@ static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) 
     }
     y += 4;
     if (items) put(@{ @"kind": @"foot", @"frame": [NSValue valueWithCGRect:CGRectMake(0, y, w, kFootH)] });
-    return y + kFootH;
+    // (1.9.1: some room under it, before the bubble's edge and the time)
+    return y + kFootH + kFootGap;
 }
 
 // ---- what the phone remembers between refreshes ----
@@ -276,13 +278,13 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
             [self label:item[@"text"] frame:CGRectMake(30, f.origin.y + kRowPad / 2, w - 30, f.size.height - kRowPad) bold:NO size:14 color:text];
         } else if ([kind isEqual:@"result"]) {
             NSInteger pct = [o[@"percent"] integerValue];
-            UILabel *l = [self label:[NSString stringWithFormat:@"%ld%%", (long)pct] frame:CGRectMake(0, f.origin.y + 5, 34, 17) bold:YES size:13 color:text];
+            UILabel *l = [self label:[NSString stringWithFormat:@"%ld%%", (long)pct] frame:CGRectMake(0, f.origin.y + 5, kPct - 2, 17) bold:YES size:13 color:text];
             l.textAlignment = NSTextAlignmentRight;
             l.numberOfLines = 1;
-            [self label:item[@"text"] frame:CGRectMake(40, f.origin.y + 5, w - 40, f.size.height - kRowPad - 2) bold:NO size:14 color:text];
+            [self label:item[@"text"] frame:CGRectMake(kPct + 4, f.origin.y + 5, w - kPct - 4, f.size.height - kRowPad - 2) bold:NO size:14 color:text];
             BOOL quiz = [poll[@"quiz"] boolValue];
             UIColor *barColor = quiz && [o[@"correct"] boolValue] ? green : quiz && [o[@"chosen"] boolValue] ? red : accent;
-            UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(40, CGRectGetMaxY(f) - 5, MAX(3, roundf((w - 40) * pct / 100.0)), 3)];
+            UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(kPct + 4, CGRectGetMaxY(f) - 5, MAX(3, roundf((w - kPct - 4) * pct / 100.0)), 3)];
             bar.backgroundColor = barColor;
             bar.layer.cornerRadius = 1.5;
             [self addSubview:bar];

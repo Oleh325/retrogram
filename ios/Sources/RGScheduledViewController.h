@@ -11,5 +11,6 @@
 // bar, the website's /chat/:id/pinned), each with Go to Message under it,
 // which goes back to the chat at it (onGoTo).
 - (id)initPinnedInChat:(long long)chatId;
+- (id)initPinnedInChat:(long long)chatId thread:(NSString *)thread;   // (1.9.1: a topic's pins)
 @property (nonatomic, copy) void (^onGoTo)(long long messageId);
 @end

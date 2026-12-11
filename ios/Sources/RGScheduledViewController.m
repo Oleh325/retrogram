@@ -57,6 +57,7 @@ static const CGFloat kActionsH = 40;
 @property (nonatomic, strong) NSArray *rgRows;     // day lines, bubbles and their bars
 @property (nonatomic, assign) BOOL rgBusy;
 @property (nonatomic, assign) BOOL rgPinnedList;   // 1.2.0
+@property (nonatomic, copy) NSString *rgPinsThread;  // 1.9.1: a topic's ("topic=<id>")
 @end
 
 @implementation RGScheduledViewController
@@ -71,8 +72,13 @@ static const CGFloat kActionsH = 40;
 }
 
 - (id)initPinnedInChat:(long long)chatId {
+    return [self initPinnedInChat:chatId thread:nil];
+}
+
+- (id)initPinnedInChat:(long long)chatId thread:(NSString *)thread {
     if ((self = [self initWithChat:chatId])) {
         _rgPinnedList = YES;
+        _rgPinsThread = [thread hasPrefix:@"topic="] ? [thread copy] : nil;
         self.title = @"Pinned";
     }
     return self;
@@ -94,7 +100,8 @@ static const CGFloat kActionsH = 40;
 
 - (void)load {
     __weak RGScheduledViewController *weakSelf = self;
-    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/%@", self.rgChatId, self.rgPinnedList ? @"pinned" : @"scheduled"] done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/%@%@", self.rgChatId, self.rgPinnedList ? @"pinned" : @"scheduled",
+        self.rgPinnedList && self.rgPinsThread ? [@"?" stringByAppendingString:self.rgPinsThread] : @""] done:^(NSInteger status, id json, NSString *error) {
         RGScheduledViewController *me = weakSelf;
         if (!me) return;
         NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;

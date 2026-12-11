@@ -109,6 +109,14 @@ function create(cfg, dir) {
   // changes (updateMessageIsPinned) or messages are deleted.
   const pinnedLists = new Map();
 
+  // A chat's kept pin lists: the chat's own and (1.9.1) each topic's.
+  function dropPins(chatId) {
+    pinnedLists.delete(chatId);
+    Array.from(pinnedLists.keys()).forEach(function (k) {
+      if (String(k).indexOf(chatId + ':') === 0) pinnedLists.delete(k);
+    });
+  }
+
   function cacheReply(chatId, id, message) {
     replyCache.set(chatId + ':' + id, message);
     if (replyCache.size > REPLY_CACHE_MAX) replyCache.delete(replyCache.keys().next().value);
@@ -484,7 +492,7 @@ function create(cfg, dir) {
         break;
 
       case 'updateMessageIsPinned':
-        pinnedLists.delete(u.chat_id);
+        dropPins(u.chat_id);
         bumpMessages(u.chat_id);
         bumpTopicOf(u.chat_id, u.message_id);
         break;
@@ -502,7 +510,7 @@ function create(cfg, dir) {
             if (replyCache.has(u.chat_id + ':' + id)) cacheReply(u.chat_id, id, null);
             bumpTopicOf(u.chat_id, id);
           });
-          pinnedLists.delete(u.chat_id);
+          dropPins(u.chat_id);
           bumpMessages(u.chat_id);
         }
         break;
@@ -2482,8 +2490,10 @@ function create(cfg, dir) {
 
     // All of a chat's pinned messages (1.2.0), newest first, at most 300:
     // the pinned bar steps through them, and the Pinned page shows them.
-    async pinnedMessages(chatId) {
-      if (pinnedLists.has(chatId)) return pinnedLists.get(chatId);
+    // topic (1.9.1): a forum topic's own pins.
+    async pinnedMessages(chatId, topic) {
+      const key = topic ? chatId + ':' + topic : chatId;
+      if (pinnedLists.has(key)) return pinnedLists.get(key);
       const all = [];
       let from = 0;
       for (let i = 0; i < 3; i++) {
@@ -2494,7 +2504,8 @@ function create(cfg, dir) {
           from_message_id: from,
           offset: 0,
           limit: 100,
-          filter: { _: 'searchMessagesFilterPinned' }
+          filter: { _: 'searchMessagesFilterPinned' },
+          topic_id: topic ? { _: 'messageTopicForum', forum_topic_id: topic } : undefined
         });
         const page = r.messages.filter(function (m) { return !from || m.id < from; });
         if (!page.length) break;
@@ -2502,7 +2513,7 @@ function create(cfg, dir) {
         from = page[page.length - 1].id;
         if (all.length >= r.total_count) break;
       }
-      pinnedLists.set(chatId, all);
+      pinnedLists.set(key, all);
       if (pinnedLists.size > 100) pinnedLists.delete(pinnedLists.keys().next().value);
       return all;
     },

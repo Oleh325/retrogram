@@ -90,7 +90,7 @@ function optionClass(d, o) {
   return k;
 }
 
-const BAR_PX = 186; // the bars' full width in the 240 px bubble (after the percentage)
+const BAR_PX = 180; // the bars' full width in the 240 px bubble (after the percentage)
 
 // The block in a chat's bubble. With JavaScript a tap on an option votes
 // (app.js, data-vote; a poll with several answers ticks first, then
