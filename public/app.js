@@ -1421,6 +1421,11 @@
     audioUrl = url;
     audio.src = url + '?wait=1';
     audio.play(); // from the tap: iOS allows it, and it waits for the file
+    // 1.10.2: played here: listened (the sender sees it).
+    var opened = /^\/media\/(-?\d+)\/(\d+)/.exec(url), csrfOpen = document.querySelector('input[name=_csrf]');
+    if (opened && csrfOpen) {
+      request('POST', '/chat/' + opened[1] + '/opened', '_csrf=' + encodeURIComponent(csrfOpen.value) + '&msg=' + opened[2], function () {});
+    }
     setPlayerLoading(true);
     updatePlayer();
     // Get the next voice message ready meanwhile (it plays after this one).
@@ -1839,6 +1844,8 @@
     strip.appendChild(a.el);
     attachments.push(a);
     stripChanged();
+    var sending = /^video\//.test(file.type || '') ? 'video' : 'photo';
+    chatAction(sending);
     var fd = new FormData();
     fd.append('_csrf', form.elements._csrf.value); // first: the server checks it before the file
     fd.append('file', file);
@@ -1849,6 +1856,7 @@
         if (e.lengthComputable) {
           // The last part is the server preparing it.
           a.el.firstChild.textContent = Math.min(99, Math.round(e.loaded / e.total * 100)) + '%';
+          chatAction(sending);
         }
       };
     }
@@ -2859,6 +2867,20 @@
     request('POST', chatUrl + path, body, done);
   }
 
+  // 1.10.2: "typing..." / "sending a photo..." for the others in the chat
+  // (each kind at most every 4 s; the server holds back repeats too).
+  var actionAt = {};
+  function chatAction(kind) {
+    var csrfInput = document.querySelector('input[name=_csrf]');
+    if (!chatUrl || !csrfInput) return;
+    var t = now();
+    if (kind !== 'cancel' && t - (actionAt[kind] || 0) < 4000) return;
+    actionAt[kind] = kind === 'cancel' ? 0 : t;
+    if (kind === 'cancel') actionAt.typing = 0;
+    request('POST', chatUrl + '/action' + (thread ? '?' + thread : ''), '_csrf=' + encodeURIComponent(csrfInput.value) +
+      '&action=' + kind, function () {});
+  }
+
   // ---- drafts (0.9.7) ----
   // What's in the message box is saved as the chat's draft (Telegram keeps
   // it, so it's there on coming back and on other devices): two seconds
@@ -2902,6 +2924,10 @@
 
   if (stick && input && form && byId('compose-reply')) {
     input.addEventListener('input', draftLater, false);
+    input.addEventListener('input', function () {
+      if (input.value.trim()) chatAction('typing');
+      else if (actionAt.typing) chatAction('cancel');
+    }, false);
     window.addEventListener('pagehide', function () { saveDraft(true); }, false);
     window.addEventListener('beforeunload', function () { saveDraft(true); }, false);
   }
@@ -3415,6 +3441,10 @@
         } });
         buttons.push({ label: 'Add to folder', run: function () {
           folderSheet(id, info.folders);
+        } });
+        // 1.10.2
+        buttons.push({ label: info.unread ? 'Mark as read' : 'Mark as unread', run: function () {
+          listPost('/chat/' + id + '/read-state', { read: info.unread ? '1' : '0' }, afterChange);
         } });
         Retro.sheet(buttons);
       });

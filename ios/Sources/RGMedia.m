@@ -103,6 +103,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [self.waitingAuto removeAllObjects];
     self.playWhenReady = nil;
     self.upNext = nil;
+    [heardKeys removeAllObjects];
 }
 
 // /media/-100123/456?as=video -> Caches/media/media_-100123_456_as_video/
@@ -649,6 +650,28 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     }
     [self tick:YES];
     [self changed:self.playerKey];
+    [self markOpened:media];
+}
+
+// 1.10.2: an incoming voice / video message played with its sound: the
+// server marks it listened (the sender's dot goes), and here at once.
+static NSMutableSet *heardKeys;
+
+- (BOOL)isUnheard:(NSDictionary *)media {
+    if (![media[@"unheard"] boolValue]) return NO;
+    return !([media[@"open"] boolValue] && [heardKeys containsObject:[RGMedia keyOf:media]]);
+}
+
+- (void)markOpened:(NSDictionary *)media {
+    if (![media[@"open"] boolValue]) return;
+    NSString *key = [RGMedia keyOf:media];
+    if (!heardKeys) heardKeys = [NSMutableSet set];
+    if ([heardKeys containsObject:key]) return;
+    [heardKeys addObject:key];
+    NSArray *parts = [[media[@"url"] description] componentsSeparatedByString:@"/"];   // "", media, <chat>, <msg>
+    if (parts.count < 4) return;
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%@/opened", parts[2]] fields:@{ @"msg": parts[3] }
+                    done:^(NSInteger status, id json, NSString *error) {}];
 }
 
 - (void)stopAudio {

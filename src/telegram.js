@@ -281,6 +281,11 @@ function create(cfg, dir) {
   // 1.9.0: which message a poll is in (updatePoll names only the poll),
   // noted wherever messages pass, so a vote refreshes its chat.
   const pollPlaces = new Map();    // poll id -> { chat, msg }
+  // 1.10.2: we're online while the app or a page asks (a minute after the
+  // last request: then offline), and our chat actions, at most one per
+  // chat and kind every 4 s.
+  let onlineOn = false, onlineTimer = null;
+  const actionsSent = new Map();
   function notePoll(chatId, m) {
     if (!m || !m.content || m.content._ !== 'messagePoll' || !m.content.poll) return;
     pollPlaces.set(String(m.content.poll.id), { chat: chatId, msg: m.id });
@@ -2603,6 +2608,41 @@ function create(cfg, dir) {
     // How many of a list's chats are unread, counting only ones with
     // notifications on (1.7.1, the folder tabs' badges). TDLib's count
     // (updateUnreadChatCount) when it sent one, else the chats loaded.
+    // 1.10.2: online now, and for a minute more.
+    touchOnline() {
+      function setOnline(on) {
+        client.invoke({ _: 'setOption', name: 'online', value: { _: 'optionValueBoolean', value: on } }).catch(function () {});
+      }
+      if (!onlineOn) { onlineOn = true; setOnline(true); }
+      clearTimeout(onlineTimer);
+      onlineTimer = setTimeout(function () { onlineOn = false; setOnline(false); }, 60000);
+      if (onlineTimer.unref) onlineTimer.unref();
+    },
+
+    // 1.10.2: "typing..." / "sending a photo..." for the others in a chat
+    // (or a topic / comments: thread from threadOf). kind: typing, photo,
+    // video, file, sticker, cancel.
+    async chatAction(chatId, kind, thread) {
+      const ACTIONS = { typing: 'chatActionTyping', photo: 'chatActionUploadingPhoto', video: 'chatActionUploadingVideo',
+        file: 'chatActionUploadingDocument', sticker: 'chatActionChoosingSticker', cancel: 'chatActionCancel' };
+      if (!ACTIONS[kind]) return;
+      const key = chatId + '|' + (thread ? thread.query : '') + '|' + kind;
+      const now = Date.now();
+      if (kind !== 'cancel' && now - (actionsSent.get(key) || 0) < 4000) return;
+      actionsSent.set(key, now);
+      if (actionsSent.size > 200) actionsSent.delete(actionsSent.keys().next().value);
+      const q = { _: 'sendChatAction', chat_id: chatId, action: { _: ACTIONS[kind] } };
+      if (thread && thread.topic) q.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
+      else if (thread && thread.root) q.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
+      await client.invoke(q).catch(function () {});
+    },
+
+    // 1.10.2: a voice / video message we played: listened (its dot goes,
+    // and the sender sees it).
+    async openContent(chatId, messageId) {
+      await client.invoke({ _: 'openMessageContent', chat_id: chatId, message_id: messageId }).catch(function () {});
+    },
+
     // Whether Telegram has said the list's count (updateUnreadChatCount).
     unreadKnown(key) {
       return unreadChats.has(key);

@@ -3,6 +3,31 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.2
+
+Listened or not, our status, Peek, Mark as read. (Needs server 1.10.2.)
+
+- Voice and video messages nobody played yet carry the dot also when
+  they're someone else's (`unheard` + `open` from the server); a voice
+  message's waveform is all in its color until played, then pale as
+  before (`restColor`). Playing one with sound (`startAudio`) tells the
+  server (`POST /api/v1/chat/:id/opened`, `openMessageContent`): the
+  sender sees it listened; here at once (`[RGMedia isUnheard:]`).
+- Our status: the server keeps us online while the app or a page asks
+  (a minute after the last request; not for preloads, other accounts'
+  counts or emoji), "typing..." while we type (`typingAction:`, every
+  4 s at most, cancelled when the box is emptied; not for edits) and
+  "sending a photo / video..." while one uploads (`sendingAction:`):
+  `POST /api/v1/chat/:id/action`.
+- Peek, like Telegram's: holding a chat's picture in the list shows the
+  chat on a card (70% of the screen: its header and messages, no send
+  bar, nothing marked read) over the list, blurred (drawn at a tenth of
+  its size and stretched) and dimmed. The card scrolls (still reading
+  nothing; its messages take no touches); a tap on it opens the chat,
+  a tap beside it closes (`RGPeekController`, the chat as its child with
+  `rgPeek`).
+- The list's hold menu has Mark as Read / Mark as Unread.
+
 ## 1.10.1
 
 Sidebar fixes. (Needs server 1.10.1.)

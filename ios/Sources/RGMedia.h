@@ -61,6 +61,7 @@ extern NSString * const RGMediaSoundStarted;
 - (void)toggle:(NSDictionary *)media;
 - (void)play:(NSDictionary *)media;
 - (void)stopAudio;
+- (BOOL)isUnheard:(NSDictionary *)media;   // (1.10.2) nobody played it yet (ours: them; theirs: us)
 - (BOOL)isPlaying:(NSDictionary *)media;   // playing now (not paused)
 - (BOOL)isCurrent:(NSDictionary *)media;   // playing or paused
 // The one playing or paused (1.8.0: the Now playing strip), or nil.

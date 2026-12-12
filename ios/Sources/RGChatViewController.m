@@ -208,6 +208,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgJoin, rgMuteBar, rgMuted;
 @property (nonatomic, assign) BOOL rgPolls, rgChannel;   // (1.9.0) a poll may be sent here; a channel
 @property (nonatomic, assign) long long rgStopPoll;      // the poll Stop's sheet asks about
+@property (nonatomic, assign) NSTimeInterval rgTypingAt; // (1.10.2) "typing..." last sent
 @property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
 @property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
@@ -741,6 +742,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:avatar];
 }
 
+// 1.10.2, Peek: laid out in the card whatever its size.
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    if (self.rgPeek) [self layoutForKeyboard];
+}
+
 - (void)showHeaderAvatar {
     NSString *url = self.rgPhotoURL;
     UIImage *pic = [RGImages cachedCircle:url side:32];
@@ -951,6 +958,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // Unread mentions of us and reactions to ours are read once they're on
 // screen (like the website's data-mention), not when the chat opens.
 - (void)markSeen {
+    if (self.rgPeek) return;
     if (!self.rgSeenSent) self.rgSeenSent = [NSMutableSet set];
     NSMutableArray *ids = [NSMutableArray array];
     for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
@@ -971,12 +979,30 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // "@" and letters at the end of the box, in a group: members with a
 // username whose @name or name starts with them (the server's, up to 10);
 // a tap puts "@name " in.
+// 1.10.2: "typing..." for the others while we type here (every 4 s at
+// most; emptied: cancelled). Not for edits, nor text put in by the app.
+- (void)typingAction:(NSString *)text {
+    if (![self.rgInput.textView isFirstResponder] || [self.rgMode isEqualToString:@"edit"] || self.rgPeek) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSString *action = nil;
+    if ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length) {
+        if (now - self.rgTypingAt < 4) return;
+        self.rgTypingAt = now;
+        action = @"typing";
+    } else if (self.rgTypingAt) {
+        self.rgTypingAt = 0;
+        action = @"cancel";
+    }
+    if (action) [[RGAPI shared] post:[self path:@"/action"] fields:@{ @"action": action } done:^(NSInteger status, id json, NSString *error) {}];
+}
+
 - (void)inputChanged {
     // The draft is saved 2 s after typing stops (0.9.8).
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveDraft) object:nil];
     [self performSelector:@selector(saveDraft) withObject:nil afterDelay:2];
     NSString *text = self.rgInput.text ?: @"";
     if (!text.length) [self.rgMentionIds removeAllObjects];
+    [self typingAction:text];
     // (1.4.0: any letters, so "@Богд" asks too: names match on the server.)
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\s)@([^\\s@]{0,32})$" options:0 error:NULL];
     NSTextCheckingResult *m = self.rgGroup ? [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] : nil;
@@ -1201,6 +1227,18 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     CGFloat bar = self.rgSelecting ? kBarHeight : [self barHeight];
     // (1.8.0: the Now playing strip under the pinned bar.)
     CGFloat top = [self nowPlayingOffset] + [RGNowPlaying height];
+    if (self.rgPeek) {
+        // (1.10.2) A peek: just the messages, no send bar; it scrolls, and
+        // a tap (the card's) opens the chat: nothing in it takes touches.
+        bar = 0;
+        top = [self nowPlayingOffset];
+        self.rgBar.hidden = YES;
+        self.rgPinned.userInteractionEnabled = NO;
+        self.rgTable.allowsSelection = NO;
+        for (UIGestureRecognizer *g in self.rgTable.gestureRecognizers)
+            if (g != self.rgTable.panGestureRecognizer && ([g isKindOfClass:[UITapGestureRecognizer class]] ||
+                [g isKindOfClass:[UILongPressGestureRecognizer class]] || [g isKindOfClass:[UIPanGestureRecognizer class]])) g.enabled = NO;
+    }
     // The sticker panel (1.1.17): in the keyboard's place, or short over
     // the keyboard while its search box is typed in.
     CGFloat panel = self.rgStickersOpen ? (self.rgStickers.searching ? [RGStickerPanel searchHeight] : [RGStickerPanel height]) : 0;
@@ -1726,6 +1764,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 // still. The chat list shows it at once (RGChatRead), and the server is
 // told through the outbox (also later, when it was read offline).
 - (void)readVisible {
+    if (self.rgPeek) return;   // (1.10.2: a peek reads nothing)
     if (!self.rgRows.count || self.rgSkeleton || !self.view.window) return;
     long long top = 0;
     for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
@@ -3050,6 +3089,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [RGMessageCell prepare:row width:tableView.bounds.size.width];
     [cell showRow:row];
     [cell showSelecting:self.rgSelecting selected:self.rgSelecting ? [NSSet setWithArray:self.rgSelected.array] : nil animated:NO];
+    if (self.rgPeek) cell.contentView.userInteractionEnabled = NO;   // (1.10.2: a tap opens the chat)
     return cell;
 }
 

@@ -1009,8 +1009,10 @@ function apiMessage(tg, chat, m, replies) {
     // 1.8.0, the Now playing strip: who sent it, in which chat.
     who: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (m.is_outgoing ? 'You' : tg.senderName(m)) : undefined,
     chatTitle: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (tg.isSavedMessages(chat) ? 'Saved Messages' : chat.title || '') : undefined,
-    unheard: !!(m.is_outgoing && !isChannelChat(chat) && !tg.isSavedMessages(chat) &&
-      ((m.content._ === 'messageVoiceNote' && !m.content.is_listened) || (m.content._ === 'messageVideoNote' && !m.content.is_viewed))) || undefined
+    // 1.10.2: also an incoming one we haven't played (`open`: playing it
+    // tells the server, POST /opened).
+    unheard: (!tg.isSavedMessages(chat) && (!m.is_outgoing || !isChannelChat(chat)) && notOpened(m)) || undefined,
+    open: (!m.is_outgoing && !tg.isSavedMessages(chat) && notOpened(m)) || undefined
   } : null;
   // A tile that plays: what it plays, and its corner label (GIF / 0:15).
   if (photo && playable) {
@@ -1701,7 +1703,8 @@ app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
 // 1.7.1, swipes in the chat list: read=1 (all read) / read=0 (marked
 // unread), and deleting a chat (a private chat's history for us, a group
 // or channel left). { ok }.
-app.post('/api/v1/chat/:id/read-state', async function (req, res) {
+// (1.10.2: also the website's hold menu, XHR: 204.)
+app.post(['/chat/:id/read-state', '/api/v1/chat/:id/read-state'], async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   try {
@@ -1709,6 +1712,7 @@ app.post('/api/v1/chat/:id/read-state', async function (req, res) {
   } catch (err) {
     return res.status(400).json({ error: 'telegram', message: describeError(err) });
   }
+  if (req.path.indexOf('/api/') !== 0) return res.status(204).end();
   res.json({ ok: true });
 });
 
@@ -2224,6 +2228,8 @@ app.get(['/chat/:id/lists', '/api/v1/chat/:id/lists'], async function (req, res)
     canMoveUp: !!place && place.index > 0,
     canMoveDown: !!place && place.index < place.count - 1,
     archived: tg.isInList(chat, 'chatListArchive'),
+    // 1.10.2: Mark as Read / Unread
+    unread: chat.unread_count > 0 || !!chat.is_marked_as_unread,
     folders: tg.getFolders().map(function (f) {
       return { id: f.id, name: f.name, in: tg.isInList(chat, 'folder:' + f.id) };
     })
@@ -2627,9 +2633,19 @@ app.get('/menu', async function (req, res) {
 // ---- One chat --------------------------------------------------------------
 
 // The visitor's logged-in client, or null.
+// (1.10.2) Asking makes us online, except for what the app asks by
+// itself (preloads, other accounts' counts, emoji).
+const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji)|emoji\/)/;
 async function readyClient(req) {
   const tg = await currentClient(req);
-  return tg && tg.isReady() ? tg : null;
+  if (!tg || !tg.isReady()) return null;
+  if (!QUIET_PATHS.test(req.path)) tg.touchOnline();
+  return tg;
+}
+
+// A voice / video message nobody played yet (ours: the other side; theirs: us).
+function notOpened(m) {
+  return (m.content._ === 'messageVoiceNote' && !m.content.is_listened) || (m.content._ === 'messageVideoNote' && !m.content.is_viewed);
 }
 
 // TDLib chat ids are integers (negative for groups and channels).
@@ -4177,6 +4193,30 @@ app.get(['/chat/:id/mention', '/chat/:id/reaction', '/api/v1/chat/:id/mention', 
 
 // Messages that came into view on the page (unread mentions of us): marks
 // them read. ids: comma-separated (an album lists all its items).
+// 1.10.2: action=typing|photo|video|file|sticker|cancel for the chat (or
+// ?topic= / ?thread=). 204.
+app.post(['/chat/:id/action', '/api/v1/chat/:id/action'], async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  if (!chat) return res.status(404).end();
+  await tg.chatAction(chat.id, String(req.body.action || ''), await threadOf(req.query, tg, chat));
+  res.status(204).end();
+});
+
+// 1.10.2: msg=<id>, a voice / video message played here. 204.
+app.post(['/chat/:id/opened', '/api/v1/chat/:id/opened'], async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const id = parseId(req.params.id);
+  const chat = id === null ? null : tg.getChat(id);
+  const mid = parseId(String(req.body.msg || ''));
+  if (!chat || !mid) return res.status(404).end();
+  await tg.openContent(chat.id, mid);
+  res.status(204).end();
+});
+
 app.post(['/chat/:id/seen', '/api/v1/chat/:id/seen'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();

@@ -167,8 +167,7 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     self.rgSeek.media = media;
     self.rgSeek.values = voice ? (wave.count ? wave : @[@4]) : nil;
     self.rgSeek.tint = [self tint];
-    self.rgSeek.rest = out ? RGColor(0xa8d99a, 0x4b6e48) : RGColor(0xc5d6e8, 0x3c5368);
-    [self.rgSeek setNeedsDisplay];
+    [self restColor];
     self.rgTitle.hidden = voice;
     if (voice) self.rgSeek.frame = CGRectMake(50, 2, MIN(w - 50, 150), 20);
     [[RGMedia shared] autoLoad:media];
@@ -177,6 +176,16 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
 
 // Files, and videos / GIFs without a preview picture: loaded, then opened
 // (only voice and music play here).
+// (1.10.2) The waveform is all in the row's color until it's been played,
+// then its unplayed part is pale, as before.
+- (void)restColor {
+    UIColor *pale = self.rgOut ? RGColor(0xa8d99a, 0x4b6e48) : RGColor(0xc5d6e8, 0x3c5368);
+    UIColor *rest = [[RGMedia shared] isUnheard:self.media] ? [self tint] : pale;
+    if (rest == self.rgSeek.rest) return;
+    self.rgSeek.rest = rest;
+    [self.rgSeek setNeedsDisplay];
+}
+
 - (BOOL)isFile {
     NSString *kind = self.media[@"kind"];
     return ![kind isEqual:@"voice"] && ![kind isEqual:@"audio"];
@@ -232,7 +241,8 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     }
     // (1.8.0) Our voice message the other side hasn't played: a dot after
     // its length, in the waveform's color.
-    BOOL unheard = [kind isEqual:@"voice"] && [media[@"unheard"] boolValue] && !loading && !current;
+    [self restColor];
+    BOOL unheard = [kind isEqual:@"voice"] && [m isUnheard:media] && !loading && !current;
     self.rgUnheard.hidden = !unheard;
     if (unheard) {
         self.rgUnheard.backgroundColor = [self tint];

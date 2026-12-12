@@ -6,6 +6,10 @@
 // scrolling up, and a send bar that rides on the keyboard.
 @interface RGChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, RGMessageCellDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, readonly) long long rgChatId;
+// 1.10.2, Peek (a chat's picture held in the list): shown in a card
+// (RGPeekController in RGChatListViewController.m) without the send bar,
+// marking nothing read.
+@property (nonatomic, assign) BOOL rgPeek;
 // A chat row of /api/v1/chats (id, title, color, saved).
 - (id)initWithChat:(NSDictionary *)chat;
 // A topic or a post's comments (0.7.5): thread = the API's query for it

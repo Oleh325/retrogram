@@ -660,6 +660,17 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     [self pump];
 }
 
+// 1.10.2: "sending a photo / video..." for the others while it uploads
+// (every 4 s at most).
+- (void)sendingAction:(NSMutableDictionary *)a {
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - [a[@"actionAt"] doubleValue] < 4) return;
+    a[@"actionAt"] = @(now);
+    NSString *kind = [a[@"kind"] isEqual:@"video"] ? @"video" : @"photo";
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%@/action", a[@"chat"]] fields:@{ @"action": kind }
+                    done:^(NSInteger status, id json, NSString *error) {}];
+}
+
 - (void)startUpload:(NSMutableDictionary *)a {
     if ([a[@"dropped"] boolValue] || [a[@"busy"] boolValue] || [a[@"hard"] boolValue]) return;
     NSData *data = [NSData dataWithContentsOfFile:a[@"file"] options:NSDataReadingMappedIfSafe error:NULL];
@@ -678,10 +689,12 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     BOOL video = [a[@"kind"] isEqual:@"video"];
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/upload", a[@"chat"]];
     a[@"progress"] = @0;
+    [self sendingAction:a];
     [[RGAPI shared] upload:path name:@"file" data:data type:video ? @"video/mp4" : @"image/jpeg" progress:^(float sent) {
         // (Each 2%: every change redraws the strip and the waiting bubble.)
         if ([a[@"dropped"] boolValue] || (int)(sent * 50) == (int)([a[@"progress"] floatValue] * 50)) return;
         a[@"progress"] = @(sent);
+        [self sendingAction:a];
         [self changedAttachment:a error:nil];
     } done:^(NSInteger status, id json, NSString *error) {
         [a removeObjectForKey:@"busy"];

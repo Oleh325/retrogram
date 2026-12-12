@@ -1019,6 +1019,17 @@ their own session.
   `unreadKnown`), asked by `[RGAccounts refreshUnread:]` with another
   account's cookies (`requestAs`: the live session isn't touched).
   The sidebar's scroll view cancels button touches (`RGSidebarScroll`).
+- **1.10.2:** `readyClient` calls `tg.touchOnline()` (option `online`
+  true, false a minute after the last request) except for
+  `QUIET_PATHS` (preloads, /unread, emoji: what the app asks by
+  itself). `POST /chat/:id/action` (`tg.chatAction`: typing / photo /
+  video / file / sticker / cancel, 4 s per chat and kind) and
+  `/opened` (`openMessageContent`); `apiMessage`'s `unheard` covers
+  incoming too, `open` = ours to report. App: `[RGMedia isUnheard:]`,
+  `markOpened:` in `startAudio:`; Peek = `RGPeekController` (in
+  RGChatListViewController.m: a card with the chat VC as its child,
+  `rgPeek`: no send bar, no `readVisible` / `markSeen`); `/read-state` also for the website (204), `/lists` has
+  `unread`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

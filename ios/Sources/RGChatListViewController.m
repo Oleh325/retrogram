@@ -82,6 +82,122 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 // messages, then a "Loading more..." row.
 enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
+// 1.10.2, Peek, like Telegram's: the chat on a card (its header and
+// messages, no send bar, nothing marked read) over the list, which shows
+// blurred and dimmed around it. A tap on the card opens the chat; a tap
+// beside it closes. iOS 6 has no blur: the screen is drawn at a tenth of
+// its size and stretched (smoothly).
+@interface RGPeekController : UIViewController
+- (id)initWithChat:(NSDictionary *)chat over:(UIWindow *)window;
+@property (nonatomic, copy) void (^onOpen)(void);
+@property (nonatomic, copy) void (^onDone)(void);   // closed either way (before onOpen)
+@end
+
+@interface RGPeekController ()
+@property (nonatomic, strong) RGChatViewController *rgChat;
+@property (nonatomic, strong) UIImage *rgBlur;
+@property (nonatomic, strong) UIView *rgCard;
+@end
+
+@implementation RGPeekController
+
+- (id)initWithChat:(NSDictionary *)chat over:(UIWindow *)window {
+    if ((self = [super init])) {
+        _rgChat = [[RGChatViewController alloc] initWithChat:chat];
+        _rgChat.rgPeek = YES;
+        CGSize s = window.bounds.size;
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(ceilf(s.width / 10), ceilf(s.height / 10)), YES, 1);
+        CGContextRef c = UIGraphicsGetCurrentContext();
+        CGContextScaleCTM(c, 0.1f, 0.1f);
+        [window.layer renderInContext:c];
+        _rgBlur = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    }
+    return self;
+}
+
+- (void)loadView {
+    UIView *view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].applicationFrame];
+    view.backgroundColor = [UIColor blackColor];
+    self.view = view;
+    // The list behind, blurred (placed as it was on the screen: the window
+    // starts under the status bar).
+    UIImageView *blur = [[UIImageView alloc] initWithImage:self.rgBlur];
+    CGRect screen = [UIScreen mainScreen].bounds;
+    blur.frame = CGRectOffset(screen, 0, -view.frame.origin.y);
+    [view addSubview:blur];
+    UIButton *shade = [UIButton buttonWithType:UIButtonTypeCustom];
+    shade.frame = view.bounds;
+    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.3];
+    [shade addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:shade];
+
+    // The card: 70% of the screen's height, the chat's header on top.
+    CGFloat w = view.bounds.size.width - 24, h = roundf(view.bounds.size.height * 0.7f);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(12, roundf((view.bounds.size.height - h) / 2), w, h)];
+    card.layer.cornerRadius = 8;
+    card.layer.masksToBounds = YES;
+    card.backgroundColor = [UIColor blackColor];
+    [view addSubview:card];
+    self.rgCard = card;
+    UIImageView *header = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, w, 44)];
+    header.image = [RGFormat navBarImage];
+    [card addSubview:header];
+
+    [self addChildViewController:self.rgChat];
+    self.rgChat.view.frame = CGRectMake(0, 44, w, h - 44);
+    self.rgChat.view.autoresizingMask = UIViewAutoresizingNone;
+    [card addSubview:self.rgChat.view];
+    [self.rgChat didMoveToParentViewController:self];
+    // The chat's own title and status (kept current by it).
+    UIView *title = self.rgChat.navigationItem.titleView;
+    if (title) {
+        title.frame = CGRectMake(10, roundf((44 - title.bounds.size.height) / 2), w - 20, title.bounds.size.height);
+        [header addSubview:title];
+    }
+    // A tap on the card opens the chat; a drag scrolls it (still reading
+    // nothing).
+    title.userInteractionEnabled = NO;
+    [card addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open)]];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.rgCard.alpha < 1 || !self.rgCard.layer.animationKeys.count) {
+        self.rgCard.transform = CGAffineTransformMakeScale(0.9f, 0.9f);
+        self.rgCard.alpha = 0;
+        [UIView animateWithDuration:0.18 animations:^{
+            self.rgCard.transform = CGAffineTransformIdentity;
+            self.rgCard.alpha = 1;
+        }];
+    }
+}
+
+- (void)close {
+    [self finish:nil];
+}
+
+- (void)open {
+    [self finish:self.onOpen];
+}
+
+- (void)finish:(void (^)(void))then {
+    self.view.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.15 animations:^{
+        self.rgCard.alpha = 0;
+        self.rgCard.transform = CGAffineTransformMakeScale(0.95f, 0.95f);
+    } completion:^(BOOL done) {
+        UIViewController *under = self.presentingViewController;
+        void (^closed)(void) = self.onDone;
+        [under dismissViewControllerAnimated:NO completion:^{
+            if (closed) closed();
+            if (then) then();
+        }];
+    }];
+}
+
+@end
+
 @implementation RGChatListViewController
 
 
@@ -1080,6 +1196,12 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (g.state != UIGestureRecognizerStateBegan) return;
     NSIndexPath *p = [self.tableView indexPathForRowAtPoint:point];
     if (!p || p.row >= (NSInteger)self.rgChats.count) return;
+    // 1.10.2: the picture held: a peek at the chat (nothing marked read).
+    NSDictionary *row = self.rgChats[p.row];
+    if (point.x < 70 && ![row[@"archive"] boolValue] && ![row[@"forum"] boolValue] && [row[@"id"] longLongValue]) {
+        [self peek:row at:p];
+        return;
+    }
     if ([self pinnedRow:p.row] && [self pinnedCount] > 1) {
         if (!self.rgDrag) {
             self.rgDrag = [[RGRowDrag alloc] initWithTable:self.tableView];
@@ -1314,6 +1436,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     }];
 }
 
+- (void)peek:(NSDictionary *)chat at:(NSIndexPath *)path {
+    RGPeekController *peek = [[RGPeekController alloc] initWithChat:chat over:self.view.window];
+    __weak RGChatListViewController *weakSelf = self;
+    // (The held row was still lit when the card came: it stayed lit.)
+    peek.onDone = ^{
+        UITableView *table = weakSelf.tableView;
+        [[table cellForRowAtIndexPath:path] setHighlighted:NO animated:NO];
+        [table deselectRowAtIndexPath:path animated:NO];
+    };
+    peek.onOpen = ^{
+        [weakSelf.navigationController pushViewController:[RGChatViewController screenFor:chat] animated:YES];
+    };
+    [self presentViewController:peek animated:NO completion:nil];
+}
+
 - (void)openHeld:(NSIndexPath *)p {
     if (!p || p.row >= (NSInteger)self.rgChats.count) return;
     NSDictionary *chat = self.rgChats[p.row];
@@ -1337,6 +1474,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         // (1.7.0: no Move Up / Move Down: pinned chats are dragged.)
         [actions addObject:@[archived ? @"Unarchive" : @"Archive", @"toggleArchive"]];
         [actions addObject:@[@"Add to Folder...", @"folderSheet"]];
+        // 1.10.2
+        [actions addObject:@[[self looksUnread:chat] ? @"Mark as Read" : @"Mark as Unread", @"toggleRead"]];
         [self sheet:[chat[@"title"] description] actions:actions destructive:nil];
     }];
 }
@@ -1395,6 +1534,16 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 - (void)togglePin { [self act:@"pin-chat" fields:@{ @"on": [self.rgHeldLists[@"pinned"] boolValue] ? @"0" : @"1" }]; }
 - (void)moveUp { [self act:@"pin-move" fields:@{ @"dir": @"up" }]; }
 - (void)moveDown { [self act:@"pin-move" fields:@{ @"dir": @"down" }]; }
+
+- (void)toggleRead {
+    NSDictionary *chat = self.rgHeld;
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/read-state", chat[@"id"]];
+    [[RGAPI shared] post:path fields:@{ @"read": [self looksUnread:chat] ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        self.rgVersion = nil;
+        [self load:YES];
+    }];
+}
 
 - (void)toggleArchive {
     // (Not with the list's own name: archiving is the same from any list.)

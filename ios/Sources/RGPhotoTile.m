@@ -332,7 +332,7 @@ static NSMutableSet *cancelledPhotos(void) {
     NSString *label = loading ? [NSString stringWithFormat:@"%d%%", (int)roundf(100 * [m progressOf:media])]
         : [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
     // (1.8.0) Our video message the other side hasn't watched: a dot.
-    if (!loading && label.length && [self isNote] && [media[@"unheard"] boolValue]) label = [label stringByAppendingString:@" \u2022"];
+    if (!loading && label.length && [self isNote] && [m isUnheard:media]) label = [label stringByAppendingString:@" \u2022"];
     self.rgBadge.hidden = !label.length || self.rgSound;   // (the ring says it then)
     if (label.length) [self placeBadge:label];
 }
