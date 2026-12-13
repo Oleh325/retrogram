@@ -771,6 +771,16 @@ function create(cfg, dir) {
     return null;
   }
 
+  // A reply (1.11.0): a message id, or { id, quote, pos } replying with
+  // a piece of it quoted (pos: where it starts, UTF-16).
+  function replyInput(r) {
+    if (r && typeof r === 'object') {
+      return { _: 'inputMessageReplyToMessage', message_id: r.id,
+        quote: { _: 'inputTextQuote', text: { _: 'formattedText', text: r.quote, entities: [] }, position: r.pos || 0 } };
+    }
+    return { _: 'inputMessageReplyToMessage', message_id: r };
+  }
+
   // Send options for a message scheduled for a unix time (0.9.5).
   function scheduleOptions(sendAt) {
     return { _: 'messageSendOptions', scheduling_state: { _: 'messageSchedulingStateSendAtDate', send_date: sendAt } };
@@ -974,7 +984,7 @@ function create(cfg, dir) {
   // A message's reply / thread / schedule fields (as sendText).
   function sendTarget(chatId, replyToId, thread) {
     const request = { chat_id: chatId };
-    if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+    if (replyToId) request.reply_to = replyInput(replyToId);
     if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
     if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
     return request;
@@ -1190,6 +1200,25 @@ function create(cfg, dir) {
         }
       }
       return { added: ids.length - failed, failed: failed };
+    },
+
+    // 1.11.0: our user id (0 until Telegram has said).
+    myUserId() {
+      return myId;
+    },
+
+    // 1.11.0: who reacted to a message, where Telegram tells it (groups,
+    // not channels): { items: [{ sender (a message-like { sender_id }),
+    // emoji ('' for a custom one), date }], next ('' at the end) }.
+    async addedReactions(chatId, messageId, offset) {
+      const r = await client.invoke({ _: 'getMessageAddedReactions', chat_id: chatId, message_id: messageId,
+        reaction_type: null, offset: offset || '', limit: 50 });
+      return {
+        items: (r.reactions || []).map(function (a) {
+          return { sender: { sender_id: a.sender_id }, emoji: a.type && a.type._ === 'reactionTypeEmoji' ? a.type.emoji : '', date: a.date };
+        }),
+        next: r.next_offset || ''
+      };
     },
 
     // 1.10.7: who read our message in a small group, and when (Telegram
@@ -2170,7 +2199,7 @@ function create(cfg, dir) {
           text: withMentions(text, mentions, format)
         }
       };
-      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (replyToId) request.reply_to = replyInput(replyToId);
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
       if (sendAt) request.options = scheduleOptions(sendAt);
@@ -2412,15 +2441,27 @@ function create(cfg, dir) {
 
     async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
+      // (An album is all files or no files: Telegram's rule.)
+      if (items.length > 1 && items.some(function (it) { return it.kind === 'file'; }) && !items.every(function (it) { return it.kind === 'file'; }))
+        throw new UserError('Send files and photos separately.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
       const contents = items.map(function (it, i) {
         const cap = i === 0 && caption ? withMentions(caption, mentions, format) : undefined;
+        if (it.kind === 'file') {
+          // 1.11.0: as it is (a photo or video uncompressed).
+          return {
+            _: 'inputMessageDocument',
+            document: { _: 'inputDocument', document: { _: 'inputFileLocal', path: it.path }, disable_content_type_detection: true },
+            caption: cap
+          };
+        }
         if (it.kind === 'photo') {
           return {
             _: 'inputMessagePhoto',
             photo: { _: 'inputPhoto', photo: { _: 'inputFileLocal', path: it.path }, width: it.width, height: it.height },
-            caption: cap
+            caption: cap,
+            has_spoiler: !!it.spoiler   // (1.11.0: hidden until tapped)
           };
         }
         return {
@@ -2431,12 +2472,13 @@ function create(cfg, dir) {
             thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
             duration: it.duration, width: it.width, height: it.height, supports_streaming: true
           },
-          caption: cap
+          caption: cap,
+          has_spoiler: !!it.spoiler
         };
       });
       const request = { chat_id: chatId };
       if (sendAt) request.options = scheduleOptions(sendAt);
-      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (replyToId) request.reply_to = replyInput(replyToId);
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
       // The sent messages' ids, in the items' order (1.3.1: the app shows
@@ -2603,7 +2645,7 @@ function create(cfg, dir) {
       };
       if (p.description) content.description = ft(p.description);
       const request = { _: 'sendMessage', chat_id: chatId, input_message_content: content };
-      if (replyToId) request.reply_to = { _: 'inputMessageReplyToMessage', message_id: replyToId };
+      if (replyToId) request.reply_to = replyInput(replyToId);
       if (thread && thread.topic) request.topic_id = { _: 'messageTopicForum', forum_topic_id: thread.topic };
       if (thread && thread.root) request.topic_id = { _: 'messageTopicThread', message_thread_id: thread.root };
       const pending = await client.invoke(request);

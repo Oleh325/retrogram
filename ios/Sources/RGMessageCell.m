@@ -106,8 +106,17 @@ static NSString *pillCount(NSDictionary *r) {
     long n = [r[@"count"] longValue];
     return n > 999 ? [NSString stringWithFormat:@"%ldK", n / 1000] : [NSString stringWithFormat:@"%ld", n];
 }
+// 1.11.0: who left it, when the server names them: their pictures
+// (20 pt, overlapping) instead of the count.
+static const CGFloat kFace = 20, kFaceStep = 14;
+static NSArray *pillFaces(NSDictionary *r) {
+    NSArray *who = [r[@"who"] isKindOfClass:[NSArray class]] ? r[@"who"] : nil;
+    return who.count ? [who subarrayWithRange:NSMakeRange(0, MIN(who.count, (NSUInteger)3))] : nil;
+}
 static CGFloat pillWidth(NSDictionary *r) {
     CGFloat icon = [r[@"other"] isKindOfClass:[NSString class]] ? ceilf(widthOf(r[@"other"], pillOtherFont())) : 18;
+    NSArray *faces = pillFaces(r);
+    if (faces) return 6 + icon + 4 + kFace + (faces.count - 1) * kFaceStep + 3;
     return 6 + icon + 4 + ceilf(widthOf(pillCount(r), pillCountFont())) + 8;
 }
 static CGFloat pillsWidth(NSArray *rs) {
@@ -179,6 +188,7 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 // Select mode (1.6.0): the row shown, its circle, the album photos' circles.
 @property (nonatomic, strong) NSDictionary *rgRowShown;
 @property (nonatomic, strong) UIImageView *rgCheck;
+@property (nonatomic, strong) UIImageView *rgFailed;   // 1.11.0: the red ! beside ours that wasn't sent
 @property (nonatomic, strong) NSMutableArray *rgTileChecks;
 @end
 
@@ -192,7 +202,7 @@ static NSString *timeText(NSDictionary *m) {
     if ([m[@"out"] boolValue]) {
         NSString *state = m[@"state"];
         if ([state isEqualToString:@"sending"]) t = [t stringByAppendingString:@" ◷"];
-        else if ([state isEqualToString:@"failed"]) t = @"Not sent !";   // (1.3.0: a tap says why)
+        // (1.11.0: failed ones keep their time; a red ! sits beside them.)
     }
     return t;
 }
@@ -1037,6 +1047,39 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     self.rgNoteText = b;
 }
 
+// 1.11.0: a message of ours that wasn't sent: a red circle with "!" to
+// the left of it (a tap on the message says why, as before).
+- (void)showFailed:(NSDictionary *)row {
+    NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
+    BOOL failed = [m[@"out"] boolValue] && [m[@"state"] isEqual:@"failed"];
+    if (!failed) { self.rgFailed.hidden = YES; return; }
+    if (!self.rgFailed) {
+        static UIImage *mark;
+        if (!mark) {
+            UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+            [[UIColor colorWithRed:0.85 green:0.22 blue:0.23 alpha:1] setFill];
+            CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, 22, 22));
+            UIFont *font = [UIFont boldSystemFontOfSize:15];
+            CGSize t = [@"!" sizeWithFont:font];
+            [[UIColor whiteColor] set];
+            [@"!" drawAtPoint:CGPointMake(roundf((22 - t.width) / 2), roundf((22 - t.height) / 2)) withFont:font];
+            mark = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+        }
+        self.rgFailed = [[UIImageView alloc] initWithImage:mark];
+        [self.contentView addSubview:self.rgFailed];
+    }
+    CGRect content = CGRectNull;
+    if (row[@"bubble"] && !CGRectIsEmpty([row[@"bubble"] CGRectValue])) content = [row[@"bubble"] CGRectValue];
+    for (NSDictionary *t in [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[])
+        content = CGRectUnion(content, [t[@"frame"] CGRectValue]);
+    if (row[@"stickerFrame"]) content = CGRectUnion(content, [row[@"stickerFrame"] CGRectValue]);
+    if (CGRectIsNull(content)) { self.rgFailed.hidden = YES; return; }
+    self.rgFailed.hidden = NO;
+    self.rgFailed.frame = CGRectMake(content.origin.x - 28, CGRectGetMaxY(content) - 24, 22, 22);
+    [self.contentView bringSubviewToFront:self.rgFailed];
+}
+
 - (void)noteTextTapped {
     if ([self.rgDelegate respondsToSelector:@selector(messageCell:transcribe:)]) [self.rgDelegate messageCell:self transcribe:self.rgMessage];
 }
@@ -1093,6 +1136,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     self.rgComments.hidden = YES;
     [self showButtons:row[@"buttonFrames"]];
     [self showNoteText:row];
+    [self showFailed:row];
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;
@@ -1215,7 +1259,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
     BOOL onPhoto = row[@"pillFrame"] != nil;
-    UIColor *timeColor = [m[@"state"] isEqualToString:@"failed"] ? rgb(0xd9383a) : onPhoto ? [UIColor whiteColor] : out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x95a3b0, 0x8b96a2);
+    UIColor *timeColor = onPhoto ? [UIColor whiteColor] : out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x95a3b0, 0x8b96a2);
     if (onPhoto) {
         self.rgPhotoPill.frame = [row[@"pillFrame"] CGRectValue];
         self.rgPhotoPill.hidden = NO;
@@ -1478,7 +1522,7 @@ static NSArray *idsOfMessage(NSDictionary *m) {
     return have;
 }
 
-static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
+static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag = 90010;   // (faces: +0, +1, +2)
 
 - (void)showPills:(NSArray *)reacts frames:(NSArray *)frames out:(BOOL)out {
     while (self.rgPills.count < reacts.count) {
@@ -1494,6 +1538,12 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
         UILabel *count = [self label:pillCountFont()];
         count.tag = kPillCountTag;
         [b addSubview:count];
+        for (NSInteger k = 0; k < 3; k++) {
+            UIImageView *face = [[UIImageView alloc] initWithFrame:CGRectMake(0, (kPillH - kFace) / 2, kFace, kFace)];
+            face.tag = kPillFaceTag + k;
+            face.hidden = YES;
+            [b addSubview:face];
+        }
         [b addTarget:self action:@selector(pillTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.contentView addSubview:b];
         [self.rgPills addObject:b];
@@ -1531,8 +1581,42 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008;
             }];
         }
         count.frame = CGRectMake(x, 0, b.bounds.size.width - x - 4, kPillH);
+        // (1.11.0) The faces of who left it, instead of the count.
+        NSArray *faces = other ? nil : pillFaces(r);
+        count.hidden = faces != nil;
+        for (NSInteger k = 0; k < 3; k++) {
+            UIImageView *face = (UIImageView *)[b viewWithTag:kPillFaceTag + k];
+            face.hidden = k >= (NSInteger)faces.count;
+            if (face.hidden) continue;
+            NSDictionary *f = faces[k];
+            face.frame = CGRectMake(x + k * kFaceStep, (kPillH - kFace) / 2, kFace, kFace);
+            NSString *name = [f[@"name"] isKindOfClass:[NSString class]] ? f[@"name"] : @"";
+            NSString *url = [f[@"photo"] isKindOfClass:[NSString class]] ? f[@"photo"] : @"";
+            UIImage *pic = url.length ? [RGImages cachedCircle:url side:kFace] : nil;
+            face.image = pic ?: [RGFormat avatarForTitle:name colorId:[f[@"color"] integerValue] chatId:[f[@"id"] longLongValue] saved:NO side:kFace];
+            if (url.length && !pic) {
+                __weak UIImageView *weakFace = face;
+                NSDictionary *mine = self.rgMessage;
+                [RGImages circle:url side:kFace done:^(UIImage *image) {
+                    if (image && self.rgMessage == mine) weakFace.image = image;
+                }];
+            }
+        }
+        // (The first on top, as Telegram stacks them.)
+        for (NSInteger k = (NSInteger)faces.count - 1; k >= 0; k--) [b bringSubviewToFront:[b viewWithTag:kPillFaceTag + k]];
         b.userInteractionEnabled = !other;
     }
+}
+
+// 1.11.0: the chat's hold over a reaction pill: who reacted (YES = taken).
+- (BOOL)holdPillAt:(CGPoint)point {
+    if (![self.rgMessage[@"whoReacted"] boolValue]) return NO;
+    for (UIButton *b in self.rgPills) {
+        if (b.hidden || !CGRectContainsPoint(CGRectInset(b.frame, -4, -4), [self.contentView convertPoint:point fromView:self])) continue;
+        if ([self.rgDelegate respondsToSelector:@selector(messageCellReactors:)]) [self.rgDelegate messageCellReactors:self];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)pillTapped:(UIButton *)b {

@@ -11,6 +11,9 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 @property (nonatomic, assign) long long rgChat, rgMessage;
 @property (nonatomic, strong) NSArray *rgViewers;   // nil: loading
 @property (nonatomic, copy) NSString *rgError;
+@property (nonatomic, assign) BOOL rgReactors;   // (1.11.0) who reacted, not who read
+@property (nonatomic, copy) NSString *rgNext;    // more of them from here ('' / nil: no more)
+@property (nonatomic, assign) BOOL rgLoading;
 @end
 
 @implementation RGViewersViewController
@@ -24,19 +27,49 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     return self;
 }
 
+- (id)initReactorsInChat:(long long)chatId message:(long long)messageId {
+    if ((self = [self initWithChat:chatId message:messageId])) {
+        _rgReactors = YES;
+        self.title = @"Reactions";
+    }
+    return self;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/viewers", self.rgChat, self.rgMessage];
+    [self loadMore];
+}
+
+- (void)loadMore {
+    if (self.rgLoading) return;
+    self.rgLoading = YES;
+    NSString *path = self.rgReactors
+        ? [NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactors?offset=%@", self.rgChat, self.rgMessage,
+            [self.rgNext ?: @"" stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: @""]
+        : [NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/viewers", self.rgChat, self.rgMessage];
     __weak RGViewersViewController *weakSelf = self;
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         RGViewersViewController *me = weakSelf;
         if (!me) return;
-        NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"viewers"] isKindOfClass:[NSArray class]] ? json[@"viewers"] : nil;
-        me.rgViewers = list ?: @[];
-        me.rgError = list ? nil : (error ?: @"Couldn't load who read it.");
+        me.rgLoading = NO;
+        NSString *key = me.rgReactors ? @"people" : @"viewers";
+        NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[key] isKindOfClass:[NSArray class]] ? json[key] : nil;
+        if (list) {
+            me.rgViewers = [(me.rgViewers ?: @[]) arrayByAddingObjectsFromArray:list];
+            me.rgNext = [json[@"next"] isKindOfClass:[NSString class]] ? json[@"next"] : nil;
+        } else if (!me.rgViewers) {
+            me.rgViewers = @[];
+            me.rgError = error ?: (me.rgReactors ? @"Couldn't load who reacted." : @"Couldn't load who read it.");
+        }
         [me.tableView reloadData];
     }];
+}
+
+// (More near the end of who reacted.)
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGStyleGroupedCell(cell);
+    if (self.rgNext.length && indexPath.row + 10 >= (NSInteger)self.rgViewers.count) [self loadMore];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
@@ -47,6 +80,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 
 - (NSString *)titleFor:(NSInteger)section {
     NSUInteger n = self.rgViewers.count;
+    if (self.rgReactors) return n && !self.rgNext.length ? [NSString stringWithFormat:@"%lu %@", (unsigned long)n, n == 1 ? @"reaction" : @"reactions"] : nil;
     return n ? [NSString stringWithFormat:@"Read by %lu", (unsigned long)n] : nil;
 }
 
@@ -57,10 +91,6 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     return RGGroupTitleHeight([self titleFor:section], YES);
 }
 
-- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    RGStyleGroupedCell(cell);
-}
-
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return self.rgViewers.count ? 52 : 44;
 }
@@ -68,7 +98,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (!self.rgViewers.count) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = !self.rgViewers ? @"Loading..." : self.rgError ?: @"Nobody has read it yet.";
+        cell.textLabel.text = !self.rgViewers ? @"Loading..." : self.rgError ?: (self.rgReactors ? @"No reactions." : @"Nobody has read it yet.");
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.numberOfLines = 2;
@@ -94,6 +124,25 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
         [RGImages circle:url side:36 done:^(UIImage *image) { if (image) [weakTable reloadData]; }];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    if (self.rgReactors) {
+        // The reaction at the right: its picture (else the emoji itself).
+        UIImageView *emoji = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
+        NSString *pic = str(v[@"pic"]);
+        UIImage *got = pic.length ? [RGImages cachedSticker:pic size:CGSizeMake(24, 24)] : nil;
+        if (got) emoji.image = got;
+        else if (pic.length) {
+            __weak UIImageView *weakEmoji = emoji;
+            [RGImages sticker:pic size:CGSizeMake(24, 24) done:^(UIImage *image) { weakEmoji.image = image; }];
+        } else {
+            UILabel *l = [[UILabel alloc] initWithFrame:emoji.bounds];
+            l.text = str(v[@"emoji"]);
+            l.textAlignment = NSTextAlignmentCenter;
+            l.backgroundColor = [UIColor clearColor];
+            l.textColor = RGColor(0x6d7884, 0x8b96a2);
+            [emoji addSubview:l];
+        }
+        cell.accessoryView = emoji;
+    }
     return cell;
 }
 
@@ -101,7 +150,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if ((NSUInteger)indexPath.row >= self.rgViewers.count) return;
     NSDictionary *v = self.rgViewers[indexPath.row];
-    [RGInfoViewController openSender:@{ @"senderId": v[@"id"] ?: @0 } from:self];
+    [RGInfoViewController openSender:@{ @"senderId": v[@"id"] ?: @0, @"senderChat": @([v[@"chat"] boolValue]) } from:self];
 }
 
 @end

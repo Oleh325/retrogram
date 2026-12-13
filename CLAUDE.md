@@ -1127,6 +1127,34 @@ their own session.
   messages: AVPlayer `rate` instead of `play` (`play` resets it to 1).
   The button is only on the Now playing strip (`rgSpeed`,
   `speedImage:color:`), not on the messages: the user's choice.
+- **1.11.0 (sending, better):** uploads take `as_file=1` (a field
+  before the file; `receiveUploads` reads names as UTF-8): kind `file`,
+  kept byte for byte in `outbox/<token>.d/<name>` (`fileName` makes the
+  name safe; TDLib names the document after the path), sent as
+  `inputMessageDocument` with an `inputDocument` (holding the file and
+  `disable_content_type_detection`); an album is all files or none.
+  Send takes `spoilers` (tokens: `has_spoiler`). Replies take `quote` + `quote_pos` (`replyOf`
+  checks them against the message's text; `replyInput` in telegram.js
+  makes `inputTextQuote`); `apiReply` shows a quoted piece in curly
+  quotes (`quote: true`). Messages carry `whoReacted`
+  (`can_get_added_reactions`), GET `/msg/:mid/reactors?offset=`
+  (`tg.addedReactions`, 50 a time); `apiReactions(m, tg, chat)` gives
+  pills `who` (recent senders, at most 3) when the message has fewer
+  than 4 reactions or the chat is private (there filled in when
+  Telegram lists none: ours if chosen, the rest theirs). App:
+  `RGPhotoEditor` (crop / draw with 3 widths, pixels of the picture),
+  the attachment row's taps (`attachmentTapped:`: Edit Photo,
+  `spoiler`) and "..." (`attachMoreTapped`: `setAsFiles:` = `rgAsFiles`,
+  every item made again from its `asset` (`prepareAsset:into:` /
+  `copyAsset:into:`, `ALAssetRepresentation getBytes`, 1 MB at a time)
+  or its file; the camera's while being made: `pendingFile`); `asFile` /
+  `fileName` / `spoiler` kept in queue.json; `RGAPI
+  upload:...filename:fields:`, `RGQuotePicker` (a non-editable
+  UITextView's selection, no edit menu; `rgQuote`). Holding a pill
+  (the table's hold asks `holdPillAt:` first) opens
+  `RGViewersViewController initReactorsInChat:`; pills with `who` show
+  faces instead of the count (cleared when we toggle, until the
+  answer). A failed message: `showFailed:` (a red ! left of it).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

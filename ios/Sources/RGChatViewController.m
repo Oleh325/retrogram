@@ -7,6 +7,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
+#import "RGPhotoEditor.h"
+#import "RGQuotePicker.h"
 #import "RGViewers.h"
 #import "RGSaver.h"
 #import "RGOutbox.h"
@@ -38,7 +40,8 @@
 @end
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
-enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86, kStopPollSheet = 87 };
+enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86, kStopPollSheet = 87,
+    kAttachMoreSheet = 88, kAttachItemSheet = 89 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -171,6 +174,9 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UIButton *rgSelectDelete, *rgSelectForward;
 @property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
 @property (nonatomic, assign) NSTimeInterval rgSelectTapAt;   // 1.10.7
+@property (nonatomic, strong) NSDictionary *rgQuote;
+@property (nonatomic, assign) BOOL rgAsFiles;   // 1.11.0: the picked ones go as files
+@property (nonatomic, weak) NSMutableDictionary *rgSheetAttachment;   // the item sheet's   // 1.11.0: the reply's quoted piece { text, pos }
 @property (nonatomic, strong) UIBarButtonItem *rgHeaderItem;
 @property (nonatomic, assign) BOOL rgSelectBusy;
 // Selecting by sliding (1.6.1): the row the hold started on, whether the
@@ -2608,6 +2614,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (self.rgMentionIds.count && !edit) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
     [self.rgMentionIds removeAllObjects];
     if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
+    NSMutableArray *spoilers = [NSMutableArray array];   // (1.11.0)
+    for (NSDictionary *a in attachments) if ([a[@"spoiler"] boolValue] && a[@"token"]) [spoilers addObject:a[@"token"]];
+    if (spoilers.count) fields[@"spoilers"] = [spoilers componentsJoinedByString:@","];
     if (when) fields[@"schedule"] = @((long long)when);
     if (attachments.count) {
         [self.rgAttachments removeAllObjects];
@@ -2617,6 +2626,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (tokens.count && !when) {
         NSMutableArray *locals = [NSMutableArray array];
         for (NSDictionary *a in attachments) {
+            if ([a[@"asFile"] boolValue]) continue;   // (1.11.0: documents, not photos)
             NSMutableDictionary *l = [@{ @"kind": a[@"kind"] ?: @"photo" } mutableCopy];
             if (a[@"local"]) l[@"local"] = a[@"local"];
             if (a[@"preview"]) l[@"preview"] = a[@"preview"];
@@ -2626,6 +2636,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             @"until": @([NSDate timeIntervalSinceReferenceDate] + 600) } mutableCopy];
     }
     if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
+    if ([mode isEqualToString:@"reply"] && self.rgQuote) { fields[@"quote"] = self.rgQuote[@"text"]; fields[@"quote_pos"] = self.rgQuote[@"pos"]; }
     if (edit) fields[@"edit"] = @(self.rgModeId);
     if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; }
     NSString *modeBefore = mode;
@@ -2719,8 +2730,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([self.rgMode isEqualToString:@"reply"]) {
         NSMutableDictionary *fields = [item[@"fields"] mutableCopy];
         fields[@"reply_to"] = @(self.rgModeId);
+        if (self.rgQuote) { fields[@"quote"] = self.rgQuote[@"text"]; fields[@"quote_pos"] = self.rgQuote[@"pos"]; }
         item[@"fields"] = fields;
-        NSDictionary *quote = [self quoteOf:self.rgModeId];
+        NSMutableDictionary *quote = [[self quoteOf:self.rgModeId] mutableCopy];
+        if (quote && self.rgQuote) quote[@"text"] = [NSString stringWithFormat:@"\u201c%@\u201d", self.rgStripText.text];
         if (quote) item[@"reply"] = quote;
         [self setMode:nil];
     }
@@ -2963,10 +2976,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)attachTapped {
     if (![self canAttach]) return;
     BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
-    if (!camera && !self.rgPolls) { [self chooseExisting]; return; }
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     if (camera) [sheet addButtonWithTitle:@"Take Photo or Video"];
-    [sheet addButtonWithTitle:@"Choose Existing"];
+    [sheet addButtonWithTitle:@"Choose Photo or Video"];   // (1.11.0: was Choose Existing)
     if (self.rgPolls) [sheet addButtonWithTitle:@"Poll"];   // (1.9.0)
     sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
     sheet.tag = kAttachSheet;
@@ -2986,6 +2998,59 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         for (ALAsset *a in assets) [me addAsset:a];
     }];
     [self presentViewController:picker animated:YES completion:nil];
+}
+
+// The library item's own bytes, copied into the outbox's folder (a piece
+// at a time: a video can be big).
+- (void)addAssetAsFile:(ALAsset *)asset {
+    if (self.rgAttachments.count >= kMaxAttachments) return;
+    BOOL video = [[asset valueForProperty:ALAssetPropertyType] isEqual:ALAssetTypeVideo];
+    [self copyAsset:asset into:[self newAttachment:video]];
+}
+
+- (void)copyAsset:(ALAsset *)asset into:(NSMutableDictionary *)a {
+    BOOL video = [[asset valueForProperty:ALAssetPropertyType] isEqual:ALAssetTypeVideo];
+    a[@"asset"] = asset;
+    a[@"asFile"] = @YES;
+    a[@"thumb"] = [RGChatViewController square:[UIImage imageWithCGImage:asset.thumbnail] side:112];
+    long duration = video ? (long)[[asset valueForProperty:ALAssetPropertyDuration] doubleValue] : 0;
+    [self showAttachments];
+    dispatch_async([RGChatViewController prepQueue], ^{
+        ALAssetRepresentation *rep = asset.defaultRepresentation;
+        NSString *name = rep.filename.length ? rep.filename : (video ? @"video.mov" : @"photo.jpg");
+        NSString *ext = name.pathExtension.length ? name.pathExtension : (video ? @"mov" : @"jpg");
+        NSString *file = [[RGOutbox folder] stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%.0f-%u.%@", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random(), ext]];
+        BOOL ok = [[NSFileManager defaultManager] createFileAtPath:file contents:nil attributes:nil];
+        NSFileHandle *out = ok ? [NSFileHandle fileHandleForWritingAtPath:file] : nil;
+        long long size = rep.size, done = 0;
+        NSMutableData *buffer = [NSMutableData dataWithLength:1 << 20];
+        while (out && done < size) {
+            @autoreleasepool {
+                NSUInteger got = [rep getBytes:buffer.mutableBytes fromOffset:done length:buffer.length error:NULL];
+                if (!got) { ok = NO; break; }
+                [out writeData:[NSData dataWithBytesNoCopy:buffer.mutableBytes length:got freeWhenDone:NO]];
+                done += got;
+            }
+        }
+        [out closeFile];
+        if (!out || !ok || done != size) { [[NSFileManager defaultManager] removeItemAtPath:file error:NULL]; file = nil; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (duration > 0) a[@"duration"] = @(duration);
+            if (!file) {
+                a[@"state"] = @"error";
+                a[@"hard"] = @YES;
+                a[@"error"] = @"This photo or video couldn't be read.";
+                [self showAttachments];
+                return;
+            }
+            a[@"file"] = file;
+            a[@"fileName"] = name;
+            a[@"state"] = @"uploading";
+            [self showAttachments];
+            [[RGOutbox shared] upload:a chat:self.rgChatId];
+        });
+    });
 }
 
 - (void)pickFrom:(UIImagePickerControllerSourceType)source {
@@ -3082,6 +3147,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         }
         a[@"file"] = file;
         a[@"local"] = file;
+        if ([a[@"pendingFile"] boolValue]) {
+            // (1.11.0: taken with the camera in the files mode.)
+            [a removeObjectForKey:@"pendingFile"];
+            a[@"asFile"] = @YES;
+            a[@"fileName"] = video ? @"video.mp4" : @"photo.jpg";
+        }
         if (preview) a[@"preview"] = preview;
         if (size.width > 0 && size.height > 0) { a[@"w"] = @(size.width); a[@"h"] = @(size.height); }
         a[@"state"] = @"uploading";
@@ -3148,6 +3219,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (video ? !url : !image) return;
     if (self.rgAttachments.count >= kMaxAttachments) return;
     NSMutableDictionary *a = [self newAttachment:video];
+    if (self.rgAsFiles) a[@"pendingFile"] = @YES;   // (1.11.0: made a file once it's prepared)
     dispatch_async([RGChatViewController prepQueue], ^{
         UIImage *thumb = nil;
         if (video) {
@@ -3177,8 +3249,15 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // video made into a 640 x 480 MP4 (like the camera's) in a temporary file.
 - (void)addAsset:(ALAsset *)asset {
     if (self.rgAttachments.count >= kMaxAttachments) return;
+    // (1.11.0: in the files mode, picks go as files.)
+    if (self.rgAsFiles) { [self addAssetAsFile:asset]; return; }
     BOOL video = [[asset valueForProperty:ALAssetPropertyType] isEqual:ALAssetTypeVideo];
-    NSMutableDictionary *a = [self newAttachment:video];
+    [self prepareAsset:asset into:[self newAttachment:video]];
+}
+
+- (void)prepareAsset:(ALAsset *)asset into:(NSMutableDictionary *)a {
+    BOOL video = [[asset valueForProperty:ALAssetPropertyType] isEqual:ALAssetTypeVideo];
+    a[@"asset"] = asset;   // (1.11.0: to go as a file instead, from the original)
     a[@"thumb"] = [RGChatViewController square:[UIImage imageWithCGImage:asset.thumbnail] side:112];
     [self showAttachments];
     dispatch_async([RGChatViewController prepQueue], ^{
@@ -3223,6 +3302,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // The row of picked ones: each with a ✕, and its state over it.
 - (void)showAttachments {
     BOOL had = !self.rgAttach.hidden;
+    if (!self.rgAttachments.count) self.rgAsFiles = NO;   // (1.11.0: the next ones start as photos)
     for (UIView *v in [self.rgAttach.subviews copy]) if (v.tag == 9) [v removeFromSuperview];
     CGFloat x = 8, side = 54;
     for (NSUInteger i = 0; i < self.rgAttachments.count; i++) {
@@ -3246,6 +3326,15 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             l.textColor = [UIColor whiteColor];
             l.backgroundColor = [UIColor colorWithWhite:0 alpha:[state isEqualToString:@"error"] ? 0.6 : 0.45];
             [box addSubview:l];
+        } else if ([a[@"asFile"] boolValue]) {
+            // (1.11.0) Sent as a file: says so.
+            UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, side - 14, side, 14)];
+            l.text = @"FILE";
+            l.textAlignment = NSTextAlignmentCenter;
+            l.font = [UIFont boldSystemFontOfSize:10];
+            l.textColor = [UIColor whiteColor];
+            l.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+            [box addSubview:l];
         } else if ([a[@"kind"] isEqual:@"video"]) {
             long d = [a[@"duration"] longValue];
             UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, side - 12, side - 3, 14)];
@@ -3258,6 +3347,22 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             l.backgroundColor = [UIColor clearColor];
             [box addSubview:l];
         }
+        if ([a[@"spoiler"] boolValue]) {
+            // (1.11.0) Hidden with a spoiler: dimmed, and says so.
+            UILabel *l = [[UILabel alloc] initWithFrame:pic.frame];
+            l.text = @"Spoiler";
+            l.textAlignment = NSTextAlignmentCenter;
+            l.font = [UIFont boldSystemFontOfSize:11];
+            l.textColor = [UIColor whiteColor];
+            l.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.75];
+            [box addSubview:l];
+        }
+        // (1.11.0) A tap: Edit Photo, the spoiler.
+        UIButton *open = [UIButton buttonWithType:UIButtonTypeCustom];
+        open.frame = pic.frame;
+        open.tag = i;
+        [open addTarget:self action:@selector(attachmentTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:open];
         UIButton *remove = [UIButton buttonWithType:UIButtonTypeCustom];
         remove.frame = CGRectMake(side - 16, -4, 26, 26);
         remove.tag = i;
@@ -3266,6 +3371,17 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [box addSubview:remove];
         [self.rgAttach addSubview:box];
         x += side + 10;
+    }
+    if (self.rgAttachments.count) {
+        // (1.11.0) "...": all as files or not, all with a spoiler or not.
+        UIButton *more = [UIButton buttonWithType:UIButtonTypeCustom];
+        more.frame = CGRectMake(x - 2, 12, 44, side);
+        more.tag = 9;
+        more.accessibilityLabel = @"More";
+        [more setImage:[RGChatViewController moreDots] forState:UIControlStateNormal];
+        [more addTarget:self action:@selector(attachMoreTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.rgAttach addSubview:more];
+        x += 44;
     }
     self.rgAttach.contentSize = CGSizeMake(x, kAttachHeight);
     if (had != (self.rgAttachments.count > 0)) {
@@ -3293,6 +3409,121 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     made = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return made;
+}
+
+// 1.11.0: three gray dots in a light circle, the row's "...".
++ (UIImage *)moreDots {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(34, 34), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [RGColor(0xdfe4ea, 0x2a323c) setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(0, 0, 34, 34));
+    [RGColor(0x6d7884, 0x8b96a2) setFill];
+    for (int i = 0; i < 3; i++) CGContextFillEllipseInRect(c, CGRectMake(8 + i * 7.5f, 15, 4, 4));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)attachMoreTapped {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    [sheet addButtonWithTitle:self.rgAsFiles ? @"Send as Photos and Videos" : @"Send as Files"];
+    if (!self.rgAsFiles) {
+        BOOL all = YES;
+        for (NSDictionary *a in self.rgAttachments) if (![a[@"spoiler"] boolValue]) all = NO;
+        [sheet addButtonWithTitle:all ? @"Remove All Spoilers" : @"Hide All with Spoiler"];
+    }
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.tag = kAttachMoreSheet;
+    [self.rgInput resignFirstResponder];
+    [sheet showInView:self.view];
+}
+
+- (void)attachmentTapped:(UIButton *)b {
+    if (b.tag >= (NSInteger)self.rgAttachments.count) return;
+    NSMutableDictionary *a = self.rgAttachments[b.tag];
+    if ([a[@"asFile"] boolValue]) { [self attachMoreTapped]; return; }   // (files: only the row's choices)
+    self.rgSheetAttachment = a;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    if ([a[@"kind"] isEqual:@"photo"] && [a[@"local"] isKindOfClass:[NSString class]]) [sheet addButtonWithTitle:@"Edit Photo"];
+    [sheet addButtonWithTitle:[a[@"spoiler"] boolValue] ? @"Remove Spoiler" : @"Hide with Spoiler"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.tag = kAttachItemSheet;
+    [self.rgInput resignFirstResponder];
+    [sheet showInView:self.view];
+}
+
+// All of them as files, or back to photos and videos: each goes up again
+// (library ones from the original, the camera's from what was made).
+- (void)setAsFiles:(BOOL)on {
+    self.rgAsFiles = on;
+    for (NSMutableDictionary *a in [self.rgAttachments copy]) {
+        if ([a[@"asFile"] boolValue] == on) continue;
+        NSUInteger at = [self.rgAttachments indexOfObjectIdenticalTo:a];
+        if (at == NSNotFound) continue;
+        BOOL video = [a[@"kind"] isEqual:@"video"];
+        ALAsset *asset = a[@"asset"];
+        NSString *file = [a[@"file"] isKindOfClass:[NSString class]] ? a[@"file"] : nil;
+        if (!asset && !file) {   // (the camera's, still being made)
+            if (on) a[@"pendingFile"] = @YES; else [a removeObjectForKey:@"pendingFile"];
+            continue;
+        }
+        NSMutableDictionary *n = [@{ @"kind": video ? @"video" : @"photo", @"state": @"preparing" } mutableCopy];
+        if (a[@"thumb"]) n[@"thumb"] = a[@"thumb"];
+        if (a[@"duration"]) n[@"duration"] = a[@"duration"];
+        // (Its file is copied before the old one goes with its upload.)
+        NSString *copy = nil;
+        if (!asset) {
+            copy = [[RGOutbox folder] stringByAppendingPathComponent:[NSString stringWithFormat:@"%.0f-%u.%@",
+                [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random(), video ? @"mp4" : @"jpg"]];
+            if (![[NSFileManager defaultManager] copyItemAtPath:file toPath:copy error:NULL]) copy = nil;
+            if (!copy) continue;
+        }
+        [[RGOutbox shared] drop:a];
+        [self.rgAttachments replaceObjectAtIndex:at withObject:n];
+        if (asset) {
+            if (on) [self copyAsset:asset into:n]; else [self prepareAsset:asset into:n];
+        } else if (on) {
+            n[@"asFile"] = @YES;
+            n[@"fileName"] = video ? @"video.mp4" : @"photo.jpg";
+            n[@"file"] = copy;
+            n[@"state"] = @"uploading";
+            [[RGOutbox shared] upload:n chat:self.rgChatId];
+        } else {
+            dispatch_async([RGChatViewController prepQueue], ^{
+                NSData *data = [NSData dataWithContentsOfFile:copy];
+                [self prepared:n data:data thumb:nil duration:[n[@"duration"] longValue] video:video temp:nil];
+                [[NSFileManager defaultManager] removeItemAtPath:copy error:NULL];
+            });
+        }
+    }
+    [self showAttachments];
+}
+
+// 1.11.0: the photo in the editor; an edited one takes its place (and
+// goes up again: the old upload is dropped).
+- (void)editAttachment:(NSMutableDictionary *)a {
+    if (!a || [self.rgAttachments indexOfObjectIdenticalTo:a] == NSNotFound) return;
+    UIImage *image = [a[@"local"] isKindOfClass:[NSString class]] ? [UIImage imageWithContentsOfFile:a[@"local"]] : nil;
+    if (!image) return;
+    [self.rgInput resignFirstResponder];
+    __weak RGChatViewController *weakSelf = self;
+    RGPhotoEditor *editor = [[RGPhotoEditor alloc] initWithImage:image done:^(UIImage *edited) {
+        RGChatViewController *me = weakSelf;
+        NSUInteger at = [me.rgAttachments indexOfObjectIdenticalTo:a];
+        if (!me || at == NSNotFound) return;
+        NSMutableDictionary *n = [@{ @"kind": @"photo", @"state": @"preparing" } mutableCopy];
+        n[@"thumb"] = [RGChatViewController square:edited side:112];
+        if (a[@"spoiler"]) n[@"spoiler"] = a[@"spoiler"];
+        [[RGOutbox shared] drop:a];
+        [me.rgAttachments replaceObjectAtIndex:at withObject:n];
+        [me showAttachments];
+        dispatch_async([RGChatViewController prepQueue], ^{
+            NSData *data = UIImageJPEGRepresentation(edited, 0.85f);
+            [me prepared:n data:data thumb:nil duration:0 video:NO temp:nil];
+        });
+    }];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:editor];
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)removeAttachment:(UIButton *)b {
@@ -3378,6 +3609,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
                     found = YES;
                     c[@"chosen"] = @(on);
                     c[@"count"] = @(MAX(0, [c[@"count"] longValue] + (on ? 1 : -1)));
+                    [c removeObjectForKey:@"who"];   // (1.11.0: the count until Telegram says who)
                     if ([c[@"count"] longValue] <= 0) continue;
                 }
                 [next addObject:c];
@@ -3414,8 +3646,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             if (same) found = YES;
             // (Without Premium one reaction each: a new one takes ours back.
             // With it, only this one changes, 1.4.4.)
-            if ([c[@"chosen"] boolValue] && (same ? !on : !rgPremium)) { c[@"chosen"] = @NO; c[@"count"] = @([c[@"count"] longValue] - 1); }
-            if (same && on && ![r[@"chosen"] boolValue]) { c[@"chosen"] = @YES; c[@"count"] = @([c[@"count"] longValue] + 1); }
+            if ([c[@"chosen"] boolValue] && (same ? !on : !rgPremium)) { c[@"chosen"] = @NO; c[@"count"] = @([c[@"count"] longValue] - 1); [c removeObjectForKey:@"who"]; }
+            if (same && on && ![r[@"chosen"] boolValue]) { c[@"chosen"] = @YES; c[@"count"] = @([c[@"count"] longValue] + 1); [c removeObjectForKey:@"who"]; }
             if ([c[@"count"] longValue] > 0) [list addObject:c];
         }
         if (!found && on) [list addObject:@{ @"emoji": emoji, @"pic": reaction[@"pic"] ?: @"", @"count": @1, @"chosen": @YES }];
@@ -3734,6 +3966,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)setMode:(NSString *)mode {
     BOOL wasEdit = [self.rgMode isEqualToString:@"edit"];
+    if (![mode isEqualToString:@"reply"]) self.rgQuote = nil;
     self.rgMode = mode;
     if (!mode) {
         self.rgModeId = 0;
@@ -3780,6 +4013,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)startReply:(NSDictionary *)m {
     if ([self.rgMode isEqualToString:@"edit"]) [self setMode:nil];
     self.rgModeId = [m[@"id"] longLongValue];
+    self.rgQuote = nil;
     self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
     self.rgStripText.text = [self lineOf:m];
     self.rgMode = @"reply";
@@ -4002,6 +4236,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
     if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
     if (text.length) [actions addObject:@"Copy"];
+    // 1.11.0: a reply quoting a piece.
+    if ([p[@"reply"] boolValue] && !self.rgInput.hidden && text.length) [actions addObject:@"Reply with Quote"];
+
     // 0.8.1: what's on the phone can be kept (an album's items: from the viewer)
     NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
     NSString *file = media ? [[RGMedia shared] fileFor:media] : nil;
@@ -4078,6 +4315,24 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [sheet showInView:self.view];
         return;
     }
+    if ([title isEqualToString:@"Reply with Quote"]) {
+        NSString *full = [m[@"_text"] isKindOfClass:[NSString class]] ? m[@"_text"] : @"";
+        __weak RGChatViewController *weakSelf = self;
+        RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:full picked:^(NSString *quote, NSUInteger position) {
+            [weakSelf startReply:m];
+            weakSelf.rgQuote = @{ @"text": quote, @"pos": @(position) };
+            weakSelf.rgStripTitle.text = [weakSelf.rgStripTitle.text stringByReplacingOccurrencesOfString:@"Reply to " withString:@"Quote from "];
+            weakSelf.rgStripText.text = [[quote componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+        }];
+        [self.rgInput resignFirstResponder];
+        [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+        return;
+    }
+    if ([title isEqualToString:@"Who Reacted"]) {
+        RGViewersViewController *vc = [[RGViewersViewController alloc] initReactorsInChat:self.rgChatId message:[m[@"id"] longLongValue]];
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
     if ([title isEqualToString:@"Seen By"]) {
         RGViewersViewController *vc = [[RGViewersViewController alloc] initWithChat:self.rgChatId message:[m[@"id"] longLongValue]];
         [self.navigationController pushViewController:vc animated:YES];
@@ -4119,10 +4374,28 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         else if ([title isEqualToString:@"Try Now"]) [[RGOutbox shared] retry:uid];
         return;
     }
+    if (sheet.tag == kAttachMoreSheet || sheet.tag == kAttachItemSheet) {
+        NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
+        NSMutableDictionary *a = self.rgSheetAttachment;
+        self.rgSheetAttachment = nil;
+        if ([title isEqualToString:@"Send as Files"]) [self setAsFiles:YES];
+        else if ([title isEqualToString:@"Send as Photos and Videos"]) [self setAsFiles:NO];
+        else if ([title isEqualToString:@"Hide All with Spoiler"] || [title isEqualToString:@"Remove All Spoilers"]) {
+            BOOL on = [title hasPrefix:@"Hide"];
+            for (NSMutableDictionary *x in self.rgAttachments) { if (on) x[@"spoiler"] = @YES; else [x removeObjectForKey:@"spoiler"]; }
+            [self showAttachments];
+        } else if ([title isEqualToString:@"Hide with Spoiler"] || [title isEqualToString:@"Remove Spoiler"]) {
+            if ([title hasPrefix:@"Hide"]) a[@"spoiler"] = @YES; else [a removeObjectForKey:@"spoiler"];
+            [self showAttachments];
+        } else if ([title isEqualToString:@"Edit Photo"]) {
+            [self editAttachment:a];
+        }
+        return;
+    }
     if (sheet.tag == kAttachSheet) {
         NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
         if ([title isEqualToString:@"Take Photo or Video"]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
-        else if ([title isEqualToString:@"Choose Existing"]) [self chooseExisting];
+        else if ([title isEqualToString:@"Choose Photo or Video"]) [self chooseExisting];
         else if ([title isEqualToString:@"Poll"]) [self newPoll];
         return;
     }
@@ -4142,7 +4415,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet || sheet.tag == kSelectDeleteSheet || sheet.tag == kStopPollSheet) return;
+    if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet || sheet.tag == kScheduleSheet || sheet.tag == kAttachSheet || sheet.tag == kQueuedSheet || sheet.tag == kSelectDeleteSheet || sheet.tag == kStopPollSheet ||
+        sheet.tag == kAttachMoreSheet || sheet.tag == kAttachItemSheet) return;
     if (index == sheet.cancelButtonIndex || index < 0) { self.rgSheetMsg = nil; self.rgDeleteSheet = NO; }
 }
 
@@ -4243,6 +4517,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
         if (!path || path.row >= (NSInteger)self.rgRows.count) return;
         NSDictionary *row = self.rgRows[path.row];
+        // (1.11.0) Over a reaction pill: who reacted, not Select.
+        RGMessageCell *held = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
+        if (!self.rgSelecting && [held isKindOfClass:[RGMessageCell class]] && [held holdPillAt:[g locationInView:held]]) {
+            g.enabled = NO; g.enabled = YES;   // (no drag-selecting after it)
+            return;
+        }
         NSArray *ids = [RGMessageCell selectableIds:row];
         if (!ids.count) return;
         if (!self.rgSelecting) {
@@ -4941,6 +5221,14 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // Web links open in Safari, except t.me ones (like the website's /resolve):
 // those, @mentions and mentions by id open the chat here.
 // 1.10.5: →A: the speech as text, or hidden again.
+// 1.11.0: a reaction pill held: who reacted.
+- (void)messageCellReactors:(RGMessageCell *)cell {
+    long long mid = [cell.rgMessage[@"reactId"] longLongValue] ?: [cell.rgMessage[@"id"] longLongValue];
+    if (!mid || self.rgSelecting) return;
+    RGViewersViewController *vc = [[RGViewersViewController alloc] initReactorsInChat:self.rgChatId message:mid];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
 - (void)messageCell:(RGMessageCell *)cell transcribe:(NSDictionary *)message {
     if (![message[@"id"] longLongValue]) return;
     [self transcribe:message show:![self.rgTranscripts containsObject:@([message[@"id"] longLongValue])]];

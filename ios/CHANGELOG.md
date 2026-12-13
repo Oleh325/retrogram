@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.11.0
+
+Sending, better. (Needs server 1.11.0.)
+
+- The paperclip's "Choose Existing" is "Choose Photo or Video".
+- A tap on a picked photo or video in the row over the box: Edit Photo
+  (Crop: drag the frame's corners or edges, or move it; Draw: three
+  line widths, six colors, Undo; Done puts the edited photo in its
+  place) and Hide with Spoiler.
+- "..." at the end of that row: Send as Files (all of them go as files,
+  uncompressed, under their own names, marked FILE; Send as Photos and
+  Videos turns it back) and Hide All with Spoiler.
+- Reply with Quote (the message menu): select the piece of the text to
+  quote (no Copy menu over the Quote button there); the reply shows it,
+  and replies quoting a piece show the piece in quotes.
+- Holding a reaction pill shows who reacted (where Telegram tells it):
+  the people, their reaction and when.
+- Reaction pills show the pictures of who left them instead of the
+  count when a message has fewer than 4 reactions, and always in
+  private chats.
+- A message that wasn't sent shows a red ! in a circle beside it,
+  instead of "Not sent".
+
 ## 1.10.8
 
 Playback speed. (Works with server 1.10.7.)

@@ -800,6 +800,22 @@ async function apiClient(req, res) {
   return tg;
 }
 
+// 1.11.0: the reply of a send (reply_to), with quote (+ quote_pos) a
+// piece of the message quoted: { id, quote, pos }, checked against the
+// message's text (found again if the place is off; left out if it isn't
+// there), else the id.
+async function replyOf(tg, chat, body) {
+  const id = parseId(String(body.reply_to || '')) || 0;
+  const quote = String(body.quote || '').slice(0, 1024);
+  if (!id || !quote.trim()) return id;
+  const m = await tg.getMessage(chat.id, id);
+  const c = m && m.content;
+  const text = c ? (c.text ? c.text.text : c.caption ? c.caption.text : '') : '';
+  let pos = parseInt(body.quote_pos, 10) || 0;
+  if (text.substr(pos, quote.length) !== quote) pos = text.indexOf(quote);
+  return pos < 0 ? id : { id: id, quote: quote, pos: pos };
+}
+
 // A reply's quote (app 0.4.1): the original's sender and a line of it,
 // from tg.replyTargets (null = deleted). Replies to other chats don't jump.
 function apiReply(tg, chat, m, replies) {
@@ -812,10 +828,13 @@ function apiReply(tg, chat, m, replies) {
   if (target === undefined) return null;
   if (!target) return { id: r.message_id, name: '', text: 'Deleted message', deleted: true, color: -1 };
   const a = tg.senderAccent(target);
+  // (1.11.0: a reply quoting a piece shows the piece.)
+  const quoted = r.quote && r.quote.text && r.quote.text.text ? r.quote.text.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
   return {
     id: target.id,
     name: tg.senderName(target),
-    text: quoteLine(target),
+    text: quoted ? '\u201c' + quoted + '\u201d' : quoteLine(target),
+    quote: !!quoted,
     color: Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1,
     senderId: target.sender_id ? (target.sender_id.user_id || target.sender_id.chat_id || 0) : 0
   };
@@ -904,12 +923,34 @@ function formatOf(ft) {
   });
 }
 
-function apiReactions(m) {
+// 1.11.0: with tg and the chat, a pill also names who left it (`who`:
+// [{ id, chat, photo, name, color }], Telegram's recent senders) when
+// there are fewer than 4 reactions in all, and always in private chats.
+function apiReactions(m, tg, chat) {
   const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
   if (!list || !list.length) return [];
+  const total = list.reduce(function (n, r) { return n + (r.total_count || 0); }, 0);
+  const faces = !!tg && (total < 4 || (chat && chat.type && chat.type._ === 'chatTypePrivate'));
   return list.map(function (r) {
     if (r.type._ === 'reactionTypeEmoji') {
-      return { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
+      const out = { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
+      let senders = r.recent_sender_ids || [];
+      // (A private chat may not list them: ours if chosen, the rest theirs.)
+      if (faces && !senders.length && chat && chat.type && chat.type._ === 'chatTypePrivate' && tg.myUserId()) {
+        const user = function (id) { return { _: 'messageSenderUser', user_id: id }; };
+        senders = [];
+        if (r.is_chosen) senders.push(user(tg.myUserId()));
+        if (r.total_count > senders.length && chat.type.user_id !== tg.myUserId()) senders.push(user(chat.type.user_id));
+      }
+      if (faces && senders.length && senders.length >= r.total_count) {
+        out.who = senders.slice(0, 3).map(function (sid) {
+          const x = { sender_id: sid };
+          const a = tg.senderAccent(x);
+          return { id: sid.user_id || sid.chat_id || 0, chat: sid._ === 'messageSenderChat', name: tg.senderName(x),
+            photo: apiFileUrl(tg.senderPhoto(x)), color: Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1 };
+        });
+      }
+      return out;
     }
     return { other: r.type._ === 'reactionTypePaid' ? '⭐' : '◆', count: r.total_count };
   });
@@ -1107,7 +1148,9 @@ function apiMessage(tg, chat, m, replies) {
     unseenReaction: hasUnreadReactions(m) || undefined,
     // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
-    reactions: apiReactions(m),
+    reactions: apiReactions(m, tg, chat),
+    // 1.11.0: Telegram says who reacted (holding a pill lists them).
+    whoReacted: !!(m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.can_get_added_reactions),
     entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
     // 1.10.5: the buttons under a bot's message: rows of { text, kind:
     // callback | url | copy | other }.
@@ -1374,7 +1417,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   const text = rawText.replace(/^\s+|\s+$/g, '');
   // 1.6.0: formatting chosen in the app (offsets into the text as sent).
   const format = parseFormat(req.body.entities, text, rawText.length - rawText.replace(/^\s+/, '').length);
-  const replyTo = parseId(String(req.body.reply_to || '')) || 0;
+  const replyTo = await replyOf(c.tg, c.chat, req.body);
   const editId = parseId(String(req.body.edit || '')) || 0;
   const fwdFrom = parseId(String(req.body.fwd_from || '')) || 0;
   const fwdIds = fwdFrom ? idList(req.body.fwd_ids) : [];
@@ -1400,7 +1443,10 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   try {
     if (tokens.length && !editId) {
       if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
-      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, readyUploads(uploads), text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
+      // (1.11.0: spoilers = the tokens of those hidden with a spoiler.)
+      const spoilers = String(req.body.spoilers || '').split(',');
+      const items = readyUploads(uploads).map(function (u) { return Object.assign({}, u, { spoiler: spoilers.indexOf(u.token) !== -1 }); });
+      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
     } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text, format);
     } else {
@@ -2356,7 +2402,7 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
     c.tg.getMessage(c.chat.id, mid).catch(function () { return null; }),
     new Promise(function (resolve) { setTimeout(resolve, 1000, null); })
   ]);
-  res.json(m ? { ok: true, reactions: apiReactions(m) } : { ok: true });
+  res.json(m ? { ok: true, reactions: apiReactions(m, c.tg, c.chat) } : { ok: true });
 });
 
 // Moves a pinned chat one place up or down (dir=up|down) among the pins of a
@@ -3530,7 +3576,11 @@ function outboxBytes(dir) {
   try {
     fs.readdirSync(dir).forEach(function (f) {
       try {
-        total += fs.statSync(path.join(dir, f)).size;
+        const p = path.join(dir, f);
+        const st = fs.statSync(p);
+        // (1.11.0: a file sent as it is lives in a folder of its own.)
+        if (st.isDirectory()) fs.readdirSync(p).forEach(function (g) { total += fs.statSync(path.join(p, g)).size; });
+        else total += st.size;
       } catch (e) { /* gone */ }
     });
   } catch (e) { /* none yet */ }
@@ -3550,20 +3600,23 @@ function receiveUploads(req, maxFiles) {
     const fields = {};
     const files = [];
     const saving = [];
-    const bb = Busboy({ headers: req.headers, limits: { files: maxFiles, fields: 10, fieldSize: 8192, fileSize: cfg.sendVideoMaxMb * 1024 * 1024 } });
+    const bb = Busboy({ headers: req.headers, defParamCharset: 'utf8', limits: { files: maxFiles, fields: 10, fieldSize: 8192, fileSize: cfg.sendVideoMaxMb * 1024 * 1024 } });
     bb.on('field', function (name, value) {
       if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
       else fields[name] = value;
     });
     bb.on('file', function (name, file, info) {
       const type = String(info.mimeType || '').toLowerCase();
-      const kind = /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '';
+      // 1.11.0: as_file=1 (a field before the file): kept as it is, sent
+      // as a document (uncompressed), under its own name.
+      const asFile = fields.as_file === '1';
+      const kind = asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '';
       if (!csrfOk || !kind) {
         if (csrfOk && info.filename) files.push({ problem: 'Only photos and videos can be sent.' });
         file.resume();
         return;
       }
-      const item = { path: path.join(dir, 'in-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), kind: kind };
+      const item = { path: path.join(dir, 'in-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), kind: kind, name: info.filename || '' };
       files.push(item);
       const out = fs.createWriteStream(item.path, { mode: 0o600 });
       let size = 0;
@@ -3571,7 +3624,7 @@ function receiveUploads(req, maxFiles) {
         size += d.length;
         if (kind === 'photo' && size > SEND_PHOTO_MAX) item.problem = 'That photo is too big (at most 10 MB).';
       });
-      file.on('limit', function () { item.problem = 'That video is too big (at most ' + cfg.sendVideoMaxMb + ' MB).'; });
+      file.on('limit', function () { item.problem = 'That ' + (kind === 'file' ? 'file' : 'video') + ' is too big (at most ' + cfg.sendVideoMaxMb + ' MB).'; });
       saving.push(new Promise(function (done) {
         out.on('finish', done);
         out.on('error', function () { item.problem = 'The upload failed. Try again.'; done(); });
@@ -3599,7 +3652,8 @@ async function processUploads(req, files) {
     for (const f of files) {
       if (f.problem) throw new UserError(f.problem);
       try {
-        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path);
+        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path, f.name);
+        if (f.kind === 'file') f.handedOver = true;   // (moved, not copied)
         if (meta.status === 'processing') f.handedOver = true;
         done.push(meta);
       } catch (err) {
@@ -4037,6 +4091,9 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     deleteForAll: !!p.can_be_deleted_for_all_users,
     // 1.10.7: who read it (our recent messages in small groups).
     viewers: !!p.can_get_viewers,
+    // 1.11.0: who reacted (Telegram tells it in groups).
+    reactors: !!(m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.can_get_added_reactions &&
+      (m.interaction_info.reactions.reactions || []).length),
     name: c.tg.senderName(m),
     preview: quoteLine(m),
     text: m.content._ === 'messageText' ? m.content.text.text : '',
@@ -4055,6 +4112,30 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
       return { retract: d.canRetract, stop: !!p.can_be_edited && !d.closed, quiz: d.quiz };
     })(pollData(m)) : null
   });
+});
+
+// 1.11.0: who reacted, and with what: { people: [{ id, chat, name, color,
+// photo, emoji, pic, date }], next (?offset= for more; '' at the end) }.
+app.get('/api/v1/chat/:id/msg/:mid/reactors', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  if (!mid) return res.status(404).json({ error: 'message', message: 'This message isn\u2019t available.' });
+  try {
+    const got = await c.tg.addedReactions(c.chat.id, mid, String(req.query.offset || '').slice(0, 200));
+    res.json({
+      people: got.items.map(function (r) {
+        const s = r.sender.sender_id || {};
+        const a = c.tg.senderAccent(r.sender);
+        return { id: s.user_id || s.chat_id || 0, chat: s._ === 'messageSenderChat', name: c.tg.senderName(r.sender),
+          color: Number.isInteger(a) ? a : -1, photo: apiFileUrl(c.tg.senderPhoto(r.sender)),
+          emoji: r.emoji || '\u25c6', pic: r.emoji ? emojiUrl(r.emoji) : '', date: r.date };
+      }),
+      next: got.next
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'telegram', message: 'Telegram doesn\u2019t say who reacted to this one.' });
+  }
 });
 
 // 1.10.7: who read our message, and when: { viewers: [{ id, name, color,

@@ -26,6 +26,10 @@ typedef void (^RGAPIDone)(NSInteger status, id json, NSString *error);
 // A file as multipart/form-data (0.6.2), the CSRF token as the first field
 // (the server checks it before taking the file).
 - (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type done:(RGAPIDone)done;
+// 1.11.0: with form fields before the file (after _csrf) and the file's
+// own name (nil: photo.jpg).
+- (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type
+      filename:(NSString *)filename fields:(NSDictionary *)fields progress:(void (^)(float sent))progress done:(RGAPIDone)done;
 // The same with the share sent so far (0-1, on the main thread; 1.3.1).
 - (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type
       progress:(void (^)(float sent))progress done:(RGAPIDone)done;

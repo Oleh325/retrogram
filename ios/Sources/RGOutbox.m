@@ -105,7 +105,7 @@ static NSString * const kQueueFile = @"queue.json";
         NSMutableArray *as = [NSMutableArray array];
         for (NSDictionary *a in item[@"attachments"]) {
             NSMutableDictionary *k = [NSMutableDictionary dictionary];
-            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h"]) if (a[key]) k[key] = a[key];
+            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h", @"asFile", @"fileName", @"spoiler"]) if (a[key]) k[key] = a[key];
             for (NSString *key in @[@"file", @"preview"])
                 if ([a[key] isKindOfClass:[NSString class]]) k[key] = [a[key] lastPathComponent];
             [as addObject:k];
@@ -551,8 +551,13 @@ static BOOL retryable(NSInteger status) {
     NSMutableDictionary *fields = [item[@"fields"] mutableCopy] ?: [NSMutableDictionary dictionary];
     fields[@"client_id"] = item[@"uid"];
     NSMutableArray *tokens = [NSMutableArray array];
-    for (NSDictionary *a in item[@"attachments"]) [tokens addObject:a[@"token"]];
+    NSMutableArray *spoilers = [NSMutableArray array];   // (1.11.0: hidden with a spoiler)
+    for (NSDictionary *a in item[@"attachments"]) {
+        [tokens addObject:a[@"token"]];
+        if ([a[@"spoiler"] boolValue]) [spoilers addObject:a[@"token"]];
+    }
     if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
+    if (spoilers.count) fields[@"spoilers"] = [spoilers componentsJoinedByString:@","];
     [[RGAPI shared] post:[self pathFor:item sub:item[@"path"] ?: @"/send"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         self.sendingItem = nil;
         if (status < 300 && [json isKindOfClass:[NSDictionary class]]) {
@@ -583,7 +588,7 @@ static BOOL retryable(NSInteger status) {
     for (NSUInteger i = 0; i < as.count; i++) {
         NSMutableDictionary *a = as[i];
         [self.uploads removeObject:a];
-        if (i < ids.count && a[@"file"]) {
+        if (i < ids.count && a[@"file"] && ![a[@"asFile"] boolValue]) {   // (1.11.0: files aren't shown from the phone)
             NSMutableDictionary *f = [@{ @"chat": item[@"chat"], @"id": ids[i], @"kind": a[@"kind"] ?: @"photo", @"file": a[@"file"], @"at": @(now) } mutableCopy];
             if (a[@"preview"]) f[@"preview"] = a[@"preview"];
             [self.sentFiles addObject:f];
@@ -690,7 +695,11 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/upload", a[@"chat"]];
     a[@"progress"] = @0;
     [self sendingAction:a];
-    [[RGAPI shared] upload:path name:@"file" data:data type:video ? @"video/mp4" : @"image/jpeg" progress:^(float sent) {
+    // (1.11.0: a file sent as it is: as_file and its own name.)
+    BOOL asFile = [a[@"asFile"] boolValue];
+    NSString *type = asFile ? @"application/octet-stream" : video ? @"video/mp4" : @"image/jpeg";
+    [[RGAPI shared] upload:path name:@"file" data:data type:type filename:asFile ? a[@"fileName"] : nil
+                    fields:asFile ? @{ @"as_file": @"1" } : nil progress:^(float sent) {
         // (Each 2%: every change redraws the strip and the waiting bubble.)
         if ([a[@"dropped"] boolValue] || (int)(sent * 50) == (int)([a[@"progress"] floatValue] * 50)) return;
         a[@"progress"] = @(sent);

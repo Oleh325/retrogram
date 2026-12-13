@@ -465,12 +465,22 @@ function createMedia(cfg) {
   // videos are converted), plus a thumbnail for the video and a preview for
   // the send bar. Returns { token, kind, width, height, duration }; throws a
   // plain-words Error if the file can't be used.
-  async function processUpload(sessionDir, kind, input) {
+  async function processUpload(sessionDir, kind, input, name) {
     const dir = outboxDir(sessionDir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const token = newToken();
     const base = path.join(dir, token);
     let meta;
+    if (kind === 'file') {
+      // 1.11.0: sent as a file, byte for byte. TDLib names the document
+      // after the path, so it goes in a folder of its own under its name.
+      const safe = fileName(name);
+      fs.mkdirSync(base + '.d', { mode: 0o700 });
+      fs.renameSync(input, path.join(base + '.d', safe));
+      meta = { token: token, kind: 'file', name: safe, size: fs.statSync(path.join(base + '.d', safe)).size };
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+      return meta;
+    }
     if (kind === 'photo') {
       let info;
       try {
@@ -497,6 +507,18 @@ function createMedia(cfg) {
     return meta;
   }
 
+  // A file's name as sent (1.11.0): no folders, no control characters,
+  // at most 120 characters (its extension kept).
+  function fileName(name) {
+    let n = String(name || '').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    if (!n || n === '.' || n === '..') n = 'file';
+    if (n.length > 120) {
+      const ext = (n.match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
+      n = n.slice(0, 120 - ext.length) + ext;
+    }
+    return n.replace(/^\.+/, '_');
+  }
+
   // An upload of this session by its token: { token, kind, width, height,
   // duration, path, thumb, preview }, or null.
   function upload(sessionDir, token) {
@@ -517,7 +539,7 @@ function createMedia(cfg) {
       }
       meta.progress = progress.get(token) || 0;
     }
-    meta.path = base + (meta.kind === 'photo' ? '.jpg' : '.mp4');
+    meta.path = meta.kind === 'file' ? path.join(base + '.d', meta.name) : base + (meta.kind === 'photo' ? '.jpg' : '.mp4');
     meta.thumb = meta.kind === 'video' ? base + '-thumb.jpg' : null;
     meta.preview = base + '-preview.jpg';
     if (meta.status === 'ready' && !fs.existsSync(meta.path)) return null;
@@ -537,7 +559,7 @@ function createMedia(cfg) {
     files.forEach(function (f) {
       const p = path.join(dir, f);
       try {
-        if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true });
+        if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true, recursive: true });
       } catch (err) { /* gone */ }
     });
   }

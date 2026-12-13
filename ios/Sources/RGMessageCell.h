@@ -25,6 +25,10 @@
 // 0.9.8: a tap on a reaction pill (on: put ours, else take it back), and
 // on a sender's name or picture in a group (their info).
 - (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on;
+@optional
+// 1.11.0: a reaction pill held: who reacted.
+- (void)messageCellReactors:(RGMessageCell *)cell;
+@required
 - (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message;
 @optional
 // 1.10.5: a button under a bot's message: { row, col, text, kind }.
@@ -62,4 +66,6 @@
 + (NSArray *)selectableIds:(NSDictionary *)row;
 // The row's place: its bubble, for the swipe and the menu.
 @property (nonatomic, readonly) UIView *rgBubbleView;
+// 1.11.0: a hold over a reaction pill (cell coordinates): who reacted.
+- (BOOL)holdPillAt:(CGPoint)point;
 @end

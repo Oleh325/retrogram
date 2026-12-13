@@ -246,10 +246,15 @@ static NSString *zoneHeader(void) {
 
 - (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type
       progress:(void (^)(float sent))progress done:(RGAPIDone)done {
+    [self upload:path name:name data:data type:type filename:nil fields:nil progress:progress done:done];
+}
+
+- (void)upload:(NSString *)path name:(NSString *)name data:(NSData *)data type:(NSString *)type
+      filename:(NSString *)filename fields:(NSDictionary *)fields progress:(void (^)(float sent))progress done:(RGAPIDone)done {
     if (!self.csrf) {
         [self get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
             if (!self.csrf) { done(status, json, error ?: @"Couldn't reach the server."); return; }
-            [self upload:path name:name data:data type:type progress:progress done:done];
+            [self upload:path name:name data:data type:type filename:filename fields:fields progress:progress done:done];
         }];
         return;
     }
@@ -257,9 +262,13 @@ static NSString *zoneHeader(void) {
     if (!url) { done(0, nil, @"The server address isn't valid."); return; }
     NSString *boundary = [NSString stringWithFormat:@"RGBoundary%08x%08x", arc4random(), arc4random()];
     NSMutableData *body = [NSMutableData data];
-    NSString *head = [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n%@\r\n"
-        "--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"photo.jpg\"\r\nContent-Type: %@\r\n\r\n",
-        boundary, self.csrf, boundary, name, type];
+    NSMutableString *head = [NSMutableString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n%@\r\n", boundary, self.csrf];
+    for (NSString *key in fields)
+        [head appendFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"\r\n\r\n%@\r\n", boundary, key, fields[key]];
+    // (A name with quotes or line breaks would break the form: those go.)
+    NSString *fname = [[(filename.length ? filename : @"photo.jpg") componentsSeparatedByCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"\"\r\n\\/"]] componentsJoinedByString:@"_"];
+    [head appendFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"%@\"\r\nContent-Type: %@\r\n\r\n", boundary, name, fname, type];
     [body appendData:[head dataUsingEncoding:NSUTF8StringEncoding]];
     [body appendData:data];
     [body appendData:[[NSString stringWithFormat:@"\r\n--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
