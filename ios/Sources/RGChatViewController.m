@@ -209,6 +209,11 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgPolls, rgChannel;   // (1.9.0) a poll may be sent here; a channel
 @property (nonatomic, assign) long long rgStopPoll;      // the poll Stop's sheet asks about
 @property (nonatomic, assign) NSTimeInterval rgTypingAt; // (1.10.2) "typing..." last sent
+// 1.10.3: the floating date (the day of the messages at the top while
+// scrolling), its day row, and the message a tap on it went for.
+@property (nonatomic, strong) UIButton *rgFloatDate;
+@property (nonatomic, assign) NSInteger rgFloatRow;
+@property (nonatomic, assign) long long rgDayTarget;
 @property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
 @property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
@@ -656,6 +661,19 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     self.rgPinnedText = pinText;
     self.rgPinTitle = pinTitle;
     [self buildSearchStrip:view];
+    // 1.10.3: the floating date, the day line's look a little stronger.
+    UIButton *floatDate = [UIButton buttonWithType:UIButtonTypeCustom];
+    [floatDate setBackgroundImage:[RGFormat badgeImageWithColor:[RGTheme dark] ? [UIColor colorWithRed:60 / 255.0 green:76 / 255.0 blue:92 / 255.0 alpha:0.9]
+        : [UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.8]] forState:UIControlStateNormal];
+    floatDate.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [floatDate setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [floatDate setTitleColor:[UIColor colorWithWhite:1 alpha:0.6] forState:UIControlStateHighlighted];
+    floatDate.contentEdgeInsets = UIEdgeInsetsMake(3, 8, 3, 8);
+    floatDate.alpha = 0;
+    floatDate.hidden = YES;
+    [floatDate addTarget:self action:@selector(floatDateTapped) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:floatDate];
+    self.rgFloatDate = floatDate;
 
     // Swipe left to reply (0.4.1): only clearly sideways moves take over;
     // the table's scrolling waits until this one gives up.
@@ -1753,6 +1771,101 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return self.rgScrolling || self.rgTable.isDecelerating;
 }
 
+#pragma mark - floating date (1.10.3)
+
+// While the user scrolls: the day of the topmost message, under the
+// header (the table starts below the pinned / Now playing strips), unless
+// that day's own line is in view. It goes 1.2 s after the scrolling.
+- (void)updateFloatDate {
+    UITableView *t = self.rgTable;
+    CGFloat top = t.contentOffset.y + t.contentInset.top;
+    NSIndexPath *first = nil;
+    for (NSIndexPath *p in [t indexPathsForVisibleRows]) {
+        if (CGRectGetMaxY([t rectForRowAtIndexPath:p]) > top + 4) { first = p; break; }
+    }
+    NSInteger dayRow = NSNotFound;
+    if (first) {
+        for (NSInteger i = MIN(first.row, (NSInteger)self.rgRows.count - 1); i >= 0; i--) {
+            if ([self.rgRows[i][@"kind"] isEqual:@"day"]) { dayRow = i; break; }
+        }
+    }
+    BOOL show = dayRow != NSNotFound && [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:dayRow inSection:0]].origin.y < top - 2;
+    if (!show) { [self hideFloatDate:YES]; return; }
+    UIButton *b = self.rgFloatDate;
+    NSString *text = self.rgRows[dayRow][@"text"];
+    if (![[b titleForState:UIControlStateNormal] isEqualToString:text]) {
+        [b setTitle:text forState:UIControlStateNormal];
+        [b sizeToFit];
+    }
+    self.rgFloatRow = dayRow;
+    CGRect f = b.frame;
+    f.origin = CGPointMake(roundf((self.view.bounds.size.width - f.size.width) / 2), t.frame.origin.y + 6);
+    b.frame = f;
+    b.userInteractionEnabled = !self.rgPeek;
+    if (b.hidden || b.alpha < 1) {
+        b.hidden = NO;
+        [UIView animateWithDuration:0.15 animations:^{ b.alpha = 1; }];
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(fadeFloatDate) object:nil];
+    [self performSelector:@selector(fadeFloatDate) withObject:nil afterDelay:1.2 inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)fadeFloatDate {
+    UITableView *t = self.rgTable;
+    if (t.isDragging || t.isDecelerating) {   // (still moving: later)
+        [self performSelector:@selector(fadeFloatDate) withObject:nil afterDelay:0.6 inModes:@[NSRunLoopCommonModes]];
+        return;
+    }
+    [self hideFloatDate:NO];
+}
+
+- (void)hideFloatDate:(BOOL)now {
+    UIButton *b = self.rgFloatDate;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(fadeFloatDate) object:nil];
+    if (b.hidden) return;
+    if (now) { b.alpha = 0; b.hidden = YES; return; }
+    [UIView animateWithDuration:0.3 animations:^{ b.alpha = 0; } completion:^(BOOL done) { if (b.alpha == 0) b.hidden = YES; }];
+}
+
+// A tap: to the day's first messages. The loaded day line when it really
+// starts the day (a day before it is loaded, or nothing older); else the
+// server finds the day's first message (the whole chat only), opened
+// around it; else (a thread, or the chat's first day) the oldest loaded.
+- (void)floatDateTapped {
+    NSInteger row = self.rgFloatRow;
+    if (row == NSNotFound || row >= (NSInteger)self.rgRows.count) return;
+    NSDictionary *day = self.rgRows[row];
+    [self hideFloatDate:NO];
+    BOOL starts = !self.rgHasOlder;
+    for (NSInteger i = 0; i < row && !starts; i++) if (self.rgRows[i][@"msg"]) starts = YES;
+    if (starts || self.rgThread.length || !day[@"date"]) {
+        [self scrollToDayRow:row];
+        return;
+    }
+    NSDate *start = nil;
+    NSTimeInterval length = 0;
+    [[NSCalendar currentCalendar] rangeOfUnit:NSDayCalendarUnit startDate:&start interval:&length
+        forDate:[NSDate dateWithTimeIntervalSince1970:[day[@"date"] doubleValue]]];
+    long long from = (long long)[start timeIntervalSince1970];
+    NSString *sub = [NSString stringWithFormat:@"/day?start=%lld&end=%lld", from, from + (long long)length];
+    [[RGAPI shared] get:[self path:sub] done:^(NSInteger status, id json, NSString *error) {
+        long long first = [json isKindOfClass:[NSDictionary class]] ? [json[@"id"] longLongValue] : 0;
+        NSInteger now = [self.rgRows indexOfObject:day];
+        if (!first) {
+            if (now != NSNotFound) [self scrollToDayRow:now];
+            return;
+        }
+        self.rgDayTarget = first;
+        [self jumpTo:first];
+    }];
+}
+
+// The day line at the top of the list.
+- (void)scrollToDayRow:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)self.rgRows.count) return;
+    [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:YES];
+}
+
 - (void)scrollQuiet {
     self.rgScrolling = NO;
     [self runSettled];
@@ -1983,7 +2096,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             lastDay = day;
             // The day's last message ends its group (its avatar and tail).
             if (prevRow) prevRow[@"last"] = @YES;
-            [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:date] } mutableCopy]];
+            [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:date], @"date": @(date) } mutableCopy]];
             prev = nil;
             prevRow = nil;
         }
@@ -2078,6 +2191,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // The pinned bar follows where the user scrolls (1.2.0).
     if (scrollView.isDragging) self.rgPinLocked = NO;
     [self updatePin];
+    if (scrollView.isDragging || scrollView.isDecelerating) [self updateFloatDate];
     // Scrolled to the latest by hand: the reply trail is done.
     if (self.rgTrail.count && !self.rgAround && (scrollView.isDragging || scrollView.isDecelerating) && [self isAtBottom])
         [self.rgTrail removeAllObjects];
@@ -4122,6 +4236,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)jumpTo:(long long)messageId animated:(BOOL)animated {
     NSInteger row = [self rowOf:messageId];
+    if (row != NSNotFound && self.rgDayTarget == messageId) {
+        // (1.10.3) A day's first message: its day line at the top.
+        self.rgDayTarget = 0;
+        self.rgJumpTarget = 0;
+        if (self.rgSkeleton) [self dropSkeleton];
+        NSInteger dayRow = row > 0 && [self.rgRows[row - 1][@"kind"] isEqual:@"day"] ? row - 1 : row;
+        [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:dayRow inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:animated];
+        return;
+    }
     if (row != NSNotFound) {
         self.rgJumpTarget = 0;
         // Found behind the opening loader: shown right there.

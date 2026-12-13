@@ -2570,6 +2570,21 @@ function create(cfg, dir) {
 
     // About AROUND_LIMIT messages around messageId (oldest first), for
     // opening a chat at a message (replies, the pinned banner).
+    // 1.10.3, the floating date's tap: the id of the first message sent at
+    // or after `start` (unix seconds, the day's start on the phone) and
+    // before `end`, or 0. The whole chat only: getChatMessageByDate
+    // knows no topics or threads.
+    async firstOfDay(chatId, start, end) {
+      const prev = await client.invoke({ _: 'getChatMessageByDate', chat_id: chatId, date: start - 1 }).catch(function () { return null; });
+      if (!prev || !prev.id) return 0;
+      const r = await historyInvoke(chatId, null, prev.id, -3, 4).catch(function () { return { messages: [] }; });
+      let first = null;
+      for (const m of r.messages) {
+        if (m.id > prev.id && m.date >= start && (!first || m.id < first.id)) first = m;
+      }
+      return first && first.date < end ? first.id : 0;
+    },
+
     async getHistoryAround(chatId, messageId, thread) {
       const r = await historyInvoke(chatId, thread, messageId, -Math.floor(AROUND_LIMIT / 2), AROUND_LIMIT);
       const page = r.messages.slice();

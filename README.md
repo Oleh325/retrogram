@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.10.2**
+**Current version: 1.10.3**
 
 ## Features
 
@@ -80,6 +80,7 @@ light server-rendered HTML that works in Safari 6.
 - In the app, several Telegram accounts (up to 3): the menu lists the others under your profile (a tap switches) and Add Account; each keeps its own session and chats
 - Others see you online while the app or a chat page is open, "typing..." while you type and "sending a photo..." while one uploads; voice and video messages you haven't played are marked (a dot, a blue waveform) and playing them tells the sender
 - In the app, holding a chat's picture in the list peeks at it on a card over the blurred list, without marking anything read (a tap opens it); the hold menu has Mark as read / unread
+- In the app, the date floats at the top while a chat scrolls; a tap on it goes to that day's first messages
 - In the app, a chat's picture on its info opens all of a person's,
   group's or channel's pictures to swipe through
 - Chat list photo/video messages show a small thumbnail with the caption
@@ -364,6 +365,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.3 | In the app, the date floats at the top while a chat scrolls; a tap goes to that day's first messages |
 | 1.10.2 | Unplayed voice and video messages marked (blue waveform), played ones reported; online / typing / sending a photo shown to others; Peek (hold a chat's picture in the app's list); Mark as read / unread in the hold menu |
 | 1.10.1 | The app's sidebar scrolls; other accounts show their unread count |
 | 1.10.0 | Several accounts in the app (up to 3): switch in the sidebar, Add Account, each with its own session and kept chats |

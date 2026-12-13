@@ -1030,6 +1030,14 @@ their own session.
   RGChatListViewController.m: a card with the chat VC as its child,
   `rgPeek`: no send bar, no `readVisible` / `markSeen`); `/read-state` also for the website (204), `/lists` has
   `unread`.
+- **1.10.3 (app):** the floating date (`rgFloatDate`, `updateFloatDate`
+  while dragging / coasting: the day row above the topmost visible row,
+  shown when that row is above the screen, faded 1.2 s after). A tap:
+  the loaded day row if it starts the day (a message loaded before it,
+  or no older), else `GET /api/v1/chat/:id/day?start=&end=`
+  (`tg.firstOfDay`, `getChatMessageByDate` then the next message;
+  whole chats only) and `jumpTo:` with `rgDayTarget` (the day row at the
+  top, no flash). Day rows carry `date`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

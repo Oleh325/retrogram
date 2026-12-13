@@ -3,6 +3,20 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.3
+
+Floating date. (Needs server 1.10.3.)
+
+- While a chat scrolls and the day line of the messages at the top is
+  out of view, their date floats under the header (under the pinned and
+  Now playing strips; `rgFloatDate`, `updateFloatDate`), fading 1.2 s
+  after the scrolling stops. A tap goes to that day's first messages,
+  its day line at the top: the loaded line when it really starts the
+  day, else the server's `GET /api/v1/chat/:id/day?start=&end=` (the
+  day's start and end on the phone; `tg.firstOfDay`:
+  `getChatMessageByDate`, whole chats only) and the messages around it
+  (`rgDayTarget` in `jumpTo:`).
+
 ## 1.10.2
 
 Listened or not, our status, Peek, Mark as read. (Needs server 1.10.2.)

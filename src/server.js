@@ -1277,6 +1277,18 @@ app.get('/api/v1/chat/:id/around', async function (req, res) {
   });
 });
 
+// 1.10.3: the first message of a day (start / end: unix seconds, the day
+// on the phone), for the floating date's tap. { id } (0: none found, or
+// the chat's first day: the app goes to the top of what it has).
+app.get('/api/v1/chat/:id/day', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const start = parseInt(req.query.start, 10), end = parseInt(req.query.end, 10);
+  if (!(start > 0 && end > start && end - start <= 90000)) return res.status(400).json({ error: 'day', message: 'Which day?' });
+  const id = await c.tg.firstOfDay(c.chat.id, start, end).catch(function () { return 0; });
+  res.json({ id: id });
+});
+
 app.get('/api/v1/chat/:id/newer', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
