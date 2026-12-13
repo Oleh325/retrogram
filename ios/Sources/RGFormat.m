@@ -267,6 +267,15 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
 }
 
 + (UIImage *)sendButtonImage {
+    return [self roundButtonWith:@"send"];
+}
+
+// 1.10.7: while editing, a checkmark on the same button.
++ (UIImage *)editButtonImage {
+    return [self roundButtonWith:@"check"];
+}
+
++ (UIImage *)roundButtonWith:(NSString *)icon {
     CGFloat side = 34;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
@@ -285,8 +294,8 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
     CGContextSetLineWidth(c, 1);
     CGContextStrokeEllipseInRect(c, CGRectInset(r, 0.5, 0.5));
     // The plane, 18 pt, a little right of center (it points right).
-    UIImage *plane = [self icon:@"send" side:18 color:[UIColor whiteColor]];
-    [plane drawAtPoint:CGPointMake((side - 18) / 2 + 1, (side - 18) / 2)];
+    UIImage *plane = [self icon:icon side:18 color:[UIColor whiteColor]];
+    [plane drawAtPoint:CGPointMake((side - 18) / 2 + ([icon isEqualToString:@"send"] ? 1 : 0), (side - 18) / 2)];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return image;
@@ -305,6 +314,14 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         for (int i = 2; i < 12; i += 2) CGContextAddLineToPoint(c, pts[i], pts[i + 1]);
         CGContextClosePath(c);
         CGContextFillPath(c);
+    } else if ([name isEqualToString:@"check"]) {
+        // viewBox 24, stroke 3, round: M4.5 12.5l5 5L19.5 7
+        CGContextScaleCTM(c, side / 24, side / 24);
+        CGContextSetLineWidth(c, 3);
+        CGContextSetLineCap(c, kCGLineCapRound);
+        CGContextSetLineJoin(c, kCGLineJoinRound);
+        CGContextMoveToPoint(c, 4.5, 12.5); CGContextAddLineToPoint(c, 9.5, 17.5); CGContextAddLineToPoint(c, 19.5, 7);
+        CGContextStrokePath(c);
     } else if ([name isEqualToString:@"mute"]) {
         // viewBox 16: M2 5.5h2.6L8 2.5v11L4.6 10.5H2z, and an X (stroke 1.5)
         CGContextScaleCTM(c, side / 16, side / 16);

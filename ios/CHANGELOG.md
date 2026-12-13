@@ -3,6 +3,27 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.7
+
+Groups, and fixes. (Needs server 1.10.7.)
+
+- Add Members on a group's info (a plus and an outlined person beside it, centered): people and
+  bots from your chats, your contacts, and a search by name or
+  @username (people already in it left out); shown only where Telegram
+  lets you add people. Those who couldn't be added (their privacy
+  settings) are counted.
+- Seen By in the message menu, for our recent messages in small groups:
+  who read it, and when.
+- What we change on an older message (a vote, a reaction, an edit, a
+  transcript, a bot button, a pin) shows at once: it and the messages
+  around it are fetched again.
+- ↓ after jumping to a pin puts the pinned bar back on the latest pin.
+- A checkmark on the send button while editing.
+- In Select a tap selects (an album's photo on its own), and the
+  message menu never opens.
+- A more compact message menu: two buttons a row where their names
+  fit (a long one gets the whole row).
+
 ## 1.10.6
 
 Shared media, more. (Works with server 1.10.5.)

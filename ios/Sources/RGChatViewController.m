@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
+#import "RGViewers.h"
 #import "RGSaver.h"
 #import "RGOutbox.h"
 #import "RGFormat.h"
@@ -169,6 +170,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UILabel *rgSelectCount;
 @property (nonatomic, strong) UIButton *rgSelectDelete, *rgSelectForward;
 @property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
+@property (nonatomic, assign) NSTimeInterval rgSelectTapAt;   // 1.10.7
 @property (nonatomic, strong) UIBarButtonItem *rgHeaderItem;
 @property (nonatomic, assign) BOOL rgSelectBusy;
 // Selecting by sliding (1.6.1): the row the hold started on, whether the
@@ -901,6 +903,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)jumpTapped {
+    // (1.10.7: the pinned bar follows the screen again, stepping after a
+    // pin's tap is over; going to the latest, it shows the latest pin.)
+    self.rgPinLocked = NO;
     // Back along the reply trail first (0.9.4 on the website): 3 → 2 → 1.
     if (self.rgTrail.count) {
         long long back = [[self.rgTrail lastObject] longLongValue];
@@ -908,6 +913,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         [self jumpTo:back];
         return;
     }
+    if (self.rgPins.count > 1 && self.rgPinShown) [self showPin:0];
     if (self.rgAround) { [self goLatest]; return; }
     [self scrollToBottom:YES];
 }
@@ -2347,6 +2353,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             return;
         }
         [self load:YES];
+        [self recheck:[mid longLongValue]];
     }];
 }
 
@@ -2668,6 +2675,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             for (NSMutableDictionary *a in attachments) [[RGOutbox shared] drop:a];
         }
         [self apply:json];
+        if (edit) [self recheck:modeIdBefore];
         // The draft saved while typing goes now (Telegram kept it after
         // sending: the chat list said "Draft:" after leaving an empty box).
         [self saveDraft];
@@ -3306,7 +3314,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)serviceTapped:(UITapGestureRecognizer *)tap {
-    if (self.rgSelecting || self.rgPeek) return;
+    // (1.10.7: this tap won over the select one, so in Select it picks.)
+    if (self.rgSelecting) { [self selectTapped:tap]; return; }
+    if (self.rgPeek) return;
     CGPoint p = [tap locationInView:self.rgTable];
     NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
     if (!path || path.row >= (NSInteger)self.rgRows.count) return;
@@ -3423,6 +3433,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             else { p[@"sent"] = @YES; self.rgPendingReactions[pendingKey] = p; }
         }
         if (status >= 300 || status == 0) { [self tell:error ?: @"Couldn't react."]; [self load:YES]; return; }
+        [self recheck:messageId];
         // (1.4.4: the answer has the message's reactions as Telegram's
         // library has them now, ours with Premium included; ours still not
         // in them are laid over until an answer has them, or 10 s pass:
@@ -3504,6 +3515,15 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     }
     NSDictionary *row = self.rgRows[indexPath.row];
     if (![row[@"kind"] isEqualToString:@"msg"]) return;
+    // (1.10.7: in Select a tap only picks; the table's own selection still
+    // came through now and then, and the menu opened.)
+    if (self.rgSelecting) {
+        [tableView deselectRowAtIndexPath:indexPath animated:NO];
+        // (No recognizer took the tap: the row itself is picked.)
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (now - self.rgSelectTapAt >= 0.2) { self.rgSelectTapAt = now; [self selectAt:CGPointMake(NAN, NAN) path:indexPath]; }
+        return;
+    }
     // (The second tap of a double one selects the row too: no menu then.)
     if ([NSDate timeIntervalSinceReferenceDate] - self.rgDoubleTapAt < 0.5) return;
     if (![RGTheme quickReaction].length || [row[@"msg"][@"uid"] isKindOfClass:[NSString class]]) { [self openMenu:row[@"msg"]]; return; }
@@ -3518,7 +3538,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)openWaitingMenu {
     NSDictionary *m = self.rgMenuWaiting;
     self.rgMenuWaiting = nil;
-    if (m) [self openMenu:m];
+    if (m && !self.rgSelecting) [self openMenu:m];
 }
 
 - (void)doubleTapped:(UITapGestureRecognizer *)g {
@@ -3731,6 +3751,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self layoutForKeyboard];
     if (atBottom) [self scrollToBottom:NO];
     self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? @"Add a comment" : @"Message";
+    // (1.10.7: a checkmark while editing.)
+    BOOL edit = [self.rgMode isEqualToString:@"edit"];
+    [self.rgSend setImage:edit ? [RGFormat editButtonImage] : [RGFormat sendButtonImage] forState:UIControlStateNormal];
+    self.rgSend.accessibilityLabel = edit ? @"Save" : @"Send";
 }
 
 - (void)cancelMode {
@@ -3821,6 +3845,54 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (mid && text.length) [self pollRequest:mid action:@"add" fields:@{ @"text": text } failure:@"Couldn't add it."];
 }
 
+// 1.10.7: after we changed a message (a vote, an edit, a transcript, a
+// bot button...), it and two messages on each side are asked for again
+// (`/messages?ids=`) and replaced where they are: refreshes only cover the
+// newest 100, so an older one stayed as it was. Again 1.5 s later, for
+// what Telegram finishes a moment after answering.
+- (void)recheck:(long long)mid {
+    if (!mid) return;
+    [self recheckNow:@(mid)];
+    [self performSelector:@selector(recheckNow:) withObject:@(mid) afterDelay:1.5];
+}
+
+- (void)recheckNow:(NSNumber *)target {
+    long long mid = [target longLongValue];
+    NSArray *ms = self.rgMessages;
+    NSUInteger at = NSNotFound;
+    for (NSUInteger i = 0; i < ms.count; i++) {
+        if ([ms[i] isKindOfClass:[NSDictionary class]] && [ms[i][@"id"] longLongValue] == mid) { at = i; break; }
+    }
+    NSMutableArray *ids = [NSMutableArray arrayWithObject:@(mid)];
+    if (at != NSNotFound) {
+        NSUInteger from = at >= 2 ? at - 2 : 0, to = MIN(ms.count, at + 3);
+        for (NSUInteger i = from; i < to; i++) {
+            long long other = [ms[i] isKindOfClass:[NSDictionary class]] ? [ms[i][@"id"] longLongValue] : 0;
+            if (other && other != mid) [ids addObject:@(other)];
+        }
+    }
+    NSString *path = [self path:[@"/messages?ids=" stringByAppendingString:[ids componentsJoinedByString:@","]]];
+    __weak RGChatViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGChatViewController *me = weakSelf;
+        if (!me || status != 200 || ![json isKindOfClass:[NSDictionary class]]) return;
+        NSMutableDictionary *fresh = [NSMutableDictionary dictionary];
+        for (NSDictionary *m in [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[])
+            if ([m isKindOfClass:[NSDictionary class]] && [m[@"id"] longLongValue]) fresh[@([m[@"id"] longLongValue])] = m;
+        NSSet *gone = [NSSet setWithArray:[json[@"gone"] isKindOfClass:[NSArray class]] ? json[@"gone"] : @[]];
+        NSMutableArray *list = [NSMutableArray arrayWithCapacity:me.rgMessages.count];
+        BOOL changed = NO;
+        for (NSDictionary *m in me.rgMessages) {
+            NSNumber *key = [m isKindOfClass:[NSDictionary class]] ? @([m[@"id"] longLongValue]) : nil;
+            if (key && [gone containsObject:key]) { changed = YES; continue; }
+            NSDictionary *now = key ? fresh[key] : nil;
+            if (now && ![now isEqual:m]) { [list addObject:now]; changed = YES; }
+            else [list addObject:m];
+        }
+        if (changed) [me showMessages:list];
+    }];
+}
+
 // POST /api/v1/chat/:id/poll/:mid/<action>; the chat refreshes after it.
 - (void)pollRequest:(long long)mid action:(NSString *)action fields:(NSDictionary *)fields failure:(NSString *)failure {
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/poll/%lld/%@", self.rgChatId, mid, action];
@@ -3833,6 +3905,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             [me tell:error ?: failure];
         }
         [me load:YES];
+        [me recheck:mid];
     }];
 }
 
@@ -3874,6 +3947,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)openMenu:(NSDictionary *)m {
+    if (self.rgSelecting) return;   // (1.10.7: taps only pick then)
     if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
     if (!mid || self.rgMenuLoading) return;   // (still sending)
@@ -3892,6 +3966,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (shown || !props) return;
         shown = YES;
         self.rgMenuLoading = NO;
+        if (self.rgSelecting) return;   // (Select started meanwhile)
         [self showMenu:m props:props reactions:reactions error:propsError status:propsStatus];
     };
     void (^ready)(void) = ^{
@@ -3943,6 +4018,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (pollData && [pollData[@"canVoters"] boolValue]) [actions addObject:[pollData[@"quiz"] boolValue] ? @"Quiz Results" : @"Poll Results"];
     if ([pollProps[@"retract"] boolValue]) [actions addObject:@"Retract Vote"];
     if ([pollProps[@"stop"] boolValue]) [actions addObject:[pollProps[@"quiz"] boolValue] ? @"Stop Quiz" : @"Stop Poll"];
+    if ([p[@"viewers"] boolValue]) [actions addObject:@"Seen By"];   // (1.10.7)
     if ([m[@"id"] longLongValue]) [actions addObject:@"Select"];   // (1.6.0)
     // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
     if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
@@ -4000,6 +4076,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             destructiveButtonTitle:title otherButtonTitles:nil];
         sheet.tag = kStopPollSheet;
         [sheet showInView:self.view];
+        return;
+    }
+    if ([title isEqualToString:@"Seen By"]) {
+        RGViewersViewController *vc = [[RGViewersViewController alloc] initWithChat:self.rgChatId message:[m[@"id"] longLongValue]];
+        [self.navigationController pushViewController:vc animated:YES];
         return;
     }
     if ([title isEqualToString:@"Select"]) [self startSelecting:m];
@@ -4087,6 +4168,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             return;
         }
         [self load:YES];
+        [self recheck:[m[@"id"] longLongValue]];
     }];
 }
 
@@ -4133,6 +4215,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // the list has Delete and Forward. Cancel (the header) ends it.
 - (void)startSelecting:(NSDictionary *)m {
     if (self.rgSelecting) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(openWaitingMenu) object:nil];
+    self.rgMenuWaiting = nil;
     [self.rgInput resignFirstResponder];
     [self closeStickers:NO];
     [self showSuggestions:nil];
@@ -4290,14 +4374,23 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)selectTapped:(UITapGestureRecognizer *)g {
     if (!self.rgSelecting) return;
+    // (Two recognizers may both bring the same tap: once only.)
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - self.rgSelectTapAt < 0.2) return;
+    self.rgSelectTapAt = now;
     CGPoint p = [g locationInView:self.rgTable];
-    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
+    [self selectAt:p path:[self.rgTable indexPathForRowAtPoint:p]];
+}
+
+// A tap's row (and the album photo under p, when p is known) picked or
+// unpicked.
+- (void)selectAt:(CGPoint)p path:(NSIndexPath *)path {
     if (!path || path.row >= (NSInteger)self.rgRows.count) return;
     NSArray *ids = [RGMessageCell selectableIds:self.rgRows[path.row]];
     if (!ids.count) return;
     // A photo of an album: just that one (the circle at the left: all).
     UITableViewCell *cell = [self.rgTable cellForRowAtIndexPath:path];
-    long long tile = [cell isKindOfClass:[RGMessageCell class]] ? [(RGMessageCell *)cell tileMessageAt:[self.rgTable convertPoint:p toView:cell]] : 0;
+    long long tile = !isnan(p.x) && [cell isKindOfClass:[RGMessageCell class]] ? [(RGMessageCell *)cell tileMessageAt:[self.rgTable convertPoint:p toView:cell]] : 0;
     NSMutableArray *picked = [NSMutableArray array];
     if (tile) [picked addObject:@(tile)];
     else for (id n in ids) [picked addObject:@([n longLongValue])];
@@ -4861,6 +4954,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (!mid) return;
     NSDictionary *fields = @{ @"msg": @(mid), @"row": button[@"row"] ?: @0, @"col": button[@"col"] ?: @0 };
     [[RGAPI shared] post:[self path:@"/button"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        [self recheck:mid];
         if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: @"The bot didn't answer."]; return; }
         NSString *url = [json[@"url"] isKindOfClass:[NSString class]] ? json[@"url"] : @"";
         NSString *text = [json[@"text"] isKindOfClass:[NSString class]] ? json[@"text"] : @"";

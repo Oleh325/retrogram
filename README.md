@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.10.6**
+**Current version: 1.10.7**
 
 ## Features
 
@@ -105,6 +105,7 @@ light server-rendered HTML that works in Safari 6.
   and Delete (only what Telegram allows for it); swipe left to reply; hold to
   select and copy text
 - Forward to chats you can post in, with an optional comment
+- In the app, groups' info has Add Members (people and bots from your chats, contacts, or anyone found by name or @username, where Telegram lets you add people), and the message menu has Seen By for our recent messages in small groups (who read it, and when)
 - In the app, Select (in the message menu, or holding a message) picks up to 100 messages (an album's photos one by one too) to forward together or delete (for everyone and / or for you, where Telegram allows); the message box grows to several lines (Return adds a line, the Send button sends), and selected text can be formatted before sending (Format: bold, italic, underline, strikethrough, spoiler, monospace, links), also when editing
 - In the app, messages sent without a connection wait on the phone with a clock and go once it's back (also after the app was closed), and photos and videos keep uploading after you leave the chat
 - Pinned messages: the bar at the top of a chat steps through all the pins (the one closest above where you are; a tap goes there, then shows the one before), and its pin icon opens a page with all of them as bubbles
@@ -369,6 +370,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.7 | Groups: Add Members on a group's info (people and bots from your chats, contacts, and a search by name or @username; where you may add people), Seen By in the message menu (who read our message in a small group, and when); fixes: what we change on older messages (votes, reactions, edits, transcripts, bot buttons) shows at once, ↓ puts the pinned bar back on the latest pin, a checkmark instead of Send while editing, in Select a tap selects (never the message menu); a more compact message menu (two buttons a row) |
 | 1.10.6 | Shared media: Save Image / Go to Message when holding a photo in its viewer, selecting in the media lists (Delete / Save / Forward), Save in a chat's Select for photos and videos |
 | 1.10.5 | Chat extras: double-tap quick reaction, bot keyboards and buttons, transcribing voice and video messages (Premium), hidden topics on pull, unplayed dot on video messages |
 | 1.10.4 | Fixes: message times lower, "last seen" in the phone's time zone in the app, pull to refresh really reloads, download arrows on voice and music, emoji pictures in topics, tappable names in service lines, bare video messages in channels, @ / ♥ in topics, quicker reaction list, menu over Now playing, reacting doesn't stop a video message, mentions on screen lit and counted |

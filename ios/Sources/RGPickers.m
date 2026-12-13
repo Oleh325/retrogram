@@ -330,7 +330,26 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
     destructive:(NSString *)destructive picked:(void (^)(NSString *))picked reacted:(void (^)(NSDictionary *))reacted {
     NSMutableArray *all = [actions mutableCopy];
     if (destructive) [all addObject:destructive];
-    CGFloat listH = (reactions.count ? kRowH + kGap : 0) + all.count * (kButtonH + kGap) - kGap;
+    // 1.10.7: two buttons a row where both titles fit half the width
+    // (a long one gets the whole row), so the menu is about half as tall.
+    CGFloat full = view.bounds.size.width - 40, half = floorf((full - kGap) / 2);
+    UIFont *font = [UIFont boldSystemFontOfSize:19];
+    NSMutableArray *frames = [NSMutableArray array];
+    CGFloat y0 = reactions.count ? kRowH + kGap : 0, rowY = y0;
+    for (NSUInteger i = 0; i < all.count; ) {
+        BOOL fits = [all[i] sizeWithFont:font].width <= half - 16;
+        BOOL nextFits = i + 1 < all.count && [all[i + 1] sizeWithFont:font].width <= half - 16;
+        if (fits && nextFits) {
+            [frames addObject:[NSValue valueWithCGRect:CGRectMake(20, rowY, half, kButtonH)]];
+            [frames addObject:[NSValue valueWithCGRect:CGRectMake(20 + full - half, rowY, half, kButtonH)]];
+            i += 2;
+        } else {
+            [frames addObject:[NSValue valueWithCGRect:CGRectMake(20, rowY, full, kButtonH)]];
+            i += 1;
+        }
+        rowY += kButtonH + kGap;
+    }
+    CGFloat listH = all.count ? rowY - kGap : MAX(y0 - kGap, 0);
     // Cancel below a gap, and the list scrolls when it doesn't fit.
     CGFloat maxList = view.bounds.size.height - 40 - kTop - 16 - kButtonH - kTop;
     CGFloat shownH = MIN(listH, maxList);
@@ -351,7 +370,7 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
     list.alwaysBounceVertical = listH > shownH;
     list.indicatorStyle = UIScrollViewIndicatorStyleWhite;
     [menu addSubview:list];
-    CGFloat y = 0, w = menu.bounds.size.width;
+    CGFloat w = menu.bounds.size.width;
     if (reactions.count) {
         // The most used ones (Telegram lists them first), and > for all.
         UIImageView *box = [[UIImageView alloc] initWithFrame:CGRectMake(20, 0, w - 40, kRowH)];
@@ -380,15 +399,15 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
             [box addSubview:arrow];
         }
         [list addSubview:box];
-        y += kRowH + kGap;
     }
     for (NSUInteger i = 0; i < all.count; i++) {
         BOOL red = destructive && i == all.count - 1;
-        UIButton *b = glossButton(all[i], red ? RGGlossRed : RGGlossWhite, CGRectMake(20, y, w - 40, kButtonH));
+        CGRect f = [frames[i] CGRectValue];
+        UIButton *b = glossButton(all[i], red ? RGGlossRed : RGGlossWhite, f);
+        b.autoresizingMask = UIViewAutoresizingNone;
         b.tag = i;
         [b addTarget:menu action:@selector(actionTapped:) forControlEvents:UIControlEventTouchUpInside];
         [list addSubview:b];
-        y += kButtonH + kGap;
     }
     [o cancelAt:kTop + shownH + 16];
     [o open];

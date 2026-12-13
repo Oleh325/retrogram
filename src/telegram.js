@@ -932,6 +932,7 @@ function create(cfg, dir) {
   // A group's members (user ids), for @ suggestions by name (1.4.0): a
   // basic group's all, a supergroup's 200 most recent. Kept 10 minutes.
   const memberLists = new Map();
+  const offeredMembers = new Set();   // 1.10.7: who Add Members offered
   async function memberIds(chatId) {
     const hit = memberLists.get(chatId);
     if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ids;
@@ -1116,6 +1117,90 @@ function create(cfg, dir) {
         const u = users.get(id);
         return u && !u.deleted ? { id: id, name: u.name, photo: u.photo, accent: u.accent } : null;
       }).filter(Boolean).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    },
+
+    // 1.10.7: may we add members here? The owner, admins with the right,
+    // and members of a group whose permissions let them (not channels).
+    canAddMembers(chat) {
+      const s = memberStatus(chat);
+      const t = chat.type || {};
+      if (!s || (t._ !== 'chatTypeBasicGroup' && t._ !== 'chatTypeSupergroup')) return false;
+      if (s._ === 'chatMemberStatusCreator') return !!s.is_member;
+      if (s._ === 'chatMemberStatusAdministrator') return !!(s.rights && s.rights.can_invite_users);
+      if (t.is_channel) return false;
+      const perms = chat.permissions || {};
+      if (s._ === 'chatMemberStatusMember') return !!perms.can_invite_users;
+      if (s._ === 'chatMemberStatusRestricted') return !!(s.is_member && s.permissions && s.permissions.can_invite_users && perms.can_invite_users);
+      return false;
+    },
+
+    // 1.10.7: who may be added to a group: people and bots from our chats
+    // (the most recent first), then contacts, and with a query also
+    // Telegram's search (names, @usernames); members we know are left out.
+    // [{ id, name, accent, photo, username, bot }]. Only these may be
+    // added afterwards (offeredMembers).
+    async memberCandidates(chat, query) {
+      const q = String(query || '').trim().toLowerCase().replace(/^@/, '');
+      const ids = [];
+      const add = function (id) { if (id && ids.indexOf(id) === -1) ids.push(id); };
+      const userOf = function (c) { return c && c.type && c.type._ === 'chatTypePrivate' ? c.type.user_id : 0; };
+      if (q) {
+        (await this.searchChats(q, 30)).forEach(function (c) { add(userOf(c)); });
+        if (q.length >= 3) {
+          const r = await client.invoke({ _: 'searchPublicChats', query: q }).catch(function () { return { chat_ids: [] }; });
+          r.chat_ids.forEach(function (id) { add(userOf(chats.get(id))); });
+        }
+      }
+      this.getChats(400).forEach(function (c) { add(userOf(c)); });
+      (await this.contacts()).forEach(function (c) { add(c.id); });
+      const inIt = new Set(await memberIds(chat.id));
+      const out = [];
+      ids.forEach(function (id) {
+        const u = users.get(id);
+        if (!u || u.deleted || id === myId || inIt.has(id)) return;
+        if (q) {
+          const name = u.name.toLowerCase();
+          const hit = name.indexOf(q) === 0 || name.indexOf(' ' + q) !== -1 || (u.username && u.username.toLowerCase().indexOf(q) === 0);
+          if (!hit) return;
+        }
+        offeredMembers.add(id);
+        out.push({ id: id, name: u.name, accent: u.accent, photo: u.photo, username: u.username, bot: u.isBot });
+      });
+      while (offeredMembers.size > 3000) offeredMembers.delete(offeredMembers.values().next().value);
+      return out.slice(0, 300);
+    },
+
+    // 1.10.7: adds people offered by memberCandidates (never others) to
+    // a group. { added, failed } (failed: privacy settings, already in...).
+    async addMembers(chat, userIds) {
+      if (!this.canAddMembers(chat)) throw new UserError('You can\u2019t add members here.');
+      const ids = userIds.filter(function (id) { return offeredMembers.has(id); }).slice(0, 50);
+      if (!ids.length) throw new UserError('Pick the people to add.');
+      countAction();
+      let failed = 0;
+      if ((chat.type || {})._ === 'chatTypeSupergroup') {
+        const r = await client.invoke({ _: 'addChatMembers', chat_id: chat.id, user_ids: ids });
+        failed = r && r.failed_to_add_members ? r.failed_to_add_members.length : 0;
+      } else {
+        for (const id of ids) {
+          try {
+            const r = await client.invoke({ _: 'addChatMember', chat_id: chat.id, user_id: id, forward_limit: 0 });
+            if (r && r.failed_to_add_members && r.failed_to_add_members.length) failed++;
+          } catch (err) { failed++; }
+        }
+      }
+      return { added: ids.length - failed, failed: failed };
+    },
+
+    // 1.10.7: who read our message in a small group, and when (Telegram
+    // tells it only for recent messages): [{ id, name, accent, photo, date }],
+    // the latest first.
+    async messageViewers(chatId, messageId) {
+      const r = await client.invoke({ _: 'getMessageViewers', chat_id: chatId, message_id: messageId });
+      return (r.viewers || []).map(function (v) {
+        const u = users.get(v.user_id) || {};
+        return { id: v.user_id, name: u.name || 'Deleted Account', accent: u.accent, photo: u.photo, date: v.view_date };
+      }).sort(function (a, b) { return b.date - a.date; });
     },
 
     // Creates a group with these members (may be none). Returns { chatId,
@@ -2013,6 +2098,17 @@ function create(cfg, dir) {
       } catch (err) {
         return null;
       }
+    },
+
+    // 1.10.7: these messages as TDLib has them now (null: gone). Throws
+    // when Telegram can't be asked (nothing is known then).
+    async messagesById(chatId, ids) {
+      const r = await client.invoke({ _: 'getMessages', chat_id: chatId, message_ids: ids });
+      return ids.map(function (id, i) {
+        const m = (r.messages || [])[i] || null;
+        if (m) notePoll(chatId, m);
+        return m;
+      });
     },
 
     // One message, or null if it's not available.

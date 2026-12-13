@@ -1095,6 +1095,31 @@ their own session.
   hold starts it; the navigation controller's toolbar: Delete via
   `/props` + `/delete`, Save, Forward like the chat's; ticks on tiles,
   checkmarks on rows; the toolbar hides when the screen goes).
+- **1.10.7 (groups, fixes):** `GET /api/v1/chat/:id/messages?ids=`
+  (`tg.messagesById`: { messages, gone }) -> the app's `recheck:`
+  (the message and two on each side, now and 1.5 s later, replaced in
+  place) after votes, reactions, edits, transcripts, bot buttons and
+  pins: refreshes only cover the newest 100. `canAdd` on the info
+  (`tg.canAddMembers`: owner, admins with `can_invite_users`, members
+  when the group's permissions allow; not channels' members), GET
+  `/members/candidates?q=` (`tg.memberCandidates`: private chats of
+  the list, most recent first, contacts, with a query `searchChats` +
+  `searchPublicChats`; known members left out; bots too), POST
+  `/members/add` (`tg.addMembers`: only ids the candidates offered this
+  session, `offeredMembers`; at most 50, one action; `addChatMembers`
+  in supergroups, `addChatMember` each in basic groups) ->
+  `RGCreateViewController initAddingTo:except:` (search asks the
+  server after 0.4 s; the info row: `addPersonImage:`, a plus then an outlined person,
+  centered with the words).
+  `/msg/:mid` has `viewers` (`can_get_viewers`), GET
+  `/msg/:mid/viewers` (`getMessageViewers`) -> `RGViewersViewController`
+  (Seen By). ↓ unlocks the pinned bar (`rgPinLocked`) and shows the
+  latest pin; the send button shows `[RGFormat editButtonImage]` (a
+  checkmark) while editing; in Select `openMenu:` and the waiting menu
+  do nothing, and a tap picks through whichever recognizer gets it
+  (`selectTap`, the service-name tap, else `didSelectRow`; once,
+  `rgSelectTapAt`, `selectAt:path:`). `RGMessageMenu` lays buttons two
+  a row where both titles fit half the width.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

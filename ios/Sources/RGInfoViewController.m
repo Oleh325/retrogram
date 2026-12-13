@@ -2,6 +2,7 @@
 #import "RGEmojiLabel.h"
 #import "RGChatViewController.h"
 #import "RGForwardViewController.h"
+#import "RGCreateViewController.h"
 #import "RGPhotoViewer.h"
 #import "RGSaver.h"
 #import "RGAPI.h"
@@ -218,6 +219,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     }
 
     NSArray *members = [i[@"memberList"] isKindOfClass:[NSArray class]] ? i[@"memberList"] : @[];
+    // 1.10.7: Add Members (where we may), atop the members.
+    if ([i[@"canAdd"] boolValue]) [sections addObject:@{ @"rows": @[ @{ @"kind": @"add", @"text": @"Add Members" } ] }];
     if (members.count) {
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *m in members) [rows addObject:@{ @"kind": @"member", @"member": m }];
@@ -226,6 +229,32 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     }
     self.rgSections = sections;
     [self.tableView reloadData];
+}
+
+// 1.10.7: Add Members' icon, 30 x 24: a plus, then an outlined head
+// and shoulders to its right.
++ (UIImage *)addPersonImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 24), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [color setStroke];
+    CGContextSetLineWidth(c, 1.8);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+    CGContextMoveToPoint(c, 5.5, 7); CGContextAddLineToPoint(c, 5.5, 16);
+    CGContextMoveToPoint(c, 1, 11.5); CGContextAddLineToPoint(c, 10, 11.5);
+    CGContextStrokePath(c);
+    CGContextStrokeEllipseInRect(c, CGRectMake(15.5, 2.5, 8, 8));
+    UIBezierPath *body = [UIBezierPath bezierPath];
+    [body moveToPoint:CGPointMake(12.5, 21.5)];
+    [body addCurveToPoint:CGPointMake(19.5, 13.5) controlPoint1:CGPointMake(12.5, 16.5) controlPoint2:CGPointMake(15.5, 13.5)];
+    [body addCurveToPoint:CGPointMake(26.5, 21.5) controlPoint1:CGPointMake(23.5, 13.5) controlPoint2:CGPointMake(26.5, 16.5)];
+    [body closePath];
+    body.lineWidth = 1.8;
+    body.lineJoinStyle = kCGLineJoinRound;
+    [body stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
 }
 
 #pragma mark - table
@@ -307,6 +336,30 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         }
         return cell;
     }
+    if ([kind isEqual:@"add"]) {
+        // 1.10.7: the icon (a plus, then a person) and the words, centered
+        // together like the other buttons.
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        UIView *box = [[UIView alloc] init];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[RGInfoViewController addPersonImage:buttonBlue()]];
+        UILabel *label = [[UILabel alloc] init];
+        label.text = r[@"text"];
+        label.font = cell.textLabel.font;   // (the other buttons' font)
+        label.textColor = buttonBlue();
+        label.backgroundColor = [UIColor clearColor];
+        [label sizeToFit];
+        CGFloat h = 44, gap = 8;
+        icon.frame = CGRectMake(0, roundf((h - 24) / 2), 30, 24);
+        label.frame = CGRectMake(30 + gap, roundf((h - label.bounds.size.height) / 2), label.bounds.size.width, label.bounds.size.height);
+        box.frame = CGRectMake(0, 0, CGRectGetMaxX(label.frame), h);
+        [box addSubview:icon];
+        [box addSubview:label];
+        box.center = CGPointMake(roundf(CGRectGetMidX(cell.contentView.bounds)), roundf(h / 2));
+        box.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+        box.userInteractionEnabled = NO;
+        [cell.contentView addSubview:box];
+        return cell;
+    }
     if ([kind isEqual:@"common"]) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = r[@"text"];
@@ -336,6 +389,14 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         [self.navigationController pushViewController:[[RGSharedViewController alloc] initWithChat:self.rgChat type:r[@"type"] title:r[@"text"]] animated:YES];
     } else if ([kind isEqual:@"common"]) {
         [self.navigationController pushViewController:[[RGCommonChatsViewController alloc] initWithChat:self.rgChat] animated:YES];
+    } else if ([kind isEqual:@"add"]) {
+        NSMutableSet *inIt = [NSMutableSet set];
+        for (NSDictionary *m in [self.rgInfo[@"memberList"] isKindOfClass:[NSArray class]] ? self.rgInfo[@"memberList"] : @[])
+            if ([m isKindOfClass:[NSDictionary class]]) [inIt addObject:@([m[@"id"] longLongValue])];
+        RGCreateViewController *vc = [[RGCreateViewController alloc] initAddingTo:[self.rgChat[@"id"] longLongValue] except:inIt];
+        __weak RGInfoViewController *weakSelf = self;
+        vc.onAdded = ^{ [weakSelf load]; };
+        [self.navigationController pushViewController:vc animated:YES];
     } else if ([kind isEqual:@"member"]) {
         NSDictionary *m = r[@"member"];
         [RGInfoViewController openSender:@{ @"senderId": m[@"id"] ?: @0 } from:self];

@@ -16,6 +16,9 @@ enum { kNameSection, kSecondSection, kContactsSection };
 @property (nonatomic, strong) NSMutableOrderedSet *rgPicked;   // user ids
 @property (nonatomic, assign) NSInteger rgState;        // 0 loading, 1 loaded, 2 failed
 @property (nonatomic, assign) BOOL rgCreating;
+@property (nonatomic, assign) long long rgAddTo;        // 1.10.7: adding members to this chat
+@property (nonatomic, strong) NSSet *rgExcept;          // its members we know
+@property (nonatomic, assign) NSInteger rgLoadSeq;
 @property (nonatomic, weak) UILabel *rgMembersTitle;   // "Members · N selected"
 @end
 
@@ -27,6 +30,15 @@ enum { kNameSection, kSecondSection, kContactsSection };
         _rgPicked = [NSMutableOrderedSet orderedSet];
         _rgContacts = _rgShown = @[];
         self.title = channel ? @"New Channel" : @"New Group";
+    }
+    return self;
+}
+
+- (id)initAddingTo:(long long)chatId except:(NSSet *)memberIds {
+    if ((self = [self initChannel:NO])) {
+        _rgAddTo = chatId;
+        _rgExcept = memberIds ?: [NSSet set];
+        self.title = @"Add Members";
     }
     return self;
 }
@@ -46,7 +58,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Create"
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:self.rgAddTo ? @"Add" : @"Create"
         style:UIBarButtonItemStyleDone target:self action:@selector(create)];
     self.rgName = [self field:self.rgChannel ? @"Channel name" : @"Group name"];
     self.rgName.autocapitalizationType = UITextAutocapitalizationTypeSentences;
@@ -63,20 +75,47 @@ enum { kNameSection, kSecondSection, kContactsSection };
     self.rgSearch = [self field:@"Search contacts"];
     self.rgSearch.autocorrectionType = UITextAutocorrectionTypeNo;
     self.rgSearch.returnKeyType = UIReturnKeyDone;
-    [self.rgSearch addTarget:self action:@selector(filter) forControlEvents:UIControlEventEditingChanged];
+    [self.rgSearch addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+    if (self.rgAddTo) self.rgSearch.placeholder = @"Search people and bots";
     [self loadContacts];
 }
 
 - (void)loadContacts {
-    self.rgState = 0;
-    [[RGAPI shared] get:@"/api/v1/contacts" done:^(NSInteger status, id json, NSString *error) {
-        NSArray *list = [json isKindOfClass:[NSDictionary class]] ? json[@"contacts"] : nil;
+    if (!(self.rgAddTo && self.rgState == 1)) self.rgState = 0;   // (a search keeps the rows meanwhile)
+    // (1.10.7: adding members, everyone who may be added: people and bots
+    // from the chats, contacts, and with a search Telegram's results.)
+    NSString *path = @"/api/v1/contacts";
+    if (self.rgAddTo) {
+        NSString *q = [self.rgSearch.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+        path = [NSString stringWithFormat:@"/api/v1/chat/%lld/members/candidates?q=%@", self.rgAddTo,
+            [q stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: @""];
+    }
+    NSInteger seq = ++self.rgLoadSeq;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        if (seq != self.rgLoadSeq) return;   // (a newer search's)
+        NSArray *list = [json isKindOfClass:[NSDictionary class]] ? json[self.rgAddTo ? @"people" : @"contacts"] : nil;
         if (![list isKindOfClass:[NSArray class]]) {
             self.rgState = 2;
             [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:kContactsSection] withRowAnimation:UITableViewRowAnimationNone];
             return;
         }
         self.rgState = 1;
+        // (Picked ones a search no longer finds stay listed, ticked.)
+        if (self.rgAddTo && self.rgPicked.count) {
+            NSMutableArray *with = [list mutableCopy];
+            NSMutableSet *have = [NSMutableSet set];
+            for (NSDictionary *c in list) if ([c isKindOfClass:[NSDictionary class]]) [have addObject:@([c[@"id"] longLongValue])];
+            for (NSDictionary *c in self.rgContacts) {
+                NSNumber *uid = [c isKindOfClass:[NSDictionary class]] ? @([c[@"id"] longLongValue]) : nil;
+                if (uid && [self.rgPicked containsObject:c[@"id"]] && ![have containsObject:uid]) [with insertObject:c atIndex:0];
+            }
+            list = with;
+        }
+        if (self.rgAddTo) {
+            NSMutableArray *left = [NSMutableArray array];
+            for (NSDictionary *c in list) if ([c isKindOfClass:[NSDictionary class]] && ![self.rgExcept containsObject:@([c[@"id"] longLongValue])]) [left addObject:c];
+            list = left;
+        }
         self.rgContacts = list;
         [self filter];
     }];
@@ -84,6 +123,13 @@ enum { kNameSection, kSecondSection, kContactsSection };
 
 // Contacts matching the search line (any word starting with it), the
 // ticked ones first.
+- (void)searchChanged {
+    if (!self.rgAddTo) { [self filter]; return; }
+    [self filter];   // (what's loaded at once, then the server's)
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(loadContacts) object:nil];
+    [self performSelector:@selector(loadContacts) withObject:nil afterDelay:0.4];
+}
+
 - (void)filter {
     NSString *q = [[self.rgSearch.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
     NSMutableArray *ticked = [NSMutableArray array], *rest = [NSMutableArray array];
@@ -108,6 +154,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.rgChannel ? 2 : 3; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == kNameSection && self.rgAddTo) return 0;
     if (section != kContactsSection) return 1;
     return self.rgState == 1 && self.rgShown.count ? self.rgShown.count : 1;   // (or a status line)
 }
@@ -118,7 +165,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == kNameSection) return @"Name";
+    if (section == kNameSection) return self.rgAddTo ? nil : @"Name";
     if (section == kSecondSection) {
         if (self.rgChannel) return @"Description";
         return self.rgPicked.count ? [NSString stringWithFormat:@"Members · %lu selected", (unsigned long)self.rgPicked.count] : @"Members";
@@ -128,6 +175,8 @@ enum { kNameSection, kSecondSection, kContactsSection };
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (self.rgChannel && section == kSecondSection) return @"Optional: what the channel is about.";
+    if (self.rgAddTo && section == kContactsSection)
+        return @"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.";
     if (!self.rgChannel && section == kContactsSection)
         return @"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.";
     return nil;
@@ -154,16 +203,25 @@ enum { kNameSection, kSecondSection, kContactsSection };
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.text = self.rgState == 0 ? @"Loading contacts..." : self.rgState == 2 ? @"Couldn't load contacts. Tap to try again."
+        cell.textLabel.text = self.rgState == 0 ? (self.rgAddTo ? @"Loading..." : @"Loading contacts...") : self.rgState == 2 ? @"Couldn't load contacts. Tap to try again."
+            : self.rgAddTo ? (self.rgSearch.text.length ? @"Nobody found." : @"Nobody to add yet. Search by name or @username.")
             : self.rgContacts.count ? @"No contacts match." : @"No contacts yet.";
         cell.selectionStyle = self.rgState == 2 ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
         return cell;
     }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"contact"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"contact"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:self.rgAddTo ? UITableViewCellStyleSubtitle : UITableViewCellStyleDefault reuseIdentifier:@"contact"];
     NSDictionary *c = self.rgShown[indexPath.row];
     NSString *name = [c[@"name"] isKindOfClass:[NSString class]] ? c[@"name"] : @"";
     cell.textLabel.text = name;
+    if (self.rgAddTo) {
+        // (1.10.7: "bot" / @username under the name.)
+        NSString *username = [c[@"username"] isKindOfClass:[NSString class]] ? c[@"username"] : @"";
+        cell.detailTextLabel.text = [c[@"bot"] boolValue] ? (username.length ? [NSString stringWithFormat:@"bot · @%@", username] : @"bot")
+            : (username.length ? [@"@" stringByAppendingString:username] : @"");
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+        cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+    }
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     cell.accessoryType = [self.rgPicked containsObject:c[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     NSString *url = [c[@"photo"] isKindOfClass:[NSString class]] ? c[@"photo"] : nil;
@@ -219,6 +277,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 
 - (void)create {
     if (self.rgCreating) return;
+    if (self.rgAddTo) { [self addPicked]; return; }
     NSString *title = [self.rgName.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!title.length) {
         [[[UIAlertView alloc] initWithTitle:nil message:self.rgChannel ? @"Enter a channel name." : @"Enter a group name."
@@ -254,6 +313,40 @@ enum { kNameSection, kSecondSection, kContactsSection };
             [[[UIAlertView alloc] initWithTitle:@"Group created"
                 message:[NSString stringWithFormat:@"%ld %@ couldn't be added because of their privacy settings. You can send them an invite link instead.",
                          (long)failed, failed == 1 ? @"person" : @"people"]
+                delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        }
+    }];
+}
+
+// 1.10.7: POST /members/add; back to the info, which reloads.
+- (void)addPicked {
+    if (!self.rgPicked.count) {
+        [[[UIAlertView alloc] initWithTitle:nil message:@"Pick the people to add." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        return;
+    }
+    [self.view endEditing:YES];
+    self.rgCreating = YES;
+    UIBarButtonItem *button = self.navigationItem.rightBarButtonItem;
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+    [spin startAnimating];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:spin];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSNumber *n in self.rgPicked) [ids addObject:[n description]];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/members/add", self.rgAddTo];
+    [[RGAPI shared] post:path fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
+        self.rgCreating = NO;
+        self.navigationItem.rightBarButtonItem = button;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) {
+            [[[UIAlertView alloc] initWithTitle:@"Not added" message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        NSInteger failed = [json[@"failed"] integerValue], added = [json[@"added"] integerValue];
+        if (self.onAdded) self.onAdded();
+        [self.navigationController popViewControllerAnimated:YES];
+        if (failed > 0) {
+            NSString *who = [NSString stringWithFormat:@"%ld %@", (long)failed, failed == 1 ? @"person" : @"people"];
+            [[[UIAlertView alloc] initWithTitle:added ? [NSString stringWithFormat:@"%ld added", (long)added] : @"Not added"
+                message:[NSString stringWithFormat:@"%@ couldn't be added: their privacy settings, or they're already in it. You can send them an invite link instead.", who]
                 delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
         }
     }];

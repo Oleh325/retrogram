@@ -1712,6 +1712,7 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
     Object.assign(out, {
       description: info.description, username: info.username, link: info.username ? 'https://t.me/' + info.username : info.inviteLink,
       members: info.members,
+      canAdd: c.tg.canAddMembers(c.chat),   // 1.10.7
       // app 0.9.8: Join / Leave in the info's menu
       canJoin: member.canJoin,
       canLeave: member.canLeave,
@@ -4034,6 +4035,8 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     edit: !!p.can_be_edited && m.content._ === 'messageText',
     deleteForMe: !!p.can_be_deleted_only_for_self,
     deleteForAll: !!p.can_be_deleted_for_all_users,
+    // 1.10.7: who read it (our recent messages in small groups).
+    viewers: !!p.can_get_viewers,
     name: c.tg.senderName(m),
     preview: quoteLine(m),
     text: m.content._ === 'messageText' ? m.content.text.text : '',
@@ -4052,6 +4055,47 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
       return { retract: d.canRetract, stop: !!p.can_be_edited && !d.closed, quiz: d.quiz };
     })(pollData(m)) : null
   });
+});
+
+// 1.10.7: who read our message, and when: { viewers: [{ id, name, color,
+// photo, date }] }, the latest first.
+app.get('/api/v1/chat/:id/msg/:mid/viewers', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  if (!mid) return res.status(404).json({ error: 'message', message: 'This message isn\u2019t available.' });
+  try {
+    const list = await c.tg.messageViewers(c.chat.id, mid);
+    res.json({ viewers: list.map(function (v) {
+      return { id: v.id, name: v.name, color: Number.isInteger(v.accent) ? v.accent : -1, photo: apiFileUrl(v.photo), date: v.date };
+    }) });
+  } catch (err) {
+    res.status(502).json({ error: 'telegram', message: 'Telegram doesn\u2019t say who read this one.' });
+  }
+});
+
+// 1.10.7: who may be added (?q= searches): { people: [{ id, name, color,
+// photo, username, bot }] }.
+app.get('/api/v1/chat/:id/members/candidates', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  if (!c.tg.canAddMembers(c.chat)) return res.json({ people: [] });
+  const list = await c.tg.memberCandidates(c.chat, String(req.query.q || '').slice(0, 64));
+  res.json({ people: list.map(function (u) {
+    return { id: u.id, name: u.name, color: Number.isInteger(u.accent) ? u.accent : -1, photo: apiFileUrl(u.photo), username: u.username || '', bot: !!u.bot };
+  }) });
+});
+
+// 1.10.7: adds people to a group (ids: comma-separated, offered by
+// /members/candidates): { added, failed }.
+app.post('/api/v1/chat/:id/members/add', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  try {
+    res.json(await c.tg.addMembers(c.chat, idList(req.body.ids)));
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
 });
 
 // ---- Polls (1.9.0) -------------------------------------------------------------
@@ -4257,6 +4301,28 @@ app.get('/api/v1/chat/:id/props', async function (req, res) {
     forward: all('can_be_forwarded'),
     deleteForMe: all('can_be_deleted_only_for_self'),
     deleteForAll: all('can_be_deleted_for_all_users')
+  });
+});
+
+// 1.10.7: some messages again (ids: up to 100), after the app changed
+// them (a vote, a reaction, an edit...): refreshes only cover the newest
+// 100, so an older one didn't change on screen. { messages, gone }.
+app.get('/api/v1/chat/:id/messages', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const ids = idList(req.query.ids);
+  if (!ids.length) return res.status(400).json({ error: 'ids', message: 'Which messages?' });
+  let got;
+  try {
+    got = await c.tg.messagesById(c.chat.id, ids);
+  } catch (e) {
+    return res.status(503).json({ error: 'busy', message: 'Telegram didn\u2019t answer.' });
+  }
+  const found = got.filter(Boolean);
+  const replies = await c.tg.replyTargets(c.chat.id, found);
+  res.json({
+    messages: found.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }),
+    gone: ids.filter(function (id, i) { return !got[i]; })
   });
 });
 
