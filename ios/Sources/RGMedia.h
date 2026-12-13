@@ -61,6 +61,13 @@ extern NSString * const RGMediaSoundStarted;
 - (void)toggle:(NSDictionary *)media;
 - (void)play:(NSDictionary *)media;
 - (void)stopAudio;
+// 1.10.8: voice and video messages at 1x / 1.5x / 2x (kept for good,
+// RGPlaybackSpeed); music always at 1x. nextSpeed steps to the next one
+// and applies it to what plays now.
++ (float)speed;
+- (void)nextSpeed;
++ (BOOL)speedApplies:(NSDictionary *)media;
++ (NSString *)speedLabel;                  // "1x", "1.5x", "2x"
 - (BOOL)isUnheard:(NSDictionary *)media;   // (1.10.2) nobody played it yet (ours: them; theirs: us)
 - (BOOL)isPlaying:(NSDictionary *)media;   // playing now (not paused)
 - (BOOL)isCurrent:(NSDictionary *)media;   // playing or paused

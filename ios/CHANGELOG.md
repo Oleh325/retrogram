@@ -3,6 +3,15 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.8
+
+Playback speed. (Works with server 1.10.7.)
+
+- Voice and video messages play at 1x, 1.5x or 2x: a tap on the speed
+  button on the Now playing strip (left of ✕) steps through them, also
+  while one plays (gray at 1x, blue when faster). The choice is kept;
+  music always plays at 1x.
+
 ## 1.10.7
 
 Groups, and fixes. (Needs server 1.10.7.)

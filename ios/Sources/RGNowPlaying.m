@@ -31,7 +31,8 @@ static char kInsetKey;   // on a scroll view: the room it was given
 
 @interface RGNowPlaying () <UINavigationControllerDelegate>
 @property (nonatomic, weak) UINavigationController *rgNav;
-@property (nonatomic, strong) UIButton *rgToggle, *rgClose;
+@property (nonatomic, strong) UIButton *rgToggle, *rgClose, *rgSpeed;
+@property (nonatomic, copy) NSString *rgSpeedShown;   // 1.10.8: the label drawn on rgSpeed
 @property (nonatomic, strong) UILabel *rgLabel;
 @property (nonatomic, copy) NSString *rgKey;      // the media shown
 @property (nonatomic, assign) BOOL rgShown;
@@ -78,7 +79,13 @@ static char kInsetKey;   // on a scroll view: the room it was given
         _rgLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         _rgLabel.backgroundColor = [UIColor clearColor];
         _rgLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        for (UIView *v in @[_rgToggle, _rgLabel, _rgClose]) [self addSubview:v];
+        // 1.10.8: the speed (voice and video messages), left of ✕.
+        _rgSpeed = [UIButton buttonWithType:UIButtonTypeCustom];
+        _rgSpeed.frame = CGRectMake(frame.size.width - 56 - 40, 0, 44, kStripHeight);
+        _rgSpeed.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        _rgSpeed.accessibilityLabel = @"Playback speed";
+        [_rgSpeed addTarget:self action:@selector(speedTapped) forControlEvents:UIControlEventTouchUpInside];
+        for (UIView *v in @[_rgToggle, _rgLabel, _rgSpeed, _rgClose]) [self addSubview:v];
         UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, kStripHeight - 1, frame.size.width, 1)];
         line.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
         line.tag = 7;
@@ -100,6 +107,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
     [self viewWithTag:7].backgroundColor = RGColor(0xd0d4d9, 0x0b0f14);
     [self.rgClose setImage:[RGNowPlaying closeImage:RGColor(0x8a96a3, 0x8b96a2)] forState:UIControlStateNormal];
     self.rgIcon = -1;   // (drawn again on the next update)
+    self.rgSpeedShown = nil;
     self.rgProgress.backgroundColor = RGColor(0x3a84cf, 0x6fb0f0);
     self.rgKey = nil;
 }
@@ -128,6 +136,18 @@ static char kInsetKey;   // on a scroll view: the room it was given
     if (playing != self.rgIcon) {
         self.rgIcon = playing;
         [self.rgToggle setImage:[RGNowPlaying toggleImage:playing color:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateNormal];
+    }
+    // (1.10.8) The speed pill, for voice and video messages.
+    BOOL speed = [RGMedia speedApplies:media];
+    self.rgSpeed.hidden = !speed;
+    CGFloat right = self.bounds.size.width - 56 - (speed ? 40 : 0);
+    self.rgLabel.frame = CGRectMake(50, 0, right - 50, kStripHeight);
+    NSString *label = [RGMedia speedLabel];
+    if (speed && ![label isEqualToString:self.rgSpeedShown]) {
+        self.rgSpeedShown = label;
+        // (1x gray, like ✕; faster blue.)
+        UIColor *color = [RGMedia speed] == 1 ? RGColor(0x8a96a3, 0x8b96a2) : RGColor(0x3a84cf, 0x6fb0f0);
+        [self.rgSpeed setImage:[RGNowPlaying speedImage:label color:color] forState:UIControlStateNormal];
     }
     NSString *key = [RGMedia keyOf:media];
     if (![key isEqualToString:self.rgKey]) {
@@ -366,6 +386,26 @@ static char kInsetKey;   // on a scroll view: the room it was given
         [t closePath];
         [t fill];
     }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)speedTapped {
+    [[RGMedia shared] nextSpeed];
+}
+
+// 1.10.8: "1.5x" in a rounded outline, like Telegram's.
++ (UIImage *)speedImage:(NSString *)label color:(UIColor *)color {
+    UIFont *font = [UIFont boldSystemFontOfSize:12];
+    CGSize t = [label sizeWithFont:font];
+    CGFloat w = MAX(28, ceilf(t.width) + 10), h = 18;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
+    [color set];
+    UIBezierPath *pill = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.75, 0.75, w - 1.5, h - 1.5) cornerRadius:4];
+    pill.lineWidth = 1.5;
+    [pill stroke];
+    [label drawAtPoint:CGPointMake(roundf((w - t.width) / 2), roundf((h - t.height) / 2)) withFont:font];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return image;

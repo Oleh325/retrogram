@@ -1120,6 +1120,13 @@ their own session.
   (`selectTap`, the service-name tap, else `didSelectRow`; once,
   `rgSelectTapAt`, `selectAt:path:`). `RGMessageMenu` lays buttons two
   a row where both titles fit half the width.
+- **1.10.8 (playback speed, app):** `[RGMedia speed]` (NSUserDefaults
+  `RGPlaybackSpeed`: 1 / 1.5 / 2), `nextSpeed` (applies at once),
+  `speedApplies:` (voice and video messages; music stays 1x). Voice:
+  AVAudioPlayer `enableRate` before playing, then `rate`; video
+  messages: AVPlayer `rate` instead of `play` (`play` resets it to 1).
+  The button is only on the Now playing strip (`rgSpeed`,
+  `speedImage:color:`), not on the messages: the user's choice.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

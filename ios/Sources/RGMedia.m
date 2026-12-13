@@ -571,11 +571,42 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     }];
 }
 
+#pragma mark - speed (1.10.8)
+
++ (float)speed {
+    float s = [[NSUserDefaults standardUserDefaults] floatForKey:@"RGPlaybackSpeed"];
+    return s == 1.5f || s == 2 ? s : 1;
+}
+
++ (NSString *)speedLabel {
+    float s = [self speed];
+    return s == 1.5f ? @"1.5x" : s == 2 ? @"2x" : @"1x";
+}
+
++ (BOOL)speedApplies:(NSDictionary *)media {
+    return [media[@"kind"] isEqual:@"voice"] || [media[@"kind"] isEqual:@"note"];
+}
+
+- (float)rateFor:(NSDictionary *)media {
+    return [RGMedia speedApplies:media] ? [RGMedia speed] : 1;
+}
+
+- (void)nextSpeed {
+    float s = [RGMedia speed];
+    s = s == 1 ? 1.5f : s == 1.5f ? 2 : 1;
+    [[NSUserDefaults standardUserDefaults] setFloat:s forKey:@"RGPlaybackSpeed"];
+    float rate = [self rateFor:self.currentMedia];
+    if (self.player) self.player.rate = rate;
+    if (self.videoPlayer && self.videoPlayer.rate > 0) self.videoPlayer.rate = rate;
+    if (self.playerKey) [self changed:self.playerKey];
+    else [[NSNotificationCenter defaultCenter] postNotificationName:RGMediaChanged object:@""];
+}
+
 - (void)toggle:(NSDictionary *)media {
     if ([self isCurrent:media]) {
         BOOL playing = [self isPlaying:media];
         if (playing) { [self.player pause]; [self.videoPlayer pause]; }
-        else { [self activate]; [self.player play]; [self.videoPlayer play]; }
+        else { [self activate]; [self.player play]; if (self.videoPlayer) self.videoPlayer.rate = [self rateFor:self.currentMedia]; }
         [self tick:!playing];
         [self changed:self.playerKey];
         return;
@@ -634,7 +665,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         self.videoLayer.player = self.videoPlayer;   // (once per video message)
         self.playerKey = [RGMedia keyOf:media];
         self.currentMedia = media;
-        [self.videoPlayer play];
+        self.videoPlayer.rate = [self rateFor:media];   // (starts it, at the chosen speed)
     } else {
         NSError *error = nil;
         AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&error];
@@ -643,6 +674,8 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
             return;
         }
         player.delegate = self;
+        player.enableRate = YES;   // (before it plays: else rate does nothing)
+        player.rate = [self rateFor:media];
         self.player = player;
         self.playerKey = [RGMedia keyOf:media];
         self.currentMedia = media;
