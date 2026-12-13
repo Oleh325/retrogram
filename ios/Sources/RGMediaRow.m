@@ -93,6 +93,7 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
 @property (nonatomic, strong) UIImageView *rgIcon, *rgRing;
 @property (nonatomic, strong) UILabel *rgExt, *rgTitle, *rgSub;
 @property (nonatomic, strong) RGSeekView *rgSeek;
+@property (nonatomic, strong) UIButton *rgText;   // 1.10.5: →A
 @property (nonatomic, strong) UIView *rgUnheard;   // 1.8.0: not listened yet
 @end
 
@@ -143,6 +144,55 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     return l;
 }
 
+// "→A" / "∧" drawn as strokes, as heavy as the app's other icons (the
+// font's glyphs were too thin).
+static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 26), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [color setStroke];
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+    if (shown) {
+        CGContextSetLineWidth(c, 2.6f);
+        CGContextMoveToPoint(c, 9, 16.5f);
+        CGContextAddLineToPoint(c, 15, 10.5f);
+        CGContextAddLineToPoint(c, 21, 16.5f);
+        CGContextStrokePath(c);
+    } else {
+        CGContextSetLineWidth(c, 2.2f);
+        // the arrow
+        CGContextMoveToPoint(c, 5, 13);
+        CGContextAddLineToPoint(c, 14, 13);
+        CGContextMoveToPoint(c, 10.5f, 9.5f);
+        CGContextAddLineToPoint(c, 14, 13);
+        CGContextAddLineToPoint(c, 10.5f, 16.5f);
+        CGContextStrokePath(c);
+        // the A: the bold font's (drawn as strokes it looked stretched)
+        [color setFill];
+        UIFont *font = [UIFont boldSystemFontOfSize:14];
+        CGSize a = [@"A" sizeWithFont:font];
+        [@"A" drawAtPoint:CGPointMake(16, roundf((26 - a.height) / 2)) withFont:font];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (UIButton *)transcribeButton:(BOOL)shown tint:(UIColor *)tint back:(UIColor *)back {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, 0, 30, 26);
+    b.backgroundColor = back;
+    b.layer.cornerRadius = 7;
+    [b setImage:transcribeIcon(shown, tint) forState:UIControlStateNormal];
+    [b setImage:transcribeIcon(shown, [tint colorWithAlphaComponent:0.4f]) forState:UIControlStateHighlighted];
+    b.adjustsImageWhenHighlighted = NO;
+    return b;
+}
+
+- (void)textTapped {
+    if (self.onTranscribe && self.media) self.onTranscribe(self.media);
+}
+
 - (void)showMedia:(NSDictionary *)media out:(BOOL)out room:(CGFloat)room {
     if (![[RGMedia keyOf:media] isEqualToString:[RGMedia keyOf:self.media]]) self.rgWantOpen = NO;
     self.media = media;
@@ -169,7 +219,19 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     self.rgSeek.tint = [self tint];
     [self restColor];
     self.rgTitle.hidden = voice;
-    if (voice) self.rgSeek.frame = CGRectMake(50, 2, MIN(w - 50, 150), 20);
+    // (1.10.5) →A at the row's right, the waveform shorter for it.
+    BOOL text = voice && [media[@"transcribe"] boolValue];
+    [self.rgText removeFromSuperview];
+    self.rgText = nil;
+    if (text) {
+        UIColor *tint = [self tint];
+        UIButton *b = [RGMediaRow transcribeButton:[media[@"textShown"] boolValue] tint:tint back:[tint colorWithAlphaComponent:0.15f]];
+        b.frame = CGRectMake(w - 32, 3, 30, 26);
+        [b addTarget:self action:@selector(textTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:b];
+        self.rgText = b;
+    }
+    if (voice) self.rgSeek.frame = CGRectMake(50, 2, MIN(w - 50 - (text ? 38 : 0), 150), 20);
     [[RGMedia shared] autoLoad:media];
     [self refresh];
 }

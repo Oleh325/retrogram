@@ -1,4 +1,5 @@
 #import "RGTheme.h"
+#import "RGTextView.h"
 
 static NSString * const RGDarkKey = @"RGDark";
 static NSString * const RGAutoKey = @"RGAutoDownload";
@@ -39,6 +40,43 @@ static void load(void) {
 + (void)setSnowOn:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoSnow"];
     [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (NSString *)quickReaction {
+    NSString *e = [[NSUserDefaults standardUserDefaults] stringForKey:@"RGQuickReaction"];
+    return e ?: @"\u2764";
+}
+
++ (void)setQuickReaction:(NSString *)emoji {
+    [[NSUserDefaults standardUserDefaults] setObject:emoji ?: @"" forKey:@"RGQuickReaction"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+// Telegram's usual free reactions (the server's USUAL_REACTIONS), with
+// their pictures' links (the emoji pack's names).
++ (NSArray *)quickReactionChoices {
+    NSArray *all = @[@"👍", @"👎", @"\u2764", @"🔥", @"🥰", @"👏", @"😁", @"🤔", @"🤯", @"😱", @"🤬", @"😢", @"🎉", @"🤩", @"🤮", @"💩",
+        @"🙏", @"👌", @"🕊", @"🤡", @"🥱", @"🥴", @"😍", @"🐳", @"\u2764\u200d🔥", @"🌚", @"🌭", @"💯", @"🤣", @"\u26a1", @"🍌", @"🏆",
+        @"💔", @"🤨", @"😐", @"🍓", @"🍾", @"💋", @"😈", @"😴"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *e in all) {
+        NSArray *found = [RGTextView emojiIn:e];
+        NSString *pic = found.count ? found[0][2] : nil;
+        if (!pic) {   // (not in the pack: the server's picture by its name)
+            NSMutableArray *hex = [NSMutableArray array];
+            [e enumerateSubstringsInRange:NSMakeRange(0, e.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *ch, NSRange r, NSRange er, BOOL *stop) {
+                for (NSUInteger i = 0; i < ch.length; i++) {
+                    unichar u = [ch characterAtIndex:i];
+                    uint32_t cp = u;
+                    if (u >= 0xD800 && u < 0xDC00 && i + 1 < ch.length) { cp = 0x10000 + ((u - 0xD800) << 10) + ([ch characterAtIndex:i + 1] - 0xDC00); i++; }
+                    [hex addObject:[NSString stringWithFormat:@"%x", cp]];
+                }
+            }];
+            pic = [NSString stringWithFormat:@"/emoji/%@.png?v=tg2", [hex componentsJoinedByString:@"-"]];
+        }
+        [out addObject:@{ @"emoji": e, @"pic": pic }];
+    }
+    return out;
 }
 
 + (NSArray *)swipeActions {

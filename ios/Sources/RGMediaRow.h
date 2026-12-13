@@ -13,6 +13,10 @@
 @property (nonatomic, copy) void (^onOpen)(NSDictionary *media, NSString *file);
 // room: points kept free at the right of the second line (the time).
 - (void)showMedia:(NSDictionary *)media out:(BOOL)out room:(CGFloat)room;
+// 1.10.5: the "→A" button (transcribe; "∧" while the text shows), on
+// voice rows when the media has `transcribe`; onTranscribe gets the media.
+@property (nonatomic, copy) void (^onTranscribe)(NSDictionary *media);
++ (UIButton *)transcribeButton:(BOOL)shown tint:(UIColor *)tint back:(UIColor *)back;
 + (NSString *)sizeText:(long long)bytes;
 + (NSString *)durationText:(NSTimeInterval)seconds;
 @end

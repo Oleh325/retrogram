@@ -3,6 +3,29 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.5
+
+Chat extras. (Needs server 1.10.5.)
+
+- Video messages not played yet get a round white dot after their
+  length (it was a small "•").
+- Double-tap a message to react with the quick reaction (❤ by default;
+  Settings > Chat List > Quick Reaction: pick another or turn it off).
+  The menu opens 0.3 s after a single tap, in case a second one comes,
+  and not at all after a double tap.
+- Bot keyboards: the buttons a bot offers are always open over the box
+  (with Telegram's emoji); a tap sends the button's text, and a
+  one-time keyboard goes away then.
+  Buttons under a bot's messages: callbacks show the bot's answer (a
+  note or an alert), links open like links in messages, Copy copies.
+- Transcribe voice and video messages (Telegram Premium, or Telegram's
+  free weekly tries): the →A button right of the waveform, or beside a
+  video message's circle; the text shows under the voice row (a video
+  message's in a bubble of its own under the circle), and ∧ hides it.
+- Hidden topics (a hidden General): pull the topic list down to show
+  them on top.
+- The download arrow on files only downloads; opening is a second tap.
+
 ## 1.10.4
 
 Fixes after a day of use. (Needs server 1.10.4.)

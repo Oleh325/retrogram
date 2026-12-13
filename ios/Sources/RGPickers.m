@@ -208,7 +208,7 @@ static UIImage *moreArrow(void) {
 
 #pragma mark - all reactions
 
-@interface RGReactionGrid : UIView
+@interface RGReactionGrid ()
 @property (nonatomic, weak) RGOverlay *rgOverlay;
 @property (nonatomic, strong) NSArray *rgReactions;
 @property (nonatomic, copy) void (^rgReacted)(NSDictionary *reaction);

@@ -1031,6 +1031,10 @@ function apiMessage(tg, chat, m, replies) {
     // app 0.8.2: a voice message's waveform, 0-31 each (Telegram packs
     // them as 5-bit values)
     waveform: played.kind === 'voice' ? voiceWaveform(m.content.voice_note && m.content.voice_note.waveform) : undefined,
+    // 1.10.5: the speech as text (Premium's transcription): { text,
+    // pending, error }, and whether it can be asked for.
+    transcript: transcriptOf(m.content),
+    transcribe: (played.kind === 'voice' || played.kind === 'note') && (!!transcriptOf(m.content) || tg.canTranscribe(played.duration)) || undefined,
     // 1.8.0: our voice / video message the other side hasn't played yet
     // (the "not listened" dot; not in channels or Saved Messages).
     // 1.8.0: the file's Telegram id, so the app finds a forward's file
@@ -1105,6 +1109,9 @@ function apiMessage(tg, chat, m, replies) {
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
     reactions: apiReactions(m),
     entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
+    // 1.10.5: the buttons under a bot's message: rows of { text, kind:
+    // callback | url | copy | other }.
+    buttons: inlineButtons(m),
     // 1.4.4: the text's emoji, [offset, length, picture, old] (UTF-16, like
     // entities); the app draws them as pictures (emojiRanges in emoji.js).
     emoji: sticker ? [] : emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''))
@@ -1198,6 +1205,8 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     // messages wait to be sent later
     draft: thread ? null : tg.draftOf(chat),
     scheduled: thread || peek ? 0 : (await tg.scheduledMessages(chat.id)).length,
+    // 1.10.5: a bot's reply keyboard (tg.replyKeyboard)
+    keyboard: thread ? null : await tg.replyKeyboard(chat),
     messages: messages.map(function (m) { return apiMessage(tg, chat, m, replies); })
   };
 }
@@ -1885,7 +1894,12 @@ async function apiTopics(tg, chat, version) {
     version: version,
     title: chat.title || 'Topics',
     status: tg.chatSubtitle(chat) || '',
-    topics: topics.filter(function (t) { return !t.info.is_hidden; }).map(function (t) {
+    topics: topics.filter(function (t) { return !t.info.is_hidden; }).map(row),
+    // 1.10.5: topics Telegram hides (a hidden General): the app shows them
+    // when the list is pulled down.
+    hidden: topics.filter(function (t) { return t.info.is_hidden; }).map(row)
+  };
+  function row(t) {
       const msg = t.last_message;
       let preview = '';
       if (msg) {
@@ -1919,8 +1933,7 @@ async function apiTopics(tg, chat, version) {
         reactions: t.unread_reaction_count || 0,
         muted: muted
       };
-    })
-  };
+  }
 }
 
 // A channel post's comments: the discussion group and the thread to open
@@ -2694,6 +2707,29 @@ async function readyClient(req) {
   if (!tg || !tg.isReady()) return null;
   if (!QUIET_PATHS.test(req.path)) tg.touchOnline();
   return tg;
+}
+
+// 1.10.5: a message's inline keyboard for the app (what a tap does is
+// looked up again on the server: POST /button).
+function inlineButtons(m) {
+  const k = m.reply_markup;
+  if (!k || k._ !== 'replyMarkupInlineKeyboard' || !k.rows.length) return undefined;
+  const KINDS = { inlineKeyboardButtonTypeCallback: 'callback', inlineKeyboardButtonTypeUrl: 'url', inlineKeyboardButtonTypeCopyText: 'copy' };
+  return k.rows.slice(0, 20).map(function (row) {
+    return row.slice(0, 8).map(function (b) {
+      return { text: String(b.text || '').slice(0, 100), kind: KINDS[b.type && b.type._] || 'other' };
+    });
+  });
+}
+
+// 1.10.5: a voice / video message's transcription, if asked for.
+function transcriptOf(content) {
+  const media = content && (content.voice_note || content.video_note);
+  const r = media && media.speech_recognition_result;
+  if (!r) return undefined;
+  if (r._ === 'speechRecognitionResultText') return { text: r.text || '' };
+  if (r._ === 'speechRecognitionResultPending') return { text: r.partial_text || '', pending: true };
+  return { text: '', error: 'Couldn\u2019t recognize the speech.' };
 }
 
 // A voice / video message nobody played yet (ours: the other side; theirs: us).
@@ -4270,6 +4306,38 @@ app.post(['/chat/:id/action', '/api/v1/chat/:id/action'], async function (req, r
 });
 
 // 1.10.2: msg=<id>, a voice / video message played here. 204.
+// 1.10.5: a button under a bot's message (row, col of the message's own
+// keyboard): { text, alert, url }.
+app.post('/api/v1/chat/:id/button', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const mid = parseId(String(req.body.msg || ''));
+  const row = Number(req.body.row), col = Number(req.body.col);
+  if (!mid || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) return res.status(404).end();
+  try {
+    res.json(await c.tg.pressButton(c.chat.id, mid, row, col));
+  } catch (e) {
+    const msg = String((e && e.message) || '');
+    return failAction(req, res, !msg || /^[A-Z0-9_]+$/.test(msg) ? 'The bot didn\u2019t answer.' : msg);
+  }
+});
+
+// 1.10.5: transcribe a voice / video message (Premium, or Telegram's
+// free weekly tries); the text comes with the next poll.
+app.post('/api/v1/chat/:id/transcribe', async function (req, res) {
+  const c = await chatForAction(req, res);
+  if (!c) return;
+  const mid = parseId(String(req.body.msg || ''));
+  if (!mid) return res.status(404).end();
+  try {
+    await c.tg.transcribe(c.chat.id, mid);
+  } catch (e) {
+    const premium = /PREMIUM|TRIAL|LIMIT/i.test(String(e && e.message));
+    return failAction(req, res, premium ? 'Turning speech into text needs Telegram Premium.' : (e && e.code === undefined && e.message) || 'Couldn\u2019t recognize the speech.');
+  }
+  res.json({ ok: true });
+});
+
 app.post(['/chat/:id/opened', '/api/v1/chat/:id/opened'], async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();

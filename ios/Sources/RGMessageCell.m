@@ -164,6 +164,9 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIView *rgCommentsLine;
 @property (nonatomic, assign) long long rgCommentsId;
 @property (nonatomic, strong) UILabel *rgDivider;     // "Unread messages" (0.7.5)
+@property (nonatomic, strong) NSArray *rgButtons, *rgButtonFrames;
+@property (nonatomic, strong) UIButton *rgNoteText;   // 1.10.5: a video message's →A
+@property (nonatomic, strong) UIImageView *rgNoteBubble;   // and its transcript's bubble   // 1.10.5: a bot's buttons
 @property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
 @property (nonatomic, strong) RGPollView *rgPoll;      // a poll or quiz (1.9.0)
 @property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
@@ -615,7 +618,65 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     return y + (last ? 4 : 0);
 }
 
+// 1.10.5: a bot message's buttons, rows of them under the message, as wide
+// as the bubble (at least 200 pt): [{ frame, row, col, text, kind }].
+static const CGFloat kButtonH = 34, kButtonGap = 3;
+
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width {
+    if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
+    CGFloat height = [self prepareBody:row width:width];
+    NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
+    // 1.10.5: a video message's transcript, in a bubble of its own under
+    // the circle (on the circle's side).
+    NSString *said = [m[@"noteText"] isKindOfClass:[NSString class]] ? m[@"noteText"] : nil;
+    NSArray *tiles = [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : nil;
+    if (said.length && tiles.count == 1) {
+        CGRect circle = [tiles[0][@"frame"] CGRectValue];
+        CGFloat inner = MIN(kMaxBubble, width - circle.origin.x - kSide) - 2 * kPadX;
+        NSDictionary *fake = @{ @"emoji": [RGTextView emojiIn:said] };
+        NSDictionary *layout = textLayout(row, said, fake, inner);
+        CGSize size = [layout[@"size"] CGSizeValue];
+        CGFloat bw = ceilf(size.width) + 2 * kPadX, bh = ceilf(size.height) + 2 * kPadY;
+        CGFloat x = [m[@"out"] boolValue] ? CGRectGetMaxX(circle) - bw : circle.origin.x;
+        CGFloat y = height - ([row[@"last"] boolValue] ? 4 : 0) + 4;
+        row[@"noteBubble"] = [NSValue valueWithCGRect:CGRectMake(x, y, bw, bh)];
+        row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, ceilf(size.width), ceilf(size.height))];
+        height = y + bh + ([row[@"last"] boolValue] ? 4 : 0);
+        row[@"height"] = @(height);
+    }
+    NSArray *rows = [m[@"buttons"] isKindOfClass:[NSArray class]] ? m[@"buttons"] : nil;
+    if (!rows.count) return height;
+    // Where the message is across: its bubble, else its picture / sticker.
+    CGRect content = CGRectNull;
+    if (row[@"bubble"]) content = [row[@"bubble"] CGRectValue];
+    for (NSDictionary *t in [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[])
+        content = CGRectUnion(content, [t[@"frame"] CGRectValue]);
+    if (row[@"stickerFrame"]) content = CGRectUnion(content, [row[@"stickerFrame"] CGRectValue]);
+    if (CGRectIsNull(content)) content = CGRectMake(kSide, 0, 200, 0);
+    BOOL out = [m[@"out"] boolValue];
+    CGFloat w = MIN(MAX(content.size.width, 200), width - 2 * kSide);
+    CGFloat x = out ? CGRectGetMaxX(content) - w : content.origin.x;
+    x = MAX(kSide, MIN(x, width - kSide - w));
+    CGFloat y = height - ([row[@"last"] boolValue] ? 4 : 0) + kButtonGap;
+    NSMutableArray *frames = [NSMutableArray array];
+    for (NSUInteger r = 0; r < rows.count; r++) {
+        NSArray *line = [rows[r] isKindOfClass:[NSArray class]] ? rows[r] : @[];
+        if (!line.count) continue;
+        CGFloat bw = floorf((w - kButtonGap * (line.count - 1)) / line.count);
+        for (NSUInteger c = 0; c < line.count; c++) {
+            NSDictionary *b = [line[c] isKindOfClass:[NSDictionary class]] ? line[c] : @{};
+            [frames addObject:@{ @"frame": [NSValue valueWithCGRect:CGRectMake(x + c * (bw + kButtonGap), y, c + 1 == line.count ? w - c * (bw + kButtonGap) : bw, kButtonH)],
+                @"row": @(r), @"col": @(c), @"text": [b[@"text"] isKindOfClass:[NSString class]] ? b[@"text"] : @"", @"kind": b[@"kind"] ?: @"other" }];
+        }
+        y += kButtonH + kButtonGap;
+    }
+    row[@"buttonFrames"] = frames;
+    height = y - kButtonGap + ([row[@"last"] boolValue] ? 4 : 0);
+    row[@"height"] = @(height);
+    return height;
+}
+
++ (CGFloat)prepareBody:(NSMutableDictionary *)row width:(CGFloat)width {
     if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
     NSString *kind = row[@"kind"];
     CGFloat height;
@@ -828,6 +889,10 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
             RGMessageCell *me = weakCell;
             if (me) [me.rgDelegate messageCell:me play:media file:file];
         };
+        _rgMediaRow.onTranscribe = ^(NSDictionary *media) {
+            RGMessageCell *me = weakCell;
+            if (me && [me.rgDelegate respondsToSelector:@selector(messageCell:transcribe:)]) [me.rgDelegate messageCell:me transcribe:me.rgMessage];
+        };
         _rgDivider = [self label:[UIFont boldSystemFontOfSize:13]];
         _rgDivider.textAlignment = NSTextAlignmentCenter;
         _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
@@ -941,6 +1006,83 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     return l;
 }
 
+// 1.10.5: a video message's →A, beside its circle (left of ours, right of
+// others') at the bottom.
+- (void)showNoteText:(NSDictionary *)row {
+    // (Its transcript's own bubble, under the text view.)
+    if (row[@"noteBubble"] && !self.rgNoteBubble) {
+        self.rgNoteBubble = [[UIImageView alloc] init];
+        [self.contentView insertSubview:self.rgNoteBubble belowSubview:self.rgText];
+    }
+    self.rgNoteBubble.hidden = !row[@"noteBubble"];
+    if (row[@"noteBubble"]) {
+        BOOL out = [row[@"msg"][@"out"] boolValue];
+        self.rgNoteBubble.image = [RGFormat bubbleImageOut:out first:YES last:NO round:YES];
+        self.rgNoteBubble.frame = [row[@"noteBubble"] CGRectValue];
+    }
+    [self.rgNoteText removeFromSuperview];
+    self.rgNoteText = nil;
+    NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
+    NSDictionary *photo = [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"] : nil;
+    NSDictionary *media = [photo[@"media"] isKindOfClass:[NSDictionary class]] ? photo[@"media"] : nil;
+    NSArray *tiles = [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : nil;
+    if (![media[@"kind"] isEqual:@"note"] || ![media[@"transcribe"] boolValue] || tiles.count != 1) return;
+    CGRect circle = [tiles[0][@"frame"] CGRectValue], around = circle;
+    if (row[@"bubble"] && ![row[@"looseNote"] boolValue] && ![row[@"bare"] boolValue]) around = CGRectUnion(around, [row[@"bubble"] CGRectValue]);
+    UIButton *b = [RGMediaRow transcribeButton:[media[@"textShown"] boolValue] tint:[UIColor whiteColor] back:[UIColor colorWithWhite:0 alpha:0.35f]];
+    BOOL out = [m[@"out"] boolValue];
+    b.frame = CGRectMake(out ? around.origin.x - 36 : CGRectGetMaxX(around) + 6, CGRectGetMaxY(circle) - 30, 30, 26);
+    [b addTarget:self action:@selector(noteTextTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:b];
+    self.rgNoteText = b;
+}
+
+- (void)noteTextTapped {
+    if ([self.rgDelegate respondsToSelector:@selector(messageCell:transcribe:)]) [self.rgDelegate messageCell:self transcribe:self.rgMessage];
+}
+
+// 1.10.5: the buttons under a bot's message (made again per row: few).
+- (void)showButtons:(NSArray *)frames {
+    for (UIView *v in self.rgButtons) [v removeFromSuperview];
+    if (![frames isKindOfClass:[NSArray class]] || !frames.count) { self.rgButtons = nil; return; }
+    NSMutableArray *made = [NSMutableArray array];
+    for (NSUInteger i = 0; i < frames.count; i++) {
+        NSDictionary *f = frames[i];
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = [f[@"frame"] CGRectValue];
+        b.backgroundColor = RGColor(0x6a8aa8, 0x2c3a48);
+        b.alpha = 0.92f;
+        b.layer.cornerRadius = 6;
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        b.titleLabel.minimumScaleFactor = 0.7;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, [f[@"kind"] isEqual:@"url"] ? 14 : 6);
+        [b setTitle:f[@"text"] forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateHighlighted];
+        if ([f[@"kind"] isEqual:@"url"]) {
+            UILabel *arrow = [[UILabel alloc] initWithFrame:CGRectMake(b.bounds.size.width - 14, 2, 12, 12)];
+            arrow.text = @"\u2197";
+            arrow.font = [UIFont boldSystemFontOfSize:10];
+            arrow.textColor = [UIColor whiteColor];
+            arrow.backgroundColor = [UIColor clearColor];
+            arrow.userInteractionEnabled = NO;
+            [b addSubview:arrow];
+        }
+        b.tag = i;
+        [b addTarget:self action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:b];
+        [made addObject:b];
+    }
+    self.rgButtons = made;
+    self.rgButtonFrames = frames;
+}
+
+- (void)buttonTapped:(UIButton *)b {
+    NSDictionary *f = b.tag < (NSInteger)self.rgButtonFrames.count ? self.rgButtonFrames[b.tag] : nil;
+    if (f && [self.rgDelegate respondsToSelector:@selector(messageCell:button:)]) [self.rgDelegate messageCell:self button:f];
+}
+
 - (void)showRow:(NSDictionary *)row {
     self.rgRowShown = row;
     BOOL divider = [row[@"kind"] isEqualToString:@"divider"];
@@ -949,6 +1091,8 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
     self.rgMediaRow.hidden = YES;
     self.rgPoll.hidden = YES;
     self.rgComments.hidden = YES;
+    [self showButtons:row[@"buttonFrames"]];
+    [self showNoteText:row];
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;

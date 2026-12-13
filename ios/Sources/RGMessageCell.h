@@ -27,6 +27,10 @@
 - (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on;
 - (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message;
 @optional
+// 1.10.5: a button under a bot's message: { row, col, text, kind }.
+- (void)messageCell:(RGMessageCell *)cell button:(NSDictionary *)button;
+// 1.10.5: →A on a voice / video message (shows or hides its text).
+- (void)messageCell:(RGMessageCell *)cell transcribe:(NSDictionary *)message;
 // 1.1.17: a tap on a sticker (its pack; set: its id).
 - (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set;
 // 1.9.0: a poll's "vote" (options: indexes), "results" or "add".

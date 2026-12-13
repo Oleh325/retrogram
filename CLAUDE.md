@@ -1058,6 +1058,34 @@ their own session.
   (`whenQuiet`); the ffmpeg check runs once at a time and only ENOENT
   means missing. `[slow]` is timed with `process.hrtime` (the
   dev machine's WSL wall clock jumped by ~3 s, faking stalls).
+- **1.10.5 (chat extras, app):** a double tap reacts with `[RGTheme
+  quickReaction]` (`RGQuickReaction`, "" = off; Settings > Chat List;
+  the picker is `RGReactionGrid` with `quickReactionChoices`, now public
+  in RGPickers.h); the menu waits 0.3 s for the second tap
+  (`openWaitingMenu` performed, `rgMenuWaiting`, `rgDoubleTapAt`;
+  cancel performs by a selector without an argument: `object:nil` only
+  cancels those made with nil; the recognizer has `delaysTouchesEnded`
+  off). Bot keyboards: the chat answer's `keyboard` (`tg.replyKeyboard`:
+  `updateChatReplyMarkup` / the chat's `reply_markup_message_id`) ->
+  `rgKeys`, always open over the box (`keysHeight`, 3.5 rows, then it
+  scrolls; `RGEmojiLabel` titles), text buttons sent through the outbox
+  (`rgKeysUsed` hides a one-time one);
+  messages' `buttons` (`inlineButtons`, rows of { text, kind }) drawn
+  under the message (`buttonFrames`, `+prepare:` wraps `prepareBody:`),
+  a tap POSTs `/api/v1/chat/:id/button` (msg, row, col: `tg.pressButton`
+  looks the button up on the message; callbacks count as actions).
+  Transcription: media carry `transcript` ({ text, pending, error }) and
+  `transcribe` (`tg.canTranscribe`: Premium or
+  `updateSpeechRecognitionTrial`'s tries); POST `/transcribe`
+  (`recognizeSpeech`); →A (`[RGMediaRow transcribeButton:...]`: in the
+  voice row, `onTranscribe`; beside a note's circle, `rgNoteText`) ->
+  `messageCell:transcribe:`; the app's `rgTranscripts` ids show it as
+  the message's text (`withTranscript:`, media `textShown` = ∧); a
+  note's goes in `noteText`, laid out by `+prepare:` as its own bubble
+  under the circle (`noteBubble`, `rgNoteBubble`). The arrow and ∧
+  are drawn strokes (`transcribeIcon`; the A is the bold font's). The topics API has `hidden`
+  (shown on pull, `rgShowHidden`). A video message's unplayed dot is a
+  round white view in its badge (`rgNoteDot`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

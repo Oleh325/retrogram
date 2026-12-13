@@ -92,6 +92,13 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // the "Unread messages" line: after this message (decided by the first answer)
 @property (nonatomic, assign) long long rgUnreadAfter;
 @property (nonatomic, assign) long long rgReadTop;
+@property (nonatomic, strong) NSMutableSet *rgTranscripts;
+@property (nonatomic, strong) NSDictionary *rgBotKeys;   // 1.10.5: { msg, rows, placeholder }
+@property (nonatomic, strong) UIScrollView *rgKeys;     // its buttons over the box
+@property (nonatomic, strong) NSArray *rgKeyButtons;     // what each button is
+@property (nonatomic, strong) id rgKeysUsed;             // a one-time keyboard pressed (its msg)
+@property (nonatomic, assign) NSTimeInterval rgDoubleTapAt;   // 1.10.5
+@property (nonatomic, strong) NSDictionary *rgMenuWaiting;     // a tap's menu, waiting for a second tap   // 1.10.5: ids whose text shows
 @property (nonatomic, strong) NSMutableDictionary *rgPendingReactions;   // 1.4.4   // the newest read here (1.4.4)
 @property (nonatomic, assign) BOOL rgPlaced;
 @property (nonatomic, assign) BOOL rgAroundUnread;   // loading the page around the unread line (1.1.18)
@@ -424,6 +431,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UITapGestureRecognizer *nameTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(serviceTapped:)];
     nameTap.cancelsTouchesInView = NO;
     [t addGestureRecognizer:nameTap];
+    // 1.10.5: a double tap reacts with the quick reaction (Settings); the
+    // single tap's menu waits a moment for it.
+    UITapGestureRecognizer *twice = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
+    twice.numberOfTapsRequired = 2;
+    twice.cancelsTouchesInView = NO;
+    twice.delaysTouchesEnded = NO;   // (else every tap in the list ended late)
+    [t addGestureRecognizer:twice];
     // Holding a message starts selecting with it (1.6.0, like Telegram).
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(messageHeld:)];
     hold.minimumPressDuration = 0.45;
@@ -526,6 +540,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [sched setImage:[self clockImage:RGColor(0x9aa8bd, 0x3a5878)] forState:UIControlStateHighlighted];
     sched.hidden = YES;
     [bar addSubview:sched];
+
+    // A bot's keyboard (1.10.5), over the box.
+    UIScrollView *keys = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, 0)];
+    keys.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    keys.hidden = YES;
+    keys.alwaysBounceVertical = NO;
+    [bar addSubview:keys];
+    self.rgKeys = keys;
     self.rgSchedLink = sched;
 
     // The box between the paperclip and the smiley (1.1.17). 1.6.0: it
@@ -1213,13 +1235,90 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [UIView commitAnimations];
 }
 
+// 1.10.5: a bot's reply keyboard, always open over the box (like
+// Telegram's in place of the keyboard): rows of buttons, scrolling past
+// 3.5 rows. A tap sends the button's text; a one-time keyboard goes then.
+static const CGFloat kKeyRowH = 38, kKeysTop = 8;   // (a row, the room above the first)
+
+static UIImage *keyPressedImage(UIColor *color) {
+    UIGraphicsBeginImageContext(CGSizeMake(1, 1));
+    [color setFill];
+    UIRectFill(CGRectMake(0, 0, 1, 1));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (BOOL)showsKeys {
+    NSArray *rows = [self.rgBotKeys[@"rows"] isKindOfClass:[NSArray class]] ? self.rgBotKeys[@"rows"] : nil;
+    if (!rows.count || self.rgInput.hidden || self.rgThread.length) return NO;
+    return !([self.rgBotKeys[@"oneTime"] boolValue] && [self.rgBotKeys[@"msg"] isEqual:self.rgKeysUsed]);
+}
+
+- (CGFloat)keysHeight {
+    if (![self showsKeys]) return 0;
+    return MIN([self.rgBotKeys[@"rows"] count], 3.5f) * kKeyRowH + kKeysTop;
+}
+
+- (void)buildBotKeys {
+    for (UIView *v in self.rgKeys.subviews) [v removeFromSuperview];
+    NSArray *rows = [self.rgBotKeys[@"rows"] isKindOfClass:[NSArray class]] ? self.rgBotKeys[@"rows"] : @[];
+    CGFloat w = self.rgKeys.bounds.size.width - 12;
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSUInteger r = 0; r < rows.count; r++) {
+        NSArray *row = [rows[r] isKindOfClass:[NSArray class]] ? rows[r] : @[];
+        if (!row.count) continue;
+        CGFloat bw = floorf((w - 4 * (row.count - 1)) / row.count);
+        for (NSUInteger c = 0; c < row.count; c++) {
+            NSDictionary *k = [row[c] isKindOfClass:[NSDictionary class]] ? row[c] : @{};
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(6 + c * (bw + 4), kKeysTop + r * kKeyRowH, c + 1 == row.count ? w - c * (bw + 4) : bw, kKeyRowH - 4);
+            b.backgroundColor = RGColor(0xffffff, 0x2c3a48);
+            b.layer.cornerRadius = 5;
+            [b setBackgroundImage:keyPressedImage(RGColor(0xd5dde6, 0x3a4c5e)) forState:UIControlStateHighlighted];
+            b.clipsToBounds = YES;
+            RGEmojiLabel *l = [[RGEmojiLabel alloc] initWithFrame:CGRectInset(b.bounds, 6, 0)];
+            l.font = [UIFont boldSystemFontOfSize:row.count > 2 ? 13 : 15];
+            l.textColor = RGColor(0x1d2733, 0xe8eaed);
+            l.backgroundColor = [UIColor clearColor];
+            l.textAlignment = NSTextAlignmentCenter;
+            l.lineBreakMode = NSLineBreakByTruncatingTail;
+            l.text = [k[@"text"] isKindOfClass:[NSString class]] ? k[@"text"] : @"";
+            l.userInteractionEnabled = NO;
+            [b addSubview:l];
+            b.tag = all.count;
+            [all addObject:k];
+            [b addTarget:self action:@selector(botKeyTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [self.rgKeys addSubview:b];
+        }
+    }
+    self.rgKeyButtons = all;
+    self.rgKeys.contentSize = CGSizeMake(self.rgKeys.bounds.size.width, rows.count * kKeyRowH + kKeysTop);
+}
+
+- (void)botKeyTapped:(UIButton *)b {
+    NSDictionary *k = b.tag < (NSInteger)self.rgKeyButtons.count ? self.rgKeyButtons[b.tag] : nil;
+    if (!k) return;
+    if (![k[@"kind"] isEqual:@"text"]) { [self tell:@"Retrogram can't do what this button does yet."]; return; }
+    NSString *text = [k[@"text"] isKindOfClass:[NSString class]] ? k[@"text"] : @"";
+    if (!text.length) return;
+    // (Sent like typed text, through the outbox; what's in the box stays.)
+    NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
+        @"fields": @{ @"text": text }, @"attachments": @[] } mutableCopy];
+    if ([self.rgBotKeys[@"oneTime"] boolValue]) {
+        self.rgKeysUsed = self.rgBotKeys[@"msg"];
+        [self layoutForKeyboard];
+    }
+    [self queueItem:item];
+}
+
 - (BOOL)showsSchedLink {
     return self.rgScheduledCount > 0 && !self.rgInput.hidden && !self.rgThread.length;
 }
 
 - (CGFloat)barHeight {
     return kBarHeight + (self.rgInput.preferredHeight - [RGComposeBox minHeight]) + (self.rgMode ? kStripHeight : 0) + (self.rgAttachments.count ? kAttachHeight : 0) +
-        ([self showsSchedLink] ? kSchedHeight : 0);
+        ([self showsSchedLink] ? kSchedHeight : 0) + [self keysHeight];
 }
 
 // The parts over the box, top down: scheduled, the strip, attachments.
@@ -1232,6 +1331,13 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         NSString *t = self.rgScheduledCount == 1 ? @"1 scheduled message" : [NSString stringWithFormat:@"%ld scheduled messages", (long)self.rgScheduledCount];
         [self.rgSchedLink setTitle:t forState:UIControlStateNormal];
         y += kSchedHeight;
+    }
+    CGFloat keys = [self keysHeight];
+    self.rgKeys.hidden = !keys;
+    if (keys) {
+        self.rgKeys.frame = CGRectMake(0, y, w, keys);
+        if (self.rgKeys.contentSize.width != w) [self buildBotKeys];
+        y += keys;
     }
     if (self.rgMode) {
         self.rgStrip.frame = CGRectMake(0, y, w, kStripHeight);
@@ -1565,6 +1671,15 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     if (json[@"scheduled"] && [json[@"scheduled"] integerValue] != self.rgScheduledCount) {
         BOOL atBottomNow = [self isAtBottom];
         self.rgScheduledCount = [json[@"scheduled"] integerValue];
+        [self layoutForKeyboard];
+        if (atBottomNow) [self scrollToBottom:NO];
+    }
+    // 1.10.5: a bot's reply keyboard (its link over the box).
+    NSDictionary *keyboard = [json[@"keyboard"] isKindOfClass:[NSDictionary class]] ? json[@"keyboard"] : nil;
+    if (json[@"messages"] && !(keyboard == self.rgBotKeys || [keyboard isEqual:self.rgBotKeys])) {
+        BOOL atBottomNow = [self isAtBottom];
+        self.rgBotKeys = keyboard;
+        [self buildBotKeys];
         [self layoutForKeyboard];
         if (atBottomNow) [self scrollToBottom:NO];
     }
@@ -2137,6 +2252,93 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     return [self reuseRows:rows];
 }
 
+// 1.10.5: a voice / video message's media (for its transcription).
+static NSDictionary *spokenMedia(NSDictionary *m) {
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"]
+        : [m[@"photo"] isKindOfClass:[NSDictionary class]] && [m[@"photo"][@"media"] isKindOfClass:[NSDictionary class]] ? m[@"photo"][@"media"] : nil;
+    return [media[@"kind"] isEqual:@"voice"] || [media[@"kind"] isEqual:@"note"] ? media : nil;
+}
+
+// Moves { o } / [o, ...] ranges along by `by` UTF-16 units.
+static NSArray *shiftRanges(id list, NSUInteger by) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (id r in [list isKindOfClass:[NSArray class]] ? list : @[]) {
+        if ([r isKindOfClass:[NSArray class]] && [r count] >= 2) {
+            NSMutableArray *c = [r mutableCopy];
+            c[0] = @([r[0] longLongValue] + by);
+            [out addObject:c];
+        } else if ([r isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *c = [r mutableCopy];
+            c[@"o"] = @([r[@"o"] longLongValue] + by);
+            [out addObject:c];
+        }
+    }
+    return out;
+}
+
+// The message as shown: with its transcription opened (menu: Transcribe),
+// the text goes in the bubble under the voice row (a video message gets a
+// bubble around it), before a caption.
+- (NSDictionary *)withTranscript:(NSDictionary *)m {
+    if (!self.rgTranscripts.count || ![self.rgTranscripts containsObject:@([m[@"id"] longLongValue])]) return m;
+    NSDictionary *media = spokenMedia(m);
+    if (!media) return m;
+    NSDictionary *t = [media[@"transcript"] isKindOfClass:[NSDictionary class]] ? media[@"transcript"] : nil;
+    NSString *said = [t[@"text"] isKindOfClass:[NSString class]] ? t[@"text"] : @"";
+    if ([t[@"error"] isKindOfClass:[NSString class]]) said = t[@"error"];
+    else if (!t || [t[@"pending"] boolValue]) said = said.length ? [said stringByAppendingString:@"\u2026"] : @"Recognizing speech\u2026";
+    NSMutableDictionary *c = [m mutableCopy];
+    // (A video message stays a bare circle: its text goes in a bubble of
+    // its own under it.)
+    if ([media[@"kind"] isEqual:@"note"]) {
+        c[@"noteText"] = said;
+        NSMutableDictionary *photo = [m[@"photo"] mutableCopy];
+        NSMutableDictionary *shown = [media mutableCopy];
+        shown[@"textShown"] = @YES;
+        photo[@"media"] = shown;
+        c[@"photo"] = photo;
+        return c;
+    }
+    NSString *caption = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+    NSUInteger by = said.length + (caption.length ? 2 : 0);
+    c[@"text"] = caption.length ? [NSString stringWithFormat:@"%@\n\n%@", said, caption] : said;
+    c[@"entities"] = shiftRanges(m[@"entities"], by);
+    c[@"emoji"] = [[RGTextView emojiIn:said] arrayByAddingObjectsFromArray:shiftRanges(m[@"emoji"], by)];
+    // (→A shows ∧ while the text shows.)
+    NSMutableDictionary *shownMedia = [media mutableCopy];
+    shownMedia[@"textShown"] = @YES;
+    if ([m[@"media"] isKindOfClass:[NSDictionary class]]) c[@"media"] = shownMedia;
+    else {
+        NSMutableDictionary *photo = [m[@"photo"] mutableCopy];
+        photo[@"media"] = shownMedia;
+        c[@"photo"] = photo;
+    }
+    return c;
+}
+
+- (void)transcribe:(NSDictionary *)m show:(BOOL)show {
+    NSNumber *mid = @([m[@"id"] longLongValue]);
+    if (!self.rgTranscripts) self.rgTranscripts = [NSMutableSet set];
+    if (!show) {
+        [self.rgTranscripts removeObject:mid];
+        [self showMessages:self.rgMessages];
+        return;
+    }
+    [self.rgTranscripts addObject:mid];
+    [self showMessages:self.rgMessages];
+    NSDictionary *t = spokenMedia(m)[@"transcript"];
+    if ([t isKindOfClass:[NSDictionary class]] && ![t[@"error"] isKindOfClass:[NSString class]]) return;   // (asked before)
+    [[RGAPI shared] post:[self path:@"/transcribe"] fields:@{ @"msg": mid } done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) {
+            [self.rgTranscripts removeObject:mid];
+            [self showMessages:self.rgMessages];
+            [self tell:error ?: @"Couldn't recognize the speech."];
+            return;
+        }
+        [self load:YES];
+    }];
+}
+
 - (NSMutableArray *)rowsOf:(NSArray *)messages unread:(long long)unreadAfter {
     messages = [RGChatViewController mergeAlbums:messages];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:messages.count + 8];
@@ -2171,6 +2373,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             [copy removeObjectForKey:@"reply"];
             m = copy;
         }
+        m = [self withTranscript:m];
         BOOL service = [m[@"service"] isKindOfClass:[NSString class]];
         if (service) {
             // (1.9.1: its id, so seeing it marks it read: a service message
@@ -3290,7 +3493,40 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     NSDictionary *row = self.rgRows[indexPath.row];
     if (![row[@"kind"] isEqualToString:@"msg"]) return;
-    [self openMenu:row[@"msg"]];
+    // (The second tap of a double one selects the row too: no menu then.)
+    if ([NSDate timeIntervalSinceReferenceDate] - self.rgDoubleTapAt < 0.5) return;
+    if (![RGTheme quickReaction].length || [row[@"msg"][@"uid"] isKindOfClass:[NSString class]]) { [self openMenu:row[@"msg"]]; return; }
+    // (1.10.5) A second tap may come: then it's a quick reaction.
+    // (Cancelled by name: cancelling openMenu: with a nil object only
+    // matches requests made with nil, so the menu still opened.)
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(openWaitingMenu) object:nil];
+    self.rgMenuWaiting = row[@"msg"];
+    [self performSelector:@selector(openWaitingMenu) withObject:nil afterDelay:0.3];
+}
+
+- (void)openWaitingMenu {
+    NSDictionary *m = self.rgMenuWaiting;
+    self.rgMenuWaiting = nil;
+    if (m) [self openMenu:m];
+}
+
+- (void)doubleTapped:(UITapGestureRecognizer *)g {
+    NSString *emoji = [RGTheme quickReaction];
+    if (!emoji.length || self.rgSelecting || self.rgPeek) return;
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSDictionary *m = self.rgRows[path.row][@"msg"];
+    if (![m isKindOfClass:[NSDictionary class]] || m[@"uid"] || [m[@"service"] isKindOfClass:[NSString class]] || ![m[@"id"] longLongValue]) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(openWaitingMenu) object:nil];
+    self.rgMenuWaiting = nil;
+    self.rgDoubleTapAt = [NSDate timeIntervalSinceReferenceDate];
+    BOOL mine = NO;
+    for (NSDictionary *r in ([m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : @[]))
+        if ([r isKindOfClass:[NSDictionary class]] && [r[@"emoji"] isEqual:emoji] && [r[@"chosen"] boolValue]) mine = YES;
+    NSString *pic = @"";
+    for (NSDictionary *c in [RGTheme quickReactionChoices]) if ([c[@"emoji"] isEqual:emoji]) pic = c[@"pic"];
+    long long target = [m[@"reactId"] longLongValue] ?: [m[@"id"] longLongValue];
+    [self react:@{ @"emoji": emoji, @"pic": pic } message:target on:!mine];
 }
 
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
@@ -4664,6 +4900,35 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // Web links open in Safari, except t.me ones (like the website's /resolve):
 // those, @mentions and mentions by id open the chat here.
+// 1.10.5: →A: the speech as text, or hidden again.
+- (void)messageCell:(RGMessageCell *)cell transcribe:(NSDictionary *)message {
+    if (![message[@"id"] longLongValue]) return;
+    [self transcribe:message show:![self.rgTranscripts containsObject:@([message[@"id"] longLongValue])]];
+}
+
+// 1.10.5: a button under a bot's message. The server presses it (looked
+// up on the message there): a callback's answer shows as a note or an
+// alert, a link opens like one in a message, Copy copies.
+- (void)messageCell:(RGMessageCell *)cell button:(NSDictionary *)button {
+    long long mid = [cell.rgMessage[@"id"] longLongValue];
+    if (!mid) return;
+    NSDictionary *fields = @{ @"msg": @(mid), @"row": button[@"row"] ?: @0, @"col": button[@"col"] ?: @0 };
+    [[RGAPI shared] post:[self path:@"/button"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: @"The bot didn't answer."]; return; }
+        NSString *url = [json[@"url"] isKindOfClass:[NSString class]] ? json[@"url"] : @"";
+        NSString *text = [json[@"text"] isKindOfClass:[NSString class]] ? json[@"text"] : @"";
+        if ([button[@"kind"] isEqual:@"copy"] && text.length) {
+            [UIPasteboard generalPasteboard].string = text;
+            [self tell:@"Copied."];
+            return;
+        }
+        if (text.length && [json[@"alert"] boolValue])
+            [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        else if (text.length) [self tell:text];
+        if (url.length) [self messageCell:cell openLink:@"url" value:url];
+    }];
+}
+
 - (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value {
     if ([kind isEqualToString:@"url"]) {
         NSString *u = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];

@@ -1,4 +1,5 @@
 #import "RGSettingsViewController.h"
+#import "RGPickers.h"
 #import "RGAccounts.h"
 #import "RGProfileViewController.h"
 #import "RGAppDelegate.h"
@@ -114,7 +115,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 4 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 4 : section == kChatListSection ? 2 : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -134,8 +135,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (section == kThemeSection)
         return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.";
     if (section == kChatListSection)
-        return [[RGTheme swipeAction] isEqual:@"folders"] ? @"Swipe the chat list left or right to go to the next or previous folder."
-            : @"Swipe a chat to the left to do this.";
+        return [[RGTheme swipeAction] isEqual:@"folders"] ? @"Swipe the chat list left or right to go to the next or previous folder. Double-tap a message to react with the quick reaction."
+            : @"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.";
     if (section == kMediaSection)
         return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.";
     if (section == kAdvancedSection)
@@ -159,6 +160,15 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == kProfileSection) return [self profileCell];
+    if (indexPath.section == kChatListSection && indexPath.row == 1) {
+        // 1.10.5: a double tap on a message reacts with it.
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = @"Quick Reaction";
+        NSString *q = [RGTheme quickReaction];
+        cell.detailTextLabel.text = q.length ? q : @"Off";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     if (indexPath.section == kChatListSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = @"Swipe Gesture";
@@ -242,6 +252,12 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
     } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
         [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kChatListSection && indexPath.row == 1) {
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Double-tap a message to react with it" delegate:self
+            cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Choose Emoji...", @"Off", nil];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.tag = 72;
+        [sheet showInView:self.view.window];
     } else if (indexPath.section == kChatListSection) {
         // (1.7.1) What a swipe in the chat list does.
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Swipe in the chat list" delegate:self
@@ -292,6 +308,22 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (sheet.tag == 72) {
+        if (index == 1) { [RGTheme setQuickReaction:@""]; [self.tableView reloadData]; }
+        if (index != 0) return;
+        NSString *now = [RGTheme quickReaction];
+        __weak RGSettingsViewController *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *host = weakSelf.navigationController.view;
+            if (!host.window) return;
+            [RGReactionGrid showIn:host reactions:[RGTheme quickReactionChoices] chosen:now.length ? [NSSet setWithObject:now] : [NSSet set]
+                reacted:^(NSDictionary *r) {
+                    [RGTheme setQuickReaction:r[@"emoji"]];
+                    [weakSelf.tableView reloadData];
+                }];
+        });
+        return;
+    }
     if (sheet.tag == 71) {
         NSArray *all = [RGTheme swipeActions];
         if (index >= 0 && index < (NSInteger)all.count) [RGTheme setSwipeAction:all[index][0]];

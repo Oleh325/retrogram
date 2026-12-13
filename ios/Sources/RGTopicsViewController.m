@@ -14,6 +14,8 @@
 @interface RGTopicsViewController ()
 @property (nonatomic, strong) NSDictionary *rgChat;
 @property (nonatomic, strong) NSArray *rgTopics;   // rows for RGChatCell
+@property (nonatomic, strong) NSDictionary *rgLastList;   // 1.10.5: the last answer shown
+@property (nonatomic, assign) BOOL rgShowHidden;          // pulled down: hidden topics too
 @property (nonatomic, copy) NSString *rgVersion;
 @property (nonatomic, assign) BOOL rgLoading;
 // 1.10.4: pulled down while a load ran (that one could be a 204): a full
@@ -129,8 +131,12 @@ static BOOL forumsAsking;
 
 - (void)showList:(NSDictionary *)json {
     if ([json[@"title"] isKindOfClass:[NSString class]]) self.title = json[@"title"];
+    self.rgLastList = json;
     NSMutableArray *rows = [NSMutableArray array];
-    for (NSDictionary *t in [json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]) {
+    // (1.10.5) Hidden topics (a hidden General) go on top once the list
+    // was pulled down, like Telegram's.
+    NSArray *hidden = self.rgShowHidden && [json[@"hidden"] isKindOfClass:[NSArray class]] ? json[@"hidden"] : @[];
+    for (NSDictionary *t in [hidden arrayByAddingObjectsFromArray:[json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]]) {
         if ([t isKindOfClass:[NSDictionary class]]) [rows addObject:[self rowFor:t]];
     }
     self.rgTopics = rows;
@@ -227,6 +233,10 @@ static BOOL forumsAsking;
 }
 
 - (void)refresh {
+    if (!self.rgShowHidden) {
+        self.rgShowHidden = YES;
+        if (self.rgLastList) [self showList:self.rgLastList];
+    }
     if (self.rgLoading) { self.rgRefreshWanted = YES; return; }
     [self load:YES];
 }

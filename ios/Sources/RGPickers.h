@@ -15,6 +15,12 @@
 // of all), then the actions, then Cancel. Replaces UIActionSheet there:
 // with many buttons iOS 6 turns it into a scrolling list whose taps hit
 // the wrong button.
+// The grid of reactions (the menu's ">"; 1.10.5: also Settings' Quick
+// Reaction): reactions are { emoji, pic }, chosen marks emoji.
+@interface RGReactionGrid : UIView
++ (void)showIn:(UIView *)view reactions:(NSArray *)reactions chosen:(NSSet *)chosen reacted:(void (^)(NSDictionary *reaction))reacted;
+@end
+
 @interface RGMessageMenu : UIView
 + (void)showIn:(UIView *)view reactions:(NSArray *)reactions chosen:(NSSet *)chosen actions:(NSArray *)actions
     destructive:(NSString *)destructive picked:(void (^)(NSString *action))picked reacted:(void (^)(NSDictionary *reaction))reacted;

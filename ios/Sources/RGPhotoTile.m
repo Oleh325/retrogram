@@ -39,6 +39,7 @@ static NSMutableSet *loadedPhotos(void) {
 @property (nonatomic, strong) NSDictionary *media;
 @property (nonatomic, strong) UIImageView *rgBadge;
 @property (nonatomic, strong) UILabel *rgBadgeText;
+@property (nonatomic, strong) UIView *rgNoteDot;   // 1.10.5: not played yet (voice's dot)
 @property (nonatomic, strong) AVPlayer *rgPlayer;
 @property (nonatomic, strong) AVPlayerLayer *rgPlayerLayer;
 @property (nonatomic, assign) BOOL rgWantPlay;
@@ -342,19 +343,34 @@ static NSMutableSet *cancelledPhotos(void) {
     }
     NSString *label = loading ? [NSString stringWithFormat:@"%d%%", (int)roundf(100 * [m progressOf:media])]
         : [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
-    // (1.8.0) Our video message the other side hasn't watched: a dot.
-    if (!loading && label.length && [self isNote] && [m isUnheard:media]) label = [label stringByAppendingString:@" \u2022"];
+    // (1.8.0) A video message not played yet: a dot after its length,
+    // the voice message's (1.10.5: a round blue one, not a "•").
+    BOOL dot = !loading && label.length && [self isNote] && [m isUnheard:media];
     self.rgBadge.hidden = !label.length || self.rgSound;   // (the ring says it then)
-    if (label.length) [self placeBadge:label];
+    if (label.length) [self placeBadge:label dot:dot];
 }
 
 - (void)placeBadge:(NSString *)label {
+    [self placeBadge:label dot:NO];
+}
+
+- (void)placeBadge:(NSString *)label dot:(BOOL)dot {
     self.rgBadgeText.text = label;
-    CGFloat w = ceilf([label sizeWithFont:self.rgBadgeText.font].width) + 12;
+    CGFloat tw = ceilf([label sizeWithFont:self.rgBadgeText.font].width);
+    CGFloat w = tw + 12 + (dot ? 12 : 0);
+    if (dot && !self.rgNoteDot) {
+        UIView *d = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
+        d.layer.cornerRadius = 3;
+        d.backgroundColor = [UIColor whiteColor];
+        [self.rgBadge addSubview:d];
+        self.rgNoteDot = d;
+    }
+    self.rgNoteDot.hidden = !dot;
+    if (dot) self.rgNoteDot.frame = CGRectMake(6 + tw + 6, 6, 6, 6);
     CGSize size = self.bounds.size;
     // A video message's label sits at the bottom middle of its circle.
     self.rgBadge.frame = [self isNote] ? CGRectMake(roundf((size.width - w) / 2), size.height - 30, w, 18) : CGRectMake(6, 6, w, 18);
-    self.rgBadgeText.frame = CGRectMake(6, 1, w - 12, 16);
+    self.rgBadgeText.frame = CGRectMake(6, 1, tw, 16);
 }
 
 - (void)mediaChanged:(NSNotification *)note {

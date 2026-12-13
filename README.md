@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.10.4**
+**Current version: 1.10.5**
 
 ## Features
 
@@ -38,6 +38,10 @@ light server-rendered HTML that works in Safari 6.
   message menu), with Telegram's own emoji pictures; emoji newer than iOS 6
   show as Telegram's pictures too (Twemoji where Telegram has none)
   instead of empty boxes
+- In the app: double-tap a message to react with your quick reaction
+  (Settings > Chat List), bot keyboards and the buttons under bot
+  messages, and Transcribe for voice and video messages (Telegram
+  Premium, or Telegram's free weekly tries)
 - A blue dot on the picture of people who are online (chat list)
 - Unread reactions to your messages: a ♥ badge and a button that jumps to them
 - Scheduled messages: hold Send to send later; see, send now or delete them
@@ -365,6 +369,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.5 | Chat extras: double-tap quick reaction, bot keyboards and buttons, transcribing voice and video messages (Premium), hidden topics on pull, unplayed dot on video messages |
 | 1.10.4 | Fixes: message times lower, "last seen" in the phone's time zone in the app, pull to refresh really reloads, download arrows on voice and music, emoji pictures in topics, tappable names in service lines, bare video messages in channels, @ / ♥ in topics, quicker reaction list, menu over Now playing, reacting doesn't stop a video message, mentions on screen lit and counted |
 | 1.10.3 | In the app, the date floats at the top while a chat scrolls; a tap goes to that day's first messages |
 | 1.10.2 | Unplayed voice and video messages marked (blue waveform), played ones reported; online / typing / sending a photo shown to others; Peek (hold a chat's picture in the app's list); Mark as read / unread in the hold menu |

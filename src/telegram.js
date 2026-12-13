@@ -82,6 +82,8 @@ function create(cfg, dir) {
   const basicGroups = new Map();  // id -> status
   let myId = 0; // the logged-in user's id (for Saved Messages)
   let bioMax = 70; // bio length limit for this account (option bio_length_max)
+  const keyboards = new Map(); // 1.10.5: chat id -> the message with the bot keyboard shown, or null
+  let speechTrial = null; // 1.10.5: updateSpeechRecognitionTrial (transcribing without Premium)
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
   let chatsLoaded = false;
@@ -172,7 +174,6 @@ function create(cfg, dir) {
       system_version: os.type()
     }
   });
-
   // A closed client's invoke throws instead of rejecting (tdl), and calls
   // left over from timers or `.catch()` chains then crashed the whole
   // server (a logout in 1.7.2): make it reject, so their handlers take it.
@@ -370,6 +371,12 @@ function create(cfg, dir) {
         patch(u.chat_id, function (c) { setPosition(c, u.position); });
         break;
 
+      case 'updateChatReplyMarkup':
+        keyboards.set(u.chat_id, u.reply_markup_message || null);
+        if (keyboards.size > 500) keyboards.delete(keyboards.keys().next().value);
+        bumpMessages(u.chat_id);
+        break;
+
       case 'updateChatDraftMessage':
         patch(u.chat_id, function (c) {
           c.draft_message = u.draft_message || null;
@@ -421,6 +428,10 @@ function create(cfg, dir) {
 
       case 'updateBasicGroup':
         basicGroups.set(u.basic_group.id, { status: u.basic_group.status, members: u.basic_group.member_count });
+        break;
+
+      case 'updateSpeechRecognitionTrial':
+        speechTrial = { max: u.max_media_duration || 0, left: u.left_count || 0 };
         break;
 
       case 'updateOption':
@@ -2685,6 +2696,66 @@ function create(cfg, dir) {
 
     // 1.10.2: a voice / video message we played: listened (its dot goes,
     // and the sender sees it).
+    // 1.10.5: the reply keyboard a bot shows in this chat: { msg, rows:
+    // [[{ text, kind: 'text' | 'other' }]], placeholder, oneTime }, or null.
+    async replyKeyboard(chat) {
+      let m = keyboards.get(chat.id);
+      if (m === undefined) {
+        m = chat.reply_markup_message_id ? await this.getMessage(chat.id, chat.reply_markup_message_id) : null;
+        keyboards.set(chat.id, m);
+      }
+      const k = m && m.reply_markup;
+      if (!k || k._ !== 'replyMarkupShowKeyboard') return null;
+      return {
+        msg: m.id,
+        rows: k.rows.slice(0, 30).map(function (row) {
+          return row.slice(0, 12).map(function (b) {
+            return { text: String(b.text || '').slice(0, 200), kind: b.type && b.type._ === 'keyboardButtonTypeText' ? 'text' : 'other' };
+          });
+        }),
+        placeholder: k.input_field_placeholder || '',
+        oneTime: !!k.one_time
+      };
+    },
+
+    // 1.10.5: a button under a bot's message (callback data only; the
+    // button is looked up on the message itself, never taken from the
+    // app): { text, alert, url } from getCallbackQueryAnswer.
+    async pressButton(chatId, messageId, row, col) {
+      const m = await this.getMessage(chatId, messageId);
+      const k = m && m.reply_markup;
+      const b = k && k._ === 'replyMarkupInlineKeyboard' && k.rows[row] && k.rows[row][col];
+      if (!b) throw new Error('This button is gone.');
+      const type = b.type || {};
+      if (type._ === 'inlineKeyboardButtonTypeUrl') return { url: type.url };
+      if (type._ === 'inlineKeyboardButtonTypeCopyText') return { text: (type.text || '').slice(0, 500) };
+      if (type._ !== 'inlineKeyboardButtonTypeCallback') throw new Error('Retrogram can\u2019t do what this button does yet.');
+      countAction();
+      const a = await client.invoke({ _: 'getCallbackQueryAnswer', chat_id: chatId, message_id: messageId,
+        payload: { _: 'callbackQueryPayloadData', data: type.data } });
+      return { text: a.text || '', alert: !!a.show_alert, url: a.url || '' };
+    },
+
+    // 1.10.5: whether a voice / video message this long can be turned into
+    // text: with Premium, or while the free weekly tries last.
+    canTranscribe(duration) {
+      const u = users.get(myId);
+      if (u && u.premium) return true;
+      return !!(speechTrial && speechTrial.left > 0 && (duration || 0) <= speechTrial.max);
+    },
+
+    // Telegram's recognizeSpeech: the text comes in updateMessageContent
+    // (pending with partial text, then the text or an error), which bumps
+    // the chat, so polls bring it. Its answer only comes once the text is
+    // done (25 s and more), so this waits 1.5 s at most, for quick
+    // refusals (no Premium, no tries left).
+    async transcribe(chatId, messageId) {
+      countAction();
+      const asked = client.invoke({ _: 'recognizeSpeech', chat_id: chatId, message_id: messageId });
+      asked.catch(function () {});
+      await Promise.race([asked, new Promise(function (resolve) { setTimeout(resolve, 1500); })]);
+    },
+
     async openContent(chatId, messageId) {
       await client.invoke({ _: 'openMessageContent', chat_id: chatId, message_id: messageId }).catch(function () {});
     },

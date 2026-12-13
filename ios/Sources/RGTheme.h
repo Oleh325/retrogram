@@ -26,6 +26,11 @@
 // Swiping in the chat list (1.7.1): @"folders" (the default: left / right
 // go to the next / previous folder), or swiping a chat to the left does
 // @"pin", @"read", @"archive", @"mute" or @"delete".
+// 1.10.5: a double tap on a message reacts with this emoji ("" = off;
+// ❤ by default, like Telegram's).
++ (NSString *)quickReaction;
++ (void)setQuickReaction:(NSString *)emoji;
++ (NSArray *)quickReactionChoices;   // [{ emoji, pic }] for its picker
 + (NSString *)swipeAction;
 + (void)setSwipeAction:(NSString *)action;
 + (NSArray *)swipeActions;            // [[key, title]] for Settings       // December or January (the setting shows only then)
