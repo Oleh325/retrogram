@@ -1086,6 +1086,15 @@ their own session.
   are drawn strokes (`transcribeIcon`; the A is the bold font's). The topics API has `hidden`
   (shown on pull, `rgShowHidden`). A video message's unplayed dot is a
   round white view in its badge (`rgNoteDot`).
+- **1.10.6 (shared media, app):** saving is `RGSaver` (`itemsOf:` a
+  message's { full } / { media }, `titleFor:`, `save:` one at a time,
+  also { image }), used by the message menu, the chat's Select (`Save
+  ...` in the count's place, `selectedSaveItems`: only when every
+  selected message has photos / videos) and `RGSharedViewController`:
+  its viewer's hold sheet (Save Image / Go to Message) and Select (a
+  hold starts it; the navigation controller's toolbar: Delete via
+  `/props` + `/delete`, Save, Forward like the chat's; ticks on tiles,
+  checkmarks on rows; the toolbar hides when the screen goes).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

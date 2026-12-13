@@ -3,6 +3,7 @@
 #import "RGChatViewController.h"
 #import "RGForwardViewController.h"
 #import "RGPhotoViewer.h"
+#import "RGSaver.h"
 #import "RGAPI.h"
 #import "RGFormat.h"
 #import "RGImages.h"
@@ -664,8 +665,16 @@ static const NSInteger kGridColumns = 4;
 
 @end
 
-@interface RGSharedViewController ()
+@interface RGSharedViewController () <UIActionSheetDelegate>
 @property (nonatomic, strong) NSDictionary *rgChat;
+// 1.10.6: the viewer's hold sheet (Save Image / Go to Message), and
+// selecting (a hold starts it): ids, the toolbar's Save.
+@property (nonatomic, weak) RGPhotoViewer *rgHeldViewer;
+@property (nonatomic, strong) NSDictionary *rgHeldItem;
+@property (nonatomic, strong) UIImage *rgHeldImage;
+@property (nonatomic, assign) BOOL rgSelecting, rgBusy;
+@property (nonatomic, strong) NSMutableOrderedSet *rgSelected;
+@property (nonatomic, strong) UIBarButtonItem *rgSaveItem, *rgDeleteItem, *rgForwardItem;
 @property (nonatomic, copy) NSString *rgType;
 @property (nonatomic, strong) NSMutableArray *rgItems;   // messages (links: one row per link)
 @property (nonatomic, assign) long long rgNext;
@@ -863,6 +872,7 @@ static const NSInteger kGridColumns = 4;
     UIImageView *tile = (UIImageView *)tap.view;
     NSDictionary *m = [self itemWithId:[tile.accessibilityValue longLongValue]][@"msg"];
     if (!m) return;
+    if (self.rgSelecting) { [self toggle:[m[@"id"] longLongValue]]; return; }
     NSDictionary *p = m[@"photo"];
     if ([p[@"video"] boolValue] || [p[@"media"] isKindOfClass:[NSDictionary class]]) {
         openChatAt(self, self.rgChat, [m[@"id"] longLongValue]);
@@ -873,14 +883,17 @@ static const NSInteger kGridColumns = 4;
         full:full placeholder:tile.image];
     __weak RGSharedViewController *weakSelf = self;
     viewer.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *image) {
-        // Holding a photo: to its message.
-        long long at = [item[@"id"] longLongValue];
-        if (!at) return;
-        [v close];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            RGSharedViewController *me = weakSelf;
-            if (me) openChatAt(me, me.rgChat, at);
-        });
+        // Holding a photo (1.10.6): Save Image / Go to Message / Cancel.
+        RGSharedViewController *me = weakSelf;
+        if (!me || ![item[@"id"] longLongValue]) return;
+        me.rgHeldViewer = v;
+        me.rgHeldItem = item;
+        me.rgHeldImage = image;
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:me cancelButtonTitle:nil destructiveButtonTitle:nil
+            otherButtonTitles:@"Save Image", @"Go to Message", nil];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.tag = 1;
+        [sheet showInView:v.view];
     };
     [self presentViewController:viewer animated:YES completion:nil];
 }
@@ -890,6 +903,7 @@ static const NSInteger kGridColumns = 4;
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if ([self grid]) return;
     NSDictionary *item = self.rgItems[indexPath.row];
+    if (self.rgSelecting) { [self toggle:[item[@"msg"][@"id"] longLongValue]]; return; }
     if (item[@"link"]) {
         NSURL *url = [NSURL URLWithString:str(item[@"link"][@"url"])];
         NSString *scheme = url.scheme.lowercaseString;
@@ -899,12 +913,219 @@ static const NSInteger kGridColumns = 4;
     openChatAt(self, self.rgChat, [item[@"msg"][@"id"] longLongValue]);
 }
 
-// Holding a link: Go to Message.
+// Holding an item (1.10.6) starts selecting with it (Delete / Save /
+// Forward below); while selecting, it picks it.
 - (void)held:(UILongPressGestureRecognizer *)hold {
-    if (hold.state != UIGestureRecognizerStateBegan || [self grid]) return;
-    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:[hold locationInView:self.tableView]];
+    if (hold.state != UIGestureRecognizerStateBegan) return;
+    CGPoint at = [hold locationInView:self.tableView];
+    NSIndexPath *p = [self.tableView indexPathForRowAtPoint:at];
     if (!p) return;
-    openChatAt(self, self.rgChat, [self.rgItems[p.row][@"msg"][@"id"] longLongValue]);
+    NSInteger index = p.row;
+    if ([self grid]) {
+        NSInteger column = MIN((NSInteger)(at.x / ([self tileSide] + kGridGap)), kGridColumns - 1);
+        index = p.row * kGridColumns + column;
+    }
+    if (index < 0 || index >= (NSInteger)self.rgItems.count) return;
+    long long mid = [self.rgItems[index][@"msg"][@"id"] longLongValue];
+    if (!self.rgSelecting) [self startSelecting];
+    if (![self.rgSelected containsObject:@(mid)]) [self toggle:mid];
+}
+
+- (void)startSelecting {
+    self.rgSelecting = YES;
+    self.rgSelected = [NSMutableOrderedSet orderedSet];
+    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:@"Cancel" style:UIBarButtonItemStyleBordered
+        target:self action:@selector(endSelecting)] animated:YES];
+    [self.navigationItem setHidesBackButton:YES animated:YES];
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
+    self.rgDeleteItem = [[UIBarButtonItem alloc] initWithTitle:@"Delete" style:UIBarButtonItemStyleBordered target:self action:@selector(deleteSelected)];
+    self.rgSaveItem = [[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleBordered target:self action:@selector(saveSelected)];
+    self.rgForwardItem = [[UIBarButtonItem alloc] initWithTitle:@"Forward" style:UIBarButtonItemStyleBordered target:self action:@selector(forwardSelected)];
+    self.toolbarItems = @[self.rgDeleteItem, flex, self.rgSaveItem, flex, self.rgForwardItem];
+    [self.navigationController setToolbarHidden:NO animated:YES];
+    [self updateSelection];
+}
+
+- (void)endSelecting {
+    if (!self.rgSelecting) return;
+    self.rgSelecting = NO;
+    [self.rgSelected removeAllObjects];
+    [self.navigationItem setRightBarButtonItem:nil animated:YES];
+    [self.navigationItem setHidesBackButton:NO animated:YES];
+    [self.navigationController setToolbarHidden:YES animated:YES];
+    [self updateSelection];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.navigationController setToolbarHidden:YES animated:animated];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.rgSelecting) [self.navigationController setToolbarHidden:NO animated:animated];
+}
+
+- (void)toggle:(long long)mid {
+    if (!mid) return;
+    if ([self.rgSelected containsObject:@(mid)]) [self.rgSelected removeObject:@(mid)];
+    else if (self.rgSelected.count >= 100) { showError(nil, @"You can select up to 100 items."); return; }
+    else [self.rgSelected addObject:@(mid)];
+    [self updateSelection];
+}
+
+- (void)updateSelection {
+    NSUInteger n = self.rgSelected.count;
+    self.navigationItem.title = !self.rgSelecting ? self.title : !n ? @"Select Items" : n == 1 ? @"1 Selected" : [NSString stringWithFormat:@"%lu Selected", (unsigned long)n];
+    self.rgDeleteItem.enabled = self.rgForwardItem.enabled = n > 0;
+    self.rgSaveItem.enabled = [self selectedSaveItems].count > 0;
+    // (The ticks: on the visible rows; new ones get theirs as they're made.)
+    for (UITableViewCell *cell in self.tableView.visibleCells) [self showTicks:cell];
+}
+
+// A tile's or row's tick while selecting.
+- (void)showTicks:(UITableViewCell *)cell {
+    if ([self grid]) {
+        for (NSInteger k = 0; k < kGridColumns; k++) {
+            UIImageView *tile = (UIImageView *)[cell.contentView viewWithTag:10 + k];
+            UIView *tick = [tile viewWithTag:6];
+            BOOL on = self.rgSelecting && !tile.hidden && [self.rgSelected containsObject:@([tile.accessibilityValue longLongValue])];
+            if (on && !tick) {
+                tick = [[UIView alloc] initWithFrame:tile.bounds];
+                tick.tag = 6;
+                tick.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35f];
+                tick.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                UILabel *mark = [[UILabel alloc] initWithFrame:CGRectMake(tile.bounds.size.width - 26, 4, 22, 22)];
+                mark.text = @"\u2713";
+                mark.textAlignment = NSTextAlignmentCenter;
+                mark.font = [UIFont boldSystemFontOfSize:14];
+                mark.textColor = [UIColor whiteColor];
+                mark.backgroundColor = [UIColor colorWithRed:0.16f green:0.51f blue:0.85f alpha:1];
+                mark.layer.cornerRadius = 11;
+                mark.layer.borderColor = [UIColor whiteColor].CGColor;
+                mark.layer.borderWidth = 1.5f;
+                [tick addSubview:mark];
+                tick.userInteractionEnabled = NO;
+                [tile addSubview:tick];
+            }
+            tick.hidden = !on;
+        }
+        return;
+    }
+    NSIndexPath *p = [self.tableView indexPathForCell:cell];
+    long long mid = p && p.row < (NSInteger)self.rgItems.count ? [self.rgItems[p.row][@"msg"][@"id"] longLongValue] : 0;
+    cell.accessoryType = self.rgSelecting && [self.rgSelected containsObject:@(mid)] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self showTicks:cell];
+}
+
+- (NSString *)selectedIds {
+    return [[self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","];
+}
+
+// Photos and videos of everything selected (nothing when one has none).
+- (NSArray *)selectedSaveItems {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSNumber *n in [self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)]) {
+        NSArray *one = [RGSaver itemsOf:[self itemWithId:[n longLongValue]][@"msg"] ?: @{}];
+        if (!one.count) return nil;
+        [items addObjectsFromArray:one];
+    }
+    return items;
+}
+
+- (void)saveSelected {
+    NSArray *items = [self selectedSaveItems];
+    if (!items.count) return;
+    [RGSaver save:items];
+    [self endSelecting];
+}
+
+- (void)forwardSelected {
+    NSUInteger n = self.rgSelected.count;
+    if (!n || self.rgBusy) return;
+    NSString *ids = [self selectedIds];
+    long long from = [self.rgChat[@"id"] longLongValue];
+    self.rgBusy = YES;
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/props?ids=%@", from, ids] done:^(NSInteger status, id json, NSString *error) {
+        self.rgBusy = NO;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { showError(nil, error ?: @"Couldn't reach the server. Try again."); return; }
+        if (![json[@"forward"] boolValue]) { showError(nil, n == 1 ? @"This message can't be forwarded." : @"Some of these messages can't be forwarded."); return; }
+        NSString *line = n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n];
+        RGForwardViewController *picker = [[RGForwardViewController alloc] init];
+        __weak UINavigationController *weakNav = self.navigationController;
+        picker.onPick = ^(NSDictionary *chat) {
+            UINavigationController *nav = weakNav;
+            RGChatViewController *target = [[RGChatViewController alloc] initWithChat:chat];
+            [target startForwardFrom:from ids:ids line:line];
+            [nav dismissViewControllerAnimated:YES completion:nil];
+            NSArray *stack = nav.viewControllers.count ? @[nav.viewControllers[0], target] : @[target];
+            [nav setViewControllers:stack animated:YES];
+        };
+        [self endSelecting];
+        [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+    }];
+}
+
+- (void)deleteSelected {
+    NSUInteger n = self.rgSelected.count;
+    if (!n || self.rgBusy) return;
+    self.rgBusy = YES;
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/props?ids=%@", [self.rgChat[@"id"] longLongValue], [self selectedIds]] done:^(NSInteger status, id json, NSString *error) {
+        self.rgBusy = NO;
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { showError(nil, error ?: @"Couldn't reach the server. Try again."); return; }
+        BOOL all = [json[@"deleteForAll"] boolValue], me = [json[@"deleteForMe"] boolValue];
+        if (!all && !me) { showError(nil, n == 1 ? @"This message can't be deleted." : @"Some of these messages can't be deleted."); return; }
+        NSString *title = n == 1 ? @"Delete 1 message?" : [NSString stringWithFormat:@"Delete %lu messages?", (unsigned long)n];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = 2;
+        if (all) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete for everyone"];
+        if (me) {
+            NSInteger i = [sheet addButtonWithTitle:@"Delete for me"];
+            if (!all) sheet.destructiveButtonIndex = i;
+        }
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showFromToolbar:self.navigationController.toolbar];
+    }];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    if (index == sheet.cancelButtonIndex || index < 0) return;
+    NSString *title = [sheet buttonTitleAtIndex:index];
+    if (sheet.tag == 1) {
+        RGPhotoViewer *v = self.rgHeldViewer;
+        NSDictionary *item = self.rgHeldItem;
+        if ([title isEqualToString:@"Save Image"]) {
+            NSString *full = str(item[@"full"]);
+            [RGSaver save:@[full.length ? @{ @"full": full } : self.rgHeldImage ? @{ @"image": self.rgHeldImage } : @{}]];
+        } else {
+            long long at = [item[@"id"] longLongValue];
+            [v close];
+            __weak RGSharedViewController *weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                RGSharedViewController *me = weakSelf;
+                if (me) openChatAt(me, me.rgChat, at);
+            });
+        }
+        return;
+    }
+    // Delete (for everyone / for me), then the rows go.
+    BOOL forAll = [title isEqualToString:@"Delete for everyone"];
+    NSString *ids = [self selectedIds];
+    NSDictionary *fields = @{ @"ids": ids, @"revoke": forAll ? @"1" : @"0" };
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/delete", [self.rgChat[@"id"] longLongValue]] fields:fields
+        done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 300 || status == 0) { showError(nil, error ?: @"Couldn't delete them."); return; }
+        NSSet *gone = [NSSet setWithArray:self.rgSelected.array];
+        NSMutableArray *left = [NSMutableArray array];
+        for (NSDictionary *item in self.rgItems) if (![gone containsObject:@([item[@"msg"][@"id"] longLongValue])]) [left addObject:item];
+        self.rgItems = left;
+        [self endSelecting];
+        [self.tableView reloadData];
+        if (!left.count) [self showEmpty];
+    }];
 }
 
 @end

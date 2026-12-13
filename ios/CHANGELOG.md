@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.6
+
+Shared media, more. (Works with server 1.10.5.)
+
+- Holding a photo in the viewer opened from a chat's shared media:
+  Save Image / Go to Message / Cancel.
+- Holding an item in the shared media lists starts selecting there
+  (ticks on the tiles, checkmarks on the rows): Delete (for everyone /
+  for me), Save (photos and videos) and Forward in a toolbar.
+- A chat's Select: Save (with how many) in the middle of the bar when
+  only photos and videos are selected.
+
 ## 1.10.5
 
 Chat extras. (Needs server 1.10.5.)

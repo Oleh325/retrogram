@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
+#import "RGSaver.h"
 #import "RGOutbox.h"
 #import "RGFormat.h"
 #import "RGImages.h"
@@ -82,9 +83,6 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) NSDictionary *rgViewerItem, *rgViewerProps;
 @property (nonatomic, strong) UIImage *rgViewerImage;
 // Save N: what's still to save to the Camera Roll, and how it went
-@property (nonatomic, strong) NSMutableArray *rgSaveQueue;
-@property (nonatomic, assign) NSInteger rgSaveDone, rgSaveFailed;
-@property (nonatomic, strong) id rgSaveWait;
 // 0.7.5: a topic or comments (the API's query), the post atop comments
 @property (nonatomic, copy) NSString *rgThread;
 @property (nonatomic, strong) NSArray *rgRoot;
@@ -167,6 +165,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgSelecting;
 @property (nonatomic, strong) NSMutableOrderedSet *rgSelected;
 @property (nonatomic, strong) UIView *rgSelectBar;
+@property (nonatomic, strong) UIButton *rgSelectSave;   // 1.10.6
 @property (nonatomic, strong) UILabel *rgSelectCount;
 @property (nonatomic, strong) UIButton *rgSelectDelete, *rgSelectForward;
 @property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
@@ -645,6 +644,18 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     selCount.font = [UIFont systemFontOfSize:15];
     selCount.textColor = RGColor(0x595959, 0x8b96a2);
     [selectBar addSubview:selCount];
+    // (1.10.6) Save, in the count's place, when only photos and videos
+    // are selected.
+    UIButton *selSave = [UIButton buttonWithType:UIButtonTypeCustom];
+    selSave.frame = selCount.frame;
+    selSave.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    selSave.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [selSave setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
+    [selSave setTitleColor:RGColor(0x1d5c99, 0x3a5878) forState:UIControlStateHighlighted];
+    [selSave addTarget:self action:@selector(selectSave) forControlEvents:UIControlEventTouchUpInside];
+    selSave.hidden = YES;
+    [selectBar addSubview:selSave];
+    self.rgSelectSave = selSave;
     selectBar.hidden = YES;
     [view addSubview:selectBar];
     self.rgSelectBar = selectBar;
@@ -3624,100 +3635,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 #pragma mark - Save to the Camera Roll (0.8.1)
 
-// A message's photos and videos, an album's all: { full } or { media }.
-- (NSArray *)saveItems:(NSDictionary *)m {
-    NSMutableArray *items = [NSMutableArray array];
-    NSArray *photos = [m[@"albumItems"] isKindOfClass:[NSArray class]] && [m[@"albumItems"] count] ? m[@"albumItems"]
-        : [m[@"photo"] isKindOfClass:[NSDictionary class]] ? @[m[@"photo"]] : @[];
-    for (NSDictionary *p in photos) {
-        NSDictionary *media = [p[@"media"] isKindOfClass:[NSDictionary class]] ? p[@"media"] : nil;
-        if (media) [items addObject:@{ @"media": media }];
-        else if (![p[@"video"] boolValue] && [p[@"full"] length]) [items addObject:@{ @"full": p[@"full"] }];
-    }
-    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
-    NSString *kind = media[@"kind"];
-    if (!photos.count && ([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) [items addObject:@{ @"media": media }];
-    return items;
-}
-
-// Save Photo / Save Video, Save 4 Photos / Save 2 Videos / Save 5 Media.
-- (NSString *)saveTitle:(NSArray *)items {
-    if (!items.count) return nil;
-    NSInteger videos = 0;
-    for (NSDictionary *i in items) if (i[@"media"]) videos++;
-    NSInteger n = items.count;
-    if (n == 1) return videos ? @"Save Video" : @"Save Photo";
-    if (videos == n) return [NSString stringWithFormat:@"Save %ld Videos", (long)n];
-    if (!videos) return [NSString stringWithFormat:@"Save %ld Photos", (long)n];
-    return [NSString stringWithFormat:@"Save %ld Media", (long)n];
-}
-
-- (void)saveAll:(NSArray *)items {
-    if (self.rgSaveQueue.count) {
-        [[[UIAlertView alloc] initWithTitle:nil message:@"Still saving the last ones." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
-        return;
-    }
-    self.rgSaveQueue = [items mutableCopy];
-    self.rgSaveDone = self.rgSaveFailed = 0;
-    [self saveNext];
-}
-
-// One at a time: a photo is fetched whole, a video loaded onto the phone
-// first if it isn't there yet.
-- (void)saveNext {
-    if (!self.rgSaveQueue.count) {
-        NSInteger n = self.rgSaveDone, failed = self.rgSaveFailed;
-        self.rgSaveQueue = nil;
-        NSString *text = !failed ? (n == 1 ? @"Saved to your Camera Roll." : [NSString stringWithFormat:@"All %ld saved to your Camera Roll.", (long)n])
-            : !n ? @"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos."
-            : [NSString stringWithFormat:@"%ld saved, %ld couldn't be.", (long)n, (long)failed];
-        [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
-        return;
-    }
-    NSDictionary *item = self.rgSaveQueue[0];
-    [self.rgSaveQueue removeObjectAtIndex:0];
-    if (item[@"full"]) {
-        [RGImages full:item[@"full"] done:^(UIImage *image) {
-            if (image) UIImageWriteToSavedPhotosAlbum(image, self, @selector(batchImage:didFinishSavingWithError:contextInfo:), NULL);
-            else { self.rgSaveFailed++; [self saveNext]; }
-        }];
-        return;
-    }
-    NSDictionary *media = item[@"media"];
-    RGMedia *rm = [RGMedia shared];
-    NSString *file = [rm fileFor:media];
-    if (file) { [self saveVideo:file]; return; }
-    [rm load:media byHand:NO];
-    __weak RGChatViewController *weakSelf = self;
-    self.rgSaveWait = [[NSNotificationCenter defaultCenter] addObserverForName:RGMediaChanged object:[RGMedia keyOf:media] queue:nil usingBlock:^(NSNotification *note) {
-        RGChatViewController *me = weakSelf;
-        NSString *have = [rm fileFor:media];
-        if (!me || (!have && [rm isLoading:media])) return;
-        [[NSNotificationCenter defaultCenter] removeObserver:me.rgSaveWait];
-        me.rgSaveWait = nil;
-        if (have) [me saveVideo:have];
-        else { me.rgSaveFailed++; [me saveNext]; }
-    }];
-}
-
-- (void)saveVideo:(NSString *)file {
-    if (UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(file)) {
-        UISaveVideoAtPathToSavedPhotosAlbum(file, self, @selector(batchVideo:didFinishSavingWithError:contextInfo:), NULL);
-    } else {
-        self.rgSaveFailed++;
-        [self saveNext];
-    }
-}
-
-- (void)batchImage:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
-    if (error) self.rgSaveFailed++; else self.rgSaveDone++;
-    [self saveNext];
-}
-
-- (void)batchVideo:(NSString *)path didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
-    if (error) self.rgSaveFailed++; else self.rgSaveDone++;
-    [self saveNext];
-}
+// (1.10.6: the saving itself is RGSaver's, shared with the media list.)
+- (NSArray *)saveItems:(NSDictionary *)m { return [RGSaver itemsOf:m]; }
+- (NSString *)saveTitle:(NSArray *)items { return [RGSaver titleFor:items]; }
+- (void)saveAll:(NSArray *)items { [RGSaver save:items]; }
 
 - (void)saved:(NSError *)error what:(NSString *)what {
     [[[UIAlertView alloc] initWithTitle:nil message:error ? [NSString stringWithFormat:@"Couldn't save the %@: %@", what, error.localizedDescription]
@@ -4339,6 +4260,32 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSUInteger n = self.rgSelected.count;
     self.rgSelectCount.text = !n ? @"Select messages" : n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n];
     self.rgSelectDelete.enabled = self.rgSelectForward.enabled = n > 0;
+    NSArray *save = [self selectedSaveItems];
+    self.rgSelectSave.hidden = !save.count;
+    self.rgSelectCount.hidden = save.count > 0;
+    if (save.count) [self.rgSelectSave setTitle:[RGSaver titleFor:save] forState:UIControlStateNormal];
+}
+
+// What Save would keep: every selected message's photos / videos, or
+// nothing when any of them has none.
+- (NSArray *)selectedSaveItems {
+    if (!self.rgSelecting || !self.rgSelected.count) return nil;
+    NSMutableDictionary *byId = [NSMutableDictionary dictionary];
+    for (NSDictionary *m in self.rgMessages) if ([m isKindOfClass:[NSDictionary class]] && m[@"id"]) byId[@([m[@"id"] longLongValue])] = m;
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSNumber *n in [self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)]) {
+        NSArray *one = byId[n] ? [RGSaver itemsOf:byId[n]] : nil;
+        if (!one.count) return nil;
+        [items addObjectsFromArray:one];
+    }
+    return items;
+}
+
+- (void)selectSave {
+    NSArray *items = [self selectedSaveItems];
+    if (!items.count) return;
+    [RGSaver save:items];
+    [self endSelecting];
 }
 
 - (void)selectTapped:(UITapGestureRecognizer *)g {
