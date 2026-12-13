@@ -122,6 +122,16 @@ static NSMutableDictionary *keptIndex;
     [self saveChat:chatId thread:nil answer:json];
 }
 
++ (NSArray *)reactions:(long long)chatId {
+    NSArray *list = [self read:[NSString stringWithFormat:@"reactions-%lld.json", chatId]][@"list"];
+    return [list isKindOfClass:[NSArray class]] && list.count ? list : nil;
+}
+
++ (void)saveReactions:(long long)chatId list:(NSArray *)list {
+    if (!list.count) return;
+    [self write:@{ @"list": list } name:[NSString stringWithFormat:@"reactions-%lld.json", chatId] prune:NO];
+}
+
 + (void)clear {
     [[self index] removeAllObjects];
     NSString *folder = [self folder];

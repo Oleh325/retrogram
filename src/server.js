@@ -108,9 +108,9 @@ app.disable('x-powered-by');
 // Requests that took over 3 s are logged (1.4.4) by their route's pattern
 // (/api/v1/chat/:id/msg/:mid): no ids, queries or contents.
 app.use(function (req, res, next) {
-  const started = Date.now();
+  const started = process.hrtime.bigint();   // (1.10.4: the steady clock: WSL's wall clock jumps)
   res.on('finish', function () {
-    const ms = Date.now() - started;
+    const ms = Math.round(Number(process.hrtime.bigint() - started) / 1e6);
     if (ms < 3000 || !req.route) return;
     console.log('[slow] ' + req.method + ' ' + (req.baseUrl || '') + (Array.isArray(req.route.path) ? req.route.path[0] : req.route.path) + ' ' + ms + ' ms');
   });
@@ -190,10 +190,11 @@ app.use(function (req, res, next) {
   next();
 });
 
-// Waits (3 s at most) until none of the session's chat requests run.
+// Waits (20 s at most; 1.10.4, was 3 s: a chat opened at start waited
+// behind preloads) until none of the session's chat requests run.
 async function whenQuiet(session) {
   const key = session && session.key;
-  for (let i = 0; i < 15 && key && foreground.get(key) > 0; i++) {
+  for (let i = 0; i < 100 && key && foreground.get(key) > 0; i++) {
     await new Promise(function (resolve) { setTimeout(resolve, 200); });
   }
 }
@@ -941,6 +942,35 @@ function fwdOrigin(o) {
   return { id: 0, chat: false };
 }
 
+// 1.10.4: where a service line names people: [{ o, l, id, chat? }]
+// (UTF-16 offsets): the sender (not us) and the users the message is
+// about (added, removed, ...), each at its first place after the last.
+function serviceLinks(tg, m, text) {
+  const me = tg.me && tg.me();
+  const people = [];
+  if (!m.is_outgoing && m.sender_id) {
+    people.push({ sender: m.sender_id });
+  }
+  const c = m.content || {};
+  const ids = (c.member_user_ids || []).concat(c.user_id ? [c.user_id] : []);
+  ids.forEach(function (id) { people.push({ sender: { _: 'messageSenderUser', user_id: id } }); });
+  const out = [];
+  let from = 0;
+  people.forEach(function (p) {
+    const s = p.sender;
+    if (s._ === 'messageSenderUser' && me && s.user_id === me.id) return;
+    const name = tg.senderName({ sender_id: s }) || '';
+    if (!name) return;
+    const at = text.indexOf(name, from);
+    if (at < 0) return;
+    const link = { o: at, l: name.length, id: s.user_id || s.chat_id };
+    if (s._ === 'messageSenderChat') link.chat = true;
+    out.push(link);
+    from = at + name.length;
+  });
+  return out.length ? out : undefined;
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -1029,6 +1059,7 @@ function apiMessage(tg, chat, m, replies) {
     still: stSrc.still, anim: stSrc.anim, emoji: st.emoji || '',
     set: st.set_id && String(st.set_id) !== '0' ? String(st.set_id) : ''
   }) : null;
+  const service = text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m), tg, serviceOpts(m, { channel: isChannel })).trim() : null;
   return {
     id: m.id,
     date: m.date,
@@ -1056,7 +1087,9 @@ function apiMessage(tg, chat, m, replies) {
     // emoji }; the app shows it big unless its setting says small (the
     // text is the emoji).
     animoji: animatedEmoji(m.content) || undefined,
-    service: text === null ? serviceText(m.content, m.is_outgoing ? 'You' : tg.senderName(m), tg, serviceOpts(m, { channel: isChannel })).trim() : null,
+    service: service,
+    // 1.10.4: the people named in it, tappable in the app.
+    serviceLinks: service ? serviceLinks(tg, m, service) : undefined,
     edited: !!m.edit_date,
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
     read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id,
@@ -1065,6 +1098,9 @@ function apiMessage(tg, chat, m, replies) {
     // marked read only once on screen (unread mentions / reactions: /seen).
     comments: isChannel && m.interaction_info && m.interaction_info.reply_info ? m.interaction_info.reply_info.reply_count || 0 : -1,
     unseen: !!(m.contains_unread_mention || hasUnreadReactions(m)),
+    // 1.10.4: which (the app lowers that button's count once it's seen).
+    unseenMention: m.contains_unread_mention || undefined,
+    unseenReaction: hasUnreadReactions(m) || undefined,
     // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
     reactions: apiReactions(m),
@@ -1210,6 +1246,7 @@ async function preloadInto(req, res, tg) {
   for (const id of String(req.query.forums || '').split(',').map(function (x) { return parseId(x); }).filter(Boolean).slice(0, 3)) {
     const chat = tg.getChat(id);
     if (!chat || !tg.isForum(chat)) continue;
+    await whenQuiet(req.rgSession);
     try {
       lists[id] = await apiTopics(tg, chat, String(tg.getMessagesVersion(id)));
     } catch (err) {
@@ -1251,7 +1288,7 @@ app.get('/api/v1/chat/:id/older', async function (req, res) {
   const before = parseId(String(req.query.before || ''));
   if (!before) return res.status(400).json({ error: 'before', message: 'Which messages?' });
   const count = apiCount(req, OLDER_BATCH, 100);
-  const thread = await threadOf(req.query, c.tg, c.chat);
+  const thread = await threadOf(req.query, c.tg, c.chat, true);
   const older = await c.tg.getHistory(c.chat.id, before, count, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, older);
   res.json({ hasMore: older.length >= count, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
@@ -1265,7 +1302,7 @@ app.get('/api/v1/chat/:id/around', async function (req, res) {
   if (!c) return;
   const at = parseId(String(req.query.at || ''));
   if (!at) return res.status(400).json({ error: 'at', message: 'Which message?' });
-  const thread = await threadOf(req.query, c.tg, c.chat);
+  const thread = await threadOf(req.query, c.tg, c.chat, true);
   const page = await c.tg.getHistoryAround(c.chat.id, at, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, page);
   const last = c.chat.last_message;
@@ -1294,7 +1331,7 @@ app.get('/api/v1/chat/:id/newer', async function (req, res) {
   if (!c) return;
   const after = parseId(String(req.query.after || ''));
   if (!after) return res.status(400).json({ error: 'after', message: 'Which messages?' });
-  const thread = await threadOf(req.query, c.tg, c.chat);
+  const thread = await threadOf(req.query, c.tg, c.chat, true);
   const got = await c.tg.getHistoryAfter(c.chat.id, after, 50, thread).catch(function () { return { messages: [], hasMore: false }; });
   const replies = await c.tg.replyTargets(c.chat.id, got.messages);
   // (1.8.0: not marked read here: the app reads what it shows, /seen.)
@@ -1856,16 +1893,20 @@ async function apiTopics(tg, chat, version) {
         const service = contentText(msg.content) === null;
         preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });
       }
+      const who = msg ? previewAuthor(chat, msg, tg, false) : '';
+      const shown = msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : 'No messages yet';
       return {
         id: t.info.forum_topic_id,
         name: t.info.name,
+        // 1.10.4: emoji ranges like a chat row's (the app's pictures).
+        emoji: { title: emojiRanges(t.info.name || ''), who: emojiRanges(who), preview: emojiRanges(shown), draft: [] },
         // The topic's icon color (0xRRGGBB), for its round mark.
         iconColor: t.info.icon ? t.info.icon.color : 0x6fb9f0,
         general: !!t.info.is_general,
         closed: !!t.info.is_closed,
         pinned: !!t.is_pinned,
-        who: msg ? previewAuthor(chat, msg, tg, false) : '',
-        preview: msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : 'No messages yet',
+        who: who,
+        preview: shown,
         date: msg ? msg.date : 0,
         lastId: msg ? msg.id : 0,
         out: !!(msg && msg.is_outgoing),
@@ -2687,11 +2728,22 @@ function hasUnreadReactions(m) {
 // from (the channel), post (its post), query } for a channel post's comments
 // (root: the thread's first message in the discussion group). Passed as is
 // to tg's history calls.
-async function threadOf(fields, tg, chat) {
+// 1.10.4: a topic stays a topic when Telegram can't describe it (or, with
+// `quick`, takes over 1.5 s: routes that only need its id): a request in
+// a topic used to fall back to the whole group (the @ button found other
+// topics' mentions), or wait for getForumTopic (flood waits).
+const TOPIC_STUB = { info: { name: 'Topic', is_closed: false }, unread_count: 0, unread_mention_count: 0, unread_reaction_count: 0,
+  last_read_inbox_message_id: 0, last_read_outbox_message_id: 0, last_message: null };
+
+async function threadOf(fields, tg, chat, quick) {
   const topicId = parseInt(fields.topic, 10);
   if (topicId > 0 && tg.isForum(chat)) {
-    const topic = await tg.forumTopic(chat.id, topicId);
-    if (topic) return { topic: topicId, info: topic, query: 'topic=' + topicId };
+    let timer = null;
+    const job = Promise.resolve(tg.forumTopic(chat.id, topicId)).catch(function () { return null; });
+    const topic = quick
+      ? await Promise.race([job, new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 1500); })]).finally(function () { clearTimeout(timer); })
+      : await job;
+    return { topic: topicId, info: topic || TOPIC_STUB, query: 'topic=' + topicId };
   }
   const root = parseId(String(fields.thread || ''));
   if (root && root > 0) {
@@ -4193,7 +4245,7 @@ app.get(['/chat/:id/mention', '/chat/:id/reaction', '/api/v1/chat/:id/mention', 
   if (!chat) return res.status(404).end();
   const after = parseId(String(req.query.after || '')) || 0;
   // In a topic (?topic=, 1.0.0): only the topic's.
-  const thread = await threadOf(req.query, tg, chat);
+  const thread = await threadOf(req.query, tg, chat, true);
   const topic = thread && thread.topic ? thread.topic : 0;
   const ids = /\/reaction$/.test(req.path) ? await tg.unreadReactions(chat.id, topic) : await tg.unreadMentions(chat.id, topic);
   const next = ids.filter(function (m) { return m > after; });
@@ -4213,7 +4265,7 @@ app.post(['/chat/:id/action', '/api/v1/chat/:id/action'], async function (req, r
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
   if (!chat) return res.status(404).end();
-  await tg.chatAction(chat.id, String(req.body.action || ''), await threadOf(req.query, tg, chat));
+  await tg.chatAction(chat.id, String(req.body.action || ''), await threadOf(req.query, tg, chat, true));
   res.status(204).end();
 });
 
@@ -4239,7 +4291,7 @@ app.post(['/chat/:id/seen', '/api/v1/chat/:id/seen'], async function (req, res) 
     .map(function (v) { return parseId(v); })
     .filter(function (v) { return v !== null && v > 0; });
   // (In a topic or comments: read there, ?topic= / ?thread=.)
-  await tg.markRead(chat.id, ids, await threadOf(req.query, tg, chat));
+  await tg.markRead(chat.id, ids, await threadOf(req.query, tg, chat, true));
   res.status(204).end();
 });
 

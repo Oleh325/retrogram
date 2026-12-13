@@ -64,8 +64,11 @@ function offsetAt(changes, t) {
 }
 
 // Express middleware: the visitor's zone from the rg_tz cookie.
+// (1.10.4: the app sends the same as an X-RG-TZ header: its "last seen"
+// lines were in the server's zone.)
 function middleware(req, res, next) {
-  const m = /(?:^|;\s*)rg_tz=([0-9._-]{1,1500})/.exec(req.headers.cookie || '');
+  const header = String(req.headers['x-rg-tz'] || '');
+  const m = /^[0-9._-]{1,1500}$/.test(header) ? [null, header] : /(?:^|;\s*)rg_tz=([0-9._-]{1,1500})/.exec(req.headers.cookie || '');
   zone.run({ changes: m ? parseZone(m[1]) : null }, next);
 }
 

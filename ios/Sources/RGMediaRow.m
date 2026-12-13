@@ -215,6 +215,9 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     } else {
         BOOL current = [m isCurrent:media];
         icon = [m isPlaying:media] ? RGIconPause : RGIconPlay;
+        // (1.10.4) Not on the phone yet: the download arrow (a tap still
+        // loads and plays it).
+        if (!current && !here) icon = RGIconDownload;
         NSString *length = duration > 0 ? [RGMediaRow durationText:duration] : @"";
         if (current) sub = length.length ? [NSString stringWithFormat:@"%@ / %@", [RGMediaRow durationText:[m audioTime]], length] : [RGMediaRow durationText:[m audioTime]];
         else if ([kind isEqual:@"audio"] && size.length) sub = length.length ? [NSString stringWithFormat:@"%@ · %@", length, size] : size;
@@ -290,10 +293,14 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
     if ([self isFile]) {
         NSString *file = [m fileFor:media];
         if (file) { if (self.onOpen) self.onOpen(media, file); return; }
-        self.rgWantOpen = YES;
+        // (1.10.4: downloads only; a tap on it opens it, like Telegram.)
         [m load:media byHand:YES];
         return;
     }
+    // (1.10.4) Not here yet: the arrow downloads it only; the play button
+    // then shows, and plays it (several can load, then be played in any
+    // order).
+    if (![m fileFor:media] && ![m isCurrent:media]) { [m load:media byHand:YES]; return; }
     [m toggle:media];
 }
 

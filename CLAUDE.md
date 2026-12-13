@@ -1038,6 +1038,26 @@ their own session.
   (`tg.firstOfDay`, `getChatMessageByDate` then the next message;
   whole chats only) and `jumpTo:` with `rgDayTarget` (the day row at the
   top, no flash). Day rows carry `date`.
+- **1.10.4:** the app sends the time zone as `X-RG-TZ` (the `rg_tz`
+  format; time.js reads it before the cookie). `threadOf(fields, tg,
+  chat, quick)`: a topic id stays a topic (`TOPIC_STUB` when
+  `getForumTopic` fails, or after 1.5 s with `quick`: mention /
+  reaction / older / around / newer / seen / action); never fall back to
+  the whole group. `tg.availableReactions`: the chat's
+  `chatAvailableReactionsSome` at once, else 1.5 s, else
+  `USUAL_REACTIONS`; `fetchReactions` keeps a late answer. API messages:
+  `serviceLinks` ({ o, l, id, chat? }), `unseenMention` /
+  `unseenReaction`; topics carry `emoji`. App: `kTimeUp`, the message
+  menu in the navigation controller's view (RGNowPlaying goes just over
+  the bar, not to the front; its circle just over the strip),
+  `rgRefreshWanted`, `swapRows:` redrawing changed messages in place
+  (cells keep their players), `RGEmojiLabel` / `[RGTextView emojiIn:]`
+  for emoji pictures in plain labels (one line), `[RGCache reactions:]`,
+  `upNext` set only by the chat playing. Media arrows only download.
+  Server: preloads wait up to 20 s for the session's chat requests
+  (`whenQuiet`); the ffmpeg check runs once at a time and only ENOENT
+  means missing. `[slow]` is timed with `process.hrtime` (the
+  dev machine's WSL wall clock jumped by ~3 s, faking stalls).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -1,4 +1,5 @@
 #import "RGNowPlaying.h"
+#import "RGEmojiLabel.h"
 #import "RGMedia.h"
 #import "RGTheme.h"
 #import "RGFormat.h"
@@ -73,7 +74,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
         _rgClose.frame = CGRectMake(frame.size.width - 56, 0, 56, kStripHeight);
         _rgClose.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         [_rgClose addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
-        _rgLabel = [[UILabel alloc] initWithFrame:CGRectMake(50, 0, frame.size.width - 50 - 56, kStripHeight)];
+        _rgLabel = [[RGEmojiLabel alloc] initWithFrame:CGRectMake(50, 0, frame.size.width - 50 - 56, kStripHeight)];
         _rgLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         _rgLabel.backgroundColor = [UIColor clearColor];
         _rgLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -216,8 +217,12 @@ static char kInsetKey;   // on a scroll view: the room it was given
         [self.rgCircle.layer addSublayer:l];
         [CATransaction commit];
     }
-    if (self.rgCircle.superview != host) [host addSubview:self.rgCircle];
-    if (host.subviews.lastObject != self.rgCircle) [host bringSubviewToFront:self.rgCircle];
+    // (1.10.4: on the strip's layer, just above it, under sheets like the
+    // message menu.)
+    NSArray *subs = host.subviews;
+    NSUInteger mine = [subs indexOfObject:self];
+    if (self.rgCircle.superview != host || mine == NSNotFound || [subs indexOfObject:self.rgCircle] != mine + 1)
+        [host insertSubview:self.rgCircle aboveSubview:self];
 }
 
 + (CGFloat)height {
@@ -277,8 +282,10 @@ static char kInsetKey;   // on a scroll view: the room it was given
     CGFloat y = CGRectGetMaxY(nav.navigationBar.frame);
     if ([vc conformsToProtocol:@protocol(RGNowPlayingHost)]) y += [(id<RGNowPlayingHost>)vc nowPlayingOffset];
     self.frame = CGRectMake(0, y, nav.view.bounds.size.width, kStripHeight);
-    if (self.superview != nav.view) [nav.view addSubview:self];
-    [nav.view bringSubviewToFront:self];
+    // (1.10.4: just over the bar, under sheets shown over the screen, like
+    // the message menu: on top of everything it covered them.)
+    if (self.superview != nav.view || [nav.view.subviews indexOfObject:self] < [nav.view.subviews indexOfObject:nav.navigationBar])
+        [nav.view insertSubview:self aboveSubview:nav.navigationBar];
     if (self.rgCircle.superview) [self placeCircle];
 }
 

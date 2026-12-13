@@ -41,6 +41,10 @@
 @property (nonatomic, weak) id<RGMessageCellDelegate> rgDelegate;
 @property (nonatomic, strong, readonly) NSDictionary *rgMessage;   // the row's message
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width;
+// 1.10.4: the service row's link ({ o, l, id, chat? }) under a point (the
+// cell's coordinates), or nil; a tap beside the names but on the pill of
+// a line naming one person gives that one.
++ (NSDictionary *)serviceLinkIn:(NSDictionary *)row at:(CGPoint)point;
 - (void)showRow:(NSDictionary *)row;
 // Lights the row up and fades (it was jumped to).
 - (void)flash;

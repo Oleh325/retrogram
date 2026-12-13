@@ -3,6 +3,58 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.10.4
+
+Fixes after a day of use. (Needs server 1.10.4.)
+
+- Message times sit lower in the bubble (`kTimeUp`), level with the
+  reaction pills beside them.
+- "Last seen ..." in the phone's time zone: every request carries
+  `X-RG-TZ` (the website's `rg_tz` cookie's format, `zoneHeader` in
+  RGAPI), which the server's time middleware reads first.
+- Pull to refresh (chats, topics) waits for a load already running and
+  then loads in full (`rgRefreshWanted`); the loader stays until the new
+  list shows.
+- Voice messages and music not on the phone yet show the download arrow.
+- Topic rows draw Telegram's emoji pictures (`emoji` ranges on topics).
+- Names in service lines open the person (`serviceLinks` { o, l, id,
+  chat? } from the server, `[RGMessageCell serviceLinkIn:at:]`).
+- A channel's video message with comments is a bare circle, with
+  "N comments" on a small bubble under it.
+- The @ and ♥ buttons in topics: the server keeps the topic when
+  Telegram is slow to describe it (`threadOf` with `quick`, a stub
+  topic; it fell back to the whole group and found other topics'
+  messages).
+- The reaction list comes at once (the chat's allowed ones, or after
+  1.5 s at most the usual ones; Telegram's answer kept when it comes).
+- The message menu shows over the navigation controller's view, so the
+  Now playing strip stays under it (the strip goes just over the bar).
+- A playing video message's row redrawn (a reaction) takes the picture
+  over at once instead of waiting for the list to be still.
+- An unread mention / reaction on screen is lit up and its button counts
+  one less at once (`unseenMention` / `unseenReaction`); for 8 s a poll's
+  lagging count doesn't bring the button back (`rgCountsHeldUntil`).
+- Service and date rows are reused only with the same names
+  (`reuseRows:` compares `links`: a row kept from before had none).
+- The reaction row is kept per chat (`[RGCache reactions:]`), shown at
+  once and updated from the server's answer.
+- The floating video circle stays just above the Now playing strip, under
+  sheets.
+- A changed message (a reaction, an edit) is redrawn in its own cell
+  (`swapRows:` in place when the same messages changed): a playing video
+  message goes on.
+- The next voice message after the chat is left: only the chat it plays
+  from sets `upNext` (any other chat left, or a peek, emptied it).
+- The download arrow only downloads (voice, music, video messages,
+  files); playing or opening is a second tap. Previews of videos, GIFs and video messages load by
+  themselves also with auto-download off; the arrow meanwhile is the
+  media's.
+- Telegram's emoji pictures in names: `RGEmojiLabel` (finds them itself,
+  `[RGTextView emojiIn:]`, against the pack) for sender names, the
+  forward line, the chat header, the Now playing strip, the info's name
+  and the sidebar; the chat list uses it when the server gave no ranges,
+  and for the topic line.
+
 ## 1.10.3
 
 Floating date. (Needs server 1.10.3.)

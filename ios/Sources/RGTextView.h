@@ -40,6 +40,12 @@
 // before the emoji are put in) and the API's emoji.
 + (NSAttributedString *)plain:(NSString *)text emoji:(NSArray *)emoji font:(NSString *)fontName size:(CGFloat)size
                         color:(UIColor *)color spans:(NSArray *)spans;
+// 1.10.4: the emoji in a text the server didn't mark (names in labels),
+// found against the app's emoji pack: [offset, length, picture, old] like
+// the API's; empty without a pack.
++ (NSArray *)emojiIn:(NSString *)text;
+// Emoji pictures put into CoreText text (the API's ranges, offsets in it).
++ (NSAttributedString *)withEmoji:(NSAttributedString *)plain emoji:(NSArray *)emoji size:(CGFloat)pointSize;
 // Its layout within width, made once and kept with the row: size (CGSize,
 // whole points), single (one line's width, else -1), lastW (the last
 // line's width), decor, and frame (CoreText's, which the view draws).

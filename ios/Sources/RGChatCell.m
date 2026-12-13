@@ -43,6 +43,13 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     return out;
 }
 
+// 1.10.4: the server's emoji ranges, or (a row without them: kept from
+// before, a waiting message, or none found there) the app's own search.
+static NSArray *rangesFor(id given, NSString *text) {
+    if ([given isKindOfClass:[NSArray class]] && [given count]) return given;
+    return [text isKindOfClass:[NSString class]] ? [RGTextView emojiIn:text] : @[];
+}
+
 @implementation RGChatCell
 
 + (UIImage *)clockImage {
@@ -236,7 +243,7 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     self.rgOnlineDot.hidden = ![chat[@"online"] boolValue];
 
     NSDictionary *emoji = [chat[@"emoji"] isKindOfClass:[NSDictionary class]] ? chat[@"emoji"] : nil;
-    self.rgTitle.text = [RGTextView plain:title emoji:emoji[@"title"] font:@"Helvetica-Bold" size:16 color:RGColor(0x000000, 0xe8eaed) spans:nil];
+    self.rgTitle.text = [RGTextView plain:title emoji:rangesFor(emoji[@"title"], title) font:@"Helvetica-Bold" size:16 color:RGColor(0x000000, 0xe8eaed) spans:nil];
     self.rgTime.text = [RGFormat listTime:[chat[@"date"] doubleValue]];
     static UIImage *one, *two;
     if (!one) {
@@ -293,19 +300,19 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
     if (draft) {
         full = [@"Draft: " stringByAppendingString:draft];
         spans = @[@[@0, @6, [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]];
-        ranges = shifted(emoji[@"draft"], 7);
+        ranges = shifted(rangesFor(emoji[@"draft"], draft), 7);
     } else {
         NSString *lead = who.length ? [who stringByAppendingString:@": "] : @"";
         full = [lead stringByAppendingString:text];
         leadLength = lead.length;
-        for (NSArray *e in shifted(emoji[@"who"], 0)) leadLength -= MIN(leadLength, [e[1] unsignedIntegerValue] - 1);
+        for (NSArray *e in shifted(rangesFor(emoji[@"who"], who), 0)) leadLength -= MIN(leadLength, [e[1] unsignedIntegerValue] - 1);
         NSInteger label = [chat[@"label"] isKindOfClass:[NSNumber class]] ? [chat[@"label"] integerValue] : 0;
         NSMutableArray *sp = [NSMutableArray array];
         if (lead.length) [sp addObject:@[@0, @(lead.length), whoColor]];
         if (label > 0) [sp addObject:@[@(lead.length), @(label), kindColor]];
         spans = sp;
-        NSMutableArray *r = [NSMutableArray arrayWithArray:shifted(emoji[@"who"], 0)];
-        [r addObjectsFromArray:shifted(emoji[@"preview"], lead.length)];
+        NSMutableArray *r = [NSMutableArray arrayWithArray:shifted(rangesFor(emoji[@"who"], who), 0)];
+        [r addObjectsFromArray:shifted(rangesFor(emoji[@"preview"], text), lead.length)];
         ranges = r;
     }
     if (topic) {
@@ -316,7 +323,7 @@ static NSArray *shifted(NSArray *ranges, NSUInteger by) {
         NSMutableArray *sp = [NSMutableArray arrayWithObject:@[@0, @(line.length), RGColor(0x333333, 0xd0d6dc)]];
         for (NSArray *x in spans) [sp addObject:@[@([x[0] unsignedIntegerValue] + d), x[1], x[2]]];
         spans = sp;
-        ranges = shifted(ranges, d);
+        ranges = [[RGTextView emojiIn:line] arrayByAddingObjectsFromArray:shifted(ranges, d)];   // (1.10.4: the topic's name too)
     }
     // A search result (0.7.5): the words found in bold, like the website.
     NSString *match = [chat[@"match"] isKindOfClass:[NSString class]] ? chat[@"match"] : nil;

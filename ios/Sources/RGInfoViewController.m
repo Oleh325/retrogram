@@ -1,4 +1,5 @@
 #import "RGInfoViewController.h"
+#import "RGEmojiLabel.h"
 #import "RGChatViewController.h"
 #import "RGForwardViewController.h"
 #import "RGPhotoViewer.h"
@@ -104,7 +105,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     avatar.userInteractionEnabled = YES;
     [avatar addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(photoTapped)]];
     [head addSubview:avatar];
-    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(96, 28, head.bounds.size.width - 110, 24)];
+    UILabel *name = [[RGEmojiLabel alloc] initWithFrame:CGRectMake(96, 28, head.bounds.size.width - 110, 24)];
     name.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     name.font = [UIFont boldSystemFontOfSize:20];
     name.backgroundColor = [UIColor clearColor];

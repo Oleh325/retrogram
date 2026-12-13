@@ -1,4 +1,5 @@
 #import "RGSidebar.h"
+#import "RGEmojiLabel.h"
 #import <QuartzCore/QuartzCore.h>
 #import "RGAPI.h"
 #import "RGAppDelegate.h"
@@ -161,7 +162,7 @@ static const CGFloat kWidth = 260;
 }
 
 - (UILabel *)label:(UIFont *)font color:(UIColor *)color {
-    UILabel *l = [[UILabel alloc] init];
+    UILabel *l = [[RGEmojiLabel alloc] init];
     l.font = font;
     l.textColor = color;
     l.backgroundColor = [UIColor clearColor];

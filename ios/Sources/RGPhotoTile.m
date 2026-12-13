@@ -144,8 +144,8 @@ static NSMutableSet *cancelledPhotos(void) {
         self.rgPlay.hidden = ![photo[@"video"] boolValue];
         return;
     }
-    if ([RGImages isLoading:src]) {   // (still on its way: the ring again)
-        self.rgLoader.rgState = RGLoaderLoading;
+    if ([RGImages isLoading:src]) {   // (still on its way: the ring again; a media's arrow)
+        self.rgLoader.rgState = self.media ? RGLoaderDownload : RGLoaderLoading;
         [self load];
         return;
     }
@@ -154,6 +154,13 @@ static NSMutableSet *cancelledPhotos(void) {
     // Auto-download (0.6.2, Settings): loads as it comes into view, with
     // the ring and its ✕; one stopped by hand waits for a tap.
     BOOL automatic = !known && !cancelled && [RGTheme autoDownload];
+    // (1.10.4) A video's, GIF's or video message's preview comes by itself
+    // (also with auto-download off); meanwhile the arrow is the media's.
+    if (self.media && !known && !cancelled) {
+        self.rgLoader.rgState = RGLoaderDownload;
+        [self load];
+        return;
+    }
     self.rgLoader.rgState = known ? RGLoaderHidden : automatic ? RGLoaderLoading : RGLoaderDownload;
     if (known || automatic) [self load];
 }
@@ -201,14 +208,17 @@ static NSMutableSet *cancelledPhotos(void) {
     // (1.4.4: a GIF's arrow loads the GIF itself, and its preview if
     // that isn't there yet. 1.7.1: a video's too, once its preview shows;
     // a video message's plays it once loaded.)
+    // (1.10.4: the arrow always means the media itself: the preview comes
+    // by itself, and a loaded video message waits for a tap on play.)
     if (self.media) {
-        BOOL gif = [self.media[@"kind"] isEqual:@"gif"];
-        BOOL previewShown = self.rgShown || ![self.photo[@"src"] length];
-        if (gif || previewShown) {
-            if ([self isNote] && previewShown) [[RGMedia shared] play:self.media];
-            else [[RGMedia shared] load:self.media byHand:YES];
-            if (previewShown) { [self refreshMedia]; return; }
+        [[RGMedia shared] load:self.media byHand:YES];
+        NSString *preview = self.photo[@"src"];
+        if (!self.rgShown && preview.length && ![RGImages isLoading:preview]) {
+            [cancelledPhotos() removeObject:preview];
+            [self load];
         }
+        [self refreshMedia];
+        return;
     }
     NSString *src = self.photo[@"src"];
     if (!src.length) return;
@@ -254,7 +264,6 @@ static NSMutableSet *cancelledPhotos(void) {
     NSDictionary *media = self.media;
     if ([m isLoading:media]) return;   // (the ✕ stops it)
     NSString *file = [m fileFor:media];
-    if (!file && [self isNote]) { [m play:media]; [self refreshMedia]; return; }   // (plays once loaded)
     if (!file) {
         // (1.7.1: like Telegram, a tap on the arrow only downloads it; the
         // play button then shows, and the next tap plays.)
@@ -308,9 +317,11 @@ static NSMutableSet *cancelledPhotos(void) {
     if ([self isNote]) {
         AVPlayer *shared = [m videoPlayerFor:media];
         if (shared) {
+            // (1.10.4: taken over at once, also while the list moves: it
+            // only moves RGMedia's layer. A row redrawn for a reaction
+            // waited for the list to be still, and the circle stood still.)
             if (self.rgSound && self.rgSoundPlayer == shared) { [self takeVideo]; [self revealVideo]; }
-            else if (self.rgMayStart) [self soundOn:shared];
-            else [self startWhenStill];
+            else [self soundOn:shared];
         } else {
             [self soundOff];
             if (file && !self.rgPlayer && !loading && [RGTheme autoplayNotes]) {

@@ -6,6 +6,7 @@
 #import "RGLoader.h"
 #import <QuartzCore/QuartzCore.h>
 #import "RGMessageCell.h"
+#import "RGEmojiLabel.h"
 #import "RGOutbox.h"
 #import "RGFormat.h"
 #import "RGImages.h"
@@ -214,6 +215,9 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) UIButton *rgFloatDate;
 @property (nonatomic, assign) NSInteger rgFloatRow;
 @property (nonatomic, assign) long long rgDayTarget;
+// 1.10.4: the @ / ♥ buttons' counts, lowered by what's seen on screen.
+@property (nonatomic, assign) NSInteger rgMentionsLeft, rgReactionsLeft;
+@property (nonatomic, assign) NSTimeInterval rgCountsHeldUntil;
 @property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
 @property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
@@ -415,6 +419,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     selectTap.enabled = NO;
     [t addGestureRecognizer:selectTap];
     self.rgSelectTap = selectTap;
+    // 1.10.4: a tap on a name in a service line ("Bob added Alice") opens
+    // that person (rows don't say where they were tapped).
+    UITapGestureRecognizer *nameTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(serviceTapped:)];
+    nameTap.cancelsTouchesInView = NO;
+    [t addGestureRecognizer:nameTap];
     // Holding a message starts selecting with it (1.6.0, like Telegram).
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(messageHeld:)];
     hold.minimumPressDuration = 0.45;
@@ -781,7 +790,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (UILabel *)navLabel:(UIFont *)font frame:(CGRect)frame {
-    UILabel *l = [[UILabel alloc] initWithFrame:frame];
+    UILabel *l = [[RGEmojiLabel alloc] initWithFrame:frame];   // (1.10.4: Telegram's emoji)
     l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     l.font = font;
     l.textColor = [UIColor whiteColor];
@@ -934,6 +943,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)setUnread:(NSInteger)n on:(UIButton *)b {
+    if (b == self.rgMentionButton) self.rgMentionsLeft = MAX(n, 0);
+    if (b == self.rgReactionButton) self.rgReactionsLeft = MAX(n, 0);
     BOOL show = n > 0;
     if (show) {
         UILabel *count = (UILabel *)[b viewWithTag:9];
@@ -968,6 +979,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] longLongValue]) return;
         long long mid = [json[@"id"] longLongValue];
         if (reaction) self.rgReactionAfter = mid; else self.rgMentionAfter = mid;
+        if (!self.rgSeenSent) self.rgSeenSent = [NSMutableSet set];
+        [self.rgSeenSent addObject:@(mid)];   // (read by the server; flashed by the jump)
+        self.rgCountsHeldUntil = [NSDate timeIntervalSinceReferenceDate] + 8;
         [self setUnread:[json[@"left"] integerValue] on:b];
         [self jumpTo:mid];
     }];
@@ -978,16 +992,28 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)markSeen {
     if (self.rgPeek) return;
     if (!self.rgSeenSent) self.rgSeenSent = [NSMutableSet set];
+    if (self.rgSkeleton || !self.view.window) return;
     NSMutableArray *ids = [NSMutableArray array];
+    NSInteger mentions = 0, reactions = 0;
     for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
         if (p.row >= (NSInteger)self.rgRows.count) continue;
         NSDictionary *m = self.rgRows[p.row][@"msg"];
         if (![m[@"unseen"] boolValue]) continue;
         NSArray *all = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
+        BOOL fresh = NO;
         for (NSNumber *n in all) {
-            if ([n longLongValue] && ![self.rgSeenSent containsObject:n]) { [self.rgSeenSent addObject:n]; [ids addObject:n]; }
+            if ([n longLongValue] && ![self.rgSeenSent containsObject:n]) { [self.rgSeenSent addObject:n]; [ids addObject:n]; fresh = YES; }
         }
+        if (!fresh) continue;
+        // 1.10.4: seen here: lit up, and its button counts one less.
+        if ([m[@"unseenMention"] boolValue]) mentions++;
+        if ([m[@"unseenReaction"] boolValue]) reactions++;
+        RGMessageCell *cell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:p];
+        if ([cell isKindOfClass:[RGMessageCell class]] && (m[@"unseenMention"] || m[@"unseenReaction"])) [cell flash];
     }
+    if (mentions || reactions) self.rgCountsHeldUntil = [NSDate timeIntervalSinceReferenceDate] + 8;
+    if (mentions) [self setUnread:self.rgMentionsLeft - mentions on:self.rgMentionButton];
+    if (reactions) [self setUnread:self.rgReactionsLeft - reactions on:self.rgReactionButton];
     if (!ids.count) return;
     [[RGAPI shared] post:[self path:@"/seen"] fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {}];
 }
@@ -1154,7 +1180,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [self saveDraft];
     // (1.8.0: what plays goes on after leaving: the Now playing strip
     // stops it. The voice and video messages after it play on.)
-    [RGMedia shared].upNext = [self playablesAfterCurrent];
+    // (1.10.4: only the chat it plays from: any other chat left, or a
+    // peek closed, emptied the list and the next voice never started.)
+    NSArray *next = [self playablesAfterCurrent];
+    if (next) [RGMedia shared].upNext = next;
 }
 
 #pragma mark - keyboard
@@ -1507,8 +1536,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         self.rgRoot = root;
         self.rgRootIds = [NSSet setWithArray:[root valueForKey:@"id"]];
     }
-    if (json[@"mentions"]) [self setUnread:[json[@"mentions"] integerValue] on:self.rgMentionButton];
-    if (json[@"reactions"]) [self setUnread:[json[@"reactions"] integerValue] on:self.rgReactionButton];
+    // (1.10.4: for 8 s after we lowered a count here, Telegram's lagging
+    // one doesn't bring the button back.)
+    BOOL held = [NSDate timeIntervalSinceReferenceDate] < self.rgCountsHeldUntil;
+    if (json[@"mentions"]) [self setUnread:held ? MIN([json[@"mentions"] integerValue], self.rgMentionsLeft) : [json[@"mentions"] integerValue] on:self.rgMentionButton];
+    if (json[@"reactions"]) [self setUnread:held ? MIN([json[@"reactions"] integerValue], self.rgReactionsLeft) : [json[@"reactions"] integerValue] on:self.rgReactionButton];
     BOOL atBottom = first || [self isAtBottom];
     NSTimeInterval began = [NSDate timeIntervalSinceReferenceDate];
     self.rgLoaded = YES;
@@ -1993,11 +2025,36 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     NSMutableArray *gone = [NSMutableArray array], *added = [NSMutableArray array];
     for (NSUInteger i = top; i < old.count - bottom; i++) [gone addObject:[NSIndexPath indexPathForRow:i inSection:0]];
     for (NSUInteger i = top; i < rows.count - bottom; i++) [added addObject:[NSIndexPath indexPathForRow:i inSection:0]];
+    // 1.10.4: the same messages, changed (a reaction, an edit): redrawn in
+    // their own cells, which keep what plays in them (a new cell made a
+    // playing video message stand still for a moment).
+    BOOL inPlace = gone.count == added.count;
+    for (NSUInteger i = top; inPlace && i < old.count - bottom; i++) {
+        NSDictionary *o = old[i], *r = rows[i];
+        if (![o[@"kind"] isEqual:r[@"kind"]]) inPlace = NO;
+        else if ([r[@"kind"] isEqual:@"msg"]) {
+            id ok = o[@"msg"][@"uid"] ?: o[@"msg"][@"id"], rk = r[@"msg"][@"uid"] ?: r[@"msg"][@"id"];
+            if (!ok || ![ok isEqual:rk]) inPlace = NO;
+        } else if (![o[@"text"] isEqual:r[@"text"]]) inPlace = NO;
+    }
     [UIView setAnimationsEnabled:NO];
     [t beginUpdates];
     self.rgRows = rows;
-    if (gone.count) [t deleteRowsAtIndexPaths:gone withRowAnimation:UITableViewRowAnimationNone];
-    if (added.count) [t insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
+    if (inPlace) {
+        for (NSIndexPath *p in [t indexPathsForVisibleRows]) {
+            if (p.row < (NSInteger)top || p.row >= (NSInteger)(old.count - bottom)) continue;
+            RGMessageCell *cell = (RGMessageCell *)[t cellForRowAtIndexPath:p];
+            if (![cell isKindOfClass:[RGMessageCell class]]) continue;
+            NSMutableDictionary *row = rows[p.row];
+            [RGMessageCell prepare:row width:t.bounds.size.width];
+            [cell showRow:row];
+            [cell showSelecting:self.rgSelecting selected:self.rgSelecting ? [NSSet setWithArray:self.rgSelected.array] : nil animated:NO];
+            if (self.rgPeek) cell.contentView.userInteractionEnabled = NO;
+        }
+    } else {
+        if (gone.count) [t deleteRowsAtIndexPaths:gone withRowAnimation:UITableViewRowAnimationNone];
+        if (added.count) [t insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
+    }
     [t endUpdates];
     [UIView setAnimationsEnabled:YES];
     NSUInteger now = match ? [rows indexOfObjectIdenticalTo:match] : NSNotFound;
@@ -2118,7 +2175,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         if (service) {
             // (1.9.1: its id, so seeing it marks it read: a service message
             // as the newest stayed unread in the list.)
-            [rows addObject:[@{ @"kind": @"service", @"text": m[@"service"], @"readId": m[@"id"] ?: @0 } mutableCopy]];
+            NSMutableDictionary *srow = [@{ @"kind": @"service", @"text": m[@"service"], @"readId": m[@"id"] ?: @0 } mutableCopy];
+            if ([m[@"serviceLinks"] isKindOfClass:[NSArray class]]) srow[@"links"] = m[@"serviceLinks"];   // (1.10.4)
+            [rows addObject:srow];
             if (prevRow) prevRow[@"last"] = @YES;
             prev = nil;
             prevRow = nil;
@@ -2157,6 +2216,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
             if (![o[@"first"] isEqual:r[@"first"]] || ![o[@"last"] isEqual:r[@"last"]] ||
                 ![o[@"name"] isEqual:r[@"name"]] || ![o[@"avatar"] isEqual:r[@"avatar"]]) continue;
             if (o[@"msg"] != r[@"msg"] && ![o[@"msg"] isEqual:r[@"msg"]]) continue;
+        } else if (o[@"links"] != r[@"links"] && ![o[@"links"] isEqual:r[@"links"]]) {
+            continue;   // (1.10.4: a service line's names came: a row kept from before had none)
         }
         rows[i] = o;
     }
@@ -3030,6 +3091,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [self.navigationController pushViewController:[[RGInfoViewController alloc] initWithChat:chat] animated:YES];
 }
 
+- (void)serviceTapped:(UITapGestureRecognizer *)tap {
+    if (self.rgSelecting || self.rgPeek) return;
+    CGPoint p = [tap locationInView:self.rgTable];
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSDictionary *row = self.rgRows[path.row];
+    if (![row[@"kind"] isEqual:@"service"] || !row[@"links"]) return;
+    CGRect cell = [self.rgTable rectForRowAtIndexPath:path];
+    NSDictionary *link = [RGMessageCell serviceLinkIn:row at:CGPointMake(p.x - cell.origin.x, p.y - cell.origin.y)];
+    if (!link) return;
+    [self.rgInput resignFirstResponder];
+    [RGInfoViewController openSender:@{ @"senderId": link[@"id"] ?: @0, @"senderChat": @([link[@"chat"] boolValue]) } from:self];
+}
+
 - (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message {
     [self.rgInput resignFirstResponder];
     [RGInfoViewController openSender:message from:self];
@@ -3676,8 +3751,16 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), show);
     }];
     if (!canReact) { ready(); return; }
-    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", self.rgChatId, reactId] done:^(NSInteger status, id json, NSString *error) {
-        reactions = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+    // 1.10.4: the chat's kept list at once; the server's answer replaces it
+    // for next time when it differs.
+    long long chatId = self.rgChatId;
+    NSArray *kept = [RGCache reactions:chatId];
+    if (kept) { reactions = kept; ready(); }
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", chatId, reactId] done:^(NSInteger status, id json, NSString *error) {
+        NSArray *got = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+        if (got.count && ![got isEqual:kept]) [RGCache saveReactions:chatId list:got];
+        if (kept) return;
+        reactions = got;
         ready();
     }];
 }
@@ -3726,7 +3809,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     long long reactId = [m[@"reactId"] longLongValue] ?: [m[@"id"] longLongValue];
     __weak RGChatViewController *weakSelf = self;
     [self.rgInput resignFirstResponder];
-    [RGMessageMenu showIn:self.view reactions:reactions chosen:chosen actions:actions destructive:canDelete ? @"Delete" : nil
+    [RGMessageMenu showIn:(self.navigationController.view ?: self.view) reactions:reactions chosen:chosen actions:actions destructive:canDelete ? @"Delete" : nil
         picked:^(NSString *action) { [weakSelf runMenu:action message:keep]; }
         reacted:^(NSDictionary *r) {
             if ([r[@"emoji"] isKindOfClass:[NSString class]]) [weakSelf react:r message:reactId on:![chosen containsObject:r[@"emoji"]]];

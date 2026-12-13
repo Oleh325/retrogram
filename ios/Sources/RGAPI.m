@@ -134,7 +134,32 @@ static NSString *formEscape(NSString *s) {
         NULL, CFSTR("!*'();:@&=+$,/?%#[]"), kCFStringEncodingUTF8);
 }
 
+// 1.10.4: the phone's time zone for the server's own date lines ("last
+// seen ..."), as the website's rg_tz cookie: <unix>.<minutes east> from
+// the start of 2013 and at every change up to a year ahead.
+static NSString *zoneHeader(void) {
+    static NSString *made;
+    static NSString *madeFor;
+    NSTimeZone *tz = [NSTimeZone systemTimeZone];
+    NSString *key = [NSString stringWithFormat:@"%@|%ld", tz.name, (long)([[NSDate date] timeIntervalSince1970] / 86400)];
+    if (made && [madeFor isEqualToString:key]) return made;
+    NSMutableArray *parts = [NSMutableArray array];
+    NSDate *at = [NSDate dateWithTimeIntervalSince1970:1356998400];   // 2013-01-01
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:366 * 86400];
+    [parts addObject:[NSString stringWithFormat:@"%lld.%ld", (long long)[at timeIntervalSince1970], (long)([tz secondsFromGMTForDate:at] / 60)]];
+    while (parts.count < 80) {
+        NSDate *next = [tz nextDaylightSavingTimeTransitionAfterDate:at];
+        if (!next || [next compare:until] == NSOrderedDescending || [next compare:at] != NSOrderedDescending) break;
+        at = next;
+        [parts addObject:[NSString stringWithFormat:@"%lld.%ld", (long long)[at timeIntervalSince1970], (long)([tz secondsFromGMTForDate:at] / 60)]];
+    }
+    made = [parts componentsJoinedByString:@"_"];
+    madeFor = key;
+    return made;
+}
+
 - (void)send:(NSMutableURLRequest *)req done:(RGAPIDone)done {
+    [req setValue:zoneHeader() forHTTPHeaderField:@"X-RG-TZ"];
     done = [self guarded:done];
     if (req.timeoutInterval == 60) req.timeoutInterval = 45;   // (60 = not chosen; uploads choose more)
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
@@ -245,6 +270,7 @@ static NSString *formEscape(NSString *s) {
     req.timeoutInterval = 180;   // (a slow connection)
     if (!progress) { [self send:req done:done]; return; }
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    [req setValue:zoneHeader() forHTTPHeaderField:@"X-RG-TZ"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
     RGUploadTask *task = [[RGUploadTask alloc] init];

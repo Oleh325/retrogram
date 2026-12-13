@@ -137,12 +137,27 @@ function createMedia(cfg) {
     });
   }
 
+  // (1.10.4: one check at a time, and only a missing program counts as
+  // missing: a busy server timed the check out and said "not found".)
+  let checking = null;
   async function hasFfmpeg() {
+    if (checking) return checking;
     if (available === null || (!available && Date.now() - checkedAt > 60000)) {
       const before = available;
-      checkedAt = Date.now();
-      available = await exec(ffmpeg, ['-version'], 10000).then(function () { return true; }, function () { return false; });
-      if (!available && before === null) console.error('[media] ffmpeg not found (' + ffmpeg + '): voice messages, GIFs and some videos can\'t be converted. Install it or set FFMPEG.');
+      checking = exec(ffmpeg, ['-version'], 30000).then(function () { return true; }, function (err) {
+        if (err && err.code === 'ENOENT') {
+          if (before === null) console.error('[media] ffmpeg not found (' + ffmpeg + '): voice messages, GIFs and some videos can\'t be converted. Install it or set FFMPEG.');
+          return false;
+        }
+        console.error('[media] ffmpeg check failed:', (err && err.message) || err);
+        return before === null ? null : before;
+      }).then(function (ok) {
+        available = ok;
+        checkedAt = Date.now();
+        checking = null;
+        return !!ok;
+      });
+      return checking;
     }
     return available;
   }

@@ -16,6 +16,10 @@ const path = require('node:path');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
 const { lastSeenLabel } = require('./views/time');
+// Telegram's usual free reactions, for a chat allowing all of them while
+// Telegram's own list is slow to come (1.10.4).
+const USUAL_REACTIONS = ['👍', '👎', '❤', '🔥', '🥰', '👏', '😁', '🤔', '🤯', '😱', '🤬', '😢', '🎉', '🤩', '🤮', '💩', '🙏', '👌', '🕊', '🤡',
+  '🥱', '🥴', '😍', '🐳', '❤\u200d🔥', '🌚', '🌭', '💯', '🤣', '⚡', '🍌', '🏆', '💔', '🤨', '😐', '🍓', '🍾', '💋', '😈', '😴'];
 const { getTdjson } = require('prebuilt-tdlib');
 const { VERSION } = require('./version');
 
@@ -800,6 +804,37 @@ function create(cfg, dir) {
   // thread's first message, e.g. a channel post's comments). TDLib's three
   // calls take the same paging arguments.
   // A history request; the messages' topics are noted (1.4.3).
+  // getMessageAvailableReactions, kept per chat (1.10.4: also when it
+  // answers after the menu stopped waiting).
+  function fetchReactions(chatId, messageId) {
+    const pending = reactionLists.get(chatId);
+    if (pending && pending.job && Date.now() - pending.asked < 30000) return pending.job;
+    const job = client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 }).then(function (r) {
+      const out = [];
+      [r.top_reactions, r.recent_reactions, r.popular_reactions].forEach(function (list) {
+        (list || []).forEach(function (a) {
+          if (a.needs_premium || !a.type || a.type._ !== 'reactionTypeEmoji') return;
+          if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
+        });
+      });
+      const list = out.slice(0, 40);
+      if (list.length) {
+        reactionLists.set(chatId, { at: Date.now(), list: list });
+        if (reactionLists.size > 100) reactionLists.delete(reactionLists.keys().next().value);
+      } else {
+        reactionLists.delete(chatId);
+      }
+      return list;
+    }, function () {
+      const now = reactionLists.get(chatId);
+      if (now && now.job === job) reactionLists.delete(chatId);
+      return [];
+    });
+    const was = reactionLists.get(chatId);
+    reactionLists.set(chatId, { at: was && was.list ? was.at : 0, list: was && was.list, job: job, asked: Date.now() });
+    return job;
+  }
+
   async function historyInvoke(chatId, thread, from, offset, limit) {
     const r = await client.invoke(historyRequest(chatId, thread, from, offset, limit));
     noteTopics(chatId, r.messages);
@@ -1465,32 +1500,28 @@ function create(cfg, dir) {
     // Custom-emoji reactions are left out (they can't be shown yet).
     // (1.4.4: kept per chat for 10 minutes, and at most 4 s waited for:
     // the message menu waited on it, up to half a minute in topics.)
+    // 1.10.4: Telegram can take long to say (big forums): a chat that
+    // allows only some reactions answers with them at once; others wait
+    // 1.5 s at most, then get the usual list (a chat allowing all takes
+    // any). The answer that comes later is kept for next time.
     async availableReactions(chatId, messageId) {
       const hit = reactionLists.get(chatId);
       if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.list;
-      let r;
-      try {
-        let timer = null;
-        r = await Promise.race([
-          client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 }),
-          new Promise(function (resolve, reject) { timer = setTimeout(function () { reject(new Error('slow')); }, 4000); })
-        ]).finally(function () { clearTimeout(timer); });
-      } catch (err) {
-        return [];
+      const chat = chats.get(chatId);
+      const allowed = chat && chat.available_reactions;
+      if (allowed && allowed._ === 'chatAvailableReactionsSome') {
+        const some = (allowed.reactions || []).filter(function (t) { return t && t._ === 'reactionTypeEmoji'; }).map(function (t) { return t.emoji; });
+        if (!hit) fetchReactions(chatId, messageId);
+        return some.slice(0, 40);
       }
-      const out = [];
-      [r.top_reactions, r.recent_reactions, r.popular_reactions].forEach(function (list) {
-        (list || []).forEach(function (a) {
-          if (a.needs_premium || !a.type || a.type._ !== 'reactionTypeEmoji') return;
-          if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
-        });
-      });
-      const list = out.slice(0, 40);
-      if (list.length) {
-        reactionLists.set(chatId, { at: Date.now(), list: list });
-        if (reactionLists.size > 100) reactionLists.delete(reactionLists.keys().next().value);
-      }
-      return list;
+      const job = hit && hit.job ? hit.job : fetchReactions(chatId, messageId);
+      let timer = null;
+      const list = await Promise.race([
+        job,
+        new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 1500); })
+      ]).finally(function () { clearTimeout(timer); });
+      if (list && list.length) return list;
+      return hit && hit.list ? hit.list : USUAL_REACTIONS;
     },
 
     // Telegram's own picture of an emoji (0.9.2): the reaction's static icon

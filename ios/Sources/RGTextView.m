@@ -141,6 +141,60 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
     return [self withEmoji:s emoji:emoji size:size];
 }
 
++ (NSArray *)emojiIn:(NSString *)text {
+    NSUInteger n = text.length;
+    if (!n) return @[];
+    // Code points and where each starts (UTF-16).
+    NSMutableArray *cps = [NSMutableArray array], *at = [NSMutableArray array];
+    BOOL any = NO;
+    for (NSUInteger i = 0; i < n; ) {
+        unichar u = [text characterAtIndex:i];
+        uint32_t cp = u;
+        NSUInteger len = 1;
+        if (u >= 0xD800 && u < 0xDC00 && i + 1 < n) {
+            unichar l = [text characterAtIndex:i + 1];
+            if (l >= 0xDC00 && l < 0xE000) { cp = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00); len = 2; }
+        }
+        if (cp >= 0x2000 || cp == 0xA9 || cp == 0xAE) any = YES;
+        [cps addObject:@(cp)];
+        [at addObject:@(i)];
+        i += len;
+    }
+    if (!any) return @[];
+    [at addObject:@(n)];
+    NSMutableArray *out = [NSMutableArray array];
+    NSUInteger count = cps.count;
+    for (NSUInteger i = 0; i < count; ) {
+        uint32_t cp = [cps[i] unsignedIntValue];
+        BOOL keycap = (cp == '#' || cp == '*' || (cp >= '0' && cp <= '9')) && i + 1 < count &&
+            ([cps[i + 1] unsignedIntValue] == 0xFE0F || [cps[i + 1] unsignedIntValue] == 0x20E3);
+        if (cp < 0x2000 && cp != 0xA9 && cp != 0xAE && !keycap) { i++; continue; }
+        // The longest run of code points the pack has a picture for (its
+        // names: Twemoji's, hex joined by "-", with or without VS16).
+        NSUInteger found = 0;
+        NSString *pic = nil;
+        for (NSUInteger len = MIN(count - i, (NSUInteger)10); len >= 1 && !found; len--) {
+            NSMutableArray *hex = [NSMutableArray array], *bare = [NSMutableArray array];
+            for (NSUInteger k = i; k < i + len; k++) {
+                uint32_t c = [cps[k] unsignedIntValue];
+                NSString *h = [NSString stringWithFormat:@"%x", c];
+                [hex addObject:h];
+                if (c != 0xFE0F) [bare addObject:h];
+            }
+            for (NSArray *parts in @[hex, bare]) {
+                if (!parts.count) continue;
+                NSString *url = [NSString stringWithFormat:@"/emoji/%@.png?v=tg2", [parts componentsJoinedByString:@"-"]];
+                if ([RGImages packHas:url]) { found = len; pic = url; break; }
+            }
+        }
+        if (!found) { i++; continue; }
+        NSUInteger o = [at[i] unsignedIntegerValue], end = [at[i + found] unsignedIntegerValue];
+        [out addObject:@[@(o), @(end - o), pic, @0]];
+        i += found;
+    }
+    return out;
+}
+
 + (NSAttributedString *)withEmoji:(NSAttributedString *)plain emoji:(NSArray *)emoji size:(CGFloat)pointSize {
     if (![emoji isKindOfClass:[NSArray class]] || !emoji.count) return plain;
     BOOL all = emoji.count > 8;

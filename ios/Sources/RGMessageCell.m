@@ -1,4 +1,5 @@
 #import "RGMessageCell.h"
+#import "RGEmojiLabel.h"
 #import <CoreText/CoreText.h>
 #import "RGTheme.h"
 #import "RGFormat.h"
@@ -91,6 +92,10 @@ static const CGFloat kMediaRowH = 44, kNoteSide = 200;
 // Reaction pills (0.9.8, the website's .reaction): 24 pt tall, the emoji's
 // picture (18 pt) and a bold count; 4 pt apart, wrapping into rows.
 static const CGFloat kPillH = 24, kPillGap = 4;
+// 1.10.4: the time's top over the bubble's bottom (was kPadY + 13, and
+// 5 more beside reaction pills: it sat high, most of all by the pills,
+// which it now ends level with, like Telegram's).
+static const CGFloat kTimeUp = 17;
 static UIFont *pillCountFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 static UIFont *pillOtherFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:14]; }); return f; }
 static NSArray *reactionsOf(NSDictionary *m) {
@@ -410,6 +415,37 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             row[@"avatarFrame"] = [NSValue valueWithCGRect:CGRectMake(kSide - 6, CGRectGetMaxY(circle) - kAvatar, kAvatar, kAvatar)];
         return y + (last ? 4 : 0);
     }
+    // 1.10.4: a channel's video message with comments: the circle bare too,
+    // "N comments" on a small bubble of its own under it (it had the whole
+    // bubble around it).
+    if (note && !hasCaption && hasComments && !head && !reply) {
+        CGFloat left = kSide + (withAvatar ? kAvatar + 6 : 0);
+        CGRect circle = CGRectMake(out ? width - kSide - pw : left, y, pw, ph);
+        row[@"tiles"] = @[@{ @"photo": photo, @"frame": [NSValue valueWithCGRect:circle],
+            @"corners": [NSValue valueWithUIEdgeInsets:UIEdgeInsetsMake(pw / 2, pw / 2, pw / 2, pw / 2)] }];
+        CGRect pill = CGRectMake(CGRectGetMaxX(circle) - 7 - timeW - 7 - 4, CGRectGetMaxY(circle) - 17, timeW + 14, 17);
+        row[@"pillFrame"] = [NSValue valueWithCGRect:pill];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(pill.origin.x + 7, pill.origin.y + 2, timeW, 13)];
+        y = CGRectGetMaxY(circle);
+        if (reacts) {
+            CGFloat lastEnd = 0, pin = MIN(kMaxBubble, maxW);
+            NSMutableArray *frames = [NSMutableArray array];
+            CGFloat rowsH = placePills(reacts, pin, frames, &lastEnd);
+            CGFloat px0 = out ? width - kSide - MIN(pin, pillsWidth(reacts)) : left;
+            y += 4;
+            row[@"pillFrames"] = offsetFrames(frames, px0, y);
+            y += rowsH;
+        }
+        y += 4;
+        CGFloat cw = MAX(pw, kCommentsMinW);
+        CGRect bar = CGRectMake(out ? width - kSide - cw : left, y, cw, kCommentsH);
+        row[@"bubble"] = [NSValue valueWithCGRect:bar];
+        row[@"commentsFrame"] = [NSValue valueWithCGRect:bar];
+        row[@"noTail"] = @YES;
+        row[@"looseNote"] = @YES;
+        y += kCommentsH;
+        return y + (last ? 4 : 0);
+    }
     if (head) {
         y += kPadY + headLines(row, m, x + kPadX, y + kPadY, bw - 2 * kPadX) + 2;
     }
@@ -439,7 +475,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             y += kPadY + textH;   // (the time goes with the pills)
         } else {
             y += kPadY + textH + (beside ? 0 : 14) + kPadY;
-            row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13, timeW, 13)];
+            row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kTimeUp, timeW, 13)];
         }
     } else if (reacts && !bareNote) {
         y += kPhotoPad;
@@ -469,7 +505,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"pillFrames"] = offsetFrames(frames, x + kPadX, y);
         BOOL beside = lastEnd + 8 + timeW <= inner;
         y += rowsH + (beside ? 0 : 14) + kPadY;
-        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kPadY - 13 - (beside ? 5 : 0), timeW, 13)];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kTimeUp, timeW, 13)];
     }
     if (hasComments) {
         row[@"commentsFrame"] = [NSValue valueWithCGRect:CGRectMake(x, y, bw, kCommentsH)];
@@ -713,7 +749,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         }
         if (pillFrames) row[@"pillFrames"] = offsetFrames(pillFrames, x + kPadX, top + [row[@"pillsTop"] floatValue]);
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
-        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kPadY - 13 - (pillsBeside ? 5 : 0), ceilf(timeSize.width), 13)];
+        row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kTimeUp, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
         if (hasComments) {
             // The bar is the bubble's bottom part, under the time.
@@ -899,7 +935,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
 }
 
 - (UILabel *)label:(UIFont *)font {
-    UILabel *l = [[UILabel alloc] init];
+    UILabel *l = [[RGEmojiLabel alloc] init];   // (1.10.4: Telegram's emoji in names)
     l.font = font;
     l.backgroundColor = [UIColor clearColor];
     return l;
@@ -1069,6 +1105,7 @@ static CGFloat prepareSticker(NSMutableDictionary *row, NSDictionary *m, CGFloat
         UIView *chevron = [self.rgComments viewWithTag:5];
         chevron.frame = CGRectMake(cf.size.width - 13 - chevron.bounds.size.width, roundf((kCommentsH - chevron.bounds.size.height) / 2), chevron.bounds.size.width, chevron.bounds.size.height);
         self.rgCommentsLine.frame = CGRectMake(kPadX, 0, cf.size.width - 2 * kPadX, 1);
+        self.rgCommentsLine.hidden = [row[@"looseNote"] boolValue];   // (1.10.4: its own bubble)
         self.rgCommentsId = [m[@"commentsId"] longLongValue] ?: [m[@"id"] longLongValue];
     }
     self.rgName.hidden = ![row[@"name"] boolValue];
@@ -1228,6 +1265,47 @@ static NSArray *idsOfMessage(NSDictionary *m) {
         return [t[@"photo"] isKindOfClass:[NSDictionary class]] ? [t[@"photo"][@"msg"] longLongValue] : 0;
     }
     return 0;
+}
+
+#pragma mark - service lines' names (1.10.4)
+
++ (NSDictionary *)serviceLinkIn:(NSDictionary *)row at:(CGPoint)point {
+    NSArray *links = [row[@"links"] isKindOfClass:[NSArray class]] ? row[@"links"] : nil;
+    NSString *text = row[@"text"];
+    if (!links.count || !row[@"pill"] || ![text isKindOfClass:[NSString class]]) return nil;
+    CGRect pill = [row[@"pill"] CGRectValue];
+    if (!CGRectContainsPoint(CGRectInset(pill, -4, -4), point)) return nil;
+    // Laid out as the label draws it: its box, lines centered.
+    CGRect box = CGRectInset(pill, 8, 3);
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)ctString(text, dayFont()));
+    CGFloat pathH = 1000;
+    CGPathRef shape = CGPathCreateWithRect(CGRectMake(0, 0, box.size.width, pathH), NULL);
+    CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), shape, NULL);
+    CGPathRelease(shape);
+    CFRelease(setter);
+    CFArrayRef lines = CTFrameGetLines(frame);
+    CFIndex n = CFArrayGetCount(lines);
+    NSInteger hit = NSNotFound;
+    CGPoint *origins = n ? malloc(sizeof(CGPoint) * n) : NULL;
+    if (n) CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), origins);
+    for (CFIndex i = 0; i < n && hit == NSNotFound; i++) {
+        CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+        CGFloat ascent = 0, descent = 0;
+        CGFloat w = CTLineGetTypographicBounds(line, &ascent, &descent, NULL) - CTLineGetTrailingWhitespaceWidth(line);
+        CGFloat baseline = box.origin.y + (pathH - origins[i].y);
+        if (point.y < baseline - ascent - 3 || point.y > baseline + descent + 3) continue;
+        CGFloat x0 = box.origin.x + roundf((box.size.width - w) / 2);
+        CFIndex at = CTLineGetStringIndexForPosition(line, CGPointMake(point.x - x0, 0));
+        if (at > 0 && CTLineGetOffsetForStringIndex(line, at, NULL) > point.x - x0) at--;
+        if (at != kCFNotFound) hit = at;
+    }
+    free(origins);
+    CFRelease(frame);
+    for (NSDictionary *link in links) {
+        NSInteger o = [link[@"o"] integerValue], l = [link[@"l"] integerValue];
+        if (hit != NSNotFound && hit >= o && hit < o + l) return link;
+    }
+    return links.count == 1 ? links[0] : nil;
 }
 
 #pragma mark - reactions (0.9.8)

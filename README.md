@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.10.3**
+**Current version: 1.10.4**
 
 ## Features
 
@@ -365,6 +365,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.10.4 | Fixes: message times lower, "last seen" in the phone's time zone in the app, pull to refresh really reloads, download arrows on voice and music, emoji pictures in topics, tappable names in service lines, bare video messages in channels, @ / ♥ in topics, quicker reaction list, menu over Now playing, reacting doesn't stop a video message, mentions on screen lit and counted |
 | 1.10.3 | In the app, the date floats at the top while a chat scrolls; a tap goes to that day's first messages |
 | 1.10.2 | Unplayed voice and video messages marked (blue waveform), played ones reported; online / typing / sending a photo shown to others; Peek (hold a chat's picture in the app's list); Mark as read / unread in the hold menu |
 | 1.10.1 | The app's sidebar scrolls; other accounts show their unread count |

@@ -40,6 +40,9 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, assign) NSInteger rgCount;
 @property (nonatomic, assign) BOOL rgHasMore;
 @property (nonatomic, assign) BOOL rgLoading;
+// 1.10.4: pulled down while a load ran (that one could be a 204): a full
+// one after it, and the loader stays until its list shows.
+@property (nonatomic, assign) BOOL rgRefreshWanted;
 // 1.3.1: what's shown may be old (just opened, back from the background,
 // or the last load had no connection): the title says "Updating..." while
 // it loads, "Waiting for network..." without one, "Chats" once live.
@@ -357,6 +360,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)refresh {
+    if (self.rgLoading) { self.rgRefreshWanted = YES; return; }
     [self load:YES];
 }
 
@@ -443,6 +447,11 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (self.rgStale) [self performSelector:@selector(showUpdating) withObject:nil afterDelay:0.4];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgLoading = NO;
+        if (self.rgRefreshWanted) {
+            self.rgRefreshWanted = NO;
+            [self load:YES];
+            return;
+        }
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showUpdating) object:nil];
         if (status == 0) {
             self.rgStale = self.rgOffline = YES;
@@ -453,7 +462,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         } else if (!self.rgOffline) {
             [self showTitle:nil];
         }
-        [self.refreshControl endRefreshing];
+        if (![json isKindOfClass:[NSDictionary class]] || status == 401) [self.refreshControl endRefreshing];
         if (list != self.rgList && ![list isEqual:self.rgList]) return;   // (another tab meanwhile: it has its own request)
         if (status == 401) {
             [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];
@@ -492,6 +501,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)showList:(NSDictionary *)json {
+    [self.refreshControl endRefreshing];   // (1.10.4: once the list is new)
     NSArray *chats = [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[];
     [self takeLists:json];
     [self swapChats:[self withArchiveRow:chats]];

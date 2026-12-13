@@ -16,6 +16,9 @@
 @property (nonatomic, strong) NSArray *rgTopics;   // rows for RGChatCell
 @property (nonatomic, copy) NSString *rgVersion;
 @property (nonatomic, assign) BOOL rgLoading;
+// 1.10.4: pulled down while a load ran (that one could be a 204): a full
+// one after it, and the loader stays until its list shows.
+@property (nonatomic, assign) BOOL rgRefreshWanted;
 @property (nonatomic, strong) NSTimer *rgTimer;
 @property (nonatomic, strong) UILabel *rgStatus;
 @end
@@ -224,6 +227,7 @@ static BOOL forumsAsking;
 }
 
 - (void)refresh {
+    if (self.rgLoading) { self.rgRefreshWanted = YES; return; }
     [self load:YES];
 }
 
@@ -234,6 +238,11 @@ static BOOL forumsAsking;
     if (!force && self.rgVersion) path = [path stringByAppendingFormat:@"?v=%@", self.rgVersion];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         self.rgLoading = NO;
+        if (self.rgRefreshWanted) {
+            self.rgRefreshWanted = NO;
+            [self load:YES];
+            return;
+        }
         [self.refreshControl endRefreshing];
         if (status == 401) {
             [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];

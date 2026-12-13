@@ -19,6 +19,10 @@
 + (long long)newestId:(long long)chatId thread:(NSString *)thread;
 + (NSDictionary *)topics:(long long)chatId;
 + (void)saveTopics:(long long)chatId answer:(NSDictionary *)json;
+// 1.10.4: the reactions a chat allows (the menu's row), kept per chat:
+// shown at once, then updated from the server's answer.
++ (NSArray *)reactions:(long long)chatId;
++ (void)saveReactions:(long long)chatId list:(NSArray *)list;
 + (void)clear;
 + (void)accountChanged;   // (1.10.0) another account's files from now on
 @end
