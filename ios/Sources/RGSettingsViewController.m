@@ -165,8 +165,20 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = @"Quick Reaction";
         NSString *q = [RGTheme quickReaction];
-        cell.detailTextLabel.text = q.length ? q : @"Off";
+        cell.detailTextLabel.text = q.length ? @" " : @"Off";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        NSString *pic = nil;
+        for (NSDictionary *c in [RGTheme quickReactionChoices]) if ([c[@"emoji"] isEqual:q]) pic = c[@"pic"];
+        if (q.length && pic.length) {
+            // (1.12.0: its picture: iOS 6 draws ❤‍🔥 as a heart and a fire.)
+            UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(cell.contentView.bounds.size.width - 28, 11, 22, 22)];
+            v.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+            UIImage *have = [RGImages cachedSticker:pic size:CGSizeMake(22, 22)];
+            v.image = have;
+            __weak UIImageView *weakV = v;
+            if (!have) [RGImages sticker:pic size:CGSizeMake(22, 22) done:^(UIImage *image) { weakV.image = image; }];
+            [cell.contentView addSubview:v];
+        } else if (q.length) cell.detailTextLabel.text = q;
         return cell;
     }
     if (indexPath.section == kChatListSection) {

@@ -460,6 +460,121 @@ function createMedia(cfg) {
     }
   }
 
+  // 1.12.0: a voice message recorded in the app (AAC): Ogg Opus, as
+  // Telegram wants it, with its length and waveform (100 values of 0-31,
+  // packed 5 bits each like Telegram's: the loudest part of each slice).
+  async function prepareVoice(input, base, token) {
+    const done = function (meta) {
+      progress.delete(token);
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+    };
+    await slot();
+    try {
+      await exec(ffmpeg, ['-y', '-i', input, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
+        '-application', 'voip', '-f', 'ogg', base + '.ogg'], JOB_TIMEOUT_MS);
+      const pcm = await pcmOf(input);
+      const samples = Math.floor(pcm.length / 2);
+      const duration = Math.max(1, Math.round(samples / 8000));
+      done({ token: token, kind: 'voice', status: 'ready', duration: duration, waveform: waveformOf(pcm) });
+    } catch (err) {
+      fs.rmSync(base + '.ogg', { force: true });
+      console.error('[media] voice upload failed:', err.message);
+      done({ token: token, kind: 'voice', status: 'error', error: 'That recording couldn\'t be prepared for sending.' });
+    } finally {
+      release();
+      fs.rm(input, { force: true }, function () {});
+    }
+  }
+
+  // The recording as 8 kHz mono 16-bit samples (for the waveform and the
+  // length).
+  function pcmOf(input) {
+    return new Promise(function (resolve, reject) {
+      let child;
+      try {
+        child = spawn(ffmpeg, ['-nostdin', '-format_whitelist', FORMAT_WHITELIST, '-i', input, '-vn', '-ac', '1', '-ar', '8000',
+          '-f', 's16le', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch (err) {
+        return reject(err);
+      }
+      const parts = [];
+      let size = 0;
+      const timer = setTimeout(function () { child.kill('SIGKILL'); }, 60000);
+      child.stdout.on('data', function (d) {
+        if (size < 8000 * 2 * 3600) { parts.push(d); size += d.length; }
+      });
+      child.on('error', function (err) { clearTimeout(timer); reject(err); });
+      child.on('close', function (code) {
+        clearTimeout(timer);
+        if (code === 0) resolve(Buffer.concat(parts));
+        else reject(new Error('ffmpeg exited with ' + code));
+      });
+    });
+  }
+
+  function waveformOf(pcm) {
+    const n = Math.floor(pcm.length / 2);
+    const count = 100;
+    const peaks = [];
+    let top = 1;
+    for (let i = 0; i < count; i++) {
+      const from = Math.floor(i * n / count), to = Math.max(from + 1, Math.floor((i + 1) * n / count));
+      let peak = 0;
+      for (let j = from; j < to && j < n; j++) peak = Math.max(peak, Math.abs(pcm.readInt16LE(j * 2)));
+      peaks.push(peak);
+      top = Math.max(top, peak);
+    }
+    const bytes = Buffer.alloc(Math.ceil(count * 5 / 8) + 1);
+    peaks.forEach(function (p, i) {
+      const v = Math.min(31, Math.round(p / top * 31));
+      const bit = i * 5;
+      const two = bytes[bit >> 3] | (bytes[(bit >> 3) + 1] << 8) | (v << (bit & 7));
+      bytes[bit >> 3] = two & 255;
+      bytes[(bit >> 3) + 1] = (two >> 8) & 255;
+    });
+    return bytes.slice(0, Math.ceil(count * 5 / 8)).toString('base64');
+  }
+
+  // 1.12.0: a video message recorded in the app: the middle square,
+  // NOTE_SIDE px, H.264 + AAC, at most a minute; a thumbnail and the send
+  // bar's preview.
+  const NOTE_SIDE = 384;
+  async function prepareNote(input, base, token) {
+    const done = function (meta) {
+      progress.delete(token);
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+    };
+    await slot();
+    try {
+      let v;
+      try {
+        v = await probeVideo(input);
+      } catch (err) {
+        throw new Error('That recording isn\'t a video Retrogram can read.');
+      }
+      await runWithProgress(['-y', '-i', input, '-t', '60', '-threads', '2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
+        '-profile:v', 'main', '-pix_fmt', 'yuv420p',
+        '-vf', 'crop=\'min(iw,ih)\':\'min(iw,ih)\',scale=' + NOTE_SIDE + ':' + NOTE_SIDE,
+        '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', base + '.mp4'],
+      Math.min(60, v.duration), function (p) { progress.set(token, p); }, COMPRESS_TIMEOUT_MS);
+      v = await probeVideo(base + '.mp4');
+      await exec(ffmpeg, ['-y', '-ss', v.duration > 1 ? '0.3' : '0', '-i', base + '.mp4', '-frames:v', '1',
+        '-vf', 'scale=240:240', base + '-thumb.jpg'], 60000);
+      await sharp(base + '-thumb.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' })
+        .jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
+      done({ token: token, kind: 'note', status: 'ready', width: NOTE_SIDE, height: NOTE_SIDE,
+        duration: Math.max(1, Math.round(v.duration)), thumbWidth: 240, thumbHeight: 240 });
+    } catch (err) {
+      ['.mp4', '-thumb.jpg', '-preview.jpg'].forEach(function (s) { fs.rmSync(base + s, { force: true }); });
+      if (!/Retrogram/.test(err.message)) console.error('[media] video message upload failed:', err.message);
+      done({ token: token, kind: 'note', status: 'error',
+        error: /Retrogram/.test(err.message) ? err.message : 'That recording couldn\'t be prepared for sending.' });
+    } finally {
+      release();
+      fs.rm(input, { force: true }, function () {});
+    }
+  }
+
   // Turns an uploaded file into what Telegram gets: a JPEG (upright, at most
   // PHOTO_MAX_SIDE) or an MP4 (an iPhone's .MOV is only repackaged; other
   // videos are converted), plus a thumbnail for the video and a preview for
@@ -479,6 +594,15 @@ function createMedia(cfg) {
       fs.renameSync(input, path.join(base + '.d', safe));
       meta = { token: token, kind: 'file', name: safe, size: fs.statSync(path.join(base + '.d', safe)).size };
       fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+      return meta;
+    }
+    if (kind === 'voice' || kind === 'note') {
+      // 1.12.0: recorded in the app, prepared in the background like videos.
+      if (!(await hasFfmpeg())) throw new Error('Recordings can\'t be sent from this server (ffmpeg isn\'t installed).');
+      meta = { token: token, kind: kind, status: 'processing' };
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+      progress.set(token, 0);
+      (kind === 'voice' ? prepareVoice : prepareNote)(input, base, token).catch(function () {});
       return meta;
     }
     if (kind === 'photo') {
@@ -539,8 +663,8 @@ function createMedia(cfg) {
       }
       meta.progress = progress.get(token) || 0;
     }
-    meta.path = meta.kind === 'file' ? path.join(base + '.d', meta.name) : base + (meta.kind === 'photo' ? '.jpg' : '.mp4');
-    meta.thumb = meta.kind === 'video' ? base + '-thumb.jpg' : null;
+    meta.path = meta.kind === 'file' ? path.join(base + '.d', meta.name) : base + (meta.kind === 'photo' ? '.jpg' : meta.kind === 'voice' ? '.ogg' : '.mp4');
+    meta.thumb = meta.kind === 'video' || meta.kind === 'note' ? base + '-thumb.jpg' : null;
     meta.preview = base + '-preview.jpg';
     if (meta.status === 'ready' && !fs.existsSync(meta.path)) return null;
     return meta;

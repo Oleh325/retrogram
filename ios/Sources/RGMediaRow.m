@@ -285,6 +285,11 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
         else if ([kind isEqual:@"audio"] && size.length) sub = length.length ? [NSString stringWithFormat:@"%@ · %@", length, size] : size;
         else sub = length;
     }
+    // (1.12.0) Ours still being sent: what the outbox says, no arrow.
+    if ([media[@"label"] isKindOfClass:[NSString class]] && [media[@"label"] length]) {
+        sub = size.length && [self isFile] ? [NSString stringWithFormat:@"%@ · %@", size, media[@"label"]] : media[@"label"];
+        if (icon == RGIconDownload) icon = [self isFile] ? RGIconExt : RGIconPlay;
+    }
     self.rgSub.text = sub;
     // The waveform / the music's line: as far as it has played.
     BOOL current = [m isCurrent:media];
@@ -349,7 +354,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
 
 - (void)tapped {
     NSDictionary *media = self.media;
-    if (!media) return;
+    if (!media || ![media[@"url"] length]) return;   // (1.12.0: ours still being sent)
     RGMedia *m = [RGMedia shared];
     if ([m isLoading:media]) { [m cancel:media]; return; }
     if ([self isFile]) {

@@ -3,6 +3,36 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.12.0
+
+Recording and link previews. (Needs server 1.12.0.)
+
+- Voice and video messages: with nothing typed, the send button is a
+  mic (a tap switches it to a camera, for a video message). Hold it to
+  record; lift to send, slide left to cancel, slide up to lock (then
+  Send or Cancel on the strip). A video message shows the front
+  camera in a circle while it records (a minute at most), with a button
+  under it to switch to the back camera and back (also mid-recording;
+  the choice is kept for the next time). Voice messages being sent show
+  their waveform; files being sent show their name and size, a group
+  of them as one message. A video message shows as soon as recording
+  stops ("Preparing", then the upload's percentage), and sending scrolls
+  the chat down reliably.
+- The message menu shows the usual reactions when the chat's own list
+  is slow to come (it showed none in busy topics).
+- Select is no longer in the message menu (holding a message starts
+  it), and unticking the last selected message ends it.
+- Link previews under messages with a link: the site, title,
+  description and a picture (a small one at the right, or a big one
+  under them); a tap opens the link.
+- Several files sent together go as one group and show as one message
+  (a row per file). "..." > Send Separately sends them one by one.
+  Files waiting to be sent show as file rows (not photos).
+- While recording, a circle behind the big button swells with the voice.
+- The video message button is Telegram's (a circle in a rounded square).
+- The fire heart showed as a plain heart in the quick reaction list and
+  in Settings.
+
 ## 1.11.0
 
 Sending, better. (Needs server 1.11.0.)

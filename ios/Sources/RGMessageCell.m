@@ -87,7 +87,55 @@ static NSDictionary *rowMediaOf(NSDictionary *m) {
     if ([m[@"photo"] isKindOfClass:[NSDictionary class]]) return nil;
     return [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
 }
-static const CGFloat kMediaRowH = 44, kNoteSide = 200;
+static const CGFloat kMediaRowH = 44, kNoteSide = 200, kMediaRowGap = 6;
+// 1.12.0: a link preview under the text: a bar, the site / title / text
+// (and a small square at the right, or a big picture under them).
+static const CGFloat kLinkThumb = 50, kLinkGap = 6, kLinkBigMaxH = 220;
+static NSDictionary *linkOf(NSDictionary *m) {
+    NSDictionary *l = [m[@"link"] isKindOfClass:[NSDictionary class]] ? m[@"link"] : nil;
+    return [l[@"url"] length] ? l : nil;
+}
+static NSDictionary *linkPhotoOf(NSDictionary *link) {
+    NSDictionary *p = [link[@"photo"] isKindOfClass:[NSDictionary class]] ? link[@"photo"] : nil;
+    return [p[@"src"] length] && [p[@"w"] floatValue] > 0 && [p[@"h"] floatValue] > 0 ? p : nil;
+}
+// The preview's words, laid out for `width` (kept in the row).
+static NSDictionary *linkTextLayout(NSMutableDictionary *row, NSDictionary *link, BOOL out, CGFloat width) {
+    if (row[@"linkLayout"] && [row[@"linkLayoutWidth"] floatValue] == width) return row[@"linkLayout"];
+    NSString *site = [link[@"site"] isKindOfClass:[NSString class]] ? link[@"site"] : @"";
+    NSString *title = [link[@"title"] isKindOfClass:[NSString class]] ? link[@"title"] : @"";
+    NSString *text = [link[@"text"] isKindOfClass:[NSString class]] ? link[@"text"] : @"";
+    NSMutableArray *parts = [NSMutableArray array], *spans = [NSMutableArray array];
+    NSUInteger at = 0;
+    UIColor *accent = out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
+    if (site.length) {
+        [parts addObject:site];
+        [spans addObject:@[@(at), @(site.length), @"HelveticaNeue-Bold"]];
+        [spans addObject:@[@(at), @(site.length), accent]];
+        at += site.length + 1;
+    }
+    if (title.length) {
+        [parts addObject:title];
+        [spans addObject:@[@(at), @(title.length), @"HelveticaNeue-Bold"]];
+        at += title.length + 1;
+    }
+    if (text.length) [parts addObject:text];
+    NSString *all = [parts componentsJoinedByString:@"\n"];
+    NSAttributedString *rich = [RGTextView plain:all emoji:[RGTextView emojiIn:all] font:@"HelveticaNeue" size:14
+                                           color:RGColor(0x000000, 0xe8eaed) spans:spans];
+    NSDictionary *layout = [RGTextView layout:rich width:width];
+    row[@"linkRich"] = rich;
+    row[@"linkLayout"] = layout;
+    row[@"linkLayoutWidth"] = @(width);
+    return layout;
+}
+// 1.12.0: a group of files: its rows, one under another (else the one).
+static NSArray *rowMediaList(NSDictionary *m) {
+    NSArray *files = [m[@"fileItems"] isKindOfClass:[NSArray class]] ? m[@"fileItems"] : nil;
+    if (files.count > 1) return files;
+    NSDictionary *one = rowMediaOf(m);
+    return one ? @[one] : nil;
+}
 
 // Reaction pills (0.9.8, the website's .reaction): 24 pt tall, the emoji's
 // picture (18 pt) and a bold count; 4 pt apart, wrapping into rows.
@@ -177,6 +225,11 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIButton *rgNoteText;   // 1.10.5: a video message's →A
 @property (nonatomic, strong) UIImageView *rgNoteBubble;   // and its transcript's bubble   // 1.10.5: a bot's buttons
 @property (nonatomic, strong) RGMediaRow *rgMediaRow;  // voice, music, a file (0.8.1)
+@property (nonatomic, strong) NSMutableArray *rgMoreRows;  // 1.12.0: a group's other files
+@property (nonatomic, strong) UIButton *rgLink;            // 1.12.0: a link preview (a tap opens it)
+@property (nonatomic, strong) UIView *rgLinkBar;
+@property (nonatomic, strong) RGTextView *rgLinkText;
+@property (nonatomic, strong) UIImageView *rgLinkPic;
 @property (nonatomic, strong) RGPollView *rgPoll;      // a poll or quiz (1.9.0)
 @property (nonatomic, strong) NSMutableArray *rgPills;  // reaction pills (0.9.8), reused
 @property (nonatomic, strong) NSDictionary *rgMessage;
@@ -758,15 +811,37 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         }
         bw = MAX(bw, nameW) + 2 * kPadX;
         bh += nameH + quoteH + 2 * kPadY;
+        // (1.12.0) A link preview under the text, the time under it.
+        NSDictionary *link = rowMediaOf(m) || [m[@"poll"] isKindOfClass:[NSDictionary class]] ? nil : linkOf(m);
+        CGFloat linkW = 0, linkH = 0, linkTextH = 0, linkTop = textH + kLinkGap, bigH = 0;
+        BOOL linkThumb = NO;
+        if (link) {
+            linkW = MIN(inner, MAX(textW, 250));
+            NSDictionary *lp = linkPhotoOf(link);
+            BOOL big = lp && [lp[@"big"] boolValue];
+            linkThumb = lp && !big;
+            CGFloat wordsW = linkW - 10 - (linkThumb ? kLinkThumb + 8 : 0);
+            NSDictionary *ll = linkTextLayout(row, link, [m[@"out"] boolValue], wordsW);
+            linkTextH = ceilf([ll[@"size"] CGSizeValue].height);
+            linkH = MAX(linkTextH, linkThumb ? kLinkThumb : 0);
+            if (big) {
+                bigH = MIN(kLinkBigMaxH, roundf((linkW - 10) * [lp[@"h"] floatValue] / [lp[@"w"] floatValue]));
+                linkH += (linkTextH > 0 ? 6 : 0) + bigH;
+            }
+            bw = MAX(bw, linkW + 2 * kPadX);
+            bh = nameH + quoteH + 2 * kPadY + textH + kLinkGap + linkH + (reacts ? 0 : 14);
+        }
         // Voice, music, a file (0.8.1): their row above the caption; with
         // no caption the time goes on the row's second line.
         NSDictionary *media = rowMediaOf(m);
         BOOL bareMedia = media && ![m[@"text"] length];
         CGFloat mediaH = 0;
+        NSUInteger mediaCount = rowMediaList(m).count;
+        CGFloat rowsH = mediaCount * kMediaRowH + (mediaCount > 1 ? (mediaCount - 1) * kMediaRowGap : 0);
         if (media) {
-            mediaH = kMediaRowH + (bareMedia ? 0 : 4);
+            mediaH = rowsH + (bareMedia ? 0 : 4);
             bw = MAX(bw, MIN(maxBubble, [media[@"kind"] isEqual:@"voice"] ? 210 : kMaxBubble));
-            if (bareMedia) bh = nameH + quoteH + 2 * kPadY + kMediaRowH;
+            if (bareMedia) bh = nameH + quoteH + 2 * kPadY + rowsH;
             else bh += mediaH;
         }
         // A poll (1.9.0): the whole bubble wide, instead of text; its footer
@@ -810,7 +885,11 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         headLines(row, m, x + kPadX, top + kPadY, bw - 2 * kPadX);
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH + mediaH, textW, textH)];
         if (media) {
-            row[@"mediaFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH, bw - 2 * kPadX + 3, kMediaRowH)];
+            NSMutableArray *frames = [NSMutableArray array];
+            for (NSUInteger k = 0; k < mediaCount; k++)
+                [frames addObject:[NSValue valueWithCGRect:CGRectMake(x + kPadX - 3, top + kPadY + nameH + quoteH + k * (kMediaRowH + kMediaRowGap), bw - 2 * kPadX + 3, kMediaRowH)]];
+            row[@"mediaFrame"] = frames[0];
+            if (frames.count > 1) row[@"mediaFrames"] = frames;
             row[@"mediaRoom"] = @(bareMedia && !reacts ? ceilf(timeSize.width) + 8 : 0);
             if (bareMedia) [row removeObjectForKey:@"textFrame"];
         }
@@ -819,6 +898,12 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             [row removeObjectForKey:@"textFrame"];
         }
         if (pillFrames) row[@"pillFrames"] = offsetFrames(pillFrames, x + kPadX, top + [row[@"pillsTop"] floatValue]);
+        if (link) {
+            row[@"linkFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH + quoteH + linkTop, linkW, linkH)];
+            row[@"linkTextH"] = @(linkTextH);
+            row[@"linkThumb"] = @(linkThumb);
+            row[@"linkBigH"] = @(bigH);
+        } else [row removeObjectForKey:@"linkFrame"];
         if (reply) row[@"quoteFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, top + kPadY + nameH, bw - 2 * kPadX, kQuoteH)];
         row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - ceilf(timeSize.width), top + bh - kTimeUp, ceilf(timeSize.width), 13)];
         row[@"time"] = time;
@@ -1132,11 +1217,13 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgDivider.hidden = !divider;
     self.rgMediaRow.hidden = YES;
+    for (UIView *v in self.rgMoreRows) v.hidden = YES;
     self.rgPoll.hidden = YES;
     self.rgComments.hidden = YES;
     [self showButtons:row[@"buttonFrames"]];
     [self showNoteText:row];
     [self showFailed:row];
+    [self showLink:row];
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;
@@ -1188,9 +1275,15 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         [self.rgPoll showPoll:m[@"poll"] message:[m[@"id"] longLongValue] out:out];
     }
     if (row[@"mediaFrame"]) {
-        self.rgMediaRow.frame = [row[@"mediaFrame"] CGRectValue];
-        self.rgMediaRow.hidden = NO;
-        [self.rgMediaRow showMedia:m[@"media"] out:out room:[row[@"mediaRoom"] floatValue]];
+        NSArray *frames = row[@"mediaFrames"] ?: @[row[@"mediaFrame"]];
+        NSArray *list = rowMediaList(m);
+        for (NSUInteger k = 0; k < frames.count && k < list.count; k++) {
+            RGMediaRow *r = k ? [self moreRow:k - 1] : self.rgMediaRow;
+            r.frame = [frames[k] CGRectValue];
+            r.hidden = NO;
+            // (The time beside the last one.)
+            [r showMedia:list[k] out:out room:k + 1 == frames.count ? [row[@"mediaRoom"] floatValue] : 0];
+        }
     }
     if (last && !noTail) {
         // The tail at the bubble's square bottom corner (above its 1 px edge).
@@ -1606,6 +1699,85 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
         for (NSInteger k = (NSInteger)faces.count - 1; k >= 0; k--) [b bringSubviewToFront:[b viewWithTag:kPillFaceTag + k]];
         b.userInteractionEnabled = !other;
     }
+}
+
+// 1.12.0: the link preview under the text.
+- (void)showLink:(NSDictionary *)row {
+    NSDictionary *m = row[@"msg"];
+    NSDictionary *link = row[@"linkFrame"] ? linkOf(m) : nil;
+    if (!link) { self.rgLink.hidden = YES; return; }
+    if (!self.rgLink) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        [b addTarget:self action:@selector(linkTapped) forControlEvents:UIControlEventTouchUpInside];
+        self.rgLinkBar = [[UIView alloc] init];
+        self.rgLinkBar.userInteractionEnabled = NO;
+        [b addSubview:self.rgLinkBar];
+        self.rgLinkText = [[RGTextView alloc] initWithFrame:CGRectZero];
+        self.rgLinkText.userInteractionEnabled = NO;
+        [b addSubview:self.rgLinkText];
+        self.rgLinkPic = [[UIImageView alloc] init];
+        self.rgLinkPic.userInteractionEnabled = NO;
+        [b addSubview:self.rgLinkPic];
+        [self.contentView insertSubview:b aboveSubview:self.rgText];
+        self.rgLink = b;
+    }
+    BOOL out = [m[@"out"] boolValue];
+    CGRect f = [row[@"linkFrame"] CGRectValue];
+    self.rgLink.frame = f;
+    self.rgLink.hidden = NO;
+    self.rgLinkBar.frame = CGRectMake(0, 0, 2, f.size.height);
+    self.rgLinkBar.backgroundColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x3a84cf, 0x6aa9e9);
+    BOOL thumb = [row[@"linkThumb"] boolValue];
+    CGFloat textH = [row[@"linkTextH"] floatValue], bigH = [row[@"linkBigH"] floatValue];
+    CGFloat wordsW = f.size.width - 10 - (thumb ? kLinkThumb + 8 : 0);
+    self.rgLinkText.hidden = textH <= 0;
+    if (textH > 0) {
+        self.rgLinkText.frame = CGRectMake(10, 0, wordsW, textH);
+        UIColor *back = out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
+        if (self.rgLinkText.backgroundColor != back) self.rgLinkText.backgroundColor = back;
+        [self.rgLinkText setText:row[@"linkRich"] layout:row[@"linkLayout"]];
+    }
+    NSDictionary *lp = linkPhotoOf(link);
+    self.rgLinkPic.hidden = !lp;
+    if (!lp) return;
+    CGRect pf = thumb ? CGRectMake(f.size.width - kLinkThumb, 0, kLinkThumb, kLinkThumb)
+                      : CGRectMake(10, f.size.height - bigH, f.size.width - 10, bigH);
+    self.rgLinkPic.frame = pf;
+    NSString *src = lp[@"src"];
+    CGFloat r = thumb ? 4 : 5;
+    UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
+    UIImage *have = [RGImages cachedPhoto:src size:pf.size corners:corners];
+    self.rgLinkPic.image = have;
+    self.rgLinkPic.backgroundColor = have ? [UIColor clearColor] : RGColor(0xdfe4ea, 0x2a323c);
+    if (!have) {
+        __weak RGMessageCell *weakSelf = self;
+        NSDictionary *mine = m;
+        [RGImages photo:src size:pf.size corners:corners done:^(UIImage *image) {
+            RGMessageCell *me = weakSelf;
+            if (me && image && me.rgMessage == mine) { me.rgLinkPic.image = image; me.rgLinkPic.backgroundColor = [UIColor clearColor]; }
+        }];
+    }
+}
+
+- (void)linkTapped {
+    NSDictionary *link = linkOf(self.rgMessage);
+    if (link) [self.rgDelegate messageCell:self openLink:@"url" value:link[@"url"]];
+}
+
+// 1.12.0: the rows of a group's other files, made as needed.
+- (RGMediaRow *)moreRow:(NSUInteger)k {
+    if (!self.rgMoreRows) self.rgMoreRows = [NSMutableArray array];
+    while (self.rgMoreRows.count <= k) {
+        RGMediaRow *r = [[RGMediaRow alloc] initWithFrame:CGRectZero];
+        __weak RGMessageCell *weakCell = self;
+        r.onOpen = ^(NSDictionary *media, NSString *file) {
+            RGMessageCell *me = weakCell;
+            if (me) [me.rgDelegate messageCell:me play:media file:file];
+        };
+        [self.contentView insertSubview:r aboveSubview:self.rgMediaRow];
+        [self.rgMoreRows addObject:r];
+    }
+    return self.rgMoreRows[k];
 }
 
 // 1.11.0: the chat's hold over a reaction pill: who reacted (YES = taken).

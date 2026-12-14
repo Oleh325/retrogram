@@ -105,7 +105,7 @@ static NSString * const kQueueFile = @"queue.json";
         NSMutableArray *as = [NSMutableArray array];
         for (NSDictionary *a in item[@"attachments"]) {
             NSMutableDictionary *k = [NSMutableDictionary dictionary];
-            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h", @"asFile", @"fileName", @"spoiler"]) if (a[key]) k[key] = a[key];
+            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h", @"asFile", @"fileName", @"spoiler", @"record", @"waveform"]) if (a[key]) k[key] = a[key];
             for (NSString *key in @[@"file", @"preview"])
                 if ([a[key] isKindOfClass:[NSString class]]) k[key] = [a[key] lastPathComponent];
             [as addObject:k];
@@ -235,19 +235,55 @@ static NSString *durationText(long d) {
             for (NSUInteger i = 0; i < as.count; i++) {
                 NSDictionary *a = as[i];
                 NSMutableDictionary *m = [base mutableCopy];
+                NSString *state = a[@"state"];
+                NSString *label = [state isEqual:@"uploading"] || [state isEqual:@"processing"]
+                    ? [NSString stringWithFormat:@"Sending... %d%%", (int)roundf([a[@"progress"] floatValue] * 100)] : @"Sending...";
+                if ([a[@"record"] isEqual:@"voice"]) {
+                    // (1.12.0) A recorded voice message: its row.
+                    m[@"media"] = @{ @"kind": @"voice", @"duration": a[@"duration"] ?: @0, @"src": @"", @"label": label,
+                        @"waveform": [a[@"waveform"] isKindOfClass:[NSArray class]] ? a[@"waveform"] : @[] };
+                    [out addObject:m];
+                    continue;
+                }
+                if ([a[@"asFile"] boolValue]) {
+                    // (1.12.0) A file: its row (a group of them, one bubble).
+                    NSString *name = [a[@"fileName"] isKindOfClass:[NSString class]] ? a[@"fileName"] : @"File";
+                    NSDictionary *attrs = [a[@"file"] isKindOfClass:[NSString class]] ? [[NSFileManager defaultManager] attributesOfItemAtPath:a[@"file"] error:NULL] : nil;
+                    m[@"media"] = @{ @"kind": @"file", @"name": name, @"title": name, @"ext": [name pathExtension] ?: @"", @"src": @"",
+                        @"size": @([attrs fileSize]), @"label": label };
+                    if (as.count > 1 && ![f[@"apart"] isEqual:@"1"]) m[@"album"] = item[@"uid"];
+                    if (i == as.count - 1 || [f[@"apart"] isEqual:@"1"]) {
+                        // (The caption: under the group, or on the first one alone.)
+                        if (i == 0 || ![f[@"apart"] isEqual:@"1"]) { m[@"text"] = text; if (format) m[@"entities"] = format; }
+                    }
+                    [out addObject:m];
+                    continue;
+                }
                 if (i == 0) m[@"text"] = text;
                 if (i == 0 && format) m[@"entities"] = format;
                 if (as.count > 1) m[@"album"] = item[@"uid"];
                 NSString *url = [NSString stringWithFormat:@"rg-local://%@/%u", item[@"uid"], (unsigned)i];
-                BOOL video = [a[@"kind"] isEqual:@"video"];
+                BOOL video = [a[@"kind"] isEqual:@"video"] || [a[@"kind"] isEqual:@"note"];
                 NSString *picture = video ? a[@"preview"] : a[@"file"];
                 if ([picture isKindOfClass:[NSString class]]) [RGImages useLocal:picture forURL:url];
                 CGFloat w = [a[@"w"] floatValue], h = [a[@"h"] floatValue];
                 if (w < 1 || h < 1) w = h = 230;
+                // (A video message being made ready: no picture yet.)
+                if (![picture isKindOfClass:[NSString class]]) url = @"";
                 NSMutableDictionary *photo = [@{ @"w": @(w), @"h": @(h), @"src": url, @"full": url, @"cached": @YES } mutableCopy];
-                NSString *state = a[@"state"];
+                if ([a[@"record"] isEqual:@"note"]) {
+                    // (1.12.0) A recorded video message: its circle.
+                    NSDictionary *note = @{ @"kind": @"note", @"duration": a[@"duration"] ?: @0, @"src": @"" };
+                    photo[@"media"] = note;
+                    photo[@"note"] = @YES;
+                    m[@"media"] = note;
+                }
+
                 if ([state isEqual:@"uploading"] || [state isEqual:@"processing"])
                     photo[@"label"] = [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)];
+                else if ([state isEqual:@"preparing"] && [a[@"record"] isEqual:@"note"])
+                    photo[@"label"] = [a[@"progress"] floatValue] > 0
+                        ? [NSString stringWithFormat:@"Preparing %d%%", (int)roundf([a[@"progress"] floatValue] * 100)] : @"Preparing";
                 else if (video && [a[@"duration"] longValue] > 0) photo[@"label"] = durationText([a[@"duration"] longValue]);
                 m[@"photo"] = photo;
                 [out addObject:m];
@@ -291,6 +327,20 @@ static NSString *durationText(long d) {
     if (!self.sentFiles.count) return;
     BOOL changed = NO;
     for (NSDictionary *m in messages) {
+        if ([m[@"out"] boolValue] && [m[@"media"] isKindOfClass:[NSDictionary class]] && [m[@"media"][@"kind"] isEqual:@"voice"]) {
+            // (1.12.0) Our recorded voice message: played from the phone's file.
+            NSMutableDictionary *f = nil;
+            for (NSMutableDictionary *s in self.sentFiles)
+                if ([s[@"chat"] longLongValue] == chat && [s[@"id"] isEqual:m[@"id"]]) { f = s; break; }
+            if (!f) continue;
+            if ([f[@"file"] isKindOfClass:[NSString class]]) [[RGMedia shared] useLocal:f[@"file"] for:m[@"media"]];
+            [self.sentFiles removeObject:f];
+            changed = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if ([f[@"file"] isKindOfClass:[NSString class]]) [[NSFileManager defaultManager] removeItemAtPath:f[@"file"] error:NULL];
+            });
+            continue;
+        }
         if (![m[@"out"] boolValue] || ![m[@"photo"] isKindOfClass:[NSDictionary class]]) continue;
         NSMutableDictionary *f = nil;
         for (NSMutableDictionary *s in self.sentFiles)
@@ -588,7 +638,9 @@ static BOOL retryable(NSInteger status) {
     for (NSUInteger i = 0; i < as.count; i++) {
         NSMutableDictionary *a = as[i];
         [self.uploads removeObject:a];
-        if (i < ids.count && a[@"file"] && ![a[@"asFile"] boolValue]) {   // (1.11.0: files aren't shown from the phone)
+        // (1.11.0: files aren't shown from the phone; 1.12.0: a video
+        // message's recording isn't what was sent: the server cut it round.)
+        if (i < ids.count && a[@"file"] && ![a[@"asFile"] boolValue] && ![a[@"record"] isEqual:@"note"]) {
             NSMutableDictionary *f = [@{ @"chat": item[@"chat"], @"id": ids[i], @"kind": a[@"kind"] ?: @"photo", @"file": a[@"file"], @"at": @(now) } mutableCopy];
             if (a[@"preview"]) f[@"preview"] = a[@"preview"];
             [self.sentFiles addObject:f];
@@ -671,7 +723,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now - [a[@"actionAt"] doubleValue] < 4) return;
     a[@"actionAt"] = @(now);
-    NSString *kind = [a[@"kind"] isEqual:@"video"] ? @"video" : @"photo";
+    NSString *kind = [a[@"record"] isKindOfClass:[NSString class]] ? a[@"record"] : [a[@"kind"] isEqual:@"video"] ? @"video" : @"photo";
     [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%@/action", a[@"chat"]] fields:@{ @"action": kind }
                     done:^(NSInteger status, id json, NSString *error) {}];
 }
@@ -697,9 +749,14 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     [self sendingAction:a];
     // (1.11.0: a file sent as it is: as_file and its own name.)
     BOOL asFile = [a[@"asFile"] boolValue];
-    NSString *type = asFile ? @"application/octet-stream" : video ? @"video/mp4" : @"image/jpeg";
-    [[RGAPI shared] upload:path name:@"file" data:data type:type filename:asFile ? a[@"fileName"] : nil
-                    fields:asFile ? @{ @"as_file": @"1" } : nil progress:^(float sent) {
+    // (1.12.0: a recording: record=voice|note.)
+    NSString *record = [a[@"record"] isKindOfClass:[NSString class]] ? a[@"record"] : nil;
+    NSString *type = record ? ([record isEqual:@"voice"] ? @"audio/mp4" : @"video/quicktime")
+        : asFile ? @"application/octet-stream" : video ? @"video/mp4" : @"image/jpeg";
+    NSDictionary *fields = record ? @{ @"record": record } : asFile ? @{ @"as_file": @"1" } : nil;
+    NSString *filename = record ? ([record isEqual:@"voice"] ? @"voice.m4a" : @"note.mov") : asFile ? a[@"fileName"] : nil;
+    [[RGAPI shared] upload:path name:@"file" data:data type:type filename:filename
+                    fields:fields progress:^(float sent) {
         // (Each 2%: every change redraws the strip and the waiting bubble.)
         if ([a[@"dropped"] boolValue] || (int)(sent * 50) == (int)([a[@"progress"] floatValue] * 50)) return;
         a[@"progress"] = @(sent);

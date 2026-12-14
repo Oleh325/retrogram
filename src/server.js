@@ -26,6 +26,7 @@ const profileViews = require('./views/profile');
 const { chatPage, attachPage, scheduledPage, pinnedPage, messageItems, attached, mediaInfo } = require('./views/chat');
 const { pollData, pollPage, newPollPage, readNewPoll } = require('./views/poll');
 const apiFileUrl = require('./views/avatar').fileUrl;
+const { linkPreviewData } = require('./views/linkpreview');
 const { UserError } = require('./telegram');
 const { dayKey, dayLabel, timeOfDay } = require('./views/time');
 const { messagePage } = require('./views/message');
@@ -923,6 +924,14 @@ function formatOf(ft) {
   });
 }
 
+function apiLinkPreview(content) {
+  const d = linkPreviewData(content);
+  if (!d) return undefined;
+  const out = { url: d.url, site: d.site, title: d.title, text: d.text };
+  if (d.photo) out.photo = { src: apiFileUrl(d.photo.file), w: d.photo.w, h: d.photo.h, mini: d.photo.mini, big: d.photo.big };
+  return out;
+}
+
 // 1.11.0: with tg and the chat, a pill also names who left it (`who`:
 // [{ id, chat, photo, name, color }], Telegram's recent senders) when
 // there are fewer than 4 reactions in all, and always in private chats.
@@ -1124,10 +1133,15 @@ function apiMessage(tg, chat, m, replies) {
     text: sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     // 1.9.0: a poll or quiz (views/poll.js pollData)
     poll: m.content._ === 'messagePoll' && m.content.poll ? pollData(m) : undefined,
+    // 1.12.0: a link preview { url, site, title, text, photo: { src, w, h,
+    // mini, big } }
+    link: apiLinkPreview(m.content),
     media: playable,
     senderPhoto: apiFileUrl(tg.senderPhoto(m)),
     photo: photo,
-    album: photo ? album : '',
+    // (1.12.0: groups of files / music too; the app shows them as one
+    // bubble of rows.)
+    album: photo || (playable && (m.content._ === 'messageDocument' || m.content._ === 'messageAudio')) ? album : '',
     // 1.5.0: a lone animated emoji, { w, h, still, anim (plays once),
     // emoji }; the app shows it big unless its setting says small (the
     // text is the emoji).
@@ -1446,7 +1460,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
       // (1.11.0: spoilers = the tokens of those hidden with a spoiler.)
       const spoilers = String(req.body.spoilers || '').split(',');
       const items = readyUploads(uploads).map(function (u) { return Object.assign({}, u, { spoiler: spoilers.indexOf(u.token) !== -1 }); });
-      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
+      sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt, idList(req.body.mentions), format, req.body.apart === '1'); });
     } else if (editId) {
       await c.tg.editText(c.chat.id, editId, text, format);
     } else {
@@ -3610,7 +3624,10 @@ function receiveUploads(req, maxFiles) {
       // 1.11.0: as_file=1 (a field before the file): kept as it is, sent
       // as a document (uncompressed), under its own name.
       const asFile = fields.as_file === '1';
-      const kind = asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '';
+      // 1.12.0: record=voice|note (a field before the file): recorded in
+      // the app, made a voice message (Ogg Opus) or a video message.
+      const recorded = fields.record === 'voice' || fields.record === 'note' ? fields.record : '';
+      const kind = recorded || (asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '');
       if (!csrfOk || !kind) {
         if (csrfOk && info.filename) files.push({ problem: 'Only photos and videos can be sent.' });
         file.resume();

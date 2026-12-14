@@ -9,6 +9,7 @@
 #import "RGEmojiLabel.h"
 #import "RGPhotoEditor.h"
 #import "RGQuotePicker.h"
+#import "RGRecorder.h"
 #import "RGViewers.h"
 #import "RGSaver.h"
 #import "RGOutbox.h"
@@ -107,6 +108,8 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // a page around a message that doesn't reach the newest (0.7.5): not
 // live; newer batches load while scrolling down, then it goes live
 @property (nonatomic, assign) BOOL rgAround, rgLoadingAround, rgLoadingNewer, rgWantBottom;
+@property (nonatomic, assign) BOOL rgBottomAfterSend;   // (1.12.0: the next list shown goes to the bottom)
+@property (nonatomic, assign) NSTimeInterval rgStickUntil;   // (and the ones after it for a moment)
 @property (nonatomic, assign) NSTimeInterval rgLastNewer;
 // the @ and ♥ buttons: unread mentions / reactions, stepped through
 @property (nonatomic, strong) UIButton *rgMentionButton, *rgReactionButton;
@@ -176,6 +179,13 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) NSTimeInterval rgSelectTapAt;   // 1.10.7
 @property (nonatomic, strong) NSDictionary *rgQuote;
 @property (nonatomic, assign) BOOL rgAsFiles;   // 1.11.0: the picked ones go as files
+@property (nonatomic, assign) BOOL rgFilesApart;
+// 1.12.0: recording (the send button is a mic / camera in an empty box)
+@property (nonatomic, strong) UILongPressGestureRecognizer *rgSendHold, *rgRecordHold;
+@property (nonatomic, strong) RGRecorder *rgRecorder;
+@property (nonatomic, assign) CGPoint rgRecordStart;
+@property (nonatomic, assign) NSTimeInterval rgRecordActionAt;
+@property (nonatomic, copy) NSString *rgSendLook;   // which picture the send button has   // 1.12.0: files one message each, not a group
 @property (nonatomic, weak) NSMutableDictionary *rgSheetAttachment;   // the item sheet's   // 1.11.0: the reply's quoted piece { text, pos }
 @property (nonatomic, strong) UIBarButtonItem *rgHeaderItem;
 @property (nonatomic, assign) BOOL rgSelectBusy;
@@ -589,9 +599,20 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
     [send addTarget:self action:@selector(sendTouched) forControlEvents:UIControlEventTouchDown];
     // Holding it (0.9.5 on the website): send later.
-    [send addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sendHeld:)]];
+    UILongPressGestureRecognizer *later = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sendHeld:)];
+    later.delegate = self;
+    [send addGestureRecognizer:later];
+    self.rgSendHold = later;
+    // 1.12.0: in an empty box, holding it records (voice or video).
+    UILongPressGestureRecognizer *record = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(recordHeld:)];
+    record.minimumPressDuration = 0.2;
+    record.allowableMovement = 10000;
+    record.delegate = self;
+    [send addGestureRecognizer:record];
+    self.rgRecordHold = record;
     [bar addSubview:send];
     self.rgSend = send;
+    [self updateSendLook];
 
     UILabel *block = [[UILabel alloc] initWithFrame:CGRectInset(bar.bounds, 10, 0)];
     block.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
@@ -1086,6 +1107,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)inputChanged {
+    [self updateSendLook];   // (1.12.0: mic when empty)
     // The draft is saved 2 s after typing stops (0.9.8).
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveDraft) object:nil];
     [self performSelector:@selector(saveDraft) withObject:nil afterDelay:2];
@@ -1844,9 +1866,20 @@ static UIImage *keyPressedImage(UIColor *color) {
         self.rgMessages = messages;
         BOOL kept = [self swapRows:rows];
         [self countJump];
-        if (anchored && !kept) {
+        if (anchored && !kept && !self.rgBottomAfterSend && [NSDate timeIntervalSinceReferenceDate] >= self.rgStickUntil) {
             [t layoutIfNeeded];
             t.contentOffset = CGPointMake(0, offset + t.contentSize.height - heightBefore);
+        }
+        // (Upload progress redraws the list at once, and each redraw kept
+        // the rows in place, stopping the scroll midway: for 2 s after
+        // sending, every list shown stays at the bottom.)
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (self.rgBottomAfterSend) {
+            self.rgBottomAfterSend = NO;
+            self.rgStickUntil = now + 2;
+            [self scrollToBottom:YES];
+        } else if (now < self.rgStickUntil && !t.isDragging) {
+            [self scrollToBottom:NO];
         }
         if (then) then(YES);
         [self performSelector:@selector(markSeen) withObject:nil afterDelay:0.3];
@@ -2235,6 +2268,19 @@ static UIImage *keyPressedImage(UIColor *color) {
         }
         merged[@"text"] = caption;
         merged[@"albumItems"] = photos;
+        if (!photos.count) {
+            // (1.12.0) A group of files / music: one bubble of rows.
+            NSMutableArray *files = [NSMutableArray array];
+            for (NSDictionary *item in items) if ([item[@"media"] isKindOfClass:[NSDictionary class]]) [files addObject:item[@"media"]];
+            [merged removeObjectForKey:@"albumItems"];
+            if (files.count > 1) merged[@"fileItems"] = files;
+            // (Its caption's formatting goes with it.)
+            for (NSDictionary *item in items) if ([item[@"text"] length]) {
+                if (item[@"entities"]) merged[@"entities"] = item[@"entities"]; else [merged removeObjectForKey:@"entities"];
+                if (item[@"emoji"]) merged[@"emoji"] = item[@"emoji"]; else [merged removeObjectForKey:@"emoji"];
+                break;
+            }
+        }
         // "N comments": the album's item that has them (0.7.5).
         for (NSDictionary *item in items) {
             if ([item[@"comments"] integerValue] >= 0 && item[@"comments"]) {
@@ -2572,6 +2618,13 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)sendTapped {
     if (self.rgHeldSend) { self.rgHeldSend = NO; return; }   // (the end of a hold)
+    if ([self micMode]) {
+        // (1.12.0) A tap switches between voice and video, like Telegram.
+        BOOL video = ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+        [[NSUserDefaults standardUserDefaults] setBool:video forKey:@"RGRecordVideo"];
+        [self updateSendLook];
+        return;
+    }
     [self sendAt:0];
 }
 
@@ -2607,6 +2660,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgSending = YES;
     self.rgAround = NO;   // (the answer is the newest messages)
     self.rgInput.text = @"";
+    [self updateSendLook];
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
@@ -2617,6 +2671,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSMutableArray *spoilers = [NSMutableArray array];   // (1.11.0)
     for (NSDictionary *a in attachments) if ([a[@"spoiler"] boolValue] && a[@"token"]) [spoilers addObject:a[@"token"]];
     if (spoilers.count) fields[@"spoilers"] = [spoilers componentsJoinedByString:@","];
+    if (self.rgFilesApart && tokens.count > 1) fields[@"apart"] = @"1";   // (1.12.0)
     if (when) fields[@"schedule"] = @((long long)when);
     if (attachments.count) {
         [self.rgAttachments removeAllObjects];
@@ -2663,6 +2718,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             // (unless something new was typed meanwhile).
             [self showMessages:before];
             if (!self.rgInput.text.length) [self.rgInput setText:text entities:format];
+            [self updateSendLook];
             // The photos and videos too.
             if (attachments.count && !self.rgAttachments.count) {
                 [self.rgAttachments addObjectsFromArray:attachments];
@@ -2708,12 +2764,14 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (attachments.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
     if (self.rgMentionIds.count) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
+    if (self.rgFilesApart && attachments.count > 1) fields[@"apart"] = @"1";   // (1.12.0)
     if (format) fields[@"entities"] = [RGComposeBox json:format];
     NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
         @"fields": fields, @"attachments": attachments } mutableCopy];
     if (format) item[@"entities"] = [RGComposeBox shownEntities:format];
     [self.rgMentionIds removeAllObjects];
     self.rgInput.text = @"";
+    [self updateSendLook];
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
     if (attachments.count) {
@@ -2738,7 +2796,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [self setMode:nil];
     }
     [[RGOutbox shared] add:item];
-    [self showMessages:self.rgMessages anchored:NO then:^(BOOL shown) { if (shown) [self scrollToBottom:YES]; }];
+    // (1.12.0) Sent while scrolled up: down to it, whichever list shows
+    // next (a newer one overtaking this one dropped the scroll); a page
+    // around an older message goes to the latest.
+    if (self.rgAround) { [self goLatest]; return; }
+    self.rgBottomAfterSend = YES;
+    [self showMessages:self.rgMessages anchored:NO then:nil];
 }
 
 // A reply's quote while it waits (the server's own comes once it's sent).
@@ -2891,6 +2954,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSString *text = [d[@"text"] isKindOfClass:[NSString class]] ? d[@"text"] : @"";
     if (!text.length || self.rgInput.text.length || self.rgMode || self.rgThread.length || self.rgInput.hidden) return;
     self.rgInput.text = text;
+    [self updateSendLook];
     long long replyTo = [d[@"replyTo"] longLongValue];
     self.rgDraftSaved = [NSString stringWithFormat:@"%@|%lld", text, replyTo];
     if (!replyTo) return;
@@ -3302,7 +3366,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // The row of picked ones: each with a ✕, and its state over it.
 - (void)showAttachments {
     BOOL had = !self.rgAttach.hidden;
-    if (!self.rgAttachments.count) self.rgAsFiles = NO;   // (1.11.0: the next ones start as photos)
+    if (!self.rgAttachments.count) self.rgAsFiles = self.rgFilesApart = NO;   // (1.11.0: the next ones start as photos)
+    [self updateSendLook];
     for (UIView *v in [self.rgAttach.subviews copy]) if (v.tag == 9) [v removeFromSuperview];
     CGFloat x = 8, side = 54;
     for (NSUInteger i = 0; i < self.rgAttachments.count; i++) {
@@ -3427,6 +3492,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)attachMoreTapped {
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     [sheet addButtonWithTitle:self.rgAsFiles ? @"Send as Photos and Videos" : @"Send as Files"];
+    // (1.12.0) Files: a group (one message, like Telegram's), or one by one.
+    if (self.rgAsFiles && self.rgAttachments.count > 1) [sheet addButtonWithTitle:self.rgFilesApart ? @"Send as a Group" : @"Send Separately"];
     if (!self.rgAsFiles) {
         BOOL all = YES;
         for (NSDictionary *a in self.rgAttachments) if (![a[@"spoiler"] boolValue]) all = NO;
@@ -3984,10 +4051,120 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self layoutForKeyboard];
     if (atBottom) [self scrollToBottom:NO];
     self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? @"Add a comment" : @"Message";
-    // (1.10.7: a checkmark while editing.)
+    [self updateSendLook];
+}
+
+// 1.12.0: nothing typed or attached (and not editing or forwarding): the
+// send button records instead.
+- (BOOL)micMode {
+    if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) return NO;
+    return ![self typedText].length && !self.rgAttachments.count;
+}
+
+- (void)updateSendLook {
+    // (1.10.7: a checkmark while editing; 1.12.0: a mic or camera.)
     BOOL edit = [self.rgMode isEqualToString:@"edit"];
-    [self.rgSend setImage:edit ? [RGFormat editButtonImage] : [RGFormat sendButtonImage] forState:UIControlStateNormal];
-    self.rgSend.accessibilityLabel = edit ? @"Save" : @"Send";
+    BOOL mic = [self micMode], video = [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+    NSString *look = edit ? @"check" : mic ? (video ? @"camcorder" : @"mic") : @"send";
+    if (![look isEqualToString:self.rgSendLook]) {   // (drawn only when it changes: this runs on every key)
+        self.rgSendLook = look;
+        [self.rgSend setImage:[look isEqualToString:@"send"] ? [RGFormat sendButtonImage] : [RGFormat roundButtonWith:look] forState:UIControlStateNormal];
+    }
+    self.rgSend.accessibilityLabel = edit ? @"Save" : mic ? (video ? @"Record video message" : @"Record voice message") : @"Send";
+}
+
+- (void)recordHeld:(UILongPressGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self.view];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        if (self.rgRecorder) return;
+        BOOL video = [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+        CGRect bar = self.rgBar.frame;
+        CGRect row = CGRectMake(bar.origin.x, CGRectGetMaxY(bar) - 44, bar.size.width, 44);
+        __weak RGChatViewController *weakSelf = self;
+        NSMutableDictionary *early = [NSMutableDictionary dictionary];   // (a video message queued as it stopped)
+        RGRecorder *r = [[RGRecorder alloc] initVideo:video host:self.view bar:row done:^(NSString *file, NSTimeInterval duration, UIImage *preview) {
+            RGChatViewController *me = weakSelf;
+            NSMutableDictionary *a = early[@"a"];
+            if (a && !file) [[RGOutbox shared] cancel:a[@"_uid"]];
+            if (a && file) {
+                if (me) [me fillRecording:a file:file preview:preview waveform:nil];
+                else [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
+            }
+            if (!me) return;
+            NSArray *wave = me.rgRecorder.waveform;
+            me.rgRecorder = nil;
+            me.rgRecordActionAt = 0;
+            if (a) return;
+            if (file) [me sendRecording:file video:video duration:duration preview:preview waveform:wave];
+            else [[RGAPI shared] post:[me path:@"/action"] fields:@{ @"action": @"cancel" } done:^(NSInteger status, id json, NSString *error) {}];
+        }];
+        // ("recording a voice message..." for the others, every 4 s.)
+        r.onTick = ^{
+            RGChatViewController *me = weakSelf;
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+            if (!me || now - me.rgRecordActionAt < 4) return;
+            me.rgRecordActionAt = now;
+            [[RGAPI shared] post:[me path:@"/action"] fields:@{ @"action": video ? @"record_note" : @"record_voice" }
+                            done:^(NSInteger status, id json, NSString *error) {}];
+        };
+        r.onStopped = ^(NSTimeInterval duration) {
+            RGChatViewController *me = weakSelf;
+            if (me) early[@"a"] = [me queueRecording:YES duration:duration];
+        };
+        r.onPreparing = ^(float progress) {
+            NSMutableDictionary *a = early[@"a"];
+            int step = (int)(progress * 20);   // (every 5 %)
+            if (!a || step == [a[@"_step"] intValue] || a[@"file"]) return;
+            a[@"_step"] = @(step);
+            a[@"progress"] = @(progress);
+            [[RGOutbox shared] upload:a chat:[a[@"chat"] longLongValue]];
+        };
+        self.rgRecorder = r;
+        self.rgRecordStart = p;
+        [r start];
+    } else if (g.state == UIGestureRecognizerStateChanged) {
+        [self.rgRecorder fingerMoved:CGPointMake(p.x - self.rgRecordStart.x, p.y - self.rgRecordStart.y)];
+    } else if (g.state == UIGestureRecognizerStateEnded) {
+        [self.rgRecorder fingerLifted];
+    } else if (g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        [self.rgRecorder cancel];
+    }
+}
+
+// A recording into the outbox, like a photo: it shows at once, and goes
+// when it's up. (1.12.0: a video message is queued as soon as it stops,
+// "Preparing" until its file is ready: `fillRecording:`.)
+- (NSMutableDictionary *)queueRecording:(BOOL)video duration:(NSTimeInterval)duration {
+    NSString *kind = video ? @"note" : @"voice";
+    NSMutableDictionary *a = [@{ @"kind": kind, @"record": kind, @"state": @"preparing",
+        @"duration": @(MAX(1, (long)lround(duration))) } mutableCopy];
+    if (video) a[@"w"] = a[@"h"] = @200;
+    [[RGOutbox shared] upload:a chat:self.rgChatId];
+    NSMutableDictionary *item = [@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
+        @"fields": @{ @"text": @"" }, @"attachments": @[a] } mutableCopy];
+    [self queueItem:item];
+    a[@"_uid"] = item[@"uid"] ?: @"";
+    return a;
+}
+
+- (void)fillRecording:(NSMutableDictionary *)a file:(NSString *)file preview:(UIImage *)preview waveform:(NSArray *)wave {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dest = [[RGOutbox folder] stringByAppendingPathComponent:[file lastPathComponent]];
+    if ([fm moveItemAtPath:file toPath:dest error:NULL]) file = dest;
+    if (wave.count && [a[@"kind"] isEqual:@"voice"]) a[@"waveform"] = wave;   // (shown while it's being sent)
+    if (preview) {
+        NSString *path = [[file stringByDeletingPathExtension] stringByAppendingString:@"-preview.jpg"];
+        if ([UIImageJPEGRepresentation(preview, 0.8) writeToFile:path atomically:YES]) a[@"preview"] = path;
+    }
+    a[@"file"] = file;
+    a[@"state"] = @"uploading";
+    a[@"progress"] = @0;
+    [[RGOutbox shared] upload:a chat:[a[@"chat"] longLongValue] ?: self.rgChatId];
+}
+
+- (void)sendRecording:(NSString *)file video:(BOOL)video duration:(NSTimeInterval)duration preview:(UIImage *)preview waveform:(NSArray *)wave {
+    NSMutableDictionary *a = [self queueRecording:video duration:duration];
+    [self fillRecording:a file:file preview:preview waveform:wave];
 }
 
 - (void)cancelMode {
@@ -4201,7 +4378,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         shown = YES;
         self.rgMenuLoading = NO;
         if (self.rgSelecting) return;   // (Select started meanwhile)
-        [self showMenu:m props:props reactions:reactions error:propsError status:propsStatus];
+        // (1.12.0) The chat's list hasn't come in time (a busy forum): the
+        // usual ones, rather than none; the answer is kept for next time.
+        NSArray *list = reactions;
+        if (!list.count && canReact) list = [RGTheme quickReactionChoices];
+        [self showMenu:m props:props reactions:list error:propsError status:propsStatus];
     };
     void (^ready)(void) = ^{
         if (--left) return;
@@ -4256,7 +4437,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([pollProps[@"retract"] boolValue]) [actions addObject:@"Retract Vote"];
     if ([pollProps[@"stop"] boolValue]) [actions addObject:[pollProps[@"quiz"] boolValue] ? @"Stop Quiz" : @"Stop Poll"];
     if ([p[@"viewers"] boolValue]) [actions addObject:@"Seen By"];   // (1.10.7)
-    if ([m[@"id"] longLongValue]) [actions addObject:@"Select"];   // (1.6.0)
+    // (1.12.0: no Select here: holding a message starts it.)
     // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
     if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
         [actions addObject:[p[@"sticker"][@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
@@ -4378,7 +4559,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
         NSMutableDictionary *a = self.rgSheetAttachment;
         self.rgSheetAttachment = nil;
-        if ([title isEqualToString:@"Send as Files"]) [self setAsFiles:YES];
+        if ([title isEqualToString:@"Send Separately"] || [title isEqualToString:@"Send as a Group"]) {
+            self.rgFilesApart = [title isEqualToString:@"Send Separately"];
+            [self showAttachments];
+        }
+        else if ([title isEqualToString:@"Send as Files"]) [self setAsFiles:YES];
         else if ([title isEqualToString:@"Send as Photos and Videos"]) [self setAsFiles:NO];
         else if ([title isEqualToString:@"Hide All with Spoiler"] || [title isEqualToString:@"Remove All Spoilers"]) {
             BOOL on = [title hasPrefix:@"Hide"];
@@ -4678,6 +4863,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     for (NSNumber *n in picked) if (![self.rgSelected containsObject:n]) all = NO;
     if (all) {
         [self.rgSelected removeObjectsInArray:picked];
+        // (1.12.0) The last one unticked: Select ends by itself.
+        if (!self.rgSelected.count) { [self endSelecting]; return; }
     } else {
         NSMutableArray *add = [NSMutableArray array];
         for (NSNumber *n in picked) if (![self.rgSelected containsObject:n]) [add addObject:n];
@@ -4987,6 +5174,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    // (1.12.0: holding Send schedules; holding the mic records.)
+    if (g == self.rgRecordHold) return [self micMode] && !self.rgRecorder && !self.rgSending;
+    if (g == self.rgSendHold) return ![self micMode];
     if (self.rgSelecting && (g == self.rgPan || g == self.rgRingPan)) return NO;   // (a tap picks: 1.6.0)
     if (g == self.rgRingPan) {
         // Where the finger went down (the pan starts after some moving).

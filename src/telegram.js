@@ -2439,11 +2439,14 @@ function create(cfg, dir) {
       }
     },
 
-    async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format) {
+    // (apart, 1.12.0: files one message each instead of a group.)
+    async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format, apart) {
       if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
       // (An album is all files or no files: Telegram's rule.)
       if (items.length > 1 && items.some(function (it) { return it.kind === 'file'; }) && !items.every(function (it) { return it.kind === 'file'; }))
         throw new UserError('Send files and photos separately.');
+      if (items.length > 1 && items.some(function (it) { return it.kind === 'voice' || it.kind === 'note'; }))
+        throw new UserError('Send a recording on its own.');
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
       const contents = items.map(function (it, i) {
@@ -2454,6 +2457,25 @@ function create(cfg, dir) {
             _: 'inputMessageDocument',
             document: { _: 'inputDocument', document: { _: 'inputFileLocal', path: it.path }, disable_content_type_detection: true },
             caption: cap
+          };
+        }
+        if (it.kind === 'voice') {
+          // 1.12.0: recorded in the app.
+          return {
+            _: 'inputMessageVoiceNote',
+            voice_note: { _: 'inputVoiceNote', voice_note: { _: 'inputFileLocal', path: it.path }, duration: it.duration, waveform: it.waveform || '' },
+            caption: cap
+          };
+        }
+        if (it.kind === 'note') {
+          return {
+            _: 'inputMessageVideoNote',
+            video_note: {
+              _: 'inputVideoNote',
+              video_note: { _: 'inputFileLocal', path: it.path },
+              thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
+              duration: it.duration, length: it.width
+            }
           };
         }
         if (it.kind === 'photo') {
@@ -2486,6 +2508,18 @@ function create(cfg, dir) {
       if (contents.length === 1) {
         const pending = await client.invoke(Object.assign({ _: 'sendMessage', input_message_content: contents[0] }, request));
         return [await waitForSent(pending.id)];
+      }
+      if (apart && items.every(function (it) { return it.kind === 'file'; })) {
+        const sent = [];
+        for (let i = 0; i < contents.length; i++) {
+          if (i) countSend();   // (each its own message)
+          // (The reply goes with the first only.)
+          const one = Object.assign({ _: 'sendMessage', input_message_content: contents[i] }, request);
+          if (i) delete one.reply_to;
+          const pending = await client.invoke(one);
+          sent.push(await waitForSent(pending.id));
+        }
+        return sent;
       }
       const r = await client.invoke(Object.assign({ _: 'sendMessageAlbum', input_message_contents: contents }, request));
       return Promise.all((r.messages || []).map(function (m) { return waitForSent(m.id); }));
@@ -2819,7 +2853,10 @@ function create(cfg, dir) {
     // video, file, sticker, cancel.
     async chatAction(chatId, kind, thread) {
       const ACTIONS = { typing: 'chatActionTyping', photo: 'chatActionUploadingPhoto', video: 'chatActionUploadingVideo',
-        file: 'chatActionUploadingDocument', sticker: 'chatActionChoosingSticker', cancel: 'chatActionCancel' };
+        file: 'chatActionUploadingDocument', sticker: 'chatActionChoosingSticker', cancel: 'chatActionCancel',
+        // (1.12.0: recording in the app, then sending it.)
+        record_voice: 'chatActionRecordingVoiceNote', record_note: 'chatActionRecordingVideoNote',
+        voice: 'chatActionUploadingVoiceNote', note: 'chatActionUploadingVideoNote' };
       if (!ACTIONS[kind]) return;
       const key = chatId + '|' + (thread ? thread.query : '') + '|' + kind;
       const now = Date.now();

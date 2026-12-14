@@ -60,8 +60,13 @@ static void load(void) {
         @"💔", @"🤨", @"😐", @"🍓", @"🍾", @"💋", @"😈", @"😴"];
     NSMutableArray *out = [NSMutableArray array];
     for (NSString *e in all) {
-        NSArray *found = [RGTextView emojiIn:e];
-        NSString *pic = found.count ? found[0][2] : nil;
+        // (Only a picture of the whole emoji: ❤‍🔥 found the plain ❤, 1.12.0.
+        // The pack names it with VS16 after the heart: asked that way too.)
+        NSString *pic = nil;
+        for (NSString *form in @[e, [e stringByReplacingOccurrencesOfString:@"\u2764\u200d" withString:@"\u2764\ufe0f\u200d"]]) {
+            NSArray *found = [RGTextView emojiIn:form];
+            if (found.count == 1 && [found[0][0] integerValue] == 0 && [found[0][1] integerValue] == (NSInteger)form.length) { pic = found[0][2]; break; }
+        }
         if (!pic) {   // (not in the pack: the server's picture by its name)
             NSMutableArray *hex = [NSMutableArray array];
             [e enumerateSubstringsInRange:NSMakeRange(0, e.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *ch, NSRange r, NSRange er, BOOL *stop) {

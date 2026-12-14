@@ -1155,6 +1155,52 @@ their own session.
   `RGViewersViewController initReactorsInChat:`; pills with `who` show
   faces instead of the count (cleared when we toggle, until the
   answer). A failed message: `showFailed:` (a red ! left of it).
+- **1.12.0 (recording, link previews):** uploads take `record=voice|note`
+  (a field before the file): `media.prepareVoice` (Ogg Opus 32k, length
+  and waveform from 8 kHz PCM: 100 values packed 5 bits each,
+  `waveformOf`) / `prepareNote` (the middle square, 384 px H.264 + AAC,
+  a minute at most, a thumbnail), in the background like videos; sent
+  alone as `inputMessageVoiceNote` / `inputMessageVideoNote` (each in its
+  `inputVoiceNote` / `inputVideoNote`). Chat actions `record_voice` /
+  `record_note` / `voice` / `note`. Send's `apart=1` sends files one
+  message each (`sendMedia`'s `apart`). `album` is set for groups of
+  documents / music too; the app merges them into `fileItems` (rows
+  stacked in one bubble: `rowMediaList`, `mediaFrames`, `moreRow:`).
+  `views/linkpreview.js` `linkPreviewData` (site, title, description at
+  most 400, a picture: small square or big with `has_large_media` &&
+  `show_large_media`) -> the API's `link` (`apiLinkPreview`) and the
+  website's `linkPreviewBlock` (`.link-preview`, `.has-preview`). App:
+  `RGRecorder` (AVAudioRecorder AAC 22 kHz / AVCaptureSession front
+  camera 640x480 + AVCaptureMovieFileOutput, mirrored, a circle with a
+  minute ring; its strip over the send bar's last 44 pt, a big round
+  button, the lock; `fingerMoved:` cancels past 110 pt left, locks past
+  70 pt up), driven by `rgRecordHold` on the send button (`micMode`:
+  nothing typed or attached, not editing / forwarding; `rgSendHold`
+  schedules otherwise); a tap toggles `RGRecordVideo`; `updateSendLook`
+  (`rgSendLook`: mic / camcorder / check / send). `sendRecording:` puts
+  it in the outbox as an attachment with `record` (shown as a voice row /
+  a note circle while waiting; a sent voice's file goes into RGMedia).
+  `linkFrame` in RGMessageCell (`linkTextLayout`, `showLink:`, a tap
+  opens the URL). The quick reaction list looks up ❤‍🔥 with VS16
+  (Settings shows its picture). RGRecorder's `rgPulse` follows the
+  level (`power`: metering / the capture connection's audio channels);
+  the video's preview frame is made off the main thread. Outbox files
+  wait as file rows (`label` on media: RGMediaRow shows it, a tap does
+  nothing while `src` is empty; RGPhotoTile shows no arrow then).
+  RGRecorder keeps the voice's levels (`waveform`: 100 values 0-31,
+  the pending row's `waveform`), and `flip` switches the camera
+  (`RGRecordBackCamera`): a movie file output can't change cameras
+  mid-file, so each switch ends a piece (`rgSegments`) and `join:into:`
+  puts them together (AVMutableComposition, passthrough export; pieces
+  whose transforms differ (the front camera's mirroring) get a video
+  composition and a 640x480 export). The chat's silent loops pause while
+  recording (`RGRecordingStarted` / `RGRecordingEnded`, `inlinePaused`
+  in RGPhotoTile). A video message is queued when recording stops
+  (`onStopped` -> `queueRecording:`, "Preparing" with `onPreparing`),
+  its file added later (`fillRecording:`). Sending keeps the list at the
+  bottom for 2 s (`rgStickUntil`: upload progress redraws stopped the
+  scroll). The menu falls back to `quickReactionChoices` when the
+  chat's reactions haven't come in time.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

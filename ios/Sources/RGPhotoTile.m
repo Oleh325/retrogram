@@ -2,6 +2,7 @@
 #import "RGNowPlaying.h"
 #import "RGTheme.h"
 #import "RGLoader.h"
+#import "RGRecorder.h"
 #import "RGImages.h"
 #import "RGFormat.h"
 #import "RGMedia.h"
@@ -101,6 +102,8 @@ static NSMutableSet *cancelledPhotos(void) {
         [self addSubview:_rgBadge];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaChanged:) name:RGMediaChanged object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(inlineFreed:) name:RGInlineFreed object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(recordingStarted:) name:RGRecordingStarted object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(recordingEnded:) name:RGRecordingEnded object:nil];
         _rgRingControl = [[RGRingControl alloc] init];
         _rgRingControl.tile = self;
         _rgRingControl.hidden = YES;
@@ -244,6 +247,7 @@ static NSMutableSet *cancelledPhotos(void) {
 
 - (void)tapped {
     if (!self.photo) return;
+    if (self.media && ![self.media[@"url"] length]) return;   // (ours, still being sent)
     if (self.media) {
         // The preview first, if it waits for a tap; then the video.
         if (!self.rgShown && [self.photo[@"src"] length] && self.rgLoader.rgState == RGLoaderDownload &&
@@ -287,6 +291,16 @@ static NSMutableSet *cancelledPhotos(void) {
     NSDictionary *media = self.media;
     if (!media) {
         // (A photo waiting to be sent, 1.3.1: its upload's percentage.)
+        NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+        self.rgBadge.hidden = !label.length;
+        if (label.length) [self placeBadge:label];
+        return;
+    }
+    if (![media[@"url"] length]) {
+        // (1.12.0) Ours still being sent (a video message): no arrow, its
+        // percentage.
+        self.rgLoader.rgState = RGLoaderHidden;
+        self.rgPlay.hidden = YES;
         NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
         self.rgBadge.hidden = !label.length;
         if (label.length) [self placeBadge:label];
@@ -402,7 +416,22 @@ static NSMutableSet *cancelledPhotos(void) {
 // A GIF (as a silent MP4) looping in the tile, under its label. The file's
 // tracks are read in the background first (they were read on the main
 // thread: a hitch whenever one came into view).
+// (1.12.0) Recording: the silent loops stop (they held up the microphone
+// and the camera), and start again after.
+static BOOL inlinePaused = NO;
+
+- (void)recordingStarted:(NSNotification *)note {
+    inlinePaused = YES;
+    [self stopInline];
+}
+
+- (void)recordingEnded:(NSNotification *)note {
+    inlinePaused = NO;
+    if (self.window && !self.hidden && self.media) [self startWhenStill];
+}
+
 - (void)startInline:(NSString *)file {
+    if (inlinePaused) return;
     if (self.rgPlayer || self.rgStarting || inlineCount >= kMaxInline || !self.window || self.hidden) return;
     self.rgStarting = file;
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];
@@ -412,7 +441,7 @@ static NSMutableSet *cancelledPhotos(void) {
             RGPhotoTile *me = weakSelf;
             if (!me || ![me.rgStarting isEqualToString:file]) return;
             me.rgStarting = nil;
-            if (me.rgPlayer || inlineCount >= kMaxInline || !me.window || me.hidden) return;
+            if (me.rgPlayer || inlinePaused || inlineCount >= kMaxInline || !me.window || me.hidden) return;
             [me startInlineAsset:asset];
         });
     }];

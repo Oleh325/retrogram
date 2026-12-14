@@ -21,6 +21,7 @@ const { formatText } = require('./entities');
 const { mediaBlock } = require('./media');
 const { stickerBlock, animatedEmojiBlock } = require('./stickers');
 const { pollBlock } = require('./poll');
+const { linkPreviewData } = require('./linkpreview');
 const { emojiImage } = require('../emoji');
 
 const crypto = require('node:crypto');
@@ -409,6 +410,7 @@ function bubble(unit, chat, peers, pos) {
   // Reactions: a row of pills at the bottom of the bubble, leaving room on
   // the right for the time (which then sits on the row instead of the text).
   const reactions = reactionsRow(unit, metaW);
+  const preview = !media && !inline && unit.msgs.length === 1 ? linkPreviewBlock(m.content) : '';
   const fromLine = pos.withSenders && pos.first && !out;
   const quote = pos.hideReplyTo && head.reply_to && head.reply_to.message_id === pos.hideReplyTo ? '' : replyQuote(head, chat, peers, pos.replies);
   // Like Telegram, a photo's corners are round only where it meets the
@@ -418,7 +420,7 @@ function bubble(unit, chat, peers, pos) {
     ? (fromLine || head.forward_info || quote ? ' media-below' : '') + (text || comments || reactions ? ' media-above' : '')
     : '';
   const bubbleClass = media && media.sticker ? 'bubble sticker-bubble' + (reactions ? ' has-reactions' : '') + (fromLine || head.forward_info || quote ? ' with-head' : '') : 'bubble' + (media ? ' media' + (text || reactions ? '' : ' media-only') + (media.round ? ' round' : '') + mediaEdges : '') +
-    (inline ? (m.content._ === 'messagePoll' ? ' with-poll' : ' with-player' + (text ? '' : ' player-only')) : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '');
+    (inline ? (m.content._ === 'messagePoll' ? ' with-poll' : ' with-player' + (text ? '' : ' player-only')) : '') + (comments ? ' has-comments' : '') + (reactions ? ' has-reactions' : '') + (preview ? ' has-preview' : '');
   const sign = signature(m);
   // Exactly as wide as the photo (the bubble's 3 px padding comes on top),
   // so the gap around it is the same on every side; a caption wraps under
@@ -435,9 +437,22 @@ ${groupAvatars && pos.last ? html`<a href="${senderInfo(m, pos.back)}" class="se
 ${fromLine ? html`<a href="${senderInfo(head, pos.back)}" class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</a>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${quote}
-${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}${reactions ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
+${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}${reactions || preview ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${preview}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
+}
+
+// 1.12.0: a link preview under the text (site, title, description, a
+// small picture at the right or a big one below); opens the link.
+function linkPreviewBlock(content) {
+  const d = linkPreviewData(content);
+  if (!d || !/^https?:\/\//i.test(d.url)) return '';
+  const p = d.photo;
+  const src = p ? fileUrl(p.file) : '';
+  const thumb = p && !p.big && src ? html`<span class="lp-thumb" style="background-image:url(${src})"></span>` : '';
+  const big = p && p.big && src
+    ? html`<span class="lp-photo" style="padding-bottom:${Math.min(100, Math.round(p.h / p.w * 100))}%;background-image:url(${src})"></span>` : '';
+  return html`<a class="link-preview" href="${d.url}" target="_blank">${thumb}${d.site ? html`<b class="lp-site">${d.site}</b>` : ''}${d.title ? html`<b class="lp-title">${d.title}</b>` : ''}${d.text ? html`<span class="lp-text">${d.text}</span>` : ''}${big}</a>`;
 }
 
 // A unit's reactions as pills: emoji and count, ours highlighted (a tap

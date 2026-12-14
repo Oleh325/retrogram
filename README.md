@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.11.0**
+**Current version: 1.12.0**
 
 ## Features
 
@@ -105,6 +105,8 @@ light server-rendered HTML that works in Safari 6.
   and Delete (only what Telegram allows for it); swipe left to reply; hold to
   select and copy text
 - Forward to chats you can post in, with an optional comment
+- In the app, voice and video messages can be recorded (hold the mic in an empty box; a tap switches between voice and video), and files can go as one group or one by one
+- Link previews (site, title, description, picture) under messages with a link
 - In the app, a picked photo can be cropped and drawn on before sending (tap it over the box), photos and videos can be hidden with a spoiler or go as files (uncompressed: "..." > Send as Files), a reply can quote a piece of the message (Reply with Quote), and holding a reaction lists who reacted (pills show the pictures of who left them when there are few)
 - In the app, voice and video messages play at 1x, 1.5x or 2x (the button on the Now playing strip; the choice is kept)
 - In the app, groups' info has Add Members (people and bots from your chats, contacts, or anyone found by name or @username, where Telegram lets you add people), and the message menu has Seen By for our recent messages in small groups (who read it, and when)
@@ -372,6 +374,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.12.0 | Recording and link previews: voice and video messages recorded in the app (hold the mic; a tap switches to video; slide left to cancel, up to lock); link previews under messages (app and website); several files sent as one group, shown as one message, or one by one ("..." > Send Separately); the fire heart in the quick reaction list |
 | 1.11.0 | Sending, better: a picked photo can be cropped and drawn on before sending, photos and videos hidden with a spoiler or sent as files (uncompressed, under their own names); Reply with Quote (select the piece; replies quoting a piece show it in quotes); holding a reaction shows who reacted, and small counts show their pictures; unsent messages get a red ! |
 | 1.10.8 | Playback speed: voice and video messages at 1x / 1.5x / 2x from a button on the Now playing strip (kept; music stays at 1x) |
 | 1.10.7 | Groups: Add Members on a group's info (people and bots from your chats, contacts, and a search by name or @username; where you may add people), Seen By in the message menu (who read our message in a small group, and when); fixes: what we change on older messages (votes, reactions, edits, transcripts, bot buttons) shows at once, ↓ puts the pinned bar back on the latest pin, a checkmark instead of Send while editing, in Select a tap selects (never the message menu); a more compact message menu (two buttons a row) |

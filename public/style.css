@@ -4777,3 +4777,56 @@ a.from {
   background: transparent;
   border: 0;
 }
+
+/* 1.12.0: link previews under a message's text */
+.link-preview {
+  display: block;
+  margin: 5px 0 2px;
+  padding: 0 0 0 9px;
+  border-left: 2px solid #3a84cf;
+  color: inherit;
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 18px;
+  overflow: hidden;
+  word-wrap: break-word;
+}
+.has-preview:not(.has-reactions) .link-preview { margin-bottom: 16px; }
+.link-preview .lp-site { display: block; color: #2a74c4; }
+.link-preview .lp-title { display: block; }
+.link-preview .lp-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.link-preview .lp-thumb {
+  float: right;
+  width: 48px;
+  height: 48px;
+  margin: 2px 0 4px 8px;
+  border-radius: 4px;
+  background-color: #dfe4ea;
+  background-position: center;
+  background-repeat: no-repeat;
+  -webkit-background-size: cover;
+  background-size: cover;
+}
+.link-preview .lp-photo {
+  display: block;
+  height: 0;
+  margin-top: 6px;
+  border-radius: 5px;
+  background-color: #dfe4ea;
+  background-position: center;
+  background-repeat: no-repeat;
+  -webkit-background-size: cover;
+  background-size: cover;
+}
+.out .link-preview { border-left-color: #5aa64b; }
+.out .link-preview .lp-site { color: #3d8b37; }
+.dark .link-preview { border-left-color: #6aa9e9; }
+.dark .link-preview .lp-site { color: #8fc1f2; }
+.dark .out .link-preview { border-left-color: #8fc58a; }
+.dark .out .link-preview .lp-site { color: #a6dc9b; }
+.dark .link-preview .lp-thumb, .dark .link-preview .lp-photo { background-color: #2a323c; }

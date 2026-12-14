@@ -314,6 +314,26 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         for (int i = 2; i < 12; i += 2) CGContextAddLineToPoint(c, pts[i], pts[i + 1]);
         CGContextClosePath(c);
         CGContextFillPath(c);
+    } else if ([name isEqualToString:@"mic"]) {
+        // 1.12.0, viewBox 24: a capsule, its stand (stroke 1.8)
+        CGContextScaleCTM(c, side / 24, side / 24);
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(8.5, 2.5, 7, 12.5) cornerRadius:3.5] fill];
+        CGContextSetLineWidth(c, 1.8);
+        CGContextSetLineCap(c, kCGLineCapRound);
+        CGContextAddArc(c, 12, 11, 6, M_PI, 0, 1);
+        CGContextMoveToPoint(c, 12, 17); CGContextAddLineToPoint(c, 12, 21);
+        CGContextMoveToPoint(c, 8.5, 21); CGContextAddLineToPoint(c, 15.5, 21);
+        CGContextStrokePath(c);
+    } else if ([name isEqualToString:@"camcorder"]) {
+        // 1.12.0, viewBox 24: a video message, like Telegram's: a rounded
+        // square with a small circle in it (strokes 1.9)
+        CGContextScaleCTM(c, side / 24, side / 24);
+        UIBezierPath *box = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(1.5, 1.5, 21, 21) cornerRadius:6.5];
+        box.lineWidth = 1.9;
+        [box stroke];
+        UIBezierPath *dot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(7.5, 7.5, 9, 9)];
+        dot.lineWidth = 1.9;
+        [dot stroke];
     } else if ([name isEqualToString:@"check"]) {
         // viewBox 24, stroke 3, round: M4.5 12.5l5 5L19.5 7
         CGContextScaleCTM(c, side / 24, side / 24);
