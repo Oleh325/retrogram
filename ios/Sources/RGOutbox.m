@@ -105,7 +105,7 @@ static NSString * const kQueueFile = @"queue.json";
         NSMutableArray *as = [NSMutableArray array];
         for (NSDictionary *a in item[@"attachments"]) {
             NSMutableDictionary *k = [NSMutableDictionary dictionary];
-            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h", @"asFile", @"fileName", @"spoiler", @"record", @"waveform"]) if (a[key]) k[key] = a[key];
+            for (NSString *key in @[@"kind", @"duration", @"token", @"tokenAt", @"w", @"h", @"asFile", @"fileName", @"spoiler", @"record", @"waveform", @"zoom"]) if (a[key]) k[key] = a[key];
             for (NSString *key in @[@"file", @"preview"])
                 if ([a[key] isKindOfClass:[NSString class]]) k[key] = [a[key] lastPathComponent];
             [as addObject:k];
@@ -753,7 +753,8 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     NSString *record = [a[@"record"] isKindOfClass:[NSString class]] ? a[@"record"] : nil;
     NSString *type = record ? ([record isEqual:@"voice"] ? @"audio/mp4" : @"video/quicktime")
         : asFile ? @"application/octet-stream" : video ? @"video/mp4" : @"image/jpeg";
-    NSDictionary *fields = record ? @{ @"record": record } : asFile ? @{ @"as_file": @"1" } : nil;
+    NSDictionary *fields = record ? ([a[@"zoom"] isKindOfClass:[NSString class]] ? @{ @"record": record, @"zoom": a[@"zoom"] } : @{ @"record": record })
+        : asFile ? @{ @"as_file": @"1" } : nil;
     NSString *filename = record ? ([record isEqual:@"voice"] ? @"voice.m4a" : @"note.mov") : asFile ? a[@"fileName"] : nil;
     [[RGAPI shared] upload:path name:@"file" data:data type:type filename:filename
                     fields:fields progress:^(float sent) {

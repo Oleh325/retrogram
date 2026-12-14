@@ -539,7 +539,38 @@ function createMedia(cfg) {
   // NOTE_SIDE px, H.264 + AAC, at most a minute; a thumbnail and the send
   // bar's preview.
   const NOTE_SIDE = 384;
-  async function prepareNote(input, base, token) {
+  // 1.12.1: a video message's zoom over time, from the app
+  // ("<seconds>:<factor>,...": at most 150 steps, 0-60 s, 1-3x), or null.
+  function zoomSteps(text) {
+    if (typeof text !== 'string' || !text || text.length > 3000) return null;
+    const steps = [];
+    for (const part of text.split(',')) {
+      const m = /^(\d{1,2}(?:\.\d{1,3})?):(\d(?:\.\d{1,3})?)$/.exec(part);
+      if (!m) return null;
+      const t = Number(m[1]), k = Number(m[2]);
+      if (t > 60 || k < 1 || k > 3) return null;
+      steps.push([t, k]);
+    }
+    if (!steps.length || steps.length > 150) return null;
+    steps.sort(function (a, b) { return a[0] - b[0]; });
+    return steps.some(function (s) { return s[1] > 1.01; }) ? steps : null;
+  }
+
+  // ffmpeg's zoompan for them: each step's factor from its time on (1x
+  // before the first), centered. A flat sum of the changes (nested if()s
+  // a hundred deep broke ffmpeg's expression parser).
+  function zoomFilter(steps) {
+    let z = '1', was = 1;
+    steps.forEach(function (s) {
+      const d = s[1] - was;
+      if (Math.abs(d) < 0.0005) return;
+      z += (d > 0 ? '+' : '-') + Math.abs(d).toFixed(3) + '*gte(it,' + s[0].toFixed(2) + ')';
+      was = s[1];
+    });
+    return 'zoompan=z=\'' + z + '\':x=\'iw/2-iw/zoom/2\':y=\'ih/2-ih/zoom/2\':d=1:fps=30:s=' + NOTE_SIDE + 'x' + NOTE_SIDE;
+  }
+
+  async function prepareNote(input, base, token, zoom) {
     const done = function (meta) {
       progress.delete(token);
       fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
@@ -554,7 +585,7 @@ function createMedia(cfg) {
       }
       await runWithProgress(['-y', '-i', input, '-t', '60', '-threads', '2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
         '-profile:v', 'main', '-pix_fmt', 'yuv420p',
-        '-vf', 'crop=\'min(iw,ih)\':\'min(iw,ih)\',scale=' + NOTE_SIDE + ':' + NOTE_SIDE,
+        '-vf', 'crop=\'min(iw,ih)\':\'min(iw,ih)\',' + (zoom ? zoomFilter(zoom) : 'scale=' + NOTE_SIDE + ':' + NOTE_SIDE),
         '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', base + '.mp4'],
       Math.min(60, v.duration), function (p) { progress.set(token, p); }, COMPRESS_TIMEOUT_MS);
       v = await probeVideo(base + '.mp4');
@@ -580,7 +611,7 @@ function createMedia(cfg) {
   // videos are converted), plus a thumbnail for the video and a preview for
   // the send bar. Returns { token, kind, width, height, duration }; throws a
   // plain-words Error if the file can't be used.
-  async function processUpload(sessionDir, kind, input, name) {
+  async function processUpload(sessionDir, kind, input, name, opts) {
     const dir = outboxDir(sessionDir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const token = newToken();
@@ -602,7 +633,7 @@ function createMedia(cfg) {
       meta = { token: token, kind: kind, status: 'processing' };
       fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
       progress.set(token, 0);
-      (kind === 'voice' ? prepareVoice : prepareNote)(input, base, token).catch(function () {});
+      (kind === 'voice' ? prepareVoice(input, base, token) : prepareNote(input, base, token, zoomSteps(opts && opts.zoom))).catch(function () {});
       return meta;
     }
     if (kind === 'photo') {

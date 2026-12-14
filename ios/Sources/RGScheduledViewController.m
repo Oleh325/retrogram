@@ -11,53 +11,15 @@
 
 extern UIColor *RGChatBackground(void);
 
-static const CGFloat kActionsH = 40;
-
-// The bar under a bubble: Send Now and Delete, on the bubble's side.
-@interface RGScheduledActionsCell : UITableViewCell
-@property (nonatomic, strong) UIButton *rgSend, *rgDelete;
-@end
-
-@implementation RGScheduledActionsCell
-
-- (UIButton *)button:(NSString *)title color:(UIColor *)color {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    b.backgroundColor = RGColor(0xffffff, 0x232c36);
-    b.layer.cornerRadius = 14;
-    [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:color forState:UIControlStateNormal];
-    [b setTitleColor:[color colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
-    [self.contentView addSubview:b];
-    return b;
-}
-
-- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
-    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
-        self.selectionStyle = UITableViewCellSelectionStyleNone;
-        self.backgroundColor = self.contentView.backgroundColor = RGChatBackground();
-        _rgSend = [self button:@"Send Now" color:RGColor(0x2a74c4, 0x8fc1f2)];
-        _rgDelete = [self button:@"Delete" color:RGColor(0xd9383a, 0xff6b6b)];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat right = self.contentView.bounds.size.width - 12;
-    CGFloat sw = MAX(92, ceilf([[self.rgSend titleForState:UIControlStateNormal] sizeWithFont:self.rgSend.titleLabel.font].width) + 28);
-    self.rgSend.frame = CGRectMake(right - sw, 4, sw, 28);
-    self.rgDelete.frame = CGRectMake(right - 92 - 8 - 72, 4, 72, 28);
-}
-
-@end
-
-@interface RGScheduledViewController () <RGMessageCellDelegate>
+// 1.12.1: no buttons under the bubbles any more: a tap on one opens its
+// options (like a message in the chat).
+@interface RGScheduledViewController () <RGMessageCellDelegate, UIActionSheetDelegate>
 @property (nonatomic, assign) long long rgChatId;
 @property (nonatomic, strong) NSArray *rgRows;     // day lines, bubbles and their bars
 @property (nonatomic, assign) BOOL rgBusy;
 @property (nonatomic, assign) BOOL rgPinnedList;   // 1.2.0
 @property (nonatomic, copy) NSString *rgPinsThread;  // 1.9.1: a topic's ("topic=<id>")
+@property (nonatomic, strong) NSArray *rgSheetIds;   // the tapped message's (an album: all)
 @end
 
 @implementation RGScheduledViewController
@@ -116,28 +78,34 @@ static const CGFloat kActionsH = 40;
 }
 
 // Each message (an album as one) as its bubble, a date line where the day
-// changes (dated by when it will be sent), and its Send Now / Delete.
+// changes (scheduled ones dated by when they'll be sent); bubbles of one
+// sender in a row make a group, like in the chat.
 - (void)show:(NSArray *)list {
     NSMutableArray *rows = [NSMutableArray array];
     NSInteger lastDay = NSIntegerMin;
     CGFloat width = self.tableView.bounds.size.width;
+    NSMutableDictionary *prev = nil;
     for (NSDictionary *one in [RGChatViewController mergeAlbums:list]) {
         NSMutableDictionary *m = [one mutableCopy];
         if (!self.rgPinnedList) m[@"state"] = @"scheduled";   // (no ticks: not sent yet)
         NSTimeInterval at = [m[@"date"] doubleValue];
         NSInteger day = [RGFormat dayNumber:at];
-        if (day != lastDay) {
+        BOOL newDay = day != lastDay;
+        if (newDay) {
             lastDay = day;
             NSMutableDictionary *d = [@{ @"kind": @"day", @"text": [RGFormat dayLabel:at] } mutableCopy];
-            [RGMessageCell prepare:d width:width];
             [rows addObject:d];
         }
-        NSMutableDictionary *r = [@{ @"kind": @"msg", @"msg": m, @"first": @YES, @"last": @YES, @"name": @NO, @"avatar": @NO } mutableCopy];
-        [RGMessageCell prepare:r width:width];
+        NSDictionary *pm = prev[@"msg"];
+        BOOL joins = prev && !newDay && [pm[@"out"] boolValue] == [m[@"out"] boolValue] &&
+            [pm[@"senderId"] isEqual:m[@"senderId"]] && ![m[@"service"] isKindOfClass:[NSDictionary class]];
+        if (joins) prev[@"last"] = @NO;
+        NSMutableDictionary *r = [@{ @"kind": @"msg", @"msg": m, @"first": @(!joins), @"last": @YES, @"name": @NO, @"avatar": @NO } mutableCopy];
+        r[@"ids"] = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
         [rows addObject:r];
-        NSArray *ids = [m[@"ids"] isKindOfClass:[NSArray class]] ? m[@"ids"] : @[m[@"id"] ?: @0];
-        [rows addObject:@{ @"kind": @"actions", @"ids": ids }];
+        prev = r;
     }
+    for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
     self.rgRows = rows;
     [self.tableView reloadData];
 }
@@ -146,28 +114,11 @@ static const CGFloat kActionsH = 40;
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSMutableDictionary *r = self.rgRows[indexPath.row];
-    if ([r[@"kind"] isEqual:@"actions"]) return kActionsH;
     return [RGMessageCell prepare:r width:tableView.bounds.size.width];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSDictionary *r = self.rgRows[indexPath.row];
-    if ([r[@"kind"] isEqual:@"actions"]) {
-        RGScheduledActionsCell *cell = [tableView dequeueReusableCellWithIdentifier:@"a"];
-        if (!cell) {
-            cell = [[RGScheduledActionsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"a"];
-            if (self.rgPinnedList) {
-                [cell.rgSend setTitle:@"Go to Message" forState:UIControlStateNormal];
-                [cell.rgSend addTarget:self action:@selector(goTo:) forControlEvents:UIControlEventTouchUpInside];
-                cell.rgDelete.hidden = YES;
-            } else {
-                [cell.rgSend addTarget:self action:@selector(sendNow:) forControlEvents:UIControlEventTouchUpInside];
-                [cell.rgDelete addTarget:self action:@selector(remove:) forControlEvents:UIControlEventTouchUpInside];
-            }
-        }
-        cell.rgSend.tag = cell.rgDelete.tag = indexPath.row;
-        return cell;
-    }
     RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"m"];
     if (!cell) {
         cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"m"];
@@ -177,22 +128,55 @@ static const CGFloat kActionsH = 40;
     return cell;
 }
 
-- (void)sendNow:(UIButton *)b { [self act:@"send" row:b.tag]; }
-
-- (void)goTo:(UIButton *)b {
-    if (b.tag >= (NSInteger)self.rgRows.count) return;
-    NSArray *ids = self.rgRows[b.tag][@"ids"];
-    long long mid = [ids.firstObject longLongValue];
-    void (^go)(long long) = self.onGoTo;
-    [self.navigationController popViewControllerAnimated:YES];
-    if (go && mid) go(mid);
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    NSDictionary *r = indexPath.row < (NSInteger)self.rgRows.count ? self.rgRows[indexPath.row] : nil;
+    NSArray *ids = r[@"ids"];
+    if (!ids.count || self.rgBusy) return;
+    self.rgSheetIds = ids;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    if (self.rgPinnedList) {
+        [sheet addButtonWithTitle:@"Go to Message"];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Unpin"];
+    } else {
+        [sheet addButtonWithTitle:@"Send Now"];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
+    }
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    [sheet showInView:self.view];
 }
-- (void)remove:(UIButton *)b { [self act:@"delete" row:b.tag]; }
 
-- (void)act:(NSString *)action row:(NSInteger)row {
-    if (self.rgBusy || row >= (NSInteger)self.rgRows.count) return;
-    NSArray *ids = self.rgRows[row][@"ids"];
-    if (!ids.count) return;
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    NSArray *ids = self.rgSheetIds;
+    self.rgSheetIds = nil;
+    if (index < 0 || index == sheet.cancelButtonIndex || !ids.count) return;
+    NSString *title = [sheet buttonTitleAtIndex:index];
+    if ([title isEqualToString:@"Go to Message"]) {
+        void (^go)(long long) = self.onGoTo;
+        [self.navigationController popViewControllerAnimated:YES];
+        if (go) go([ids.firstObject longLongValue]);
+    } else if ([title isEqualToString:@"Unpin"]) {
+        [self unpin:[ids.firstObject longLongValue]];
+    } else {
+        [self act:[title isEqualToString:@"Send Now"] ? @"send" : @"delete" ids:ids];
+    }
+}
+
+- (void)unpin:(long long)mid {
+    self.rgBusy = YES;
+    __weak RGScheduledViewController *weakSelf = self;
+    [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/pin", self.rgChatId] fields:@{ @"msg": @(mid), @"pin": @"0" }
+                    done:^(NSInteger status, id json, NSString *error) {
+        RGScheduledViewController *me = weakSelf;
+        if (!me) return;
+        me.rgBusy = NO;
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [me load];
+    }];
+}
+
+- (void)act:(NSString *)action ids:(NSArray *)ids {
+    if (self.rgBusy || !ids.count) return;
     self.rgBusy = YES;
     __weak RGScheduledViewController *weakSelf = self;
     [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%lld/scheduled/%@/%@", self.rgChatId, ids.firstObject, action]

@@ -1201,6 +1201,19 @@ their own session.
   bottom for 2 s (`rgStickUntil`: upload progress redraws stopped the
   scroll). The menu falls back to `quickReactionChoices` when the
   chat's reactions haven't come in time.
+- **1.12.1 (app):** `RGScheduledViewController` shows the pinned /
+  scheduled messages as grouped bubbles; a row tap opens a sheet (Go to
+  Message / Unpin via `/pin` with `pin=0`; Send Now / Delete). Recording
+  closes the keyboard first (`setAnimationsEnabled:NO`:
+  `performWithoutAnimation` is iOS 7). Zoom while recording a video
+  message: a pinch on RGRecorder's dim view scales the preview (in its
+  own round clip, `rgPreviewClip`) up to 3x; iOS 6 can't zoom a movie
+  (`videoZoomFactor` is iOS 7, scale-and-crop is for stills, used only
+  if a connection allows >= 2x), so the steps (`zoomSteps`,
+  "<s>:<k>,...", at most 10 a second and 150) go with the upload as
+  `zoom` (outbox key), and media.js `zoomSteps` / `zoomFilter` (ffmpeg
+  `zoompan`, a flat sum of `gte(it,t)` changes: nested if()s a hundred
+  deep broke ffmpeg's parser) zooms the note.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

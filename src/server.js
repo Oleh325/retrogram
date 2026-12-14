@@ -3634,6 +3634,8 @@ function receiveUploads(req, maxFiles) {
         return;
       }
       const item = { path: path.join(dir, 'in-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), kind: kind, name: info.filename || '' };
+      // 1.12.1: a video message's zoom steps (the app's pinch; checked in media.js).
+      if (recorded === 'note' && typeof fields.zoom === 'string') item.zoom = fields.zoom;
       files.push(item);
       const out = fs.createWriteStream(item.path, { mode: 0o600 });
       let size = 0;
@@ -3669,7 +3671,7 @@ async function processUploads(req, files) {
     for (const f of files) {
       if (f.problem) throw new UserError(f.problem);
       try {
-        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path, f.name);
+        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path, f.name, { zoom: f.zoom });
         if (f.kind === 'file') f.handedOver = true;   // (moved, not copied)
         if (meta.status === 'processing') f.handedOver = true;
         done.push(meta);

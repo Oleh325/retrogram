@@ -24,6 +24,10 @@ extern NSString * const RGRecordingStarted, * const RGRecordingEnded;
 // A voice message's loudness over its length: 100 values 0-31, like
 // Telegram's waveform (1.12.0).
 @property (nonatomic, readonly) NSArray *waveform;
+// (1.12.1) A video message's zoom over time, for the server to apply
+// ("<seconds>:<factor>,..."), or nil when it wasn't zoomed (or the camera
+// zoomed itself).
+@property (nonatomic, readonly) NSString *zoomSteps;
 - (void)start;
 // The finger's move from where it went down (left: cancel, up: lock).
 - (void)fingerMoved:(CGPoint)offset;

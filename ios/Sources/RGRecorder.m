@@ -8,7 +8,7 @@ NSString * const RGRecordingStarted = @"RGRecordingStarted";
 NSString * const RGRecordingEnded = @"RGRecordingEnded";
 
 static const NSTimeInterval kVoiceMax = 30 * 60, kNoteMax = 60, kShortest = 1;
-static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
+static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
 
 @interface RGRecorder () <AVCaptureFileOutputRecordingDelegate>
 @property (nonatomic, copy) void (^rgDone)(NSString *, NSTimeInterval, UIImage *);
@@ -34,6 +34,13 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
 @property (nonatomic, strong) NSMutableString *rgWhy;
 @property (nonatomic, assign) BOOL rgRetried;
 @property (nonatomic, assign) NSTimeInterval rgStopAt;   // how long it was when it stopped
+// Zoom (1.12.1): pinching the circle. iOS 6's cameras can't zoom a movie
+// (videoZoomFactor is iOS 7; scale-and-crop is for stills), so unless the
+// connection allows it, the steps go to the server, which zooms.
+@property (nonatomic, assign) CGFloat rgZoom, rgZoomAtPinch;
+@property (nonatomic, strong) NSMutableArray *rgZoomSteps;   // [seconds, factor]
+@property (nonatomic, strong) CALayer *rgPreviewClip;
+@property (nonatomic, strong) AVCaptureVideoPreviewLayer *rgPreview;
 // What shows
 @property (nonatomic, strong) UIView *rgStrip, *rgDot, *rgDim, *rgCircleBox, *rgLock, *rgPulse;
 @property (nonatomic, assign) CGFloat rgLevel;   // the voice's loudness, smoothed (0-1)
@@ -52,6 +59,8 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
         _rgBar = bar;
         _rgDone = [done copy];
         _rgSegments = [NSMutableArray array];
+        _rgZoom = 1;
+        _rgZoomSteps = [NSMutableArray array];
         _rgLevels = [NSMutableArray array];
         _rgBack = video && [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordBackCamera"];
         _rgFile = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -133,6 +142,47 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
     if (c.isVideoOrientationSupported) c.videoOrientation = AVCaptureVideoOrientationPortrait;
     if ([c respondsToSelector:@selector(setAutomaticallyAdjustsVideoMirroring:)]) c.automaticallyAdjustsVideoMirroring = NO;
     if (c.isVideoMirroringSupported) c.videoMirrored = !self.rgBack;
+    if ([self cameraZooms:c]) c.videoScaleAndCropFactor = MIN(self.rgZoom, c.videoMaxScaleAndCropFactor);
+}
+
+- (BOOL)cameraZooms:(AVCaptureConnection *)c {
+    return c && [c respondsToSelector:@selector(videoMaxScaleAndCropFactor)] && c.videoMaxScaleAndCropFactor >= 2;
+}
+
+- (void)pinched:(UIPinchGestureRecognizer *)g {
+    if (!self.video || self.rgEnded) return;
+    if (g.state == UIGestureRecognizerStateBegan) self.rgZoomAtPinch = self.rgZoom;
+    // (Fingers off: back to no zoom, at once.)
+    BOOL done = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    CGFloat z = done ? 1 : MAX(1, MIN(kZoomMax, self.rgZoomAtPinch * g.scale));
+    if (fabsf(z - self.rgZoom) < 0.01f) return;
+    self.rgZoom = z;
+    [CATransaction begin];
+    [CATransaction setDisableActions:!done];
+    if (done) [CATransaction setAnimationDuration:0.15];
+    self.rgPreview.affineTransform = CGAffineTransformMakeScale(z, z);
+    [CATransaction commit];
+    AVCaptureConnection *c = [self.rgMovie connectionWithMediaType:AVMediaTypeVideo];
+    if ([self cameraZooms:c]) {
+        CGFloat k = MIN(z, c.videoMaxScaleAndCropFactor);
+        if (self.rgQueue) dispatch_async(self.rgQueue, ^{ c.videoScaleAndCropFactor = k; });
+        return;
+    }
+    // The steps for the server: at most 10 a second, and 150 in all.
+    NSTimeInterval t = [self elapsed];
+    NSArray *last = self.rgZoomSteps.lastObject;
+    if (last && (t - [last[0] doubleValue] < 0.1 || self.rgZoomSteps.count >= 150))
+        self.rgZoomSteps[self.rgZoomSteps.count - 1] = @[last[0], @(z)];
+    else [self.rgZoomSteps addObject:@[@(t), @(z)]];
+}
+
+- (NSString *)zoomSteps {
+    BOOL zoomed = NO;
+    for (NSArray *s in self.rgZoomSteps) if ([s[1] floatValue] > 1.01f) zoomed = YES;
+    if (!zoomed) return nil;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSArray *s in self.rgZoomSteps) [parts addObject:[NSString stringWithFormat:@"%.2f:%.2f", [s[0] doubleValue], [s[1] doubleValue]]];
+    return [parts componentsJoinedByString:@","];
 }
 
 - (NSURL *)nextSegment {
@@ -161,10 +211,16 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
     AVCaptureVideoPreviewLayer *preview = [AVCaptureVideoPreviewLayer layerWithSession:s];
     preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
     if (preview.connection.isVideoOrientationSupported) preview.connection.videoOrientation = AVCaptureVideoOrientationPortrait;
-    preview.frame = self.rgCircleBox.bounds;
-    preview.cornerRadius = kCircle / 2;
-    preview.masksToBounds = YES;
-    [self.rgCircleBox.layer insertSublayer:preview atIndex:0];
+    // (In a round clip of its own: zooming scales the preview inside it.)
+    CALayer *clip = [CALayer layer];
+    clip.frame = self.rgCircleBox.bounds;
+    clip.cornerRadius = kCircle / 2;
+    clip.masksToBounds = YES;
+    preview.frame = clip.bounds;
+    [clip addSublayer:preview];
+    [self.rgCircleBox.layer insertSublayer:clip atIndex:0];
+    self.rgPreviewClip = clip;
+    self.rgPreview = preview;
     // (Starting the camera blocks for a moment: not on the main thread.)
     self.rgQueue = dispatch_queue_create("rg.recorder", DISPATCH_QUEUE_SERIAL);
     NSURL *url = [self nextSegment];
@@ -475,6 +531,9 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240;
         dim.alpha = 0;
         [host addSubview:dim];
         self.rgDim = dim;
+        // Pinching over it zooms (another hand's fingers, or once locked).
+        dim.multipleTouchEnabled = YES;
+        [dim addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)]];
         CGFloat y = MAX(10, bar.origin.y - kCircle - 64);
         UIView *box = [[UIView alloc] initWithFrame:CGRectMake(roundf((host.bounds.size.width - kCircle) / 2), y, kCircle, kCircle)];
         box.backgroundColor = [UIColor blackColor];

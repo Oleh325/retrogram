@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.12.1
+
+Pinned, scheduled, zooming. (Needs server 1.12.1.)
+
+- Pinned and scheduled messages are just their bubbles, grouped like in
+  the chat, without the buttons under each: a tap opens Go to Message /
+  Unpin (pinned) or Send Now / Delete (scheduled).
+- Recording a voice or video message closes the keyboard.
+- Pinch the circle while recording a video message to zoom in (up to
+  3x). iOS 6's camera can't zoom a recording, so the server zooms the
+  video the same way when it prepares it.
+
 ## 1.12.0
 
 Recording and link previews. (Needs server 1.12.0.)

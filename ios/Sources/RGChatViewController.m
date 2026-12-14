@@ -4078,6 +4078,15 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (g.state == UIGestureRecognizerStateBegan) {
         if (self.rgRecorder) return;
         BOOL video = [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+        // (1.12.1) The keyboard closes: the 4S's screen is too small for
+        // both. (The bar moves down at once; measured after.)
+        if ([self.rgInput isFirstResponder]) {
+            BOOL was = [UIView areAnimationsEnabled];
+            [UIView setAnimationsEnabled:NO];   // (performWithoutAnimation is iOS 7)
+            [self.rgInput resignFirstResponder];
+            [self.view layoutIfNeeded];
+            [UIView setAnimationsEnabled:was];
+        }
         CGRect bar = self.rgBar.frame;
         CGRect row = CGRectMake(bar.origin.x, CGRectGetMaxY(bar) - 44, bar.size.width, 44);
         __weak RGChatViewController *weakSelf = self;
@@ -4087,6 +4096,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             NSMutableDictionary *a = early[@"a"];
             if (a && !file) [[RGOutbox shared] cancel:a[@"_uid"]];
             if (a && file) {
+                NSString *zoom = me.rgRecorder.zoomSteps;   // (1.12.1: the server zooms)
+                if (zoom) a[@"zoom"] = zoom;
                 if (me) [me fillRecording:a file:file preview:preview waveform:nil];
                 else [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
             }
