@@ -783,6 +783,57 @@ function create(cfg, dir) {
     return { _: 'inputMessageReplyToMessage', message_id: r };
   }
 
+  // What a picked file is sent as (1.13.1: shared by sending and
+  // swapping a message's photo / video). cap: the caption (formattedText).
+  function inputContent(it, cap) {
+    if (it.kind === 'file') {
+      // 1.11.0: as it is (a photo or video uncompressed).
+      return {
+        _: 'inputMessageDocument',
+        document: { _: 'inputDocument', document: { _: 'inputFileLocal', path: it.path }, disable_content_type_detection: true },
+        caption: cap
+      };
+    }
+    if (it.kind === 'voice') {
+      // 1.12.0: recorded in the app.
+      return {
+        _: 'inputMessageVoiceNote',
+        voice_note: { _: 'inputVoiceNote', voice_note: { _: 'inputFileLocal', path: it.path }, duration: it.duration, waveform: it.waveform || '' },
+        caption: cap
+      };
+    }
+    if (it.kind === 'note') {
+      return {
+        _: 'inputMessageVideoNote',
+        video_note: {
+          _: 'inputVideoNote',
+          video_note: { _: 'inputFileLocal', path: it.path },
+          thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
+          duration: it.duration, length: it.width
+        }
+      };
+    }
+    if (it.kind === 'photo') {
+      return {
+        _: 'inputMessagePhoto',
+        photo: { _: 'inputPhoto', photo: { _: 'inputFileLocal', path: it.path }, width: it.width, height: it.height },
+        caption: cap,
+        has_spoiler: !!it.spoiler   // (1.11.0: hidden until tapped)
+      };
+    }
+    return {
+      _: 'inputMessageVideo',
+      video: {
+        _: 'inputVideo',
+        video: { _: 'inputFileLocal', path: it.path },
+        thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
+        duration: it.duration, width: it.width, height: it.height, supports_streaming: true
+      },
+      caption: cap,
+      has_spoiler: !!it.spoiler
+    };
+  }
+
   // Send options for a message scheduled for a unix time (0.9.5).
   function scheduleOptions(sendAt) {
     return { _: 'messageSendOptions', scheduling_state: { _: 'messageSchedulingStateSendAtDate', send_date: sendAt } };
@@ -2452,53 +2503,7 @@ function create(cfg, dir) {
       if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
       countSend();
       const contents = items.map(function (it, i) {
-        const cap = i === 0 && caption ? withMentions(caption, mentions, format) : undefined;
-        if (it.kind === 'file') {
-          // 1.11.0: as it is (a photo or video uncompressed).
-          return {
-            _: 'inputMessageDocument',
-            document: { _: 'inputDocument', document: { _: 'inputFileLocal', path: it.path }, disable_content_type_detection: true },
-            caption: cap
-          };
-        }
-        if (it.kind === 'voice') {
-          // 1.12.0: recorded in the app.
-          return {
-            _: 'inputMessageVoiceNote',
-            voice_note: { _: 'inputVoiceNote', voice_note: { _: 'inputFileLocal', path: it.path }, duration: it.duration, waveform: it.waveform || '' },
-            caption: cap
-          };
-        }
-        if (it.kind === 'note') {
-          return {
-            _: 'inputMessageVideoNote',
-            video_note: {
-              _: 'inputVideoNote',
-              video_note: { _: 'inputFileLocal', path: it.path },
-              thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
-              duration: it.duration, length: it.width
-            }
-          };
-        }
-        if (it.kind === 'photo') {
-          return {
-            _: 'inputMessagePhoto',
-            photo: { _: 'inputPhoto', photo: { _: 'inputFileLocal', path: it.path }, width: it.width, height: it.height },
-            caption: cap,
-            has_spoiler: !!it.spoiler   // (1.11.0: hidden until tapped)
-          };
-        }
-        return {
-          _: 'inputMessageVideo',
-          video: {
-            _: 'inputVideo',
-            video: { _: 'inputFileLocal', path: it.path },
-            thumbnail: { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight },
-            duration: it.duration, width: it.width, height: it.height, supports_streaming: true
-          },
-          caption: cap,
-          has_spoiler: !!it.spoiler
-        };
+        return inputContent(it, i === 0 && caption ? withMentions(caption, mentions, format) : undefined);
       });
       const request = { chat_id: chatId };
       if (sendAt) request.options = scheduleOptions(sendAt);
@@ -2564,7 +2569,17 @@ function create(cfg, dir) {
       }
     },
 
+    // (1.13.1: a photo / video / file's caption too, which may be empty.)
     async editText(chatId, messageId, text, format) {
+      const m = await this.getMessage(chatId, messageId);
+      if (m && m.content._ !== 'messageText' && m.content.caption !== undefined) {
+        if (text.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
+        countAction();
+        await client.invoke({ _: 'editMessageCaption', chat_id: chatId, message_id: messageId,
+          caption: text ? withMentions(text, [], format) : { _: 'formattedText', text: '', entities: [] } });
+        return;
+      }
+      if (!text) throw new UserError('Type a message first.');
       countAction();
       checkLength(text);
       await client.invoke({
@@ -2576,6 +2591,19 @@ function create(cfg, dir) {
           text: withMentions(text, [], format)
         }
       });
+    },
+
+    // 1.13.1: a message's photo or video swapped for a prepared upload,
+    // keeping its caption (and spoiler, unless the new one says).
+    async editMedia(chatId, messageId, item) {
+      const m = await this.getMessage(chatId, messageId);
+      if (!m) throw new UserError('That message is gone.');
+      if (item.kind !== 'photo' && item.kind !== 'video') throw new UserError('Only photos and videos can be swapped in.');
+      const kind = m.content._;
+      if (kind !== 'messagePhoto' && kind !== 'messageVideo') throw new UserError('Only a photo or a video can be swapped.');
+      countAction();
+      const content = inputContent(Object.assign({}, item, { spoiler: item.spoiler || !!m.content.has_spoiler }), m.content.caption);
+      await client.invoke({ _: 'editMessageMedia', chat_id: chatId, message_id: messageId, input_message_content: content });
     },
 
     // revoke: also for the other people in the chat.

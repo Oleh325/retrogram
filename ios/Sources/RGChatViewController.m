@@ -165,6 +165,9 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) long long rgFwdFrom;
 @property (nonatomic, copy) NSString *rgFwdIds;         // comma-separated
 // 1.13.0: the reply / forward strip's options.
+@property (nonatomic, strong) NSDictionary *rgEditMedia;    // 1.13.1: editing a media message: { id, text, entities, swappable }
+@property (nonatomic, assign) long long rgSwapTarget;       // the photo / video the next pick replaces
+@property (nonatomic, strong) NSDictionary *rgSwapTitles;   // the strip sheet's "Replace ..." -> message id
 @property (nonatomic, strong) NSDictionary *rgJumpQuote;    // 1.13.0: { id, text, pos }: lit up when the jump gets there
 @property (nonatomic, strong) NSDictionary *rgReplyMsg;     // what the reply is to (its text for Select Quote)
 @property (nonatomic, strong) NSNumber *rgReplyElsewhere;   // may be replied to in another chat (nil: not asked yet)
@@ -2686,8 +2689,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSArray *format = [self.rgInput trimmedEntities];   // (1.6.0: bold, links...)
     NSString *mode = self.rgMode;
     BOOL forward = [mode isEqualToString:@"forward"], edit = [mode isEqualToString:@"edit"];
-    NSArray *attachments = edit ? @[] : [self.rgAttachments copy];
-    if ((!text.length && !forward && !attachments.count) || self.rgSending) return;
+    NSDictionary *editMedia = edit ? self.rgEditMedia : nil;
+    NSArray *attachments = edit && !editMedia ? @[] : [self.rgAttachments copy];
+    if ((!text.length && !forward && !attachments.count && !editMedia) || self.rgSending) return;
     // 1.3.0: new messages go through the outbox (kept while offline, sent
     // in order); edits, forwards and scheduled ones straight to the
     // server, as before.
@@ -2697,6 +2701,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([a[@"state"] isEqualToString:@"error"]) { [self tell:@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again."]; return; }
         if (![a[@"state"] isEqualToString:@"ready"]) { [self tell:@"A photo or video is still being uploaded. Wait until it's ready."]; return; }
         [tokens addObject:a[@"token"]];
+    }
+    // (1.13.1) Editing: the picks replace the message's photos / videos.
+    NSMutableArray *swaps = [NSMutableArray array];
+    if (edit) {
+        for (NSDictionary *a in attachments) if (a[@"token"] && a[@"replaces"]) [swaps addObject:[NSString stringWithFormat:@"%@:%@", a[@"replaces"], a[@"token"]]];
+        [tokens removeAllObjects];
     }
     if (when && forward) { [self tell:@"Forwarded messages can't be scheduled."]; return; }
     if (tokens.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
@@ -2711,6 +2721,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (self.rgMentionIds.count && !edit) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
     [self.rgMentionIds removeAllObjects];
     if (tokens.count) fields[@"media"] = [tokens componentsJoinedByString:@","];
+    if (swaps.count) fields[@"swap"] = [swaps componentsJoinedByString:@","];
     NSMutableArray *spoilers = [NSMutableArray array];   // (1.11.0)
     for (NSDictionary *a in attachments) if ([a[@"spoiler"] boolValue] && a[@"token"]) [spoilers addObject:a[@"token"]];
     if (spoilers.count) fields[@"spoilers"] = [spoilers componentsJoinedByString:@","];
@@ -2774,6 +2785,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
                 self.rgModeId = modeIdBefore;
                 self.rgFwdFrom = fwdFromBefore;
                 self.rgFwdIds = fwdIdsBefore;
+                self.rgEditMedia = editMedia;
                 [self showStrip];
             }
             [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
@@ -3073,8 +3085,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (BOOL)canAttach {
+    if ([self.rgMode isEqualToString:@"edit"] && self.rgSwapTarget) return YES;   // (1.13.1: a replacement)
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
-        [self tell:@"Photos can't be added while editing or forwarding."];
+        [self tell:self.rgEditMedia ? @"To change a photo or video, tap the strip above the box." : @"Photos can't be added while editing or forwarding."];
         return NO;
     }
     if (self.rgAttachments.count >= kMaxAttachments) { [self tell:@"Up to 10 photos and videos at a time."]; return NO; }
@@ -3088,7 +3101,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     if (camera) [sheet addButtonWithTitle:@"Take Photo or Video"];
     [sheet addButtonWithTitle:@"Choose Photo or Video"];   // (1.11.0: was Choose Existing)
-    if (self.rgPolls) [sheet addButtonWithTitle:@"Poll"];   // (1.9.0)
+    if (self.rgPolls && !self.rgSwapTarget) [sheet addButtonWithTitle:@"Poll"];   // (1.9.0)
     sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
     sheet.tag = kAttachSheet;
     [self.rgInput resignFirstResponder];
@@ -3102,7 +3115,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self.rgInput resignFirstResponder];
     [self closeStickers:NO];
     __weak RGChatViewController *weakSelf = self;
-    UINavigationController *picker = [RGAssetPicker pickerWithMax:kMaxAttachments - self.rgAttachments.count done:^(NSArray *assets) {
+    NSUInteger max = self.rgSwapTarget ? 1 : kMaxAttachments - self.rgAttachments.count;
+    UINavigationController *picker = [RGAssetPicker pickerWithMax:max done:^(NSArray *assets) {
         RGChatViewController *me = weakSelf;
         for (ALAsset *a in assets) [me addAsset:a];
     }];
@@ -3203,6 +3217,13 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (NSMutableDictionary *)newAttachment:(BOOL)video {
     NSMutableDictionary *a = [@{ @"kind": video ? @"video" : @"photo", @"state": @"preparing" } mutableCopy];
+    if (self.rgSwapTarget && [self.rgMode isEqualToString:@"edit"]) {
+        // (1.13.1) In place of an edited message's photo / video (one each).
+        for (NSDictionary *old in [self.rgAttachments copy])
+            if ([old[@"replaces"] longLongValue] == self.rgSwapTarget) { [self.rgAttachments removeObject:old]; [[RGOutbox shared] drop:(NSMutableDictionary *)old]; }
+        a[@"replaces"] = @(self.rgSwapTarget);
+        self.rgSwapTarget = 0;
+    }
     [self.rgAttachments addObject:a];
     [self showAttachments];
     return a;
@@ -4052,7 +4073,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         return;
     }
     if ([title isEqualToString:@"Save Image"] && self.rgViewerImage) {
-        UIImageWriteToSavedPhotosAlbum(self.rgViewerImage, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+        [RGSaver save:@[@{ @"image": self.rgViewerImage }]];   // (1.13.1: into the Telegram album too)
     } else if ([title isEqualToString:@"Go to Message"]) {
         [self dismissViewControllerAnimated:YES completion:^{ [self jumpTo:mid animated:YES]; }];
     } else if ([title isEqualToString:@"Reply"]) {
@@ -4089,6 +4110,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         self.rgReplyChat = 0;
         self.rgReplyQuoteShown = nil;
         self.rgReplyElsewhere = nil;
+        self.rgEditMedia = nil;
+        self.rgSwapTarget = 0;
+        // (Picks meant to replace an edited message's photos go with it.)
+        NSUInteger before = self.rgAttachments.count;
+        for (NSDictionary *a in [self.rgAttachments copy]) if (a[@"replaces"]) { [self.rgAttachments removeObject:a]; [[RGOutbox shared] drop:(NSMutableDictionary *)a]; }
+        if (self.rgAttachments.count != before) [self showAttachments];
         // Cancelling an edit gives the box back as it was.
         if (wasEdit) { [self.rgInput setText:self.rgTextBeforeEdit ?: @"" entities:self.rgFormatBeforeEdit]; self.rgTextBeforeEdit = nil; self.rgFormatBeforeEdit = nil; }
     }
@@ -4299,6 +4326,22 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Reply"];
         sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
         [sheet showInView:self.view];
+    } else if ([self.rgMode isEqualToString:@"edit"] && self.rgEditMedia) {
+        // (1.13.1) Which photo / video to replace.
+        NSArray *items = [self.rgEditMedia[@"swappable"] isKindOfClass:[NSArray class]] ? self.rgEditMedia[@"swappable"] : @[];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = kStripSheet;
+        NSMutableDictionary *titles = [NSMutableDictionary dictionary];
+        [items enumerateObjectsUsingBlock:^(NSDictionary *it, NSUInteger i, BOOL *stop) {
+            NSString *kind = [it[@"video"] boolValue] ? @"Video" : @"Photo";
+            NSString *t = items.count == 1 ? [@"Replace " stringByAppendingString:kind] : [NSString stringWithFormat:@"Replace %@ %lu", kind, (unsigned long)i + 1];
+            titles[t] = it[@"id"];
+            [sheet addButtonWithTitle:t];
+        }];
+        self.rgSwapTitles = titles;
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Edit"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:self.view];
     } else if ([self.rgMode isEqualToString:@"forward"]) {
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kStripSheet;
@@ -4311,7 +4354,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)stripOption:(NSString *)title {
-    if ([title isEqualToString:@"Cancel Reply"] || [title isEqualToString:@"Cancel Forward"]) { [self setMode:nil]; return; }
+    if ([title isEqualToString:@"Cancel Reply"] || [title isEqualToString:@"Cancel Forward"] || [title isEqualToString:@"Cancel Edit"]) { [self setMode:nil]; return; }
+    if (self.rgSwapTitles[title]) {
+        self.rgSwapTarget = [self.rgSwapTitles[title] longLongValue];
+        [self attachTapped];
+        return;
+    }
     if ([title isEqualToString:@"Select Quote"] || [title isEqualToString:@"Change Quote"]) {
         __weak RGChatViewController *weakSelf = self;
         RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:[self replyText] picked:^(NSString *quote, NSUInteger position) {
@@ -4401,7 +4449,22 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self updateSendLook];
 }
 
+// 1.13.1: a photo / video message: its caption in the box (an album's on
+// the item that has it), and the strip's tap replaces its photos / videos.
+- (void)startEditMedia:(NSDictionary *)m info:(NSDictionary *)em {
+    NSMutableDictionary *mm = [m mutableCopy];
+    mm[@"id"] = em[@"id"] ?: m[@"id"];
+    mm[@"_entities"] = [em[@"entities"] isKindOfClass:[NSArray class]] ? em[@"entities"] : @[];
+    [self startEdit:mm text:[em[@"text"] isKindOfClass:[NSString class]] ? em[@"text"] : @""];
+    self.rgEditMedia = em;
+    NSArray *items = [em[@"swappable"] isKindOfClass:[NSArray class]] ? em[@"swappable"] : @[];
+    self.rgStripTitle.text = items.count ? @"Edit \u00b7 tap here to replace media" : @"Edit caption";
+    [self updateSendLook];
+}
+
 - (void)startEdit:(NSDictionary *)m text:(NSString *)text {
+    self.rgEditMedia = nil;   // (startEditMedia sets it after)
+    self.rgSwapTarget = 0;
     if (![self.rgMode isEqualToString:@"edit"]) { self.rgTextBeforeEdit = self.rgInput.text; self.rgFormatBeforeEdit = [self.rgInput entities]; }
     self.rgModeId = [m[@"id"] longLongValue];
     self.rgStripTitle.text = @"Edit message";
@@ -4633,7 +4696,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
     if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
     if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
-    if ([p[@"edit"] boolValue]) [actions addObject:@"Edit"];
+    if ([p[@"edit"] boolValue] || [p[@"editMedia"] isKindOfClass:[NSDictionary class]]) [actions addObject:@"Edit"];
     // 1.9.0: a poll's results (who voted), taking our vote back, stopping it.
     NSDictionary *pollProps = [p[@"poll"] isKindOfClass:[NSDictionary class]] ? p[@"poll"] : nil;
     NSDictionary *pollData = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
@@ -4713,7 +4776,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([title isEqualToString:@"Select"]) [self startSelecting:m];
     else if ([title isEqualToString:@"Reply"]) [self startReply:m];
     else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
-    else if ([title isEqualToString:@"Edit"]) [self startEdit:m text:m[@"_text"]];
+    else if ([title isEqualToString:@"Edit"]) {
+        NSDictionary *em = [m[@"_props"] isKindOfClass:[NSDictionary class]] && [m[@"_props"][@"editMedia"] isKindOfClass:[NSDictionary class]] ? m[@"_props"][@"editMedia"] : nil;
+        if (em) [self startEditMedia:m info:em];
+        else [self startEdit:m text:m[@"_text"]];
+    }
     else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
     else if ([title isEqualToString:@"Forward"]) [self forward:m];
     else if ([title hasSuffix:@" Favorites"] || [title hasSuffix:@" My GIFs"]) {
@@ -4774,6 +4841,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([title isEqualToString:@"Take Photo or Video"]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
         else if ([title isEqualToString:@"Choose Photo or Video"]) [self chooseExisting];
         else if ([title isEqualToString:@"Poll"]) [self newPoll];
+        else self.rgSwapTarget = 0;
         return;
     }
     if (sheet.tag == kStopPollSheet) {

@@ -1488,7 +1488,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   // and schedule (unix time) for later
   const tokens = String(req.body.media || '').split(',').filter(Boolean).slice(0, 10);
   const sendAt = parseInt(req.body.schedule, 10) || 0;
-  if (!text && !fwdIds.length && !tokens.length) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
+  if (!text && !fwdIds.length && !tokens.length && !editId) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
   if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
     return res.status(400).json({ error: 'schedule', message: 'Choose a time at least a minute from now (and within a year).' });
   }
@@ -1511,7 +1511,26 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
       const items = readyUploads(uploads).map(function (u) { return Object.assign({}, u, { spoiler: spoilers.indexOf(u.token) !== -1 }); });
       sent = await sendOnce(req, function () { return c.tg.sendMedia(c.chat.id, items, text, replyTo, thread, sendAt, idList(req.body.mentions), format, req.body.apart === '1'); });
     } else if (editId) {
-      await c.tg.editText(c.chat.id, editId, text, format);
+      // 1.13.1: swap = "<message>:<upload token>,...": the edited message's
+      // (or its album's) photos / videos swapped for new ones.
+      const swaps = String(req.body.swap || '').split(',').map(function (p) { return p.split(':'); })
+        .filter(function (p) { return p.length === 2 && parseId(p[0]) && p[1]; }).slice(0, 10);
+      if (swaps.length) {
+        const album = await c.tg.albumMessages(c.chat.id, editId);
+        const allowed = new Set([editId].concat(album.map(function (m) { return m.id; })));
+        const spoilers = String(req.body.spoilers || '').split(',');
+        for (const p of swaps) {
+          const mid = parseId(p[0]);
+          if (!allowed.has(mid)) throw new UserError('That photo isn\'t part of this message.');
+          const u = readyUploads([media.upload(req.rgSession.dir, p[1])])[0];
+          await c.tg.editMedia(c.chat.id, mid, Object.assign({}, u, { spoiler: spoilers.indexOf(p[1]) !== -1 }));
+        }
+      }
+      // (The caption as it was gives "not modified": fine after a swap.)
+      await c.tg.editText(c.chat.id, editId, text, format).catch(function (err) {
+        if (swaps.length && /not modified/i.test(String(err && err.message))) return;
+        throw err;
+      });
     } else {
       if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
       if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
@@ -4149,6 +4168,27 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
   const m = mid ? await c.tg.getMessage(c.chat.id, mid) : null;
   if (!m) return res.status(404).end();
   const p = await c.tg.messageProperties(c.chat.id, mid) || {};
+  // 1.13.1: a media message's caption is edited too (an album's on the
+  // photo that has it, else its first), and its photos / videos swapped
+  // (`swappable`: the album's items Telegram lets change, in order).
+  let editInfo = null;
+  const captioned = m.content._ !== 'messageText' && m.content.caption !== undefined;
+  if (captioned && (p.can_be_edited || p.can_edit_media)) {
+    const album = await c.tg.albumMessages(c.chat.id, mid);
+    const items = album.length ? album : [m];
+    const holder = items.filter(function (x) { return x.content.caption && x.content.caption.text; })[0] || items[0];
+    const swappable = [];
+    for (const x of items) {
+      if (x.content._ !== 'messagePhoto' && x.content._ !== 'messageVideo') continue;
+      const xp = x.id === mid ? p : await c.tg.messageProperties(c.chat.id, x.id) || {};
+      if (xp.can_edit_media) swappable.push({ id: x.id, video: x.content._ === 'messageVideo' });
+    }
+    const hp = holder.id === mid ? p : await c.tg.messageProperties(c.chat.id, holder.id) || {};
+    if (hp.can_be_edited || swappable.length) {
+      editInfo = { id: holder.id, text: holder.content.caption ? holder.content.caption.text : '',
+        entities: holder.content.caption ? formatOf(holder.content.caption) : [], swappable: swappable };
+    }
+  }
   res.json({
     reply: !!p.can_be_replied,
     // 1.13.0: the reply strip's Reply in Another Chat.
@@ -4157,6 +4197,7 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     pin: !!p.can_be_pinned && !m.is_pinned,
     unpin: !!p.can_be_pinned && !!m.is_pinned,
     edit: !!p.can_be_edited && m.content._ === 'messageText',
+    editMedia: editInfo,   // (the app's; the website edits text only)
     deleteForMe: !!p.can_be_deleted_only_for_self,
     deleteForAll: !!p.can_be_deleted_for_all_users,
     // 1.10.7: who read it (our recent messages in small groups).

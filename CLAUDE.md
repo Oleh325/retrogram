@@ -1237,6 +1237,23 @@ their own session.
   `quotePos`: a quote tap sets `rgJumpQuote`, and the jump's
   `flashQuote:at:` lights the words (`[RGTextView mark:]`). Revealed
   spoilers go when the chat is popped (`[RGPhotoTile coverSpoilers]`).
+- **1.13.1 (album, editing media; app):** `RGSaver` writes through
+  `[RGAssetPicker library]` (`writeImageToSavedPhotosAlbum` /
+  `writeVideoAtPath...`) and adds each to the "Telegram" album
+  (`findAlbum:` per batch: an editable album of that name, else
+  `addAssetsGroupAlbumWithName`; none = Camera Roll only); the viewer's
+  Save Image goes through it. `/msg/:mid`'s `editMedia` ({ id: the
+  caption's holder (an album's item with it, else the first), text,
+  entities, swappable: [{ id, video }] with `can_edit_media` }; `edit`
+  stays text-only for the website) -> `startEditMedia:info:`; the strip's
+  tap lists Replace Photo / Video N (`rgSwapTitles`), `rgSwapTarget` makes
+  the next pick (`newAttachment:`, picker max 1) carry `replaces`; send's
+  `swap` = "msg:token,..." (only the edited message's album:
+  `tg.albumMessages`) -> `tg.editMedia` (`editMessageMedia`, the caption
+  and spoiler kept; `inputContent` is shared with `sendMedia`), then
+  `editText`, which edits a caption (`editMessageCaption`, empty allowed)
+  for non-text messages; "not modified" after a swap is fine. TDLib can't
+  add items to a sent album.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -1,12 +1,17 @@
 #import "RGSaver.h"
 #import "RGImages.h"
 #import "RGMedia.h"
+#import "RGAssetPicker.h"
+#import <AssetsLibrary/AssetsLibrary.h>
 
 @interface RGSaver ()
 @property (nonatomic, strong) NSMutableArray *rgQueue;
 @property (nonatomic, assign) NSInteger rgDone, rgFailed;
 @property (nonatomic, strong) id rgWait;
+@property (nonatomic, strong) ALAssetsGroup *rgAlbum;   // 1.13.1: "Telegram" in Photos (found per batch)
 @end
+
+static NSString *const kAlbumName = @"Telegram";
 
 @implementation RGSaver
 
@@ -50,7 +55,10 @@
     }
     s.rgQueue = [items mutableCopy];
     s.rgDone = s.rgFailed = 0;
-    [s saveNext];
+    s.rgAlbum = nil;
+    // (1.13.1) The album first: found, else made (it may have been
+    // deleted in Photos since the last time, so it's looked up each time).
+    [s findAlbum:^{ [s saveNext]; }];
 }
 
 // One at a time: a photo is fetched whole, a video loaded onto the phone
@@ -59,7 +67,8 @@
     if (!self.rgQueue.count) {
         NSInteger n = self.rgDone, failed = self.rgFailed;
         self.rgQueue = nil;
-        NSString *text = !failed ? (n == 1 ? @"Saved to your Camera Roll." : [NSString stringWithFormat:@"All %ld saved to your Camera Roll.", (long)n])
+        NSString *where = self.rgAlbum ? @"the Telegram album" : @"your Camera Roll";
+        NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:@"Saved to %@.", where] : [NSString stringWithFormat:@"All %ld saved to %@.", (long)n, where])
             : !n ? @"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos."
             : [NSString stringWithFormat:@"%ld saved, %ld couldn't be.", (long)n, (long)failed];
         [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
@@ -68,12 +77,12 @@
     NSDictionary *item = self.rgQueue[0];
     [self.rgQueue removeObjectAtIndex:0];
     if ([item[@"image"] isKindOfClass:[UIImage class]]) {   // (one already shown: the viewer's)
-        UIImageWriteToSavedPhotosAlbum(item[@"image"], self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+        [self writeImage:item[@"image"]];
         return;
     }
     if (item[@"full"]) {
         [RGImages full:item[@"full"] done:^(UIImage *image) {
-            if (image) UIImageWriteToSavedPhotosAlbum(image, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+            if (image) [self writeImage:image];
             else { self.rgFailed++; [self saveNext]; }
         }];
         return;
@@ -97,21 +106,57 @@
 
 - (void)saveVideo:(NSString *)file {
     if (UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(file)) {
-        UISaveVideoAtPathToSavedPhotosAlbum(file, self, @selector(video:didFinishSavingWithError:contextInfo:), NULL);
+        __weak RGSaver *weakSelf = self;
+        [[RGAssetPicker library] writeVideoAtPathToSavedPhotosAlbum:[NSURL fileURLWithPath:file] completionBlock:^(NSURL *url, NSError *error) {
+            [weakSelf saved:url error:error];
+        }];
     } else {
         self.rgFailed++;
         [self saveNext];
     }
 }
 
-- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
-    if (error) self.rgFailed++; else self.rgDone++;
-    [self saveNext];
+- (void)findAlbum:(void (^)(void))done {
+    ALAssetsLibrary *lib = [RGAssetPicker library];
+    __block BOOL finished = NO;
+    __weak RGSaver *weakSelf = self;
+    void (^finish)(ALAssetsGroup *) = ^(ALAssetsGroup *g) {
+        if (finished) return;
+        finished = YES;
+        weakSelf.rgAlbum = g;
+        done();
+    };
+    [lib enumerateGroupsWithTypes:ALAssetsGroupAlbum usingBlock:^(ALAssetsGroup *group, BOOL *stop) {
+        if (!group) {
+            if (finished) return;
+            [lib addAssetsGroupAlbumWithName:kAlbumName resultBlock:^(ALAssetsGroup *made) { finish(made); }
+                failureBlock:^(NSError *error) { finish(nil); }];
+            return;
+        }
+        if ([[group valueForProperty:ALAssetsGroupPropertyName] isEqualToString:kAlbumName] && group.editable) {
+            *stop = YES;
+            finish(group);
+        }
+    } failureBlock:^(NSError *error) { finish(nil); }];   // (no access: the alert at the end says so)
 }
 
-- (void)video:(NSString *)path didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
-    if (error) self.rgFailed++; else self.rgDone++;
-    [self saveNext];
+- (void)writeImage:(UIImage *)image {
+    __weak RGSaver *weakSelf = self;
+    [[RGAssetPicker library] writeImageToSavedPhotosAlbum:image.CGImage orientation:(ALAssetOrientation)image.imageOrientation
+        completionBlock:^(NSURL *url, NSError *error) { [weakSelf saved:url error:error]; }];
+}
+
+// In the Camera Roll: then into the album too.
+- (void)saved:(NSURL *)url error:(NSError *)error {
+    if (error || !url) { self.rgFailed++; [self saveNext]; return; }
+    self.rgDone++;
+    ALAssetsGroup *album = self.rgAlbum;
+    if (!album) { [self saveNext]; return; }
+    __weak RGSaver *weakSelf = self;
+    [[RGAssetPicker library] assetForURL:url resultBlock:^(ALAsset *asset) {
+        if (asset) [album addAsset:asset];
+        [weakSelf saveNext];
+    } failureBlock:^(NSError *e) { [weakSelf saveNext]; }];
 }
 
 @end

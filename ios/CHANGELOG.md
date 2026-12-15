@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.13.1
+
+Saving to an album, editing media messages. (Needs server 1.13.1.)
+
+- Save Photo / Save Video (the menu, Select, the viewer, shared media)
+  also puts it in a "Telegram" album in Photos, made the first time.
+- Edit on a photo or video message (an album too) edits its caption
+  (which may be emptied). A tap on the strip replaces a photo or video
+  (Take Photo or Video / Choose Photo or Video); the pick shows in the
+  attachment row until the edit is sent. Telegram has no way to add
+  photos to an album already sent.
+
 ## 1.13.0
 
 Spoilers and replies. (Needs server 1.13.0.)
