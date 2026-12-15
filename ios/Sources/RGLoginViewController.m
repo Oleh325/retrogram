@@ -15,13 +15,15 @@
 @property (nonatomic, strong) UIImageView *rgQrView;   // 1.7.2: the QR code
 @property (nonatomic, strong) NSArray *rgQrRows;
 @property (nonatomic, assign) BOOL rgPolling;
+@property (nonatomic, assign) NSTimeInterval rgResendAt;   // 1.13.2: when the code may be sent again
+@property (nonatomic, strong) NSTimer *rgResendTimer;
 @end
 
 @implementation RGLoginViewController
 
 - (id)initWithState:(NSDictionary *)state {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
-        _rgState = state;
+        self.rgState = state;
     }
     return self;
 }
@@ -70,9 +72,31 @@
     if ([self isQr]) [self.view.window endEditing:YES];
 }
 
+- (void)setRgState:(NSDictionary *)state {
+    _rgState = state;
+    self.rgResendAt = [NSDate timeIntervalSinceReferenceDate] + [state[@"resendIn"] doubleValue];
+    [self.rgResendTimer invalidate];
+    self.rgResendTimer = nil;
+    if ([state[@"resendIn"] doubleValue] > 0 && [state[@"canResend"] boolValue]) {
+        self.rgResendTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(resendTick) userInfo:nil repeats:YES];
+    }
+}
+
+- (NSInteger)resendLeft {
+    return MAX(0, (NSInteger)ceil(self.rgResendAt - [NSDate timeIntervalSinceReferenceDate]));
+}
+
+- (void)resendTick {
+    if (![self isCode] || !self.isViewLoaded || [self.tableView numberOfSections] < 2) return;
+    if (![self resendLeft]) { [self.rgResendTimer invalidate]; self.rgResendTimer = nil; }
+    [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:1]] withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     self.rgPolling = NO;
+    [self.rgResendTimer invalidate];
+    self.rgResendTimer = nil;
 }
 
 - (void)setUpForState {
@@ -218,10 +242,15 @@
     }
     if ((indexPath.section == 1 && [self isCode]) || indexPath.section == 2) {
         // Resend the code another way.
-        cell.textLabel.text = indexPath.section == 2 ? @"Log in with QR Code" : @"Send the code another way";
+        NSString *next = self.rgState[@"nextVia"];
+        NSString *resend = [next isEqual:@"sms"] ? @"Send the code by SMS" : [next isEqual:@"call"] ? @"Call me with the code"
+            : [next isEqual:@"telegram"] ? @"Send the code to Telegram" : @"Send the code another way";
+        NSInteger left = indexPath.section == 1 ? [self resendLeft] : 0;
+        if (left) resend = [NSString stringWithFormat:@"%@ in %ld:%02ld", resend, (long)(left / 60), (long)(left % 60)];
+        cell.textLabel.text = indexPath.section == 2 ? @"Log in with QR Code" : resend;
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.textColor = [RGTheme dark] ? RGColor(0, 0x6fb0f0) : [UIColor colorWithRed:0.22 green:0.33 blue:0.53 alpha:1];
-        cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+        cell.textLabel.textColor = left ? [UIColor grayColor] : [RGTheme dark] ? RGColor(0, 0x6fb0f0) : [UIColor colorWithRed:0.22 green:0.33 blue:0.53 alpha:1];
+        cell.selectionStyle = left ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleBlue;
         return cell;
     }
     UITextField *f = indexPath.section == 1 ? self.rgServerField : self.rgField;
@@ -234,7 +263,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 1 && [self isCode]) [self send:@"/api/v1/login/resend" value:@""];
+    if (indexPath.section == 1 && [self isCode] && ![self resendLeft]) [self send:@"/api/v1/login/resend" value:@""];
     if (indexPath.section == 2 && [self isPhone]) {
         // (The keyboard closes first: going on while it did left it on
         // screen, 1.7.2.)

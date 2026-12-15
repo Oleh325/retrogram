@@ -296,6 +296,11 @@ function mediaPreview(msg) {
   if (!c) return null;
   const album = msg.media_album_id && msg.media_album_id !== '0';
   const caption = c.caption && c.caption.text ? c.caption.text : '';
+  // (1.13.2) Sent with a spoiler: only the blurry minithumbnail.
+  if ((c._ === 'messagePhoto' || c._ === 'messageVideo') && c.has_spoiler) {
+    const mini = c._ === 'messagePhoto' ? c.photo && c.photo.minithumbnail : c.video && c.video.minithumbnail;
+    return { mini: mini, file: null, spoiler: true, text: caption || (album ? 'Album' : c._ === 'messagePhoto' ? 'Photo' : 'Video') };
+  }
   if (c._ === 'messagePhoto' && c.photo) {
     const sizes = (c.photo.sizes || []).filter(function (s) { return s.photo; })
       .sort(function (a, b) { return a.width - b.width; });

@@ -49,6 +49,15 @@ function codeHint(state) {
   }
 }
 
+// 1.13.2: what the resend button does next.
+function resendLabel(next) {
+  const t = next ? next._ : '';
+  if (/Sms/.test(t)) return 'Send the code by SMS';
+  if (/Call/.test(t)) return 'Call me with the code';
+  if (/TelegramMessage/.test(t)) return 'Send the code to Telegram';
+  return 'Send the code another way';
+}
+
 function codeForm(csrf, error, state) {
   const phone = state.code_info ? state.code_info.phone_number : '';
   const canResend = state.code_info && state.code_info.next_type;
@@ -63,7 +72,7 @@ function codeForm(csrf, error, state) {
 ${canResend ? html`
 <form method="post" action="/tg/resend" class="panel subtle">
   ${csrfField(csrf)}
-  <input type="submit" class="button secondary" value="Send the code another way">
+  <input type="submit" class="button secondary" value="${resendLabel(state.code_info.next_type)}">
 </form>` : ''}`;
 }
 

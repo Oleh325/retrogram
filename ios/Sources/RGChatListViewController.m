@@ -22,6 +22,8 @@ static const NSInteger kFirst = 50;    // chats shown at first
 static const NSInteger kMore = 20;     // more per batch while scrolling
 static const NSTimeInterval kPoll = 3; // seconds between refreshes
 
+@class RGRecentSearches;
+
 @interface RGChatListViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) NSArray *rgChats;
 @property (nonatomic, strong) RGRowDrag *rgDrag;      // a pinned chat being moved (1.7.0)
@@ -53,6 +55,8 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, strong) UISearchDisplayController *rgSearch;
 @property (nonatomic, copy) NSString *rgQuery;
 @property (nonatomic, strong) NSArray *rgFoundChats;
+@property (nonatomic, strong) RGRecentSearches *rgRecent;   // 1.13.2
+@property (nonatomic, strong) NSDictionary *rgRecentHeld;
 @property (nonatomic, strong) NSMutableArray *rgFoundMessages;
 @property (nonatomic, copy) NSString *rgNext;            // offset of more message results
 @property (nonatomic, assign) BOOL rgSearching;            // loading more results
@@ -201,6 +205,159 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 @end
 
+// 1.13.2: chats opened from search, shown while the search box is
+// empty (UISearchDisplayController shows nothing then on iOS 6: this is a
+// table of our own over its dimmed part). Kept per account, 20 at most,
+// newest first; holding one removes it, Clear removes all.
+@interface RGRecentSearches : NSObject <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) NSMutableArray *chats;
+@property (nonatomic, copy) void (^picked)(NSDictionary *chat);
+@property (nonatomic, copy) void (^held)(NSDictionary *chat);
+@property (nonatomic, assign) NSInteger seq;
+@end
+
+@implementation RGRecentSearches
+
++ (NSString *)file {
+    return [[RGAccounts folder:@"Search" caches:NO] stringByAppendingPathComponent:@"recent.json"];
+}
+
++ (NSMutableArray *)kept {
+    NSData *d = [NSData dataWithContentsOfFile:[self file]];
+    id list = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+    NSMutableArray *out = [NSMutableArray array];
+    if ([list isKindOfClass:[NSArray class]]) for (id c in list) if ([c isKindOfClass:[NSDictionary class]] && [c[@"id"] isKindOfClass:[NSNumber class]]) [out addObject:c];
+    return out;
+}
+
++ (void)save:(NSArray *)chats {
+    NSData *d = [NSJSONSerialization dataWithJSONObject:chats options:0 error:NULL];
+    if (d) [d writeToFile:[self file] atomically:YES];
+}
+
+// A chat opened from search goes first.
++ (void)note:(NSDictionary *)chat {
+    if (![chat[@"id"] isKindOfClass:[NSNumber class]] || [chat[@"archive"] boolValue]) return;
+    NSMutableDictionary *c = [chat mutableCopy];
+    if (chat[@"msg"]) {
+        // (A message result: its chat, in the search look.)
+        NSString *sub = [chat[@"sub"] isKindOfClass:[NSString class]] ? chat[@"sub"] : @"";
+        [c addEntriesFromDictionary:@{ @"preview": sub, @"who": @"", @"label": @0, @"date": @0, @"out": @NO, @"unread": @0,
+            @"mentions": @0, @"reactions": @0, @"marked": @NO, @"pinned": @NO, @"topic": @"", @"compact": @YES }];
+        NSDictionary *emoji = [chat[@"emoji"] isKindOfClass:[NSDictionary class]] ? chat[@"emoji"] : nil;
+        c[@"emoji"] = @{ @"title": [emoji[@"title"] isKindOfClass:[NSArray class]] ? emoji[@"title"] : @[] };
+        [c removeObjectForKey:@"thumb"];
+    }
+    [c removeObjectsForKeys:@[@"match", @"msg", @"icon"]];
+    for (NSString *k in [c allKeys]) if ([c[k] isKindOfClass:[NSNull class]]) [c removeObjectForKey:k];
+    if (![NSJSONSerialization isValidJSONObject:c]) return;
+    NSMutableArray *list = [self kept];
+    for (NSDictionary *old in [list copy]) if ([old[@"id"] isEqual:c[@"id"]]) [list removeObject:old];
+    [list insertObject:c atIndex:0];
+    while (list.count > 20) [list removeLastObject];
+    [self save:list];
+}
+
+// The kept rows at once, then as the server has them now (last seen,
+// counts), kept again.
+- (void)reload {
+    NSMutableArray *list = [RGRecentSearches kept];
+    self.chats = list;
+    [self.table reloadData];
+    if (!list.count) return;
+    NSInteger seq = ++self.seq;
+    NSString *ids = [[list valueForKey:@"id"] componentsJoinedByString:@","];
+    __weak RGRecentSearches *weakSelf = self;
+    [[RGAPI shared] get:[@"/api/v1/search/recent?ids=" stringByAppendingString:ids] done:^(NSInteger status, id json, NSString *error) {
+        RGRecentSearches *me = weakSelf;
+        NSArray *rows = [json isKindOfClass:[NSDictionary class]] && [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : nil;
+        if (!me || seq != me.seq || !rows) return;
+        NSMutableArray *now = [RGRecentSearches kept];
+        for (NSUInteger i = 0; i < now.count; i++) {
+            for (NSDictionary *row in rows) {
+                if (![row isKindOfClass:[NSDictionary class]] || ![row[@"id"] isEqual:now[i][@"id"]]) continue;
+                NSMutableDictionary *c = [row mutableCopy];
+                for (NSString *k in [c allKeys]) if ([c[k] isKindOfClass:[NSNull class]]) [c removeObjectForKey:k];
+                if ([NSJSONSerialization isValidJSONObject:c]) now[i] = c;
+            }
+        }
+        [RGRecentSearches save:now];
+        me.chats = now;
+        [me.table reloadData];
+    }];
+}
+
+- (void)remove:(NSDictionary *)chat {
+    NSMutableArray *list = [RGRecentSearches kept];
+    for (NSDictionary *old in [list copy]) if ([old[@"id"] isEqual:chat[@"id"]]) [list removeObject:old];
+    [RGRecentSearches save:list];
+    [self reload];
+}
+
+- (void)clear {
+    [RGRecentSearches save:@[]];
+    [self reload];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.chats.count; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGChatCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chat"];
+    if (!cell) {
+        cell = [[RGChatCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chat"];
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowHeld:)];
+        [cell addGestureRecognizer:hold];
+    }
+    [cell showChat:self.chats[indexPath.row]];
+    return cell;
+}
+
+- (void)rowHeld:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *p = [self.table indexPathForCell:(UITableViewCell *)g.view];
+    if (p && p.row < (NSInteger)self.chats.count && self.held) self.held(self.chats[p.row]);
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row < (NSInteger)self.chats.count && self.picked) self.picked(self.chats[indexPath.row]);
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return self.chats.count ? 24 : 0; }
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    if (!self.chats.count) return nil;
+    CGFloat w = tableView.bounds.size.width;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 24)];
+    v.backgroundColor = RGColor(0xeef1f4, 0x151b21);
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, w - 90, 24)];
+    l.font = [UIFont boldSystemFontOfSize:14];
+    l.text = @"Recent";
+    l.textColor = RGColor(0x6d7884, 0x8b96a2);
+    l.backgroundColor = [UIColor clearColor];
+    [v addSubview:l];
+    UIButton *clear = [UIButton buttonWithType:UIButtonTypeCustom];
+    clear.frame = CGRectMake(w - 70, 0, 64, 24);
+    clear.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    clear.titleLabel.font = [UIFont systemFontOfSize:14];
+    clear.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    [clear setTitle:@"Clear" forState:UIControlStateNormal];
+    [clear setTitleColor:RGColor(0x2481cc, 0x6fb0f0) forState:UIControlStateNormal];
+    [clear addTarget:self action:@selector(clear) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:clear];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 23, w, 1)];
+    line.backgroundColor = RGColor(0xd9d9d9, 0x0b0f14);
+    [v addSubview:line];
+    return v;
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [scrollView.window endEditing:YES];
+}
+
+@end
+
 @implementation RGChatListViewController
 
 
@@ -335,6 +492,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    if (self.rgRecent) dispatch_async(dispatch_get_main_queue(), ^{ [self showRecent]; });
     [RGImages setFocus:@"list"];   // (1.4.4)
     [[RGMedia shared] setFocus:@"list"];
     [self refresh];
@@ -346,6 +504,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [RGSnow removeFrom:self.navigationController.navigationBar];   // (only over the list)
+    self.rgRecent.table.hidden = YES;   // (1.13.2: back when the list shows again)
     [self.rgTimer invalidate];
     self.rgTimer = nil;
 }
@@ -625,6 +784,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if ([self isResults:tableView] && (indexPath.section == kStatusSection || indexPath.section == kMoreSection)) return 48;
+    if ([self isResults:tableView] && indexPath.section == kChatsSection) return kRGSearchRowHeight;   // (1.13.2)
     return kRGChatRowHeight;
 }
 
@@ -697,6 +857,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         [self.navigationController pushViewController:[[RGChatListViewController alloc] initArchive:YES] animated:YES];
         return;
     }
+    // (1.13.2) A chat found goes into the recent searches.
+    if ([self isResults:tableView] && (indexPath.section == kChatsSection || indexPath.section == kMessagesSection)) [RGRecentSearches note:chat];
     // A message result opens the chat at it; a forum, its topics.
     if ([chat[@"msg"] longLongValue]) {
         RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat];
@@ -1025,7 +1187,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     UITableView *t = self.tableView;
     // Searching: only the bar (the tabs covered the first result), and the
     // results' table stays on top of the box.
-    BOOL searching = self.rgSearch.active;
+    // (1.13.2: with nothing typed the tabs stay, dimmed: hidden, they left
+    // an empty line.)
+    BOOL searching = self.rgSearch.active && self.rgQuery.length;
     self.rgTabs.hidden = searching;
     [box viewWithTag:77].hidden = searching;
     CGFloat h = searching ? 44 : self.tableView.tableHeaderView.bounds.size.height;
@@ -1037,7 +1201,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     else if (!bouncingAtEnd) self.rgReveal = MAX(0, MIN(h, self.rgReveal - d));
     CGFloat y = self.rgSearch.active ? 0 : MAX(0, offset - h + self.rgReveal);
     if (box.frame.origin.y != y || box.frame.size.height != h) box.frame = CGRectMake(0, y, t.bounds.size.width, h);
-    if (!searching) [t bringSubviewToFront:box];
+    if (!self.rgSearch.active) [t bringSubviewToFront:box];   // (1.13.2: under iOS's dimming while searching)
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1608,6 +1772,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if ([query isEqualToString:self.rgQuery ?: @""] && self.rgSearchState != 0) return NO;
     self.rgQuery = query;
     [self startSearch];
+    [self showRecent];
+    [self placeHeader];
     return YES;
 }
 
@@ -1629,6 +1795,55 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)searchDisplayControllerDidBeginSearch:(UISearchDisplayController *)controller {
     [self placeHeader];
+    [self showRecent];
+}
+
+// Recent searches while the box is empty, under the search bar.
+- (void)showRecent {
+    BOOL want = self.rgSearch.active && !self.rgQuery.length;
+    if (!want) { self.rgRecent.table.hidden = YES; return; }
+    UIView *host = self.navigationController.view ?: self.view;
+    UISearchBar *bar = self.rgSearch.searchBar;
+    CGFloat top = CGRectGetMaxY([bar convertRect:bar.bounds toView:host]);
+    if (!self.rgRecent) {
+        RGRecentSearches *r = [[RGRecentSearches alloc] init];
+        UITableView *t = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+        t.rowHeight = kRGSearchRowHeight;
+        t.backgroundColor = RGColor(0xffffff, 0x1b2128);
+        t.separatorColor = RGColor(0xd9d9d9, 0x2a323c);
+        t.dataSource = r;
+        t.delegate = r;
+        t.scrollsToTop = NO;
+        r.table = t;
+        __weak RGChatListViewController *weakSelf = self;
+        r.picked = ^(NSDictionary *chat) {
+            RGChatListViewController *me = weakSelf;
+            if (!me) return;
+            [RGRecentSearches note:chat];
+            [me.navigationController pushViewController:[RGChatViewController screenFor:chat] animated:YES];
+        };
+        r.held = ^(NSDictionary *chat) {
+            RGChatListViewController *me = weakSelf;
+            if (!me) return;
+            me.rgRecentHeld = chat;
+            [me sheet:nil actions:@[@[@"Remove from Recent", @"removeRecent"]] destructive:nil];
+        };
+        self.rgRecent = r;
+    }
+    UITableView *t = self.rgRecent.table;
+    [self.rgRecent reload];
+    t.frame = CGRectMake(0, top, host.bounds.size.width, host.bounds.size.height - top);
+    t.contentInset = UIEdgeInsetsMake(0, 0, 216, 0);   // (the keyboard)
+    t.scrollIndicatorInsets = t.contentInset;
+    t.hidden = !self.rgRecent.chats.count;
+    if (t.superview != host) [host addSubview:t];
+    [host bringSubviewToFront:t];
+}
+
+- (void)removeRecent {
+    if (self.rgRecentHeld) [self.rgRecent remove:self.rgRecentHeld];
+    self.rgRecentHeld = nil;
+    if (!self.rgRecent.chats.count) self.rgRecent.table.hidden = YES;
 }
 
 - (void)searchDisplayControllerDidEndSearch:(UISearchDisplayController *)controller {
@@ -1659,6 +1874,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)searchDisplayControllerWillEndSearch:(UISearchDisplayController *)controller {
+    [self.rgRecent.table removeFromSuperview];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runSearch) object:nil];
     self.rgSearchSeq++;
     self.rgQuery = nil;

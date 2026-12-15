@@ -73,6 +73,7 @@ function create(cfg, dir) {
 
   const events = new EventEmitter();
   let authState = { _: INIT_STATE };
+  let codeAt = 0;   // (1.13.2) when the code was sent: resending waits for its timeout
   let sawLoggingOut = false;
   let closed = false;
   const chats = new Map(); // id -> chat object (as TDLib sends it, patched by updates)
@@ -340,6 +341,7 @@ function create(cfg, dir) {
   function onUpdate(u) {
     switch (u._) {
       case 'updateAuthorizationState':
+        if (u.authorization_state._ === 'authorizationStateWaitCode') codeAt = Date.now();
         authState = u.authorization_state;
         if (authState._ === 'authorizationStateLoggingOut') sawLoggingOut = true;
         events.emit('auth', authState);
@@ -420,7 +422,15 @@ function create(cfg, dir) {
         if (u.info.name) topicNames.set(u.info.chat_id + ':' + u.info.forum_topic_id, u.info.name);
         break;
 
-      case 'updateForumTopic':
+      case 'updateForumTopic': {
+        // (1.13.2) The kept topic takes the new counts: it was asked again
+        // only every 30-60 s, so a topic's @ button came back after a jump.
+        const kept = topicCache.get(u.chat_id + ':' + u.forum_topic_id);
+        if (kept && kept.value) {
+          ['last_read_inbox_message_id', 'last_read_outbox_message_id', 'unread_mention_count', 'unread_reaction_count', 'is_pinned']
+            .forEach(function (k) { if (u[k] !== undefined) kept.value[k] = u[k]; });
+        }
+      }
         bumpMessages(u.chat_id);
         bumpTopic(u.chat_id, u.forum_topic_id);
         if (forumUnread.has(u.chat_id)) refreshForumUnread(u.chat_id);
@@ -834,6 +844,19 @@ function create(cfg, dir) {
     };
   }
 
+  // A person's profile photos, newest first (1.13.2: all of them, 100 a
+  // time, 500 at most; it stopped at 100).
+  async function allProfilePhotos(userId) {
+    const all = [];
+    for (let offset = 0; offset < 500; offset += 100) {
+      const r = await client.invoke({ _: 'getUserProfilePhotos', user_id: userId, offset: offset, limit: 100 });
+      const got = r.photos || [];
+      all.push.apply(all, got);
+      if (got.length < 100 || all.length >= (r.total_count || 0)) break;
+    }
+    return all;
+  }
+
   // Send options for a message scheduled for a unix time (0.9.5).
   function scheduleOptions(sendAt) {
     return { _: 'messageSendOptions', scheduling_state: { _: 'messageSchedulingStateSendAtDate', send_date: sendAt } };
@@ -1089,6 +1112,13 @@ function create(cfg, dir) {
       return authState;
     },
 
+    // Seconds until the code may be sent again (Telegram's timeout).
+    resendIn() {
+      const info = authState._ === 'authorizationStateWaitCode' && authState.code_info;
+      if (!info || !info.next_type) return 0;
+      return Math.max(0, Math.ceil((info.timeout || 0) - (Date.now() - codeAt) / 1000));
+    },
+
     isReady() {
       return authState._ === 'authorizationStateReady';
     },
@@ -1338,7 +1368,7 @@ function create(cfg, dir) {
     // full is the largest size (a TDLib file). Ids are strings (int64).
     async myProfilePhotos() {
       try {
-        const r = await client.invoke({ _: 'getUserProfilePhotos', user_id: myId, offset: 0, limit: 100 });
+        const r = { photos: await allProfilePhotos(myId) };
         return r.photos.map(function (p) {
           const sizes = (p.sizes || []).filter(function (s) { return s.photo; })
             .sort(function (a, b) { return a.width - b.width; });
@@ -1361,15 +1391,23 @@ function create(cfg, dir) {
       const current = chat.photo ? [{ full: chat.photo.big, small: chat.photo.small }] : [];
       try {
         if (chat.type && chat.type._ === 'chatTypePrivate') {
-          const r = await client.invoke({ _: 'getUserProfilePhotos', user_id: chat.type.user_id, offset: 0, limit: 100 });
-          const list = r.photos.map(pick).filter(Boolean);
+          const list = (await allProfilePhotos(chat.type.user_id)).map(pick).filter(Boolean);
           return list.length ? list : current;
         }
-        const r = await client.invoke({
-          _: 'searchChatMessages', chat_id: chat.id, query: '', from_message_id: 0, offset: 0, limit: 100,
-          filter: { _: 'searchMessagesFilterChatPhoto' }
-        });
-        const list = (r.messages || []).map(function (m) {
+        // (1.13.2: all of them, 100 a time, 500 at most.)
+        const messages = [];
+        let from = 0;
+        for (let i = 0; i < 5; i++) {
+          const r = await client.invoke({
+            _: 'searchChatMessages', chat_id: chat.id, query: '', from_message_id: from, offset: 0, limit: 100,
+            filter: { _: 'searchMessagesFilterChatPhoto' }
+          });
+          const got = r.messages || [];
+          got.forEach(function (m) { if (!messages.length || m.id < messages[messages.length - 1].id) messages.push(m); });
+          if (got.length < 100 || !r.next_from_message_id) break;
+          from = r.next_from_message_id;
+        }
+        const list = messages.map(function (m) {
           return m.content && m.content._ === 'messageChatChangePhoto' ? pick(m.content.photo) : null;
         }).filter(Boolean);
         return list.length ? list : current;
@@ -1895,6 +1933,13 @@ function create(cfg, dir) {
 
     // (1.4.3: kept until the topic changes, at most a minute: every
     // request in a topic asks for it.)
+    // A topic's unread mentions / reactions as we now know them (1.13.2:
+    // what's left after a jump, before Telegram's update says so).
+    setTopicUnread(chatId, topicId, field, count) {
+      const kept = topicCache.get(chatId + ':' + topicId);
+      if (kept && kept.value) kept.value[field] = Math.max(0, count);
+    },
+
     async forumTopic(chatId, topicId) {
       const key = chatId + ':' + topicId;
       const hit = topicCache.get(key);
@@ -3163,6 +3208,31 @@ function create(cfg, dir) {
     // ---- the chat header's second line ----
 
     // "typing...", "online", "last seen ...", "12 members", "300 subscribers", or ''.
+    // What Telegram's search shows under a chat's name (1.13.2): a
+    // public group's / channel's @name with its count, "bot", else last
+    // seen / the member count (no typing).
+    searchSubtitle(chat) {
+      const t = chat.type || {};
+      if (t._ === 'chatTypePrivate') {
+        if (this.isSavedMessages(chat)) return '';
+        const u = users.get(t.user_id);
+        if (!u || u.deleted) return '';
+        if (u.isBot) return u.username ? '@' + u.username + ', bot' : 'bot';
+        return statusText(u.status);
+      }
+      if (t._ === 'chatTypeSupergroup') {
+        const sg = supergroups.get(t.supergroup_id);
+        if (!sg) return '';
+        const count = sg.members ? plural(sg.members, t.is_channel ? 'subscriber' : 'member') : (t.is_channel ? 'channel' : 'group');
+        return sg.username ? '@' + sg.username + ', ' + count : count;
+      }
+      if (t._ === 'chatTypeBasicGroup') {
+        const bg = basicGroups.get(t.basic_group_id);
+        return bg && bg.members ? plural(bg.members, 'member') : 'group';
+      }
+      return '';
+    },
+
     chatSubtitle(chat) {
       const now = Date.now();
       const acts = chatActions.get(chat.id);

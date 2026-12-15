@@ -164,6 +164,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 @property (nonatomic, strong) UIView *rgTopBar;   // dark, behind the counter and info
 @property (nonatomic, strong) UITapGestureRecognizer *rgSingleTap;
 @property (nonatomic, assign) BOOL rgStatusWasHidden;
+@property (nonatomic, assign) BOOL rgWraps;   // 1.13.2: a set list goes round (past the first: the last)
 @end
 
 @implementation RGPhotoViewer
@@ -196,6 +197,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
         _rgIndex = MAX(0, MIN(index, (NSInteger)list.count - 1));
         _rgPages = [NSMutableDictionary dictionary];
         _rgOlderDone = _rgNewerDone = YES;
+        _rgWraps = list.count > 1;
         self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
         self.wantsFullScreenLayout = YES;
     }
@@ -433,6 +435,30 @@ static const CGFloat kGap = 20;   // between pages while swiping
     if (old.zoomScale > 1.01) [old setZoomScale:1 animated:NO];
     self.rgIndex = i;
     [self showAround];
+}
+
+// Let go past either end of a set list: round to the other end, sliding
+// in from the side the finger went.
+- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
+    if (scrollView != self.rgScroll || !self.rgWraps) return;
+    CGFloat w = [self pageWidth], x = scrollView.contentOffset.x, last = w * (self.rgItems.count - 1);
+    NSInteger to = -1;
+    if (self.rgIndex == 0 && x < -w * 0.12) to = self.rgItems.count - 1;
+    else if (self.rgIndex == (NSInteger)self.rgItems.count - 1 && x > last + w * 0.12) to = 0;
+    if (to < 0) return;
+    *target = scrollView.contentOffset;
+    BOOL toLast = to > 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        RGZoomPage *old = self.rgPages[self.rgItems[self.rgIndex][@"id"]];
+        if (old.zoomScale > 1.01) [old setZoomScale:1 animated:NO];
+        CATransition *slide = [CATransition animation];
+        slide.type = kCATransitionPush;
+        slide.subtype = toLast ? kCATransitionFromLeft : kCATransitionFromRight;
+        slide.duration = 0.25;
+        [self.view.layer addAnimation:slide forKey:@"rgWrap"];
+        self.rgIndex = to;
+        [self layoutPages];
+    });
 }
 
 - (void)close {

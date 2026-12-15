@@ -346,9 +346,13 @@ function apiState(req, tg) {
   if (state._ === 'authorizationStateWaitCode' && state.code_info) {
     out.phone = state.code_info.phone_number || '';
     const t = state.code_info.type ? state.code_info.type._ : '';
-    out.codeVia = /TelegramMessage/.test(t) ? 'telegram' : /Sms/.test(t) ? 'sms' : /Call/.test(t) ? 'call' : 'other';
+    out.codeVia = codeVia(state.code_info.type);
     out.codeLength = (state.code_info.type && state.code_info.type.length) || 0;
     out.canResend = !!state.code_info.next_type;
+    // 1.13.2: how it would come next (the button says "by SMS" / "call
+    // me"), and how many seconds until Telegram allows it.
+    out.nextVia = codeVia(state.code_info.next_type);
+    out.resendIn = tg.resendIn();
   }
   if (state._ === 'authorizationStateWaitPassword') out.hint = state.password_hint || '';
   // 1.7.2: the QR code as rows of 0 / 1 (the app draws it: iOS 6 can't
@@ -519,9 +523,35 @@ app.get('/api/v1/search', async function (req, res) {
     row.match = query;
     row.out = false;
     row.pinned = false;
+    // 1.13.2: the chat's search line, for the recent searches.
+    row.sub = tg.searchSubtitle(chat);
     return row;
   }).filter(Boolean);
-  res.json({ chats: chats.map(function (c) { return apiChat(tg, c); }), messages: messages, next: found.nextOffset || '' });
+  res.json({ chats: chats.map(function (c) { return apiSearchChat(tg, c); }), messages: messages, next: found.nextOffset || '' });
+});
+
+// 1.13.2: a chat as search shows it (Telegram's look): the name and its
+// search line (last seen, members, @name), no date, ticks or badges.
+function apiSearchChat(tg, chat) {
+  const row = apiChat(tg, chat);
+  const sub = tg.searchSubtitle(chat);
+  Object.assign(row, {
+    preview: sub, sub: sub, who: '', label: 0, topic: '', thumb: null, draft: null, date: 0, out: false, read: false,
+    marked: false, unread: 0, mentions: 0, reactions: 0, pinned: false, lastRead: 0,
+    compact: true   // (the app's short search row)
+  });
+  row.emoji = { title: row.emoji ? row.emoji.title : [], who: [], preview: [], draft: [] };
+  return row;
+}
+
+// The recent searches' chats as search shows them now (?ids=, at most
+// 20; chats this session doesn't know are left out).
+app.get('/api/v1/search/recent', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  res.set('Cache-Control', 'no-store');
+  const ids = idList(req.query.ids).slice(0, 20);
+  res.json({ chats: ids.map(function (id) { return tg.getChat(id); }).filter(Boolean).map(function (c) { return apiSearchChat(tg, c); }) });
 });
 
 // The message's text around the first match (like the website's snippet),
@@ -762,10 +792,22 @@ app.get('/api/v1/forward-targets', async function (req, res) {
   res.set('Cache-Control', 'no-store');
   // ?q= (1.6.1): chats by name (Telegram's search: also archived ones and
   // chats not loaded yet).
+  // 1.13.2: ?folder=<id> / ?list=archive as for the chat list, whose
+  // folders come along (the picker's tabs).
   const q = String(req.query.q || '').trim().slice(0, 64);
-  const list = q ? await tg.searchChats(q, 50).catch(function () { return []; }) : tg.getMainChats(CHAT_LIMIT);
+  const which = chatListOf(req.query, tg);
+  let list;
+  if (q) list = await tg.searchChats(q, 50).catch(function () { return []; });
+  else if (which.key === 'chatListMain') list = tg.getMainChats(CHAT_LIMIT);
+  else {
+    await tg.ensureChats(CHAT_LIMIT, which.key).catch(function () {});
+    list = tg.getChats(CHAT_LIMIT, which.key);
+  }
   const targets = list.filter(function (c) { return tg.canPostTo(c); });
-  res.json({ chats: targets.map(function (c) { return apiChat(tg, c); }) });
+  res.json({
+    chats: targets.map(function (c) { return apiChat(tg, c); }),
+    folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name }; })
+  });
 });
 
 // (1.1.16) Also at most 30 an hour in all: each request without a cookie
@@ -818,6 +860,13 @@ async function apiClient(req, res) {
 // there), else the id.
 // 1.13.0: reply_chat = the message is in another chat (Reply in Another
 // Chat): { id, chat[, quote, pos] }; Telegram checks it may be replied to.
+// A code's way: telegram / sms / call / other ('' = none).
+function codeVia(type) {
+  const t = type ? type._ : '';
+  if (!t) return '';
+  return /TelegramMessage/.test(t) ? 'telegram' : /Sms/.test(t) ? 'sms' : /Call/.test(t) ? 'call' : 'other';
+}
+
 async function replyOf(tg, chat, body) {
   const id = parseId(String(body.reply_to || '')) || 0;
   const quote = String(body.quote || '').slice(0, 1024);
@@ -4544,9 +4593,15 @@ app.get(['/chat/:id/mention', '/chat/:id/reaction', '/api/v1/chat/:id/mention', 
   const ids = /\/reaction$/.test(req.path) ? await tg.unreadReactions(chat.id, topic) : await tg.unreadMentions(chat.id, topic);
   const next = ids.filter(function (m) { return m > after; });
   const mid = next.length ? next[0] : ids[0];
-  if (!mid) return res.status(204).end();
+  const field = /\/reaction$/.test(req.path) ? 'unread_reaction_count' : 'unread_mention_count';
+  if (!mid) {
+    if (topic) tg.setTopicUnread(chat.id, topic, field, 0);
+    return res.status(204).end();
+  }
   tg.markRead(chat.id, [mid], thread);
-  res.json({ id: mid, left: (next.length || ids.length) - 1 });
+  const left = (next.length || ids.length) - 1;
+  if (topic) tg.setTopicUnread(chat.id, topic, field, ids.length - 1);
+  res.json({ id: mid, left: left });
 });
 
 // Messages that came into view on the page (unread mentions of us): marks

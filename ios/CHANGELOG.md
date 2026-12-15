@@ -3,6 +3,31 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.13.2
+
+Login, chat picking and fixes. (Needs server 1.13.2.)
+
+- The code screen says how the code would come next ("Send the code by
+  SMS", "Call me with the code") and counts down Telegram's wait.
+- Forward to... has the folder tabs.
+- Recent searches: chats opened from search (also from a message found)
+  show while the search box is empty (hold one: Remove from Recent;
+  Clear).
+- Search's chats (and Recent) show what Telegram's search does under the
+  name: last seen, "bot", the member count, a public group's or
+  channel's @name with its count, on one line in a shorter row with a
+  smaller picture.
+- In Forward to..., the search bar and folder tabs stay at the top.
+- A photo or video sent with a spoiler shows only blurred in the chat
+  list.
+- A topic's @ / heart button no longer comes back after a jump.
+- All of a person's profile photos (it stopped at 100); swiping past the
+  first goes round to the last (and past the last to the first).
+- A tap on a text spoiler reveals all of the message's; they're covered
+  again once the chat is left.
+- Replacing a photo of an album while editing: the album's pictures to
+  tap, not a list of numbers.
+
 ## 1.13.1
 
 Saving to an album, editing media messages. (Needs server 1.13.1.)

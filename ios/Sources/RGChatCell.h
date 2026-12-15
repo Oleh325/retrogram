@@ -5,6 +5,7 @@
 // shadows or transparency (scrolling on the 4S).
 // A chat row's height.
 #define kRGChatRowHeight 72
+#define kRGSearchRowHeight 56   // 1.13.2: search's chats (`compact` rows): a smaller picture, one line
 
 @interface RGChatCell : UITableViewCell
 - (void)showChat:(NSDictionary *)chat;

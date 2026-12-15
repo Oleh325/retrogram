@@ -3752,6 +3752,11 @@
       for (var n = node; n && n !== document; n = n.parentNode) {
         // A spoiler: the first tap reveals it.
         if (n.classList && n.classList.contains('spoiler') && !n.classList.contains('revealed')) {
+          // (1.13.2) All of the message's text spoilers at once.
+          var msg = n;
+          while (msg && msg !== document && !(msg.classList && msg.classList.contains('msg'))) msg = msg.parentNode;
+          var all = msg && msg !== document ? msg.querySelectorAll('span.spoiler') : [n];
+          for (var k = 0; k < all.length; k++) all[k].classList.add('revealed');
           n.classList.add('revealed');
           e.preventDefault();
           return;

@@ -20,6 +20,7 @@
 @property (nonatomic, strong) UIButton *rgMention;
 @property (nonatomic, strong) UIButton *rgHeart;      // new reactions (0.7.5)
 @property (nonatomic, assign) BOOL rgNoAvatar;        // a topic row (0.7.5)
+@property (nonatomic, assign) BOOL rgCompact;         // 1.13.2: a search row (Telegram's look)
 @property (nonatomic, strong) UIImageView *rgMute;   // after the name of a muted chat
 @property (nonatomic, strong) UIImageView *rgPin;    // pinned, nothing unread
 @property (nonatomic, assign) BOOL rgClear;          // labels see-through (row blue)
@@ -368,6 +369,7 @@ static NSArray *rangesFor(id given, NSString *text) {
     self.rgHeart.hidden = [chat[@"reactions"] integerValue] <= 0;
     // Topics have no picture (0.7.5): the text starts at the left.
     self.rgNoAvatar = [chat[@"noAvatar"] boolValue];
+    self.rgCompact = [chat[@"compact"] boolValue];
     self.rgAvatar.hidden = self.rgNoAvatar;
     if (self.rgNoAvatar) self.rgOnlineDot.hidden = YES;
     self.rgPin.hidden = !(unread <= 0 && !marked && [chat[@"pinned"] boolValue]);
@@ -418,14 +420,15 @@ static NSArray *rangesFor(id given, NSString *text) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.contentView.bounds.size.width;
-    CGFloat left = self.rgNoAvatar ? 14 : 72;
     // (1.6.2 tried shorter rows with one line of preview, like Telegram's:
-    // they looked worse, so two lines, top-aligned, as before.)
-    BOOL compact = NO;
-    CGFloat dy = compact ? 2 : 0;          // (the name line a bit lower)
-    CGFloat lineY = compact ? 33 : 38;     // the preview's line / the badges
-    self.rgAvatar.frame = CGRectMake(8, compact ? 5 : 9, 54, 54);
-    self.rgOnlineDot.frame = CGRectMake(48, compact ? 44 : 48, 14, 14);
+    // they looked worse, so two lines, top-aligned, as before. 1.13.2:
+    // search's chats are short rows: a 42 pt picture, one line of status.)
+    BOOL compact = self.rgCompact;
+    CGFloat left = self.rgNoAvatar ? 14 : compact ? 60 : 72;
+    CGFloat dy = 0;
+    CGFloat lineY = compact ? 29 : 38;     // the preview's line / the badges
+    self.rgAvatar.frame = compact ? CGRectMake(8, 7, 42, 42) : CGRectMake(8, 9, 54, 54);
+    self.rgOnlineDot.frame = compact ? CGRectMake(38, 37, 12, 12) : CGRectMake(48, 48, 14, 14);
     CGSize timeSize = [self.rgTime.text sizeWithFont:self.rgTime.font];
     self.rgTime.frame = CGRectMake(w - 8 - timeSize.width, 9 + dy, timeSize.width, 18);
     CGSize tickSize = self.rgTicks.image ? self.rgTicks.image.size : CGSizeZero;
@@ -458,7 +461,7 @@ static NSArray *rangesFor(id given, NSString *text) {
         right -= 24;
     }
     CGFloat pw = right - left - 4;
-    CGFloat py = compact ? lineY + 1 : 29;
+    CGFloat py = compact ? lineY : 29;
     self.rgPreview.lines = compact ? 1 : 2;
     self.rgPreview.frame = CGRectMake(left, py, pw, compact ? 18 : 36);
     CGRect gap = self.rgThumb.hidden ? CGRectNull : [self.rgPreview gapRect];

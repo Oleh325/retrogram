@@ -1254,6 +1254,27 @@ their own session.
   `editText`, which edits a caption (`editMessageCaption`, empty allowed)
   for non-text messages; "not modified" after a swap is fine. TDLib can't
   add items to a sent album.
+- **1.13.2:** `updateForumTopic`'s counts and reads are copied into the
+  kept topic (`topicCache`), and `/mention` / `/reaction` set what's left
+  (`tg.setTopicUnread`). `allProfilePhotos` (500 at most) and paged
+  `searchMessagesFilterChatPhoto`; `RGPhotoViewer` `rgWraps` (set lists:
+  past an end, `scrollViewWillEndDragging` slides round). RGTextView's tap
+  reveals every `RGSpoiler` of the text; leaving a chat empties its rows'
+  `revealed`; the website reveals all `span.spoiler` of the `li.msg`.
+  `RGSwapChooser` (the edited album's tiles by `photo.msg`). Login state
+  `nextVia` / `resendIn` (`tg.resendIn`, `codeAt`; `codeVia()` in
+  server.js; the app's `rgResendAt` countdown, `resendLabel` on the
+  website). `/api/v1/forward-targets?folder=|list=` + `folders`
+  (RGForwardViewController tabs, `rgLists`). `RGRecentSearches` (in
+  RGChatListViewController.m: `Search/recent.json` per account, 20,
+  `note:` from a found chat; its own table over the dimmed area while the
+  box is empty: iOS 6's search controller shows no table then; message
+  results' chats too, by their `sub`; refreshed by `/api/v1/search/recent?ids=`).
+  Search chat rows are `apiSearchChat` (`tg.searchSubtitle`: @name +
+  count, bot, last seen; no date / badges; `compact`: RGChatCell's
+  `rgCompact` row, `kRGSearchRowHeight` 56, a 42 pt picture, one line). The forward picker's header
+  floats over a spacer (`placeHead`). `mediaPreview` gives a spoiler's
+  minithumbnail only. The list's tabs stay while the search box is empty.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -607,7 +607,11 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     NSDictionary *attrs = [self.text attributesAtIndex:i effectiveRange:NULL];
     NSNumber *spoiler = attrs[RGSpoiler];
     if (spoiler && ![self.revealed containsObject:spoiler]) {
-        [self.revealed addObject:spoiler];
+        // (1.13.2) All of the message's spoilers at once, like Telegram.
+        NSMutableSet *revealed = self.revealed;
+        [self.text enumerateAttribute:RGSpoiler inRange:NSMakeRange(0, self.text.length) options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+            if (value) [revealed addObject:value];
+        }];
         [self setNeedsDisplay];
         return;
     }

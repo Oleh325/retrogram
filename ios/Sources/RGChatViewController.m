@@ -167,7 +167,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // 1.13.0: the reply / forward strip's options.
 @property (nonatomic, strong) NSDictionary *rgEditMedia;    // 1.13.1: editing a media message: { id, text, entities, swappable }
 @property (nonatomic, assign) long long rgSwapTarget;       // the photo / video the next pick replaces
-@property (nonatomic, strong) NSDictionary *rgSwapTitles;   // the strip sheet's "Replace ..." -> message id
+@property (nonatomic, strong) NSArray *rgEditPhotos;        // the edited message's photos (album items, with msg)
 @property (nonatomic, strong) NSDictionary *rgJumpQuote;    // 1.13.0: { id, text, pos }: lit up when the jump gets there
 @property (nonatomic, strong) NSDictionary *rgReplyMsg;     // what the reply is to (its text for Select Quote)
 @property (nonatomic, strong) NSNumber *rgReplyElsewhere;   // may be replied to in another chat (nil: not asked yet)
@@ -271,6 +271,107 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // jumping to a message that isn't loaded yet: older batches until it is
 @property (nonatomic, assign) long long rgJumpTarget;
 @property (nonatomic, assign) NSInteger rgJumpTries;
+@end
+
+// 1.13.2: which of an edited album's photos / videos to replace, as
+// pictures (a list of "Replace Photo 7" was no way to tell them apart):
+// a panel from the bottom over the dimmed screen, 4 a row, Cancel.
+@interface RGSwapChooser : UIView
+@property (nonatomic, copy) void (^picked)(long long messageId);
+@property (nonatomic, strong) UIView *rgPanel;
+@property (nonatomic, strong) NSArray *rgIds;
+@end
+
+@implementation RGSwapChooser
+
++ (void)showIn:(UIView *)host items:(NSArray *)items picked:(void (^)(long long messageId))picked {
+    RGSwapChooser *c = [[RGSwapChooser alloc] initWithFrame:host.bounds];
+    c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    c.picked = picked;
+    c.backgroundColor = [UIColor colorWithWhite:0 alpha:0.4];
+    CGFloat w = host.bounds.size.width, side = floorf((w - 20 - 3 * 6) / 4);
+    NSInteger rows = (items.count + 3) / 4;
+    CGFloat h = 40 + rows * (side + 6) + 6 + 54;
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, host.bounds.size.height - h, w, h)];
+    panel.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleWidth;
+    panel.backgroundColor = RGColor(0xf4f4f4, 0x1e252d);
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 10, w - 20, 20)];
+    title.text = @"Tap the one to replace";
+    title.textAlignment = NSTextAlignmentCenter;
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = RGColor(0x4d4d4d, 0xaab3bc);
+    title.backgroundColor = [UIColor clearColor];
+    [panel addSubview:title];
+    NSMutableArray *ids = [NSMutableArray array];
+    [items enumerateObjectsUsingBlock:^(NSDictionary *it, NSUInteger i, BOOL *stop) {
+        CGRect f = CGRectMake(10 + (i % 4) * (side + 6), 40 + (i / 4) * (side + 6), side, side);
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = f;
+        b.tag = i;
+        b.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.3];
+        b.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        b.clipsToBounds = YES;
+        NSDictionary *photo = it[@"photo"];
+        NSString *mini = [photo[@"mini"] isKindOfClass:[NSString class]] ? photo[@"mini"] : nil;
+        if (mini.length) [b setImage:[RGImages mini:mini size:f.size corners:UIEdgeInsetsZero] forState:UIControlStateNormal];
+        NSString *src = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : nil;
+        if (src.length) {
+            __weak UIButton *weakB = b;
+            [RGImages photo:src size:f.size corners:UIEdgeInsetsZero done:^(UIImage *image) {
+                if (image) [weakB setImage:image forState:UIControlStateNormal];
+            }];
+        }
+        if ([it[@"video"] boolValue]) {
+            UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(4, side - 20, 26, 16)];
+            v.text = @"▶";
+            v.font = [UIFont systemFontOfSize:11];
+            v.textAlignment = NSTextAlignmentCenter;
+            v.textColor = [UIColor whiteColor];
+            v.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+            v.layer.cornerRadius = 4;
+            v.userInteractionEnabled = NO;
+            [b addSubview:v];
+        }
+        [b addTarget:c action:@selector(tilePicked:) forControlEvents:UIControlEventTouchUpInside];
+        [panel addSubview:b];
+        [ids addObject:it[@"id"] ?: @0];
+    }];
+    c.rgIds = ids;
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    cancel.frame = CGRectMake(10, h - 50, w - 20, 42);
+    cancel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [cancel addTarget:c action:@selector(dismiss) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:cancel];
+    [c addSubview:panel];
+    c.rgPanel = panel;
+    [host addSubview:c];
+    c.alpha = 0;
+    panel.transform = CGAffineTransformMakeTranslation(0, h);
+    [UIView animateWithDuration:0.25 animations:^{ c.alpha = 1; panel.transform = CGAffineTransformIdentity; }];
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    // (A tap on the dimmed part: Cancel.)
+    if (!CGRectContainsPoint(self.rgPanel.frame, [[touches anyObject] locationInView:self])) [self dismiss];
+}
+
+- (void)tilePicked:(UIButton *)b {
+    long long mid = b.tag < (NSInteger)self.rgIds.count ? [self.rgIds[b.tag] longLongValue] : 0;
+    void (^picked)(long long) = self.picked;
+    [self dismiss];
+    if (mid && picked) picked(mid);
+}
+
+- (void)dismiss {
+    self.picked = nil;
+    [UIView animateWithDuration:0.2 animations:^{
+        self.alpha = 0;
+        self.rgPanel.transform = CGAffineTransformMakeTranslation(0, self.rgPanel.bounds.size.height);
+    } completion:^(BOOL done) { [self removeFromSuperview]; }];
+}
+
 @end
 
 @implementation RGChatViewController
@@ -1246,7 +1347,11 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     // (1.13.0) Leaving the chat (not a screen over it): its spoilers cover up again.
-    if (self.isMovingFromParentViewController || ![self.navigationController.viewControllers containsObject:self]) [RGPhotoTile coverSpoilers];
+    if (self.isMovingFromParentViewController || ![self.navigationController.viewControllers containsObject:self]) {
+        [RGPhotoTile coverSpoilers];
+        // (1.13.2) Text spoilers too (rows are kept for the next visit).
+        for (NSDictionary *row in self.rgRows) [(NSMutableSet *)row[@"revealed"] removeAllObjects];
+    }
     // Only what viewWillAppear adds (1.4.3): the outbox's notifications
     // (from init) must stay, else after the photo picker (which makes this
     // screen disappear) an attachment's progress and "ready" never came,
@@ -4329,19 +4434,23 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     } else if ([self.rgMode isEqualToString:@"edit"] && self.rgEditMedia) {
         // (1.13.1) Which photo / video to replace.
         NSArray *items = [self.rgEditMedia[@"swappable"] isKindOfClass:[NSArray class]] ? self.rgEditMedia[@"swappable"] : @[];
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-        sheet.tag = kStripSheet;
-        NSMutableDictionary *titles = [NSMutableDictionary dictionary];
-        [items enumerateObjectsUsingBlock:^(NSDictionary *it, NSUInteger i, BOOL *stop) {
-            NSString *kind = [it[@"video"] boolValue] ? @"Video" : @"Photo";
-            NSString *t = items.count == 1 ? [@"Replace " stringByAppendingString:kind] : [NSString stringWithFormat:@"Replace %@ %lu", kind, (unsigned long)i + 1];
-            titles[t] = it[@"id"];
-            [sheet addButtonWithTitle:t];
+        if (!items.count) return;
+        [self.rgInput resignFirstResponder];
+        if (items.count == 1) { self.rgSwapTarget = [items[0][@"id"] longLongValue]; [self attachTapped]; return; }
+        // (1.13.2) The pictures to choose from (in the album's order).
+        NSMutableArray *shown = [NSMutableArray array];
+        for (NSDictionary *it in items) {
+            NSDictionary *photo = nil;
+            for (NSDictionary *p in self.rgEditPhotos) if ([p[@"msg"] longLongValue] == [it[@"id"] longLongValue]) photo = p;
+            [shown addObject:@{ @"id": it[@"id"] ?: @0, @"video": it[@"video"] ?: @NO, @"photo": photo ?: @{} }];
+        }
+        __weak RGChatViewController *weakSelf = self;
+        [RGSwapChooser showIn:(self.navigationController.view ?: self.view) items:shown picked:^(long long mid) {
+            RGChatViewController *me = weakSelf;
+            if (!me || ![me.rgMode isEqualToString:@"edit"]) return;
+            me.rgSwapTarget = mid;
+            [me attachTapped];
         }];
-        self.rgSwapTitles = titles;
-        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Edit"];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
-        [sheet showInView:self.view];
     } else if ([self.rgMode isEqualToString:@"forward"]) {
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kStripSheet;
@@ -4355,11 +4464,6 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)stripOption:(NSString *)title {
     if ([title isEqualToString:@"Cancel Reply"] || [title isEqualToString:@"Cancel Forward"] || [title isEqualToString:@"Cancel Edit"]) { [self setMode:nil]; return; }
-    if (self.rgSwapTitles[title]) {
-        self.rgSwapTarget = [self.rgSwapTitles[title] longLongValue];
-        [self attachTapped];
-        return;
-    }
     if ([title isEqualToString:@"Select Quote"] || [title isEqualToString:@"Change Quote"]) {
         __weak RGChatViewController *weakSelf = self;
         RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:[self replyText] picked:^(NSString *quote, NSUInteger position) {
@@ -4457,6 +4561,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     mm[@"_entities"] = [em[@"entities"] isKindOfClass:[NSArray class]] ? em[@"entities"] : @[];
     [self startEdit:mm text:[em[@"text"] isKindOfClass:[NSString class]] ? em[@"text"] : @""];
     self.rgEditMedia = em;
+    self.rgEditPhotos = [m[@"albumItems"] isKindOfClass:[NSArray class]] ? m[@"albumItems"]
+        : [m[@"photo"] isKindOfClass:[NSDictionary class]] ? @[m[@"photo"]] : @[];
     NSArray *items = [em[@"swappable"] isKindOfClass:[NSArray class]] ? em[@"swappable"] : @[];
     self.rgStripTitle.text = items.count ? @"Edit \u00b7 tap here to replace media" : @"Edit caption";
     [self updateSendLook];
