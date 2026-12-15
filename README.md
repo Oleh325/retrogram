@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.12.1**
+**Current version: 1.13.0**
 
 ## Features
 
@@ -374,6 +374,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.13.0 | Spoilers and replies: photos and videos sent with a spoiler stay covered until a tap (app and website); a tap on the reply strip offers Select Quote and Reply in Another Chat, on the forward strip Hide Sender's Name and Change Recipient; a tap on a reply's quote lights up the quoted words; replies to another chat's message show their quote (app) |
 | 1.12.1 | Simpler pinned and scheduled lists (just the bubbles; a tap opens Go to Message / Unpin or Send Now / Delete), recording closes the keyboard, pinch to zoom while recording a video message (app; the server applies the zoom) |
 | 1.12.0 | Recording and link previews: voice and video messages recorded in the app (hold the mic; a tap switches to video; slide left to cancel, up to lock); link previews under messages (app and website); several files sent as one group, shown as one message, or one by one ("..." > Send Separately); the fire heart in the quick reaction list |
 | 1.11.0 | Sending, better: a picked photo can be cropped and drawn on before sending, photos and videos hidden with a spoiler or sent as files (uncompressed, under their own names); Reply with Quote (select the piece; replies quoting a piece show it in quotes); holding a reaction shows who reacted, and small counts show their pictures; unsent messages get a red ! |

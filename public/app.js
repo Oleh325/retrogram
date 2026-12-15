@@ -866,6 +866,9 @@
   // Loads a photo and shows it as the tile's background, cropped to fit
   // (iOS 6 has no object-fit, and an <img> would be stretched).
   function showPhoto(el) {
+    if (el.classList.contains('spoiler')) {
+      return;   // (1.13.0: not before a tap reveals it)
+    }
     var src = el.getAttribute('data-src');
     if (el.getAttribute('data-shown') || !src) {
       return;
@@ -937,7 +940,50 @@
   }
 
   // After scrolling or a change to the list: what's in view now.
+  // 1.13.0: photos and videos sent with a spoiler are covered until a tap
+  // (which only reveals: the next one opens or plays). Revealed ones stay
+  // revealed through refreshes (by message / media).
+  var revealedSpoilers = {};
+
+  function spoilerKey(el) {
+    return el.getAttribute('data-media') || el.getAttribute('data-msg') || el.getAttribute('data-src') || '';
+  }
+
+  function unspoil(el) {
+    el.classList.remove('spoiler');
+    var cover = el.querySelector('.sp-cover');
+    if (cover) {
+      cover.parentNode.removeChild(cover);
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    for (var n = e.target; n && n !== document; n = n.parentNode) {
+      if (n.classList && n.classList.contains('spoiler')) {
+        e.preventDefault();
+        e.stopPropagation();
+        revealedSpoilers[spoilerKey(n)] = true;
+        unspoil(n);
+        if (n.classList.contains('photo') && !n.getAttribute('data-media')) {
+          showPhoto(n);
+        } else {
+          refreshMedia();
+        }
+        return;
+      }
+    }
+  }, true);
+
+  function restoreSpoilers() {
+    Array.prototype.forEach.call(document.querySelectorAll('.spoiler'), function (el) {
+      if (revealedSpoilers[spoilerKey(el)]) {
+        unspoil(el);
+      }
+    });
+  }
+
   function afterView() {
+    restoreSpoilers();
     autoLoadPhotos();
     seenMentions();
     refreshMedia();
@@ -1018,6 +1064,9 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-media][data-kind]'), function (el) {
       var url = el.getAttribute('data-media');
       var kind = el.getAttribute('data-kind');
+      if (el.classList.contains('spoiler')) {
+        return;
+      }
       var visual = kind === 'video' || kind === 'note' || kind === 'gif';
       var limit = visual ? autoVideo : autoOther;
       var size = Number(el.getAttribute('data-size')) || 0;
@@ -1481,6 +1530,9 @@
   function refreshMedia() {
     Array.prototype.forEach.call(document.querySelectorAll('.media-item[data-thumb]'), function (el) {
       var url = el.getAttribute('data-media');
+      if (el.classList.contains('spoiler')) {
+        return;
+      }
       if (playingGifs[url]) {
         if (!el.classList.contains('gif-playing')) {
           showGif(el, url + '?wait=1');

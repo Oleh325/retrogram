@@ -1214,6 +1214,29 @@ their own session.
   `zoom` (outbox key), and media.js `zoomSteps` / `zoomFilter` (ffmpeg
   `zoompan`, a flat sum of `gte(it,t)` changes: nested if()s a hundred
   deep broke ffmpeg's parser) zooms the note.
+- **1.13.0 (spoilers, strip options):** apiMessage's `photo.spoiler`
+  (`has_spoiler`); the app's RGPhotoTile `covered` (until a tap, kept in
+  `revealedSpoilers`: the minithumbnail under `[RGImages spoilerCover:
+  corners:]`, nothing loaded, no loops); the website's `.spoiler` +
+  `.sp-cover` (photoBlock / albumBlock / visualBlock), app.js reveals on a
+  capture-phase click (`revealedSpoilers`, `restoreSpoilers` in
+  `afterView`; showPhoto / refreshMedia / autoLoadMedia skip covered
+  ones). The strip's tap (`stripTapped`, sheet `kStripSheet`,
+  `stripOption:`): Select / Change Quote (RGQuotePicker; Reply with Quote
+  left the menu), Reply in Another Chat (`/msg/:mid`'s `replyElsewhere` =
+  `can_be_replied_in_another_chat`, asked on the tap after a swipe;
+  RGForwardViewController, then the picked chat's `startReplyIn:...`
+  carries the quote and the typed text, `takeText:`), Hide Sender's Name
+  (`rgFwdCopy` -> `fwd_copy=1` -> `forwardMessages` `send_copy`), Change
+  Recipient. Sends take `reply_chat` (`replyOf` -> `{ id, chat }`,
+  `replyInput` -> `inputMessageReplyToExternalMessage`); drafts never
+  keep another chat's reply. `apiReply` names another chat's message by
+  its origin (else the chat) with its quote (`chat` / `msg` when known:
+  `messageCell:openReply:` -> `/api/v1/chat-row/:id`, `openAt:quote:position:`),
+  and gives `quoteText` /
+  `quotePos`: a quote tap sets `rgJumpQuote`, and the jump's
+  `flashQuote:at:` lights the words (`[RGTextView mark:]`). Revealed
+  spoilers go when the chat is popped (`[RGPhotoTile coverSpoilers]`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

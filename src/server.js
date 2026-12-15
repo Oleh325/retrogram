@@ -554,6 +554,17 @@ app.get('/api/v1/resolve/:username', async function (req, res) {
   res.json(row);
 });
 
+// 1.13.0: a chat we know, as a list row (a reply's quote of a message
+// there opens it).
+app.get('/api/v1/chat-row/:id', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  const id = parseId(req.params.id);
+  const chat = id ? tg.getChat(id) : null;
+  if (!chat) return res.status(404).json({ error: 'missing', message: 'That chat isn\'t available.' });
+  res.json(apiChat(tg, chat));
+});
+
 // A mention by id (/api/v1/user/<id>): the private chat with them.
 app.get('/api/v1/user/:id', async function (req, res) {
   const tg = await readyClient(req);
@@ -805,33 +816,70 @@ async function apiClient(req, res) {
 // piece of the message quoted: { id, quote, pos }, checked against the
 // message's text (found again if the place is off; left out if it isn't
 // there), else the id.
+// 1.13.0: reply_chat = the message is in another chat (Reply in Another
+// Chat): { id, chat[, quote, pos] }; Telegram checks it may be replied to.
 async function replyOf(tg, chat, body) {
   const id = parseId(String(body.reply_to || '')) || 0;
   const quote = String(body.quote || '').slice(0, 1024);
-  if (!id || !quote.trim()) return id;
-  const m = await tg.getMessage(chat.id, id);
-  const c = m && m.content;
-  const text = c ? (c.text ? c.text.text : c.caption ? c.caption.text : '') : '';
+  const other = parseId(String(body.reply_chat || '')) || 0;
+  const from = other && other !== chat.id && tg.getChat(other) ? other : 0;
+  if (!id || (!quote.trim() && !from)) return id;
+  if (!quote.trim()) return { id: id, chat: from };
+  const textOf = function (m) {
+    const c = m && m.content;
+    return c ? (c.text ? c.text.text : c.caption ? c.caption.text : '') : '';
+  };
+  let target = id;
+  let text = textOf(await tg.getMessage(from || chat.id, id));
+  // (1.13.0) An album's caption is on one of its photos, not always the
+  // one replied to: the quote goes to the photo that has it.
+  if (text.indexOf(quote) < 0) {
+    const holder = (await tg.albumMessages(from || chat.id, id)).filter(function (m) { return textOf(m).indexOf(quote) >= 0; })[0];
+    if (holder) { target = holder.id; text = textOf(holder); }
+  }
   let pos = parseInt(body.quote_pos, 10) || 0;
   if (text.substr(pos, quote.length) !== quote) pos = text.indexOf(quote);
-  return pos < 0 ? id : { id: id, quote: quote, pos: pos };
+  if (from) return pos < 0 ? { id: id, chat: from } : { id: target, chat: from, quote: quote, pos: pos };
+  return pos < 0 ? id : { id: target, quote: quote, pos: pos };
 }
 
 // A reply's quote (app 0.4.1): the original's sender and a line of it,
 // from tg.replyTargets (null = deleted). Replies to other chats don't jump.
 function apiReply(tg, chat, m, replies) {
   const r = m.reply_to;
-  if (!r || r._ !== 'messageReplyToMessage' || !r.message_id) return null;
-  if (r.chat_id && r.chat_id !== chat.id) {
-    return { id: 0, name: 'Reply', text: r.content ? contentText(r.content) || '' : '', color: -1 };
+  if (r && r._ !== 'messageReplyToMessage') return null;
+  if (!r) return null;
+  const quoted = r.quote && r.quote.text && r.quote.text.text ? r.quote.text.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  // Another chat's message (or one Telegram gives no place for: chat and
+  // message 0), unless it's one of this chat's we have.
+  const here = r.message_id && (!r.chat_id || r.chat_id === chat.id) && replies && replies.get(r.message_id);
+  if (!here && ((r.chat_id && r.chat_id !== chat.id) || (!r.message_id && (r.origin || r.content || quoted)))) {
+    // (1.13.0) Another chat's message: who wrote it (its origin) or the
+    // chat, and the quote or a line of it; no jumping there. (Telegram may
+    // not give its id: it was dropped before.)
+    const other = tg.getChat(r.chat_id);
+    const who = r.origin ? tg.forwardedFrom({ forward_info: { origin: r.origin } }) : '';
+    // (A tap opens that chat at it when we know where it is: chat / msg.)
+    return { id: 0, name: who || (other ? other.title : '') || 'Reply',
+      text: quoted ? '\u201c' + quoted + '\u201d' : (r.content ? contentText(r.content) || '' : '') || 'Message',
+      quote: !!quoted, color: -1,
+      // (Can't be opened: a person's message is from a private chat.)
+      away: other && r.message_id ? undefined
+        : (r.origin && (r.origin._ === 'messageOriginUser' || r.origin._ === 'messageOriginHiddenUser') ? 'private' : 'chat'),
+      chat: other && r.message_id ? r.chat_id : undefined, msg: other && r.message_id ? r.message_id : undefined,
+      quoteText: r.quote && r.quote.text ? r.quote.text.text.slice(0, 1024) : undefined,
+      quotePos: r.quote ? r.quote.position || 0 : undefined };
   }
+  if (!r.message_id) return null;
   const target = replies ? replies.get(r.message_id) : undefined;
   if (target === undefined) return null;
   if (!target) return { id: r.message_id, name: '', text: 'Deleted message', deleted: true, color: -1 };
   const a = tg.senderAccent(target);
-  // (1.11.0: a reply quoting a piece shows the piece.)
-  const quoted = r.quote && r.quote.text && r.quote.text.text ? r.quote.text.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  // (1.11.0: a reply quoting a piece shows the piece; 1.13.0: the whole
+  // piece and where it starts, highlighted when the quote is tapped.)
   return {
+    quoteText: r.quote && r.quote.text ? r.quote.text.text.slice(0, 1024) : undefined,
+    quotePos: r.quote ? r.quote.position || 0 : undefined,
     id: target.id,
     name: tg.senderName(target),
     text: quoted ? '\u201c' + quoted + '\u201d' : quoteLine(target),
@@ -1063,6 +1111,7 @@ function apiMessage(tg, chat, m, replies) {
     video: !!info.video,
     gif: !!(played && played.kind === 'gif'),
     note: !!(played && played.kind === 'note'),
+    spoiler: !!m.content.has_spoiler,   // (1.13.0: covered until a tap)
     msg: m.id
   } : null;
   // app 0.8.1: what plays or opens (videos, GIFs, video and voice
@@ -1468,7 +1517,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
       if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
       if (fwdIds.length) {
         if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
-        await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds);
+        await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds, req.body.fwd_copy === '1');
       }
     }
   } catch (err) {
@@ -4102,6 +4151,8 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
   const p = await c.tg.messageProperties(c.chat.id, mid) || {};
   res.json({
     reply: !!p.can_be_replied,
+    // 1.13.0: the reply strip's Reply in Another Chat.
+    replyElsewhere: !!p.can_be_replied_in_another_chat,
     forward: !!p.can_be_forwarded,
     pin: !!p.can_be_pinned && !m.is_pinned,
     unpin: !!p.can_be_pinned && !!m.is_pinned,

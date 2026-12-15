@@ -17,6 +17,13 @@ static NSInteger inlineCount;
 static NSString * const RGInlineFreed = @"RGInlineFreed";
 
 // Photos the user loaded in this run (shown again without a tap).
+// (1.13.0) Spoilers revealed by a tap (message ids, or the picture's URL).
+static NSMutableSet *revealedSpoilers(void) {
+    static NSMutableSet *set;
+    if (!set) set = [NSMutableSet set];
+    return set;
+}
+
 static NSMutableSet *loadedPhotos(void) {
     static NSMutableSet *set;
     if (!set) set = [NSMutableSet set];
@@ -41,6 +48,7 @@ static NSMutableSet *loadedPhotos(void) {
 @property (nonatomic, strong) UIImageView *rgBadge;
 @property (nonatomic, strong) UILabel *rgBadgeText;
 @property (nonatomic, strong) UIView *rgNoteDot;   // 1.10.5: not played yet (voice's dot)
+@property (nonatomic, strong) UIImageView *rgSpoiler;   // 1.13.0: the cover until a tap
 @property (nonatomic, strong) AVPlayer *rgPlayer;
 @property (nonatomic, strong) AVPlayerLayer *rgPlayerLayer;
 @property (nonatomic, assign) BOOL rgWantPlay;
@@ -80,6 +88,9 @@ static NSMutableSet *cancelledPhotos(void) {
 @end
 
 @implementation RGPhotoTile
++ (void)coverSpoilers {
+    [revealedSpoilers() removeAllObjects];
+}
 
 - (id)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
@@ -126,6 +137,16 @@ static NSMutableSet *cancelledPhotos(void) {
     [self refreshMedia];
 }
 
+- (id)spoilerKey {
+    return self.photo[@"msg"] ?: self.photo[@"src"] ?: @"";
+}
+
+// A spoiler not revealed yet: its blurry minithumbnail under the specks,
+// nothing loaded (the picture would show for a moment).
+- (BOOL)covered {
+    return [self.photo[@"spoiler"] boolValue] && ![revealedSpoilers() containsObject:[self spoilerKey]];
+}
+
 - (void)showPicture:(NSDictionary *)photo frame:(CGRect)frame corners:(UIEdgeInsets)corners {
     self.photo = photo;
     self.rgCorners = corners;
@@ -133,6 +154,22 @@ static NSMutableSet *cancelledPhotos(void) {
     self.rgLoader.center = CGPointMake(roundf(frame.size.width / 2), roundf(frame.size.height / 2));
     self.rgPlay.center = self.rgLoader.center;
     self.rgPlay.hidden = YES;
+    if ([self covered]) {
+        self.rgShown = NO;
+        self.image = [RGImages mini:photo[@"mini"] size:frame.size corners:corners] ?: [self blank:frame.size corners:corners];
+        self.rgLoader.rgState = RGLoaderHidden;
+        if (!self.rgSpoiler) {
+            self.rgSpoiler = [[UIImageView alloc] init];
+            self.rgSpoiler.userInteractionEnabled = NO;
+            [self addSubview:self.rgSpoiler];
+        }
+        self.rgSpoiler.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
+        self.rgSpoiler.image = [RGImages spoilerCover:frame.size corners:corners];
+        self.rgSpoiler.hidden = NO;
+        [self bringSubviewToFront:self.rgSpoiler];
+        return;
+    }
+    self.rgSpoiler.hidden = YES;
     NSString *src = photo[@"src"];
     UIImage *have = [RGImages cachedPhoto:src size:frame.size corners:corners];
     self.rgShown = have != nil;
@@ -247,6 +284,15 @@ static NSMutableSet *cancelledPhotos(void) {
 
 - (void)tapped {
     if (!self.photo) return;
+    if ([self covered]) {
+        // (1.13.0) A tap reveals it (the next one opens / plays).
+        [revealedSpoilers() addObject:[self spoilerKey]];
+        [UIView transitionWithView:self duration:0.25 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
+            [self showPicture:self.photo frame:self.frame corners:self.rgCorners];
+        } completion:nil];
+        [self refreshMedia];
+        return;
+    }
     if (self.media && ![self.media[@"url"] length]) return;   // (ours, still being sent)
     if (self.media) {
         // The preview first, if it waits for a tap; then the video.
@@ -294,6 +340,12 @@ static NSMutableSet *cancelledPhotos(void) {
         NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
         self.rgBadge.hidden = !label.length;
         if (label.length) [self placeBadge:label];
+        return;
+    }
+    if ([self covered]) {   // (1.13.0: nothing until it's revealed)
+        self.rgLoader.rgState = RGLoaderHidden;
+        self.rgPlay.hidden = YES;
+        self.rgBadge.hidden = YES;
         return;
     }
     if (![media[@"url"] length]) {
@@ -431,7 +483,7 @@ static BOOL inlinePaused = NO;
 }
 
 - (void)startInline:(NSString *)file {
-    if (inlinePaused) return;
+    if (inlinePaused || [self covered]) return;
     if (self.rgPlayer || self.rgStarting || inlineCount >= kMaxInline || !self.window || self.hidden) return;
     self.rgStarting = file;
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];

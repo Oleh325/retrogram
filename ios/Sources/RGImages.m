@@ -700,6 +700,38 @@ static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
     }];
 }
 
++ (UIImage *)spoilerCover:(CGSize)size corners:(UIEdgeInsets)k {
+    if (size.width < 1 || size.height < 1) return nil;
+    static NSCache *covers;
+    if (!covers) covers = [[NSCache alloc] init];
+    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f|%.0f,%.0f,%.0f,%.0f", size.width, size.height, k.top, k.left, k.bottom, k.right];
+    UIImage *have = [covers objectForKey:key];
+    if (have) return have;
+    UIGraphicsBeginImageContextWithOptions(size, NO, [UIScreen mainScreen].scale);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    roundedPath(c, CGRectMake(0, 0, size.width, size.height), k);
+    CGContextClip(c);
+    [[UIColor colorWithRed:0.12 green:0.13 blue:0.16 alpha:0.55f] setFill];
+    CGContextFillRect(c, CGRectMake(0, 0, size.width, size.height));
+    // The specks: the same scatter each time (a fixed seed), a few sizes.
+    unsigned seed = 12345;
+    NSInteger n = (NSInteger)(size.width * size.height / 60);
+    for (NSInteger i = 0; i < n; i++) {
+        seed = seed * 1103515245u + 12345u;
+        CGFloat x = (seed >> 8) % 10000 / 10000.0f * size.width;
+        seed = seed * 1103515245u + 12345u;
+        CGFloat y = (seed >> 8) % 10000 / 10000.0f * size.height;
+        seed = seed * 1103515245u + 12345u;
+        CGFloat r = 0.35f + ((seed >> 8) % 100) / 100.0f * 0.5f;
+        [[UIColor colorWithWhite:1 alpha:0.45f + ((seed >> 16) % 50) / 100.0f] setFill];
+        CGContextFillEllipseInRect(c, CGRectMake(x - r, y - r, r * 2, r * 2));
+    }
+    UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (out) [covers setObject:out forKey:key];
+    return out;
+}
+
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners {
     if (!base64.length) return nil;
     NSString *key = [NSString stringWithFormat:@"m%.0fx%.0f|%lu|%lu", size.width, size.height, (unsigned long)base64.hash, (unsigned long)base64.length];

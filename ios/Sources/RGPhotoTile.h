@@ -6,6 +6,8 @@
 // corners. Each tile loads on its own. A tap on a loaded tile calls onOpen.
 // photo: the API's { w, h, mini, src, full, cached, video }.
 @interface RGPhotoTile : UIImageView
+// 1.13.0: spoilers revealed in this chat are covered again (it was left).
++ (void)coverSpoilers;
 @property (nonatomic, copy) void (^onOpen)(RGPhotoTile *tile);
 // 0.8.1: a video, GIF or video message (photo.media) that's on the phone:
 // play it (a tap on a GIF playing in the bubble opens it bigger).

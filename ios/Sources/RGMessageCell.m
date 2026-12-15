@@ -1883,7 +1883,11 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
 }
 
 - (void)quoteTapped {
-    if (self.rgQuoteId) [self.rgDelegate messageCell:self jumpTo:self.rgQuoteId];
+    if (self.rgQuoteId) { [self.rgDelegate messageCell:self jumpTo:self.rgQuoteId]; return; }
+    NSDictionary *reply = replyOf(self.rgMessage);
+    if ((([reply[@"chat"] longLongValue] && [reply[@"msg"] longLongValue]) || [reply[@"away"] isKindOfClass:[NSString class]])
+        && [self.rgDelegate respondsToSelector:@selector(messageCell:openReply:)])
+        [self.rgDelegate messageCell:self openReply:reply];
 }
 
 // The row lights up blue and fades (after jumping to it), like the website.
@@ -1895,6 +1899,26 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     [UIView animateWithDuration:1.4 delay:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
         self.rgFlash.alpha = 0;
     } completion:nil];
+}
+
+- (CGRect)flashQuote:(NSString *)quote at:(NSInteger)position {
+    [self flash];
+    NSString *s = self.rgText.text.string;
+    if (!quote.length || !s.length) return CGRectNull;
+    NSRange r = NSMakeRange(NSNotFound, 0);
+    if (position >= 0 && position + quote.length <= s.length && [[s substringWithRange:NSMakeRange(position, quote.length)] isEqualToString:quote])
+        r = NSMakeRange(position, quote.length);
+    else r = [s rangeOfString:quote];
+    if (r.location == NSNotFound) return CGRectNull;
+    [self.rgText mark:r];
+    CGRect box = [self.rgText rectOf:r];
+    return CGRectIsNull(box) ? box : [self.rgText convertRect:box toView:self];
+}
+
+- (NSDictionary *)replyQuote {
+    NSDictionary *r = [self.rgMessage[@"reply"] isKindOfClass:[NSDictionary class]] ? self.rgMessage[@"reply"] : nil;
+    if (![r[@"quoteText"] isKindOfClass:[NSString class]] || ![r[@"quoteText"] length]) return nil;
+    return @{ @"text": r[@"quoteText"], @"pos": r[@"quotePos"] ?: @0 };
 }
 
 - (UIView *)rgBubbleView { return self.rgBubble.hidden && !self.rgSticker.hidden ? self.rgSticker : self.rgBubble; }

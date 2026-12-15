@@ -78,6 +78,7 @@ static UIColor *linkColor(void) {
 @property (nonatomic, assign) CTFrameRef rgFrame;
 @property (nonatomic, assign) BOOL rgDecor;
 @property (nonatomic, assign) BOOL rgHasEmoji;
+@property (nonatomic, assign) NSRange rgMark;
 @end
 
 @implementation RGTextView
@@ -392,6 +393,7 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     // the bar used to break between lines), a tinted background with
     // rounded corners and a solid bar on the left, like Telegram's.
     if (decor) [self drawQuotes:c];
+    if (self.rgMark.length) [self drawMark:c];
     CGContextSaveGState(c);
     CGContextSetTextMatrix(c, CGAffineTransformIdentity);
     CGContextTranslateCTM(c, 0, kPathH);
@@ -412,6 +414,52 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
             CGContextFillRect(c, CGRectInset(box, -1, 0));
         }
     }];
+}
+
+- (void)drawMark:(CGContextRef)c {
+    NSRange m = self.rgMark;
+    CGContextSetFillColorWithColor(c, [(self.quoteColor ?: linkColor()) colorWithAlphaComponent:0.3].CGColor);
+    [self eachLine:^(CTLineRef line, CGPoint origin) {
+        CFRange r = CTLineGetStringRange(line);
+        NSUInteger from = MAX(m.location, (NSUInteger)r.location), to = MIN(NSMaxRange(m), (NSUInteger)(r.location + r.length));
+        if (to <= from) return;
+        CGFloat ascent = 0, descent = 0;
+        CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
+        CGFloat x0 = CTLineGetOffsetForStringIndex(line, from, NULL), x1 = CTLineGetOffsetForStringIndex(line, to, NULL);
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(origin.x + x0 - 1, origin.y - ascent - 1, x1 - x0 + 2, ascent + descent + 2) cornerRadius:3];
+        CGContextAddPath(c, p.CGPath);
+        CGContextFillPath(c);
+    }];
+}
+
+- (CGRect)rectOf:(NSRange)m {
+    __block CGRect all = CGRectNull;
+    [self eachLine:^(CTLineRef line, CGPoint origin) {
+        CFRange r = CTLineGetStringRange(line);
+        NSUInteger from = MAX(m.location, (NSUInteger)r.location), to = MIN(NSMaxRange(m), (NSUInteger)(r.location + r.length));
+        if (to <= from) return;
+        CGFloat ascent = 0, descent = 0;
+        CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
+        CGFloat x0 = CTLineGetOffsetForStringIndex(line, from, NULL), x1 = CTLineGetOffsetForStringIndex(line, to, NULL);
+        all = CGRectUnion(all, CGRectMake(origin.x + x0, origin.y - ascent, x1 - x0, ascent + descent));
+    }];
+    return all;
+}
+
+- (void)mark:(NSRange)range {
+    if (!range.length || NSMaxRange(range) > self.text.length) return;
+    self.rgMark = range;
+    [self setNeedsDisplay];
+    NSValue *mine = [NSValue valueWithRange:range];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!NSEqualRanges(self.rgMark, [mine rangeValue])) return;
+        self.rgMark = NSMakeRange(0, 0);
+        CATransition *fade = [CATransition animation];
+        fade.type = kCATransitionFade;
+        fade.duration = 0.6;
+        [self.layer addAnimation:fade forKey:@"rgMark"];
+        [self setNeedsDisplay];
+    });
 }
 
 // Emoji pictures in their rooms (1.4.4); one not loaded yet is asked for,

@@ -4830,3 +4830,23 @@ a.from {
 .dark .out .link-preview { border-left-color: #8fc58a; }
 .dark .out .link-preview .lp-site { color: #a6dc9b; }
 .dark .link-preview .lp-thumb, .dark .link-preview .lp-photo { background-color: #2a323c; }
+
+/* 1.13.0: photos / videos sent with a spoiler: dots over the dark blurry
+   minithumbnail until a tap. */
+.spoiler .sp-cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  border-radius: inherit;
+  background-color: rgba(30, 34, 40, 0.6);
+  background-image: -webkit-radial-gradient(center, circle, rgba(255, 255, 255, 0.75) 0, rgba(255, 255, 255, 0.75) 0.7px, rgba(255, 255, 255, 0) 1.3px);
+  -webkit-background-size: 6px 6px;
+  background-size: 6px 6px;
+}
+.spoiler .dl,
+.spoiler .play-btn {
+  visibility: hidden;
+}

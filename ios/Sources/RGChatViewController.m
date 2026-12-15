@@ -42,7 +42,7 @@
 
 // Action sheets of the photo viewer's hold menu (0.8.1); others have tag 0.
 enum { kViewerSheet = 81, kViewerDeleteSheet = 82, kScheduleSheet = 83, kAttachSheet = 84, kQueuedSheet = 85, kSelectDeleteSheet = 86, kStopPollSheet = 87,
-    kAttachMoreSheet = 88, kAttachItemSheet = 89 };
+    kAttachMoreSheet = 88, kAttachItemSheet = 89, kStripSheet = 90 };
 
 extern UIColor *RGChatBackground(void);
 
@@ -164,6 +164,14 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) long long rgModeId;       // the replied / edited message
 @property (nonatomic, assign) long long rgFwdFrom;
 @property (nonatomic, copy) NSString *rgFwdIds;         // comma-separated
+// 1.13.0: the reply / forward strip's options.
+@property (nonatomic, strong) NSDictionary *rgJumpQuote;    // 1.13.0: { id, text, pos }: lit up when the jump gets there
+@property (nonatomic, strong) NSDictionary *rgReplyMsg;     // what the reply is to (its text for Select Quote)
+@property (nonatomic, strong) NSNumber *rgReplyElsewhere;   // may be replied to in another chat (nil: not asked yet)
+@property (nonatomic, assign) long long rgReplyChat;        // a reply to a message of that chat (Reply in Another Chat)
+@property (nonatomic, strong) NSDictionary *rgReplyQuoteShown;   // its quote while it waits to be sent
+@property (nonatomic, assign) BOOL rgFwdCopy;               // Hide Sender's Name
+@property (nonatomic, copy) NSString *rgFwdLine;
 @property (nonatomic, copy) NSString *rgTextBeforeEdit;
 @property (nonatomic, strong) NSArray *rgFormatBeforeEdit;   // (1.6.0)
 // Select mode (1.6.0): the picked message ids (an album's photos one by
@@ -514,6 +522,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     close.titleLabel.font = [UIFont systemFontOfSize:17];
     close.accessibilityLabel = @"Cancel";
     [close addTarget:self action:@selector(cancelMode) forControlEvents:UIControlEventTouchUpInside];
+    // (1.13.0) A tap on the rest of it: its options.
+    UIButton *options = [UIButton buttonWithType:UIButtonTypeCustom];
+    options.frame = CGRectMake(0, 0, b.size.width - 44, kStripHeight);
+    options.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [options addTarget:self action:@selector(stripTapped) forControlEvents:UIControlEventTouchUpInside];
+    [strip addSubview:options];
     [strip addSubview:close];
     [bar addSubview:strip];
     self.rgStrip = strip;
@@ -1228,6 +1242,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    // (1.13.0) Leaving the chat (not a screen over it): its spoilers cover up again.
+    if (self.isMovingFromParentViewController || ![self.navigationController.viewControllers containsObject:self]) [RGPhotoTile coverSpoilers];
     // Only what viewWillAppear adds (1.4.3): the outbox's notifications
     // (from init) must stay, else after the photo picker (which makes this
     // screen disappear) an attachment's progress and "ready" never came,
@@ -2633,6 +2649,33 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     return [self.rgInput trimmedText];
 }
 
+// A short note that goes by itself (1.13.0), over the chat's middle.
+- (void)notice:(NSString *)text {
+    UIView *host = self.navigationController.view ?: self.view;
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:15];
+    l.textColor = [UIColor whiteColor];
+    l.backgroundColor = [UIColor clearColor];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.numberOfLines = 2;
+    CGFloat maxW = host.bounds.size.width - 60;
+    CGSize s = [text sizeWithFont:l.font constrainedToSize:CGSizeMake(maxW - 30, 60) lineBreakMode:NSLineBreakByWordWrapping];
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, ceilf(s.width) + 30, ceilf(s.height) + 20)];
+    box.center = CGPointMake(roundf(host.bounds.size.width / 2), roundf(host.bounds.size.height / 2));
+    box.frame = CGRectIntegral(box.frame);
+    box.backgroundColor = [UIColor colorWithWhite:0 alpha:0.75];
+    box.layer.cornerRadius = 10;
+    box.userInteractionEnabled = NO;
+    l.frame = CGRectInset(box.bounds, 15, 10);
+    [box addSubview:l];
+    box.alpha = 0;
+    [host addSubview:box];
+    [UIView animateWithDuration:0.2 animations:^{ box.alpha = 1; } completion:^(BOOL done) {
+        [UIView animateWithDuration:0.4 delay:1.8 options:0 animations:^{ box.alpha = 0; } completion:^(BOOL d) { [box removeFromSuperview]; }];
+    }];
+}
+
 - (void)tell:(NSString *)message {
     [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
 }
@@ -2691,9 +2734,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             @"until": @([NSDate timeIntervalSinceReferenceDate] + 600) } mutableCopy];
     }
     if ([mode isEqualToString:@"reply"]) fields[@"reply_to"] = @(self.rgModeId);
+    if ([mode isEqualToString:@"reply"] && self.rgReplyChat) fields[@"reply_chat"] = @(self.rgReplyChat);
     if ([mode isEqualToString:@"reply"] && self.rgQuote) { fields[@"quote"] = self.rgQuote[@"text"]; fields[@"quote_pos"] = self.rgQuote[@"pos"]; }
     if (edit) fields[@"edit"] = @(self.rgModeId);
-    if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; }
+    if (forward) { fields[@"fwd_from"] = @(self.rgFwdFrom); fields[@"fwd_ids"] = self.rgFwdIds ?: @""; if (self.rgFwdCopy) fields[@"fwd_copy"] = @"1"; }
     NSString *modeBefore = mode;
     long long modeIdBefore = self.rgModeId;
     long long fwdFromBefore = self.rgFwdFrom;
@@ -2788,9 +2832,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([self.rgMode isEqualToString:@"reply"]) {
         NSMutableDictionary *fields = [item[@"fields"] mutableCopy];
         fields[@"reply_to"] = @(self.rgModeId);
+        if (self.rgReplyChat) fields[@"reply_chat"] = @(self.rgReplyChat);
         if (self.rgQuote) { fields[@"quote"] = self.rgQuote[@"text"]; fields[@"quote_pos"] = self.rgQuote[@"pos"]; }
         item[@"fields"] = fields;
-        NSMutableDictionary *quote = [[self quoteOf:self.rgModeId] mutableCopy];
+        NSMutableDictionary *quote = self.rgReplyChat ? [self.rgReplyQuoteShown mutableCopy] : [[self quoteOf:self.rgModeId] mutableCopy];
         if (quote && self.rgQuote) quote[@"text"] = [NSString stringWithFormat:@"\u201c%@\u201d", self.rgStripText.text];
         if (quote) item[@"reply"] = quote;
         [self setMode:nil];
@@ -2978,7 +3023,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) return;
     NSString *text = self.rgInput.text ?: @"";
     if (![text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length) text = @"";
-    long long replyTo = [self.rgMode isEqualToString:@"reply"] ? self.rgModeId : 0;
+    long long replyTo = [self.rgMode isEqualToString:@"reply"] && !self.rgReplyChat ? self.rgModeId : 0;
     NSString *key = [NSString stringWithFormat:@"%@|%lld", text, text.length ? replyTo : 0];
     if ([key isEqualToString:self.rgDraftSaved ?: @"|0"]) return;
     self.rgDraftSaved = key;
@@ -4039,6 +4084,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         self.rgModeId = 0;
         self.rgFwdFrom = 0;
         self.rgFwdIds = nil;
+        self.rgFwdCopy = NO;
+        self.rgReplyMsg = nil;
+        self.rgReplyChat = 0;
+        self.rgReplyQuoteShown = nil;
+        self.rgReplyElsewhere = nil;
         // Cancelling an edit gives the box back as it was.
         if (wasEdit) { [self.rgInput setText:self.rgTextBeforeEdit ?: @"" entities:self.rgFormatBeforeEdit]; self.rgTextBeforeEdit = nil; self.rgFormatBeforeEdit = nil; }
     }
@@ -4202,11 +4252,153 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([self.rgMode isEqualToString:@"edit"]) [self setMode:nil];
     self.rgModeId = [m[@"id"] longLongValue];
     self.rgQuote = nil;
+    self.rgReplyMsg = m;
+    self.rgReplyChat = 0;
+    self.rgReplyQuoteShown = nil;
+    NSDictionary *props = [m[@"_props"] isKindOfClass:[NSDictionary class]] ? m[@"_props"] : nil;
+    self.rgReplyElsewhere = props ? @([props[@"replyElsewhere"] boolValue]) : nil;
     self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
     self.rgStripText.text = [self lineOf:m];
     self.rgMode = @"reply";
     [self showStrip];
     if (!self.rgInput.hidden) [self.rgInput becomeFirstResponder];
+}
+
+#pragma mark - the strip's options (1.13.0)
+
+// The message the reply is to: its full text (for quoting).
+- (NSString *)replyText {
+    NSDictionary *m = self.rgReplyMsg;
+    NSString *t = [m[@"_text"] isKindOfClass:[NSString class]] ? m[@"_text"] : [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+    return t;
+}
+
+- (void)stripTapped {
+    if ([self.rgMode isEqualToString:@"reply"]) {
+        if (!self.rgReplyElsewhere && !self.rgReplyChat && self.rgModeId) {
+            // (Not known yet, after a swipe: asked first.)
+            __weak RGChatViewController *weakSelf = self;
+            long long mid = self.rgModeId;
+            [[RGAPI shared] get:[self path:[NSString stringWithFormat:@"/msg/%lld", mid]] done:^(NSInteger status, id json, NSString *error) {
+                RGChatViewController *me = weakSelf;
+                if (!me || me.rgModeId != mid || ![me.rgMode isEqualToString:@"reply"]) return;
+                me.rgReplyElsewhere = @([json isKindOfClass:[NSDictionary class]] && [json[@"replyElsewhere"] boolValue]);
+                if ([json isKindOfClass:[NSDictionary class]] && [json[@"text"] length] && ![me replyText].length) {
+                    NSMutableDictionary *m = [me.rgReplyMsg mutableCopy] ?: [NSMutableDictionary dictionary];
+                    m[@"_text"] = json[@"text"];
+                    me.rgReplyMsg = m;
+                }
+                [me stripTapped];
+            }];
+            return;
+        }
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = kStripSheet;
+        if ([self replyText].length) [sheet addButtonWithTitle:self.rgQuote ? @"Change Quote" : @"Select Quote"];
+        if ([self.rgReplyElsewhere boolValue] || self.rgReplyChat) [sheet addButtonWithTitle:@"Reply in Another Chat"];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Reply"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:self.view];
+    } else if ([self.rgMode isEqualToString:@"forward"]) {
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        sheet.tag = kStripSheet;
+        [sheet addButtonWithTitle:self.rgFwdCopy ? @"Show Sender's Name" : @"Hide Sender's Name"];
+        [sheet addButtonWithTitle:@"Change Recipient"];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Forward"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet showInView:self.view];
+    }
+}
+
+- (void)stripOption:(NSString *)title {
+    if ([title isEqualToString:@"Cancel Reply"] || [title isEqualToString:@"Cancel Forward"]) { [self setMode:nil]; return; }
+    if ([title isEqualToString:@"Select Quote"] || [title isEqualToString:@"Change Quote"]) {
+        __weak RGChatViewController *weakSelf = self;
+        RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:[self replyText] picked:^(NSString *quote, NSUInteger position) {
+            RGChatViewController *me = weakSelf;
+            if (!me || ![me.rgMode isEqualToString:@"reply"]) return;
+            me.rgQuote = @{ @"text": quote, @"pos": @(position) };
+            me.rgStripTitle.text = [me.rgStripTitle.text stringByReplacingOccurrencesOfString:@"Reply to " withString:@"Quote from "];
+            me.rgStripText.text = [[quote componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+            if (me.rgReplyQuoteShown) {
+                NSMutableDictionary *q = [me.rgReplyQuoteShown mutableCopy];
+                q[@"text"] = [NSString stringWithFormat:@"\u201c%@\u201d", me.rgStripText.text];
+                me.rgReplyQuoteShown = q;
+            }
+        }];
+        [self.rgInput resignFirstResponder];
+        [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+        return;
+    }
+    if ([title isEqualToString:@"Hide Sender's Name"] || [title isEqualToString:@"Show Sender's Name"]) {
+        self.rgFwdCopy = [title hasPrefix:@"Hide"];
+        self.rgStripTitle.text = self.rgFwdCopy ? @"Forward without the sender's name" : @"Forward message";
+        return;
+    }
+    if ([title isEqualToString:@"Reply in Another Chat"] || [title isEqualToString:@"Change Recipient"]) {
+        BOOL reply = [title hasPrefix:@"Reply"];
+        // What goes with it to the picked chat.
+        long long from = reply ? (self.rgReplyChat ?: self.rgChatId) : self.rgFwdFrom;
+        long long mid = self.rgModeId;
+        NSString *ids = self.rgFwdIds, *line = self.rgFwdLine ?: self.rgStripText.text;
+        BOOL copy = self.rgFwdCopy;
+        NSDictionary *quote = self.rgQuote;
+        NSString *stripTitle = self.rgStripTitle.text, *stripText = self.rgStripText.text;
+        NSString *text = [self replyText];
+        NSDictionary *shown = self.rgReplyQuoteShown;
+        if (reply && !shown) {
+            NSDictionary *q = [self quoteOf:mid];
+            NSMutableDictionary *s = [(q ?: @{ @"name": @"", @"text": stripText ?: @"" }) mutableCopy];
+            s[@"id"] = @0;   // (another chat's: no jumping to it)
+            if (quote) s[@"text"] = [NSString stringWithFormat:@"\u201c%@\u201d", stripText];
+            shown = s;
+        }
+        NSString *typed = self.rgInput.text;
+        NSArray *typedFormat = [self.rgInput entities];
+        UINavigationController *nav = self.navigationController;
+        __weak UINavigationController *weakNav = nav;
+        __weak RGChatViewController *weakSelf = self;
+        RGForwardViewController *picker = [[RGForwardViewController alloc] init];
+        picker.onPick = ^(NSDictionary *chat) {
+            UINavigationController *n = weakNav;
+            RGChatViewController *me = weakSelf;
+            long long to = [chat[@"id"] longLongValue];
+            if (reply && to == from && me && to == me.rgChatId) { [n dismissViewControllerAnimated:YES completion:nil]; return; }
+            RGChatViewController *target = [[RGChatViewController alloc] initWithChat:chat];
+            if (reply) [target startReplyIn:from message:mid text:text quote:quote shown:shown title:stripTitle line:stripText];
+            else { target.rgFwdCopy = copy; [target startForwardFrom:from ids:ids line:line]; }
+            // (What was typed goes along; this chat's strip goes.)
+            if (typed.length) [target takeText:typed entities:typedFormat];
+            if (me) { [me setMode:nil]; [me.rgInput setText:@"" entities:nil]; [me updateSendLook]; }
+            [n dismissViewControllerAnimated:YES completion:nil];
+            NSArray *stack = n.viewControllers.count ? @[n.viewControllers[0], target] : @[target];
+            [n setViewControllers:stack animated:YES];
+        };
+        [self.rgInput resignFirstResponder];
+        [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+    }
+}
+
+// A reply to a message of another chat (Reply in Another Chat).
+- (void)startReplyIn:(long long)chatId message:(long long)mid text:(NSString *)text quote:(NSDictionary *)quote
+               shown:(NSDictionary *)shown title:(NSString *)title line:(NSString *)line {
+    [self view];   // (the strip exists from here on)
+    self.rgMode = @"reply";
+    self.rgModeId = mid;
+    self.rgReplyChat = chatId == self.rgChatId ? 0 : chatId;
+    self.rgReplyMsg = @{ @"id": @(mid), @"_text": text ?: @"" };
+    self.rgReplyElsewhere = @YES;
+    self.rgQuote = quote;
+    self.rgReplyQuoteShown = shown;
+    self.rgStripTitle.text = title;
+    self.rgStripText.text = line;
+    [self showStrip];
+}
+
+- (void)takeText:(NSString *)text entities:(NSArray *)entities {
+    [self view];
+    [self.rgInput setText:text entities:entities];
+    [self updateSendLook];
 }
 
 - (void)startEdit:(NSDictionary *)m text:(NSString *)text {
@@ -4224,7 +4416,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self view];   // the strip exists from here on
     self.rgFwdFrom = chatId;
     self.rgFwdIds = ids;
-    self.rgStripTitle.text = @"Forward message";
+    self.rgFwdLine = line;
+    self.rgStripTitle.text = self.rgFwdCopy ? @"Forward without the sender's name" : @"Forward message";
     self.rgStripText.text = line;
     self.rgMode = @"forward";
     [self showStrip];
@@ -4429,7 +4622,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
     if (text.length) [actions addObject:@"Copy"];
     // 1.11.0: a reply quoting a piece.
-    if ([p[@"reply"] boolValue] && !self.rgInput.hidden && text.length) [actions addObject:@"Reply with Quote"];
+    // (1.13.0: quoting is in the reply strip's options.)
 
     // 0.8.1: what's on the phone can be kept (an album's items: from the viewer)
     NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
@@ -4507,19 +4700,6 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [sheet showInView:self.view];
         return;
     }
-    if ([title isEqualToString:@"Reply with Quote"]) {
-        NSString *full = [m[@"_text"] isKindOfClass:[NSString class]] ? m[@"_text"] : @"";
-        __weak RGChatViewController *weakSelf = self;
-        RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:full picked:^(NSString *quote, NSUInteger position) {
-            [weakSelf startReply:m];
-            weakSelf.rgQuote = @{ @"text": quote, @"pos": @(position) };
-            weakSelf.rgStripTitle.text = [weakSelf.rgStripTitle.text stringByReplacingOccurrencesOfString:@"Reply to " withString:@"Quote from "];
-            weakSelf.rgStripText.text = [[quote componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
-        }];
-        [self.rgInput resignFirstResponder];
-        [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
-        return;
-    }
     if ([title isEqualToString:@"Who Reacted"]) {
         RGViewersViewController *vc = [[RGViewersViewController alloc] initReactorsInChat:self.rgChatId message:[m[@"id"] longLongValue]];
         [self.navigationController pushViewController:vc animated:YES];
@@ -4552,6 +4732,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
     if (sheet.tag == kViewerSheet || sheet.tag == kViewerDeleteSheet) { [self viewerSheet:sheet clicked:index]; return; }
+    if (sheet.tag == kStripSheet) { if (index >= 0 && index != sheet.cancelButtonIndex) [self stripOption:[sheet buttonTitleAtIndex:index]]; return; }
     if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
     if (sheet.tag == kSelectDeleteSheet) {
         if (index >= 0 && index != sheet.cancelButtonIndex) [self deleteSelected:[[sheet buttonTitleAtIndex:index] isEqualToString:@"Delete for everyone"]];
@@ -5045,6 +5226,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSIndexPath *p = [self.rgTable indexPathForCell:cell];
     long long from = p && p.row < (NSInteger)self.rgRows.count ? [self.rgRows[p.row][@"msg"][@"id"] longLongValue] : 0;
     if (from && ![[self.rgTrail lastObject] isEqual:@(from)]) [self.rgTrail addObject:@(from)];
+    NSDictionary *q = [cell replyQuote];
+    self.rgJumpQuote = q ? @{ @"id": @(messageId), @"text": q[@"text"], @"pos": q[@"pos"] } : nil;
     [self jumpTo:messageId];
 }
 
@@ -5090,7 +5273,20 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [self.rgTable scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:animated];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             RGMessageCell *cell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
-            if ([cell isKindOfClass:[RGMessageCell class]]) [cell flash];
+            NSDictionary *q = [self.rgJumpQuote[@"id"] longLongValue] == messageId ? self.rgJumpQuote : nil;
+            if (q) self.rgJumpQuote = nil;
+            if (![cell isKindOfClass:[RGMessageCell class]]) return;
+            if (!q) { [cell flash]; return; }
+            CGRect box = [cell flashQuote:q[@"text"] at:[q[@"pos"] integerValue]];
+            if (CGRectIsNull(box)) return;
+            // (A message taller than the screen: on to the quoted words.)
+            UITableView *t = self.rgTable;
+            box = [cell convertRect:box toView:t];
+            CGFloat top = t.contentOffset.y + t.contentInset.top, h = t.bounds.size.height - t.contentInset.top - t.contentInset.bottom;
+            if (box.origin.y >= top + 10 && CGRectGetMaxY(box) <= top + h - 10) return;
+            CGFloat y = CGRectGetMidY(box) - h / 2 - t.contentInset.top;
+            y = MAX(-t.contentInset.top, MIN(y, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height));
+            [t setContentOffset:CGPointMake(0, y) animated:YES];
         });
         return;
     }
@@ -5411,6 +5607,32 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgSearchQ = nil;
     self.rgSearchIds = nil;
     [self showSearch];
+}
+
+- (void)openAt:(long long)messageId quote:(NSString *)quote position:(NSInteger)position {
+    if (quote.length) self.rgJumpQuote = @{ @"id": @(messageId), @"text": quote, @"pos": @(position) };
+    [self openAt:messageId];
+}
+
+// A reply's quote of another chat's message (1.13.0): that chat, there.
+- (void)messageCell:(RGMessageCell *)cell openReply:(NSDictionary *)reply {
+    long long chatId = [reply[@"chat"] longLongValue], mid = [reply[@"msg"] longLongValue];
+    if (!chatId || !mid) {
+        // (Like Telegram: where it's from, since it can't be opened.)
+        [self notice:[reply[@"away"] isEqual:@"private"] ? @"This reply is from a private chat." : @"The original message isn't available here."];
+        return;
+    }
+    NSString *quote = [reply[@"quoteText"] isKindOfClass:[NSString class]] ? reply[@"quoteText"] : nil;
+    NSInteger pos = [reply[@"quotePos"] integerValue];
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat-row/%lld", chatId] done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] isKindOfClass:[NSNumber class]]) {
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't open that chat." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            return;
+        }
+        RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:json];
+        [vc openAt:mid quote:quote position:pos];
+        [self.navigationController pushViewController:vc animated:YES];
+    }];
 }
 
 - (void)openAt:(long long)messageId {

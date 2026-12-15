@@ -773,10 +773,12 @@ function create(cfg, dir) {
 
   // A reply (1.11.0): a message id, or { id, quote, pos } replying with
   // a piece of it quoted (pos: where it starts, UTF-16).
+  // 1.13.0: { chat } replies to a message of another chat.
   function replyInput(r) {
     if (r && typeof r === 'object') {
-      return { _: 'inputMessageReplyToMessage', message_id: r.id,
-        quote: { _: 'inputTextQuote', text: { _: 'formattedText', text: r.quote, entities: [] }, position: r.pos || 0 } };
+      const quote = r.quote ? { _: 'inputTextQuote', text: { _: 'formattedText', text: r.quote, entities: [] }, position: r.pos || 0 } : null;
+      if (r.chat) return { _: 'inputMessageReplyToExternalMessage', chat_id: r.chat, message_id: r.id, quote: quote };
+      return { _: 'inputMessageReplyToMessage', message_id: r.id, quote: quote };
     }
     return { _: 'inputMessageReplyToMessage', message_id: r };
   }
@@ -2582,6 +2584,16 @@ function create(cfg, dir) {
       await client.invoke({ _: 'deleteMessages', chat_id: chatId, message_ids: messageIds, revoke: !!revoke });
     },
 
+    // The messages of the album a message is in (1.13.0), oldest first
+    // ([] when it's in none).
+    async albumMessages(chatId, id) {
+      const m = await this.getMessage(chatId, id);
+      if (!m || !m.media_album_id || m.media_album_id === '0') return [];
+      const r = await historyInvoke(chatId, null, id, -10, 20).catch(function () { return null; });
+      return (r ? r.messages : []).filter(function (x) { return x.media_album_id === m.media_album_id; })
+        .sort(function (a, b) { return a.id - b.id; });
+    },
+
     // Deleting (for everyone) the photo of an album that carries the
     // caption (1.6.1): the caption moves to the first photo that stays,
     // when we may edit it and it has none; only deleting the whole album
@@ -2695,7 +2707,9 @@ function create(cfg, dir) {
       }
     },
 
-    async forwardMessages(toChatId, fromChatId, messageIds) {
+    // copy (1.13.0): without the sender's name (Telegram's "Hide Sender's
+    // Name": the messages are sent as ours).
+    async forwardMessages(toChatId, fromChatId, messageIds, copy) {
       countAction();
       countSend();
       await client.invoke({
@@ -2703,7 +2717,7 @@ function create(cfg, dir) {
         chat_id: toChatId,
         from_chat_id: fromChatId,
         message_ids: messageIds,
-        send_copy: false,
+        send_copy: !!copy,
         remove_caption: false
       });
     },

@@ -27,6 +27,8 @@
 + (void)clearMemory;
 // Opens at this message once loaded (0.5.5: search results, t.me posts).
 - (void)openAt:(long long)messageId;
+// 1.13.0: and lights up the quoted words there (a reply's quote).
+- (void)openAt:(long long)messageId quote:(NSString *)quote position:(NSInteger)position;
 // A search result (1.4.0): opens at it with a strip in the pinned banner's
 // place: the query, "N of M", ▲ (older match) / ▼ (newer), ✕. found: the
 // search's answer so far ({ ids (newest first), total, next }).

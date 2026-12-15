@@ -3,6 +3,27 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.13.0
+
+Spoilers and replies. (Needs server 1.13.0.)
+
+- Photos and videos sent with a spoiler are covered with specks over a
+  blurry preview until a tap (nothing is loaded before it).
+- A tap on the reply strip over the box: Select Quote (it left the
+  message menu), Reply in Another Chat (pick a chat; the reply, with its
+  quote and what was typed, goes there), Cancel Reply.
+- A tap on the forward strip: Hide / Show Sender's Name, Change
+  Recipient, Cancel Forward.
+- Revealed spoilers are covered again once the chat is left.
+- A reply quoting a message of another chat shows its quote (it showed
+  as a plain message); a tap opens that chat at the message, with the
+  quoted words lit up. One that can't be opened says so ("This reply is
+  from a private chat.").
+- A tap on a reply's quote lights up the quoted words in the message it
+  jumps to, scrolling to them in a message taller than the screen.
+- Quoting an album's caption works (the quote goes to the photo that
+  carries the caption).
+
 ## 1.12.1
 
 Pinned, scheduled, zooming. (Needs server 1.12.1.)

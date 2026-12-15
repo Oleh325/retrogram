@@ -118,7 +118,7 @@ function visualBlock(m, info) {
   return {
     width: w,
     visual: true,
-    markup: html`<a class="media-item visual ${info.kind}" href="/media/${m.chat_id}/${m.id}?page=1"${attrs(m, info)}${thumb ? html` data-thumb="${thumb}"` : ''} style="${style}">${playButton(info)}<span class="media-badge">${info.kind === 'gif' ? 'GIF' : duration(info.duration)}</span></a>`
+    markup: html`<a class="media-item visual ${info.kind}${m.content.has_spoiler ? ' spoiler' : ''}" href="/media/${m.chat_id}/${m.id}?page=1"${attrs(m, info)}${thumb ? html` data-thumb="${thumb}"` : ''} style="${style}">${playButton(info)}<span class="media-badge">${info.kind === 'gif' ? 'GIF' : duration(info.duration)}</span>${m.content.has_spoiler ? html`<span class="sp-cover"></span>` : ''}</a>`
   };
 }
 

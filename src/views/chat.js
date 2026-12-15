@@ -126,7 +126,8 @@ function mediaInfo(content) {
       src: fileUrl(shown.photo),
       full: fileUrl(big.photo),
       video: false,
-      cached: isDownloaded(shown.photo)
+      cached: isDownloaded(shown.photo),
+      spoiler: !!content.has_spoiler
     };
   }
   if (content._ === 'messageVideo' && content.video) {
@@ -141,7 +142,8 @@ function mediaInfo(content) {
       src: thumb ? fileUrl(thumb.file) : '',
       full: thumb ? fileUrl(thumb.file) : '',
       video: true,
-      cached: !!thumb && isDownloaded(thumb.file)
+      cached: !!thumb && isDownloaded(thumb.file),
+      spoiler: !!content.has_spoiler
     };
   }
   return null;
@@ -149,6 +151,12 @@ function mediaInfo(content) {
 
 function downloadButton() {
   return html`<span class="dl">${icons.download}</span>`;
+}
+
+// 1.13.0: a photo or video sent with a spoiler: covered (dots on the dark
+// blurry minithumbnail) until a tap; app.js doesn't load it meanwhile.
+function spoilerCover() {
+  return html`<span class="sp-cover"></span>`;
 }
 
 // data-msg (the message id) lets the viewer find the photo among the chat's
@@ -166,7 +174,7 @@ function photoBlock(m) {
   const style = 'width:' + w + 'px;height:' + h + 'px' + miniStyle(info.mini);
   return {
     width: w,
-    markup: html`<a class="photo" href="${info.full}" data-src="${info.src}" data-full="${info.full}" data-msg="${m.id}"${info.cached ? html` data-cached="1"` : ''} style="${style}">${downloadButton()}</a>`
+    markup: html`<a class="photo${info.spoiler ? ' spoiler' : ''}" href="${info.full}" data-src="${info.src}" data-full="${info.full}" data-msg="${m.id}"${info.cached ? html` data-cached="1"` : ''} style="${style}">${downloadButton()}${info.spoiler ? spoilerCover() : ''}</a>`
   };
 }
 
@@ -210,7 +218,7 @@ function albumBlock(msgs) {
       const w = k === row.length - 1 ? left : Math.round(free * Math.min(Math.max(item.ratio, 0.5), 2) / ratios);
       left -= w;
       const style = 'width:' + w + 'px;height:' + h + 'px' + (k ? ';margin-left:' + ALBUM_GAP + 'px' : '') + miniStyle(item.mini);
-      return html`<a class="photo tile${item.video ? ' video' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}"${item.cached ? html` data-cached="1"` : ''}${item.play ? html` data-media="${item.play}" data-kind="video"${item.playReady ? html` data-ready="1"` : ''}` : ''} style="${style}">${item.src ? downloadButton() : ''}</a>`;
+      return html`<a class="photo tile${item.video ? ' video' : ''}${item.spoiler ? ' spoiler' : ''}" href="${item.full || '#'}" data-src="${item.src}" data-full="${item.full}" data-msg="${item.msg}"${item.cached ? html` data-cached="1"` : ''}${item.play ? html` data-media="${item.play}" data-kind="video"${item.playReady ? html` data-ready="1"` : ''}` : ''} style="${style}">${item.src ? downloadButton() : ''}${item.spoiler ? spoilerCover() : ''}</a>`;
     });
     total += h;
     return html`<div class="album-row">${tiles}</div>`;
@@ -308,7 +316,13 @@ function replyQuote(m, chat, peers, replies) {
   if (r.chat_id && r.chat_id !== chat.id) {
     // A reply to a message in another chat: no jumping there.
     const from = r.origin ? peers.forwardedFrom({ forward_info: { origin: r.origin } }) : '';
-    return html`<span class="reply"><span class="reply-name">${from || 'Reply'}</span><span class="reply-text">${r.content ? contentText(r.content) || '' : ''}</span></span>`;
+    const other = peers.getChat ? peers.getChat(r.chat_id) : null;
+    const quoted = r.quote && r.quote.text && r.quote.text.text ? r.quote.text.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+    const inner = html`<span class="reply-name">${from || (other && other.title) || 'Reply'}</span><span class="reply-text">${quoted ? '\u201c' + quoted + '\u201d' : (r.content ? contentText(r.content) || '' : '') || 'Message'}</span>`;
+    // (1.13.0) Known chat and message: the quote opens that chat there.
+    return other && r.message_id
+      ? html`<a class="reply" href="/chat/${r.chat_id}?at=${r.message_id}">${inner}</a>`
+      : html`<span class="reply">${inner}</span>`;
   }
   const target = replies ? replies.get(r.message_id) : undefined;
   if (!target) {

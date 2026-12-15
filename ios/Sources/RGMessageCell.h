@@ -26,6 +26,9 @@
 // on a sender's name or picture in a group (their info).
 - (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on;
 @optional
+// 1.13.0: a quote of another chat's message: that chat, at the message
+// (reply's chat / msg / quoteText / quotePos).
+- (void)messageCell:(RGMessageCell *)cell openReply:(NSDictionary *)reply;
 // 1.11.0: a reaction pill held: who reacted.
 - (void)messageCellReactors:(RGMessageCell *)cell;
 @required
@@ -56,6 +59,11 @@
 - (void)showRow:(NSDictionary *)row;
 // Lights the row up and fades (it was jumped to).
 - (void)flash;
+// 1.13.0: and the quoted piece of its text, if it's there.
+// Returns where the piece is (the cell's coordinates), or CGRectNull.
+- (CGRect)flashQuote:(NSString *)quote at:(NSInteger)position;
+// The reply quote's own piece (what a tap on it would light up), or nil.
+- (NSDictionary *)replyQuote;
 // Select mode (1.6.0): a check circle at the left (ticked when all the
 // row's ids are in `selected`), bubbles on the left moved over for it, a
 // circle on each photo of an album; taps go to the list, not the bubble.

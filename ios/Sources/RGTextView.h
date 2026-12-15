@@ -56,4 +56,9 @@
 + (void)drawEmojiIn:(CTLineRef)line origin:(CGPoint)origin view:(UIView *)view;
 // Is there a link or a hidden spoiler at this point (so a tap is ours)?
 - (BOOL)isActiveAt:(CGPoint)point;
+// 1.13.0: lights up a piece of the text (a reply's quote jumped to), then
+// fades it out.
+- (void)mark:(NSRange)range;
+// Where a piece of the text is (view coordinates), or CGRectNull.
+- (CGRect)rectOf:(NSRange)range;
 @end
