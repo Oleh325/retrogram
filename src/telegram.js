@@ -2125,6 +2125,12 @@ function create(cfg, dir) {
         return topicsAll.get(chatId) + '-' + topicVersions.get(key);
       }
       if (!messageVersions.has(chatId)) messageVersions.set(chatId, nextVersion());
+      // (1.14.1) A post's comments change with the post too (its
+      // reactions, in the channel): both versions.
+      if (thread && thread.root && thread.from && thread.from !== chatId) {
+        if (!messageVersions.has(thread.from)) messageVersions.set(thread.from, nextVersion());
+        return messageVersions.get(chatId) + '-' + messageVersions.get(thread.from);
+      }
       return messageVersions.get(chatId);
     },
 
@@ -2864,6 +2870,7 @@ function create(cfg, dir) {
     // An album at the newest end that may go on is left for the next batch,
     // so a batch never splits one.
     async getHistoryAfter(chatId, afterId, limit, thread) {
+      limit = Math.min(limit, 99);   // (TDLib takes at most 100: limit + 1)
       const r = await historyInvoke(chatId, thread, afterId, -limit, limit + 1);
       let page = r.messages.filter(function (m) { return m.id > afterId; })
         .sort(function (a, b) { return a.id - b.id; }).slice(0, limit);

@@ -467,7 +467,14 @@ static NSArray *rangesFor(id given, NSString *text) {
     CGFloat pw = right - left - 4;
     CGFloat py = compact ? lineY : 29;
     self.rgPreview.lines = compact ? 1 : 2;
-    self.rgPreview.frame = CGRectMake(left, py, pw, compact ? 18 : 36);
+    // (1.14.1) Search's second line without the list's 4 pt drop for a
+    // lone line: it sat far from the name, and in its 18 pt frame the
+    // tails of g and y were cut off. 22 pt leaves them room.
+    if (self.rgPreview.singleLineOffset != (compact ? 0 : 4)) {
+        self.rgPreview.singleLineOffset = compact ? 0 : 4;
+        [self.rgPreview setNeedsDisplay];
+    }
+    self.rgPreview.frame = CGRectMake(left, py, pw, compact ? 22 : 36);
     CGRect gap = self.rgThumb.hidden ? CGRectNull : [self.rgPreview gapRect];
     if (!CGRectIsNull(gap)) self.rgThumb.frame = CGRectMake(left + gap.origin.x, py + gap.origin.y, 18, 18);
     else self.rgThumb.hidden = YES;

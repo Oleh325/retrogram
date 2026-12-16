@@ -1301,7 +1301,7 @@ their own session.
   table. Ukrainian says "емоджі" (not Telegram's "емодзі") and
   writes Japanese words by Kovalenko 2012 (ji джі, chi чі, shi ші), the
   user's choice over Telegram's spelling. media.js's own errors are `ownError()` (marked `ours`, not
-  matched by their words). A language change clears RGCache. Also:
+  matched by their words). A language change keeps RGCache (1.14.1: clearing it left nothing offline); the rebuilt screens' first loads replace it. Also:
   `/api/v1/chats?unread=1` (`listChats`: pinned, then unread, then the
   rest; `[RGTheme unreadFirst]`), `/api/v1/countries` (`tg.countries`,
   `getCountries`, kept in `data/countries.json`, a week; the app's
@@ -1310,6 +1310,34 @@ their own session.
   `RGCacheMaxMB`, at launch and on becoming active; emoji files and
   media written in the last 10 minutes stay), `[RGCache list:]` /
   `saveList:answer:` (folders and the archive, `Library/.../lists`).
+- **1.14.1 (reactions, fixes):** the server's `apiReactions` puts us
+  in a pill's faces as soon as TDLib says `is_chosen` (Telegram's
+  `recent_sender_ids` lags seconds) and takes us out when not chosen;
+  the app's instant change and `withPendingReactions` (30 s now, emoji
+  compared with `sameEmoji`: U+FE0F ignored) put our face in
+  (`putOurFace`, `ourFace` from `[RGAccounts currentMe]`, faces kept
+  only while they cover the count, `facesFor:total:`) instead of
+  dropping `who`; never in channels (`isChannelChat`, messages'
+  `noFaces`, `facesFor:total:` takes the message). Back from comments,
+  the post is rechecked (`rgCommentsPost`). The post atop comments
+  (`root`) carries the channel post's reactions on its last item, and
+  `reactChat` / `reactMsg`: the app's `react:` changes `rgRoot` (through
+  `message:reacting:pic:on:`) and posts to the channel's `/react`; polls
+  bring `rootReactions`, and a thread's version includes the channel's
+  (`getMessagesVersion`). Comments with more than a page start from the
+  first (`apiChatData`: `getHistoryAfter` the root, `CHAT_PAGE`: the
+  app's n=100 + 1 was over TDLib's limit of 100, `hasNewer` ->
+  `rgAround`, then `/newer` downward, live at the end). The chat list
+  notes where each touch began (`shouldReceiveTouch:` on `rgHold`,
+  `rgTouchAt`); `shouldHighlightRowAtIndexPath` / `willSelectRow...`
+  light (`rgLitRow`) and select the row under it: after a peek iOS 6
+  took the held row on the next tap. Logged out means only a login step
+  from `/api/v1/state` (`isLoginState`): no answer or "wait" shows the
+  kept chats and asks again (`retryStateLater`), and a 401 asks first
+  (`sessionLost`). Search's compact rows have no
+  `singleLineOffset` (it pushed g / y out of the 18 pt frame; now 22).
+  Any position in translated text comes from the translated string's
+  length (`Draft: `, `Forwarded from `), never a fixed number.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

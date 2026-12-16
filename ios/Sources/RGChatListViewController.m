@@ -30,6 +30,9 @@ static const NSTimeInterval kPoll = 3; // seconds between refreshes
 @property (nonatomic, strong) RGRowDrag *rgDrag;      // a pinned chat being moved (1.7.0)
 @property (nonatomic, assign) CGPoint rgHoldStart;
 @property (nonatomic, strong) UILongPressGestureRecognizer *rgHold;   // the list's (a chat held)
+@property (nonatomic, assign) CGPoint rgTouchAt;   // 1.14.1: where the last touch on the list began
+@property (nonatomic, assign) BOOL rgTouchKnown;
+@property (nonatomic, strong) NSIndexPath *rgLitRow;   // 1.14.1: a row we lit ourselves (the one under the finger)
 @property (nonatomic, strong) UIPanGestureRecognizer *rgSwipe;         // 1.7.1: folders, or a chat's action
 @property (nonatomic, weak) UITableViewCell *rgSwipeCell;
 @property (nonatomic, strong) UIView *rgSwipeBack;
@@ -633,7 +636,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         if (![json isKindOfClass:[NSDictionary class]] || status == 401) [self.refreshControl endRefreshing];
         if (list != self.rgList && ![list isEqual:self.rgList]) return;   // (another tab meanwhile: it has its own request)
         if (status == 401) {
-            [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];
+            [(RGAppDelegate *)[UIApplication sharedApplication].delegate sessionLost];
             return;
         }
         if (status == 204) return;
@@ -754,6 +757,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (scrollView != self.tableView) return;   // (the search results)
+    if (scrollView.isDragging) [self unlightRow];   // (a scroll, not a tap: 1.14.1)
     [self placeHeader];
     // Still for 150 ms (also with a finger resting on it): settled.
     self.rgScrolling = YES;
@@ -866,9 +870,21 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (tableView == self.tableView) [self unlightRow];
     if ([self isResults:tableView] && indexPath.section == kStatusSection) {
         if (self.rgSearchState == 3) [self startSearch];   // try again
         return;
+    }
+    // (1.14.1) The row the finger is really on: after a peek (the card
+    // came while the finger was still on the held row) iOS 6's table kept
+    // that row as touched, and the next tap anywhere selected it, opening
+    // the chat just peeked.
+    if (tableView == self.tableView && self.rgTouchKnown) {
+        NSIndexPath *real = [tableView indexPathForRowAtPoint:self.rgTouchAt];
+        if (real && ![real isEqual:indexPath] && real.section == indexPath.section && real.row < (NSInteger)self.rgChats.count) {
+            [tableView deselectRowAtIndexPath:real animated:YES];
+            indexPath = real;
+        }
     }
     NSDictionary *chat = [self chatAt:indexPath in:tableView];
     if (!chat) return;
@@ -1420,6 +1436,46 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // (1.7.0) The list's hold never starts over the search bar and folder
 // tabs, which float over the rows: once it had, the tab's own hold (a
 // drag, Edit Folder) couldn't start any more.
+// (1.14.1) Every touch on the list passes the hold's delegate: where it
+// began is noted, for didSelectRowAtIndexPath's check.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if (g == self.rgHold) {
+        self.rgTouchAt = [touch locationInView:self.tableView];
+        self.rgTouchKnown = YES;
+        [self unlightRow];
+    }
+    return YES;
+}
+
+// (1.14.1) The row under the finger, where the table names another (after
+// a peek iOS 6's table kept the held row as touched: it lit and selected
+// that one on the next tap).
+- (NSIndexPath *)realRow:(NSIndexPath *)indexPath in:(UITableView *)tableView {
+    if (tableView != self.tableView || !self.rgTouchKnown) return indexPath;
+    NSIndexPath *real = [tableView indexPathForRowAtPoint:self.rgTouchAt];
+    if (real && ![real isEqual:indexPath] && real.section == indexPath.section && real.row < (NSInteger)self.rgChats.count) return real;
+    return indexPath;
+}
+
+- (BOOL)tableView:(UITableView *)tableView shouldHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSIndexPath *real = [self realRow:indexPath in:tableView];
+    if ([real isEqual:indexPath]) return YES;
+    [self unlightRow];
+    [[tableView cellForRowAtIndexPath:real] setHighlighted:YES animated:NO];
+    self.rgLitRow = real;
+    return NO;
+}
+
+- (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [self realRow:indexPath in:tableView];
+}
+
+- (void)unlightRow {
+    if (!self.rgLitRow) return;
+    [[self.tableView cellForRowAtIndexPath:self.rgLitRow] setHighlighted:NO animated:YES];
+    self.rgLitRow = nil;
+}
+
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     if (g == self.rgSwipe) return [self swipeShouldBegin];
     if (g != self.rgHold) return YES;

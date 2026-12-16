@@ -212,8 +212,16 @@ static BOOL keepOutbox;
         if ([json isKindOfClass:[NSDictionary class]] && [json[@"state"] isEqualToString:@"ready"]) {
             [self showChats];
             [self noteState:json];
-        } else if ([json isKindOfClass:[NSDictionary class]] && json[@"state"]) {
+        } else if ([self isLoginState:json]) {
             [self showLogin:json];
+        } else if ([RGAccounts currentMe] || [json isKindOfClass:[NSDictionary class]]) {
+            // (1.14.1) Logged in before, and the server can't be reached
+            // (or its Telegram is still starting, "wait"): the chats, as
+            // kept, with "Waiting for network..."; asked again in the
+            // background. Before, this went to the login screen, which
+            // cleared everything kept: the app looked logged out offline.
+            [self showChats];
+            [self retryStateLater];
         } else {
             // No answer: the login screen, where the server can be changed.
             // (Messages waiting to be sent stay: nobody logged out.)
@@ -229,9 +237,36 @@ static BOOL keepOutbox;
 
 - (void)checkStateQuietly {
     [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
-        if ([json isKindOfClass:[NSDictionary class]] && json[@"state"] && ![json[@"state"] isEqualToString:@"ready"])
-            [self showLogin:json];
-        else [self noteState:json];
+        // (1.14.1: only a login step means logged out. "wait" (the
+        // server's Telegram still starting) or no answer keeps what's
+        // shown and asks again.)
+        if ([self isLoginState:json]) [self showLogin:json];
+        else if ([json isKindOfClass:[NSDictionary class]] && [json[@"state"] isEqual:@"ready"]) [self noteState:json];
+        else [self retryStateLater];
+    }];
+}
+
+// (1.14.1) The server says we're at a login step: really logged out.
+- (BOOL)isLoginState:(id)json {
+    if (![json isKindOfClass:[NSDictionary class]] || ![json[@"state"] isKindOfClass:[NSString class]]) return NO;
+    return [@[@"phone", @"code", @"password", @"qr"] containsObject:json[@"state"]];
+}
+
+// Asked again in a while (no answer, or "wait"), once at a time.
+- (void)retryStateLater {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(checkStateQuietly) object:nil];
+    [self performSelector:@selector(checkStateQuietly) withObject:nil afterDelay:5];
+}
+
+// (1.14.1) A screen got a 401: logged out only if the server says so
+// (a login step); else nothing changes, the screens keep trying.
+- (void)sessionLost {
+    static BOOL asking;
+    if (asking) return;
+    asking = YES;
+    [[RGAPI shared] get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
+        asking = NO;
+        if ([self isLoginState:json]) [self showLogin:json];
     }];
 }
 

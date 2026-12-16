@@ -256,7 +256,7 @@ static BOOL forumsAsking;
         }
         [self.refreshControl endRefreshing];
         if (status == 401) {
-            [(RGAppDelegate *)[UIApplication sharedApplication].delegate showLogin:nil];
+            [(RGAppDelegate *)[UIApplication sharedApplication].delegate sessionLost];
             return;
         }
         if (status == 204) return;

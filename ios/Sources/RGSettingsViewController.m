@@ -70,11 +70,11 @@ enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvance
     [tableView reloadData];
     if ([before isEqual:[RGLang current]]) return;
     // Every screen again, in the new language (rows kept in memory hold
-    // the old words: "Forwarded from", "N comments"; the server words
-    // statuses, previews and service messages in it too (X-RG-Lang), so
-    // the kept answers go).
+    // the old words: "Forwarded from", "N comments"). The kept answers
+    // stay (1.14.1: clearing them left nothing to show offline, and the
+    // app logged out); the new screens' first loads are full answers in
+    // the new language (X-RG-Lang), which replace them.
     [RGChatViewController clearMemory];
-    [RGCache clear];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [(RGAppDelegate *)[UIApplication sharedApplication].delegate restyle];
     });

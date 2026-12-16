@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.14.0**
+**Current version: 1.14.1**
 
 ## Features
 
@@ -374,6 +374,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.14.1 | Reactions show at once with your picture on them and don't vanish for a moment; a post's reactions update when you come back from its comments; after peeking a chat, a tap on another chat opens that one, not the peeked one; search results' second line closer to the name, no longer cutting off g and y; in comments, reacting to the post reaches the channel post and shows at once; long comment threads open at the first comment; no faces on channel reactions; no connection keeps the kept chats instead of logging out |
 | 1.14.0 | The app in Ukrainian, Polish, German, French, Spanish, Norwegian and Japanese (Settings > Appearance > Language; also the server's statuses, previews, service messages and errors; Telegram's own translations where Telegram has the words); unread chats first (Settings, pinned chats stay on top); a country picker with flags on the login screen; cache limits (Keep Media, Maximum Size); folder and archive lists kept on the phone |
 | 1.13.2 | The code screen names the next way ("Send the code by SMS", "Call me with the code") with Telegram's wait; folder tabs in Forward to...; recent searches (hold: Remove from Recent); fixes: a topic's @ button coming back, more than 100 profile photos (and round from the first to the last), one tap reveals all of a message's text spoilers (covered again on leaving), choosing the photo to replace by its picture |
 | 1.13.1 | Saving to a "Telegram" album in Photos; editing a photo or video message: its caption, and replacing its photos / videos (Telegram can't add photos to a sent album) (app) |

@@ -3,6 +3,34 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.14.1
+
+Fixes. (Needs server 1.14.1.)
+
+- A reaction shows at once with your picture on it, and stays: it showed
+  a count without your picture first, or vanished for a moment while
+  Telegram caught up.
+- A post's reactions and comment count update when you come back from
+  its comments.
+- After peeking a chat (holding its picture), a tap on another chat
+  opened the peeked one.
+- Search results: the second line sits closer to the name and no longer
+  cuts off the bottoms of g, y and p.
+- Comments: a reaction on the post at the top goes to the channel's post
+  (it went to the discussion group's copy, so it never showed on the
+  channel), shows at once, and comes back with you to the channel.
+- Comments with more than a page open at the post and the first
+  comments, and newer ones load while you scroll down (they opened at the
+  newest).
+- No faces on reactions in channels (channels don't say who reacted; only
+  yours showed).
+- After a peek, a tap on another chat lights that row, not the peeked one.
+- No connection: the app keeps showing the kept chats ("Waiting for
+  network...") instead of the login screen, which also cleared everything
+  kept. Only the server saying you're logged out shows the login screen.
+- Changing the language keeps the kept chats (they're replaced as each
+  screen loads in the new language).
+
 ## 1.14.0
 
 Languages, country codes, cache limits. (Needs server 1.14.0.)

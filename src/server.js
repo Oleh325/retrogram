@@ -1055,7 +1055,9 @@ function apiReactions(m, tg, chat) {
   const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
   if (!list || !list.length) return [];
   const total = list.reduce(function (n, r) { return n + (r.total_count || 0); }, 0);
-  const faces = !!tg && (total < 4 || (chat && chat.type && chat.type._ === 'chatTypePrivate'));
+  // (1.14.1: never in channels, which don't say who reacted: ours alone
+  // showed there.)
+  const faces = !!tg && !isChannelChat(chat) && (total < 4 || (chat && chat.type && chat.type._ === 'chatTypePrivate'));
   return list.map(function (r) {
     if (r.type._ === 'reactionTypeEmoji') {
       const out = { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
@@ -1066,6 +1068,17 @@ function apiReactions(m, tg, chat) {
         senders = [];
         if (r.is_chosen) senders.push(user(tg.myUserId()));
         if (r.total_count > senders.length && chat.type.user_id !== tg.myUserId()) senders.push(user(chat.type.user_id));
+      }
+      // (1.14.1) Ours as TDLib has it at once (is_chosen), not as
+      // Telegram's list of senders has it, which comes seconds later: a
+      // pill we just chose showed a count, not our face, and one we took
+      // back kept it.
+      const myId = tg && tg.myUserId();
+      if (faces && myId) {
+        const mine = function (sid) { return sid._ === 'messageSenderUser' && sid.user_id === myId; };
+        const has = senders.some(mine);
+        if (r.is_chosen && !has) senders = [{ _: 'messageSenderUser', user_id: myId }].concat(senders);
+        else if (!r.is_chosen && has) senders = senders.filter(function (sid) { return !mine(sid); });
       }
       if (faces && senders.length && senders.length >= r.total_count) {
         out.who = senders.slice(0, 3).map(function (sid) {
@@ -1280,6 +1293,9 @@ function apiMessage(tg, chat, m, replies) {
     // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
     reactions: apiReactions(m, tg, chat),
+    // 1.14.1: pills never show faces here (a channel): the app's instant
+    // change doesn't put ours on them either.
+    noFaces: isChannelChat(chat) || undefined,
     // 1.11.0: Telegram says who reacted (holding a pill lists them).
     whoReacted: !!(m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.can_get_added_reactions),
     entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
@@ -1310,7 +1326,16 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   // In a topic its own read state; comments have none.
   const readState = thread && thread.topic ? thread.info : thread ? null : chat;
   const lastRead = readState && readState.unread_count > 0 ? readState.last_read_inbox_message_id : 0;
-  const messages = since
+  // (1.14.1) A post's comments start from the first one when there are
+  // more than a page, like the website's (0.9.4).
+  let fromStart = null;
+  if (!since && !peek && thread && thread.root) {
+    // (A page like the website's: the app asks for 100, and TDLib takes
+    // at most 100, one more than that is asked to see if there are more.)
+    const got = await tg.getHistoryAfter(chat.id, thread.root, Math.min(limit, CHAT_PAGE), thread).catch(function () { return null; });
+    if (got && got.hasMore) fromStart = got.messages;
+  }
+  const messages = fromStart ? fromStart : since
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
     : await tg.getHistory(chat.id, 0, limit, thread).catch(function () { return []; });
   // (1.4.4) Nothing came for a chat or topic that has messages (Telegram
@@ -1329,7 +1354,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   const pinned = topicPins ? topicPins[0] || null : thread ? null : await tg.pinnedMessage(chat.id);
   const pins = topicPins || (pinned && !peek ? await tg.pinnedMessages(chat.id).catch(function () { return []; }) : []);
   const counts = unreadCounts(chat, thread);
-  let root = null, title = null, status = null;
+  let root = null, title = null, status = null, rootReactions = null;
   if (thread && thread.topic) {
     title = thread.info.info.name;
     status = chat.title || '';
@@ -1337,9 +1362,22 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     // The post atop its comments (all of an album), without its own bar.
     const channel = thread.from ? tg.getChat(thread.from) : null;
     const rootMsgs = since ? [] : await tg.threadRoot(chat.id, thread.root);
-    root = rootMsgs.map(function (m) {
+    // (1.14.1) The post's reactions are the channel post's, and a reaction
+    // here goes there (reactChat / reactMsg): the discussion group's copy
+    // has reactions of its own, so ours never reached the channel. On the
+    // last item, where the app's merged album takes them from. Polls
+    // (since) bring them as rootReactions.
+    const post = channel && thread.post ? await tg.getMessage(channel.id, thread.post).catch(function () { return null; }) : null;
+    rootReactions = post ? apiReactions(post, tg, channel) : null;
+    root = rootMsgs.map(function (m, i) {
       const out = apiMessage(tg, channel || chat, m, replies);
       out.comments = -1;
+      out.noFaces = true;
+      if (post) {
+        out.reactions = i === rootMsgs.length - 1 ? rootReactions : [];
+        out.reactChat = channel.id;
+        out.reactMsg = post.id;
+      }
       return out;
     });
     title = tr('Comments');
@@ -1351,6 +1389,10 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     // instant update then doesn't take back our others).
     premium: !!(tg.me() && tg.me().premium),
     root: root,
+    rootReactions: rootReactions,
+    // 1.14.1: comments start from the first one when there are more than
+    // a page (like the website): newer ones load while scrolling down.
+    hasNewer: !!fromStart,
     mentions: counts.mentions,
     reactions: counts.reactions,
     // Where the "Unread messages" line goes: after this message (0: none).
@@ -1374,7 +1416,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     // 1.9.0: a poll may be sent here (the paperclip's Poll)
     polls: tg.canSendPoll(chat),
     channel: isChannelChat(chat),
-    hasOlder: !since && messages.length >= limit,
+    hasOlder: !since && !fromStart && messages.length >= limit,
     // app 0.9.8: the chat's draft (not in topics or comments) and how many
     // messages wait to be sent later
     draft: thread ? null : tg.draftOf(chat),
