@@ -110,7 +110,11 @@ static void load(void) {
     return month == 12 || month == 1;
 }
 
-+ (BOOL)unreadFirst { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGUnreadFirst"]; }
+// (1.16.1: only while Experimental is shown, where the switch now is)
++ (BOOL)unreadFirst {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    return [d boolForKey:@"RGUnreadFirst"] && [d boolForKey:@"RGExperimental"];
+}
 + (void)setUnreadFirst:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"RGUnreadFirst"];
     [[NSUserDefaults standardUserDefaults] synchronize];

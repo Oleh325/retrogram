@@ -77,4 +77,6 @@
 @property (nonatomic, readonly) UIView *rgBubbleView;
 // 1.11.0: a hold over a reaction pill (cell coordinates): who reacted.
 - (BOOL)holdPillAt:(CGPoint)point;
+// Select's circle (1.16.1: also the info's photo grid): ticked or empty.
++ (UIImage *)checkImage:(BOOL)on small:(BOOL)small;
 @end

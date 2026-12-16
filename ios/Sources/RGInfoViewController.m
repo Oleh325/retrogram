@@ -1,5 +1,7 @@
 #import "RGLang.h"
 #import "RGInfoViewController.h"
+#import "RGMedia.h"
+#import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
 #import "RGChatViewController.h"
 #import "RGForwardViewController.h"
@@ -208,6 +210,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
     [sections addObject:@{ @"title": RGL(@"Shared"), @"rows": @[
         @{ @"kind": @"shared", @"text": RGL(@"Photos and Videos"), @"type": @"photos" },
+        @{ @"kind": @"shared", @"text": RGL(@"Music"), @"type": @"music" },   // (1.16.0)
         @{ @"kind": @"shared", @"text": RGL(@"Voice Messages"), @"type": @"voice" },
         @{ @"kind": @"shared", @"text": RGL(@"Files"), @"type": @"files" },
         @{ @"kind": @"shared", @"text": RGL(@"Links"), @"type": @"links" } ] }];
@@ -736,7 +739,12 @@ static const NSInteger kGridColumns = 4;
 @property (nonatomic, strong) UIImage *rgHeldImage;
 @property (nonatomic, assign) BOOL rgSelecting, rgBusy;
 @property (nonatomic, strong) NSMutableOrderedSet *rgSelected;
-@property (nonatomic, strong) UIBarButtonItem *rgSaveItem, *rgDeleteItem, *rgForwardItem;
+// 1.16.1: Select like the chat's: ✕ + count, Save / Delete / Show in
+// Chat icons (hidden when they can't be used), Forward at the bottom.
+@property (nonatomic, strong) UIView *rgSelHead, *rgSelTools;
+@property (nonatomic, strong) UILabel *rgSelCount;
+@property (nonatomic, strong) UIButton *rgSelSave, *rgSelDelete, *rgSelShow, *rgSelForward;
+@property (nonatomic, copy) NSString *rgPlayingKey;   // (1.16.1: the row playing, for the blue)
 @property (nonatomic, copy) NSString *rgType;
 @property (nonatomic, strong) NSMutableArray *rgItems;   // messages (links: one row per link)
 @property (nonatomic, assign) long long rgNext;
@@ -757,6 +765,7 @@ static const NSInteger kGridColumns = 4;
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     self.tableView.delegate = nil;
     self.tableView.dataSource = nil;
 }
@@ -776,7 +785,17 @@ static const NSInteger kGridColumns = 4;
     self.rgSpinner = spin;
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
     [self.tableView addGestureRecognizer:hold];
+    if ([self.rgType isEqualToString:@"voice"] || [self.rgType isEqualToString:@"music"])
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaChanged) name:RGMediaChanged object:nil];
     [self loadMore];
+}
+
+// (1.16.1) What plays changed: the rows' blue follows it.
+- (void)mediaChanged {
+    NSString *key = [RGMedia keyOf:[RGMedia shared].currentMedia] ?: @"";
+    if ([key isEqualToString:self.rgPlayingKey ?: @""]) return;
+    self.rgPlayingKey = key;
+    [self.tableView reloadRowsAtIndexPaths:self.tableView.indexPathsForVisibleRows withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)loadMore {
@@ -861,9 +880,16 @@ static const NSInteger kGridColumns = 4;
     if (item[@"link"]) {
         cell.textLabel.text = str(item[@"link"][@"label"]);
         cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
+    } else if ([self.rgType isEqualToString:@"music"]) {
+        // (1.16.0) The song and artist; a tap plays it (the one playing in blue).
+        NSString *song = str(media[@"song"]).length ? media[@"song"] : (str(media[@"title"]).length ? media[@"title"] : RGL(@"Unknown Track"));
+        NSString *artist = str(media[@"artist"]);
+        cell.textLabel.text = artist.length ? [NSString stringWithFormat:@"%@ – %@", artist, song] : song;
+        if (media && [[RGMedia shared] isCurrent:media]) cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
     } else if ([self.rgType isEqualToString:@"voice"]) {
         long d = [media[@"duration"] longValue];
-        cell.textLabel.text = [NSString stringWithFormat:RGL(@"Voice message · %ld:%02ld"), d / 60, d % 60];
+        cell.textLabel.text = [NSString stringWithFormat:[media[@"kind"] isEqual:@"note"] ? RGL(@"Video message · %ld:%02ld") : RGL(@"Voice message · %ld:%02ld"), d / 60, d % 60];
+        if (media && [[RGMedia shared] isCurrent:media]) cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
     } else {
         NSString *name = str(media[@"name"]);
         cell.textLabel.text = name.length ? name : (str(m[@"text"]).length ? m[@"text"] : RGL(@"File"));
@@ -972,6 +998,26 @@ static const NSInteger kGridColumns = 4;
         if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) [[UIApplication sharedApplication] openURL:url];
         return;
     }
+    NSDictionary *media = [item[@"msg"][@"media"] isKindOfClass:[NSDictionary class]] ? item[@"msg"][@"media"] : nil;
+    if ([self.rgType isEqualToString:@"music"] && [media[@"kind"] isEqual:@"audio"]) {
+        [[RGMedia shared] toggle:media];
+        return;
+    }
+    if ([self.rgType isEqualToString:@"voice"] && ([media[@"kind"] isEqual:@"voice"] || [media[@"kind"] isEqual:@"note"])) {
+        // (1.16.1) Plays here; the newer ones (above it) follow.
+        RGMedia *rm = [RGMedia shared];
+        if (![rm isCurrent:media]) {
+            NSMutableArray *next = [NSMutableArray array];
+            for (NSInteger i = indexPath.row - 1; i >= 0; i--) {
+                NSDictionary *o = self.rgItems[i][@"msg"][@"media"];
+                if ([o isKindOfClass:[NSDictionary class]] && ([o[@"kind"] isEqual:@"voice"] || [o[@"kind"] isEqual:@"note"])) [next addObject:o];
+            }
+            [rm stopAudio];
+            rm.upNext = next;
+        }
+        [rm toggle:media];
+        return;
+    }
     openChatAt(self, self.rgChat, [item[@"msg"][@"id"] longLongValue]);
 }
 
@@ -993,17 +1039,68 @@ static const NSInteger kGridColumns = 4;
     if (![self.rgSelected containsObject:@(mid)]) [self toggle:mid];
 }
 
+- (void)makeSelectViews {
+    if (self.rgSelHead) return;
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 160, 44)];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
+    close.frame = CGRectMake(0, 0, 36, 44);
+    [close setImage:[RGFormat selectIcon:@"close" color:[UIColor whiteColor]] forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(endSelecting) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:close];
+    UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(40, 11, 120, 22)];
+    count.font = [UIFont boldSystemFontOfSize:17];
+    count.textColor = [UIColor whiteColor];
+    count.shadowColor = [UIColor colorWithWhite:0 alpha:0.4];
+    count.shadowOffset = CGSizeMake(0, -1);
+    count.backgroundColor = [UIColor clearColor];
+    count.adjustsFontSizeToFitWidth = YES;
+    count.minimumScaleFactor = 0.7;
+    [head addSubview:count];
+    self.rgSelHead = head;
+    self.rgSelCount = count;
+    UIView *tools = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 120, 44)];
+    self.rgSelSave = [self toolButton:@"save" color:[UIColor whiteColor] action:@selector(saveSelected)];
+    self.rgSelDelete = [self toolButton:@"delete" color:[RGFormat hex:0xff5c5c] action:@selector(deleteSelected)];
+    self.rgSelShow = [self toolButton:@"eye" color:[UIColor whiteColor] action:@selector(showSelected)];
+    for (UIButton *b in @[self.rgSelSave, self.rgSelDelete, self.rgSelShow]) [tools addSubview:b];
+    self.rgSelTools = tools;
+}
+
+// (1.16.1: a new button each time: one custom view put in a second bar
+// item went missing the next time.)
+- (UIButton *)newForwardButton {
+    UIButton *fwd = [RGFormat selectBarButton:RGL(@"Forward") icon:@"forward" right:YES];
+    fwd.frame = CGRectMake(0, 0, 130, 44);
+    [fwd addTarget:self action:@selector(forwardSelected) forControlEvents:UIControlEventTouchUpInside];
+    return fwd;
+}
+
+- (UIButton *)toolButton:(NSString *)icon color:(UIColor *)color action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, 0, 40, 44);
+    [b setImage:[RGFormat selectIcon:icon color:color] forState:UIControlStateNormal];
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+// (The bottom bar: the chat's select bar's look while selecting.)
+- (void)styleToolbar:(BOOL)selecting {
+    UIToolbar *bar = self.navigationController.toolbar;
+    [bar setBackgroundImage:selecting ? [RGFormat composeBarImage:44] : nil forToolbarPosition:UIToolbarPositionAny barMetrics:UIBarMetricsDefault];
+}
+
 - (void)startSelecting {
     self.rgSelecting = YES;
     self.rgSelected = [NSMutableOrderedSet orderedSet];
-    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:RGL(@"Cancel") style:UIBarButtonItemStyleBordered
-        target:self action:@selector(endSelecting)] animated:YES];
-    [self.navigationItem setHidesBackButton:YES animated:YES];
+    [self makeSelectViews];
+    [self.navigationItem setHidesBackButton:YES animated:NO];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:self.rgSelHead];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:self.rgSelTools];
     UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
-    self.rgDeleteItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Delete") style:UIBarButtonItemStyleBordered target:self action:@selector(deleteSelected)];
-    self.rgSaveItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save") style:UIBarButtonItemStyleBordered target:self action:@selector(saveSelected)];
-    self.rgForwardItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Forward") style:UIBarButtonItemStyleBordered target:self action:@selector(forwardSelected)];
-    self.toolbarItems = @[self.rgDeleteItem, flex, self.rgSaveItem, flex, self.rgForwardItem];
+    self.rgSelForward = [self newForwardButton];
+    UIBarButtonItem *fwd = [[UIBarButtonItem alloc] initWithCustomView:self.rgSelForward];
+    self.toolbarItems = @[flex, fwd];
+    [self styleToolbar:YES];
     [self.navigationController setToolbarHidden:NO animated:YES];
     [self updateSelection];
 }
@@ -1012,20 +1109,31 @@ static const NSInteger kGridColumns = 4;
     if (!self.rgSelecting) return;
     self.rgSelecting = NO;
     [self.rgSelected removeAllObjects];
-    [self.navigationItem setRightBarButtonItem:nil animated:YES];
-    [self.navigationItem setHidesBackButton:NO animated:YES];
+    self.navigationItem.leftBarButtonItem = nil;
+    self.navigationItem.rightBarButtonItem = nil;
+    [self.navigationItem setHidesBackButton:NO animated:NO];
     [self.navigationController setToolbarHidden:YES animated:YES];
     [self updateSelection];
+}
+
+// Show in Chat (one selected): the chat at it.
+- (void)showSelected {
+    if (self.rgSelected.count != 1) return;
+    long long mid = [self.rgSelected[0] longLongValue];
+    [self endSelecting];
+    openChatAt(self, self.rgChat, mid);
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self.navigationController setToolbarHidden:YES animated:animated];
+    [self styleToolbar:NO];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (self.rgSelecting) [self.navigationController setToolbarHidden:NO animated:animated];
+    if (self.rgSelecting) { [self styleToolbar:YES]; [self.navigationController setToolbarHidden:NO animated:animated]; }
+    [self.tableView reloadData];
 }
 
 - (void)toggle:(long long)mid {
@@ -1033,14 +1141,25 @@ static const NSInteger kGridColumns = 4;
     if ([self.rgSelected containsObject:@(mid)]) [self.rgSelected removeObject:@(mid)];
     else if (self.rgSelected.count >= 100) { showError(nil, RGL(@"You can select up to 100 items.")); return; }
     else [self.rgSelected addObject:@(mid)];
+    // (1.16.1: nothing left selected ends it, like the chat's.)
+    if (!self.rgSelected.count) { [self endSelecting]; return; }
     [self updateSelection];
 }
 
 - (void)updateSelection {
     NSUInteger n = self.rgSelected.count;
-    self.navigationItem.title = !self.rgSelecting ? self.title : !n ? RGL(@"Select Items") : RGPlural(n, @"%ld Selected", @"%ld Selected");
-    self.rgDeleteItem.enabled = self.rgForwardItem.enabled = n > 0;
-    self.rgSaveItem.enabled = [self selectedSaveItems].count > 0;
+    // (No title while selecting: it ran under the count and the icons.)
+    self.navigationItem.titleView = self.rgSelecting ? [[UIView alloc] initWithFrame:CGRectZero] : nil;
+    self.rgSelCount.text = !n ? RGL(@"Select Items") : RGPlural(n, @"%ld Selected", @"%ld Selected");
+    // (Only what can be used shows: no Save for links, Show in Chat for one.)
+    NSMutableArray *shown = [NSMutableArray array];
+    if (n && ![self.rgType isEqualToString:@"links"] && [self selectedSaveItems].count) [shown addObject:self.rgSelSave];
+    if (n) [shown addObject:self.rgSelDelete];
+    if (n == 1) [shown addObject:self.rgSelShow];
+    for (UIButton *b in @[self.rgSelSave, self.rgSelDelete, self.rgSelShow]) b.hidden = ![shown containsObject:b];
+    CGFloat x = self.rgSelTools.bounds.size.width;
+    for (UIButton *b in [shown reverseObjectEnumerator]) { x -= 40; b.frame = CGRectMake(x, 0, 40, 44); }
+    self.rgSelForward.hidden = n == 0;
     // (The ticks: on the visible rows; new ones get theirs as they're made.)
     for (UITableViewCell *cell in self.tableView.visibleCells) [self showTicks:cell];
 }
@@ -1050,27 +1169,18 @@ static const NSInteger kGridColumns = 4;
     if ([self grid]) {
         for (NSInteger k = 0; k < kGridColumns; k++) {
             UIImageView *tile = (UIImageView *)[cell.contentView viewWithTag:10 + k];
-            UIView *tick = [tile viewWithTag:6];
-            BOOL on = self.rgSelecting && !tile.hidden && [self.rgSelected containsObject:@([tile.accessibilityValue longLongValue])];
-            if (on && !tick) {
-                tick = [[UIView alloc] initWithFrame:tile.bounds];
+            // (1.16.1) The chat's circles: on every tile while selecting,
+            // ticked on the chosen ones.
+            UIImageView *tick = (UIImageView *)[tile viewWithTag:6];
+            BOOL show = self.rgSelecting && !tile.hidden;
+            if (show && !tick) {
+                tick = [[UIImageView alloc] initWithFrame:CGRectMake(tile.bounds.size.width - 24, 4, 20, 20)];
                 tick.tag = 6;
-                tick.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35f];
-                tick.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                UILabel *mark = [[UILabel alloc] initWithFrame:CGRectMake(tile.bounds.size.width - 26, 4, 22, 22)];
-                mark.text = @"\u2713";
-                mark.textAlignment = NSTextAlignmentCenter;
-                mark.font = [UIFont boldSystemFontOfSize:14];
-                mark.textColor = [UIColor whiteColor];
-                mark.backgroundColor = [UIColor colorWithRed:0.16f green:0.51f blue:0.85f alpha:1];
-                mark.layer.cornerRadius = 11;
-                mark.layer.borderColor = [UIColor whiteColor].CGColor;
-                mark.layer.borderWidth = 1.5f;
-                [tick addSubview:mark];
                 tick.userInteractionEnabled = NO;
                 [tile addSubview:tick];
             }
-            tick.hidden = !on;
+            tick.hidden = !show;
+            if (show) tick.image = [RGMessageCell checkImage:[self.rgSelected containsObject:@([tile.accessibilityValue longLongValue])] small:YES];
         }
         return;
     }
@@ -1091,7 +1201,7 @@ static const NSInteger kGridColumns = 4;
 - (NSArray *)selectedSaveItems {
     NSMutableArray *items = [NSMutableArray array];
     for (NSNumber *n in [self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)]) {
-        NSArray *one = [RGSaver itemsOf:[self itemWithId:[n longLongValue]][@"msg"] ?: @{}];
+        NSArray *one = [RGSaver itemsWithFilesOf:[self itemWithId:[n longLongValue]][@"msg"] ?: @{}];
         if (!one.count) return nil;
         [items addObjectsFromArray:one];
     }

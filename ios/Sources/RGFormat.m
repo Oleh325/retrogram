@@ -426,4 +426,105 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
     return image;
 }
 
+#pragma mark - Select's buttons (1.15.0, shared since 1.16.1)
+
+// The website's compose bar (also the select bars).
++ (UIImage *)composeBarImage:(CGFloat)kBarHeight {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, kBarHeight), YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    // The website's compose bar: #f7f7f8 -> #dfe2e6 (dark: #26303a -> #1b2128).
+    BOOL dark = [RGTheme dark];
+    CGFloat light[] = { 0xf7 / 255.0, 0xf7 / 255.0, 0xf8 / 255.0, 1, 0xdf / 255.0, 0xe2 / 255.0, 0xe6 / 255.0, 1 };
+    CGFloat night[] = { 0x26 / 255.0, 0x30 / 255.0, 0x3a / 255.0, 1, 0x1b / 255.0, 0x21 / 255.0, 0x28 / 255.0, 1 };
+    CGFloat *comps = dark ? night : light;
+    CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
+    CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, kBarHeight), 0);
+    CGGradientRelease(g);
+    CGColorSpaceRelease(space);
+    [(dark ? RGColor(0, 0x0b0f14) : [UIColor colorWithWhite:0.62 alpha:1]) setFill];
+    UIRectFill(CGRectMake(0, 0, 1, 1));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0]; // (no tiling: see RGFormat.h)
+}
+
++ (UIButton *)selectBarButton:(NSString *)title icon:(NSString *)icon right:(BOOL)right {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.6;
+    [b setTitle:title forState:UIControlStateNormal];
+    UIColor *on = RGColor(0x2a74c4, 0x8fc1f2), *down = RGColor(0x1d5c99, 0x3a5878), *off = RGColor(0xb8bfc6, 0x4d5864);
+    [b setTitleColor:on forState:UIControlStateNormal];
+    [b setTitleColor:down forState:UIControlStateHighlighted];
+    [b setTitleColor:off forState:UIControlStateDisabled];
+    [b setImage:[self selectIcon:icon color:on] forState:UIControlStateNormal];
+    [b setImage:[self selectIcon:icon color:down] forState:UIControlStateHighlighted];
+    [b setImage:[self selectIcon:icon color:off] forState:UIControlStateDisabled];
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    if (right) {
+        // (The arrow after the word: picture and title change places.)
+        CGFloat tw = ceilf([title sizeWithFont:b.titleLabel.font].width), iw = 24, gap = 6;
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, -iw - gap, 0, iw + gap);
+        b.imageEdgeInsets = UIEdgeInsetsMake(0, tw, 0, -tw);
+    } else {
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, -6);
+    }
+    return b;
+}
+
+// Drawn icons (no artwork of others'): close ✕, save (a tray with an
+// arrow down), delete (a bin), reply / forward (curved arrows).
++ (UIImage *)selectIcon:(NSString *)kind color:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    if ([kind isEqual:@"close"]) {
+        [p moveToPoint:CGPointMake(6, 6)]; [p addLineToPoint:CGPointMake(18, 18)];
+        [p moveToPoint:CGPointMake(18, 6)]; [p addLineToPoint:CGPointMake(6, 18)];
+        p.lineWidth = 2.4;
+    } else if ([kind isEqual:@"save"]) {
+        [p moveToPoint:CGPointMake(12, 3)]; [p addLineToPoint:CGPointMake(12, 15)];
+        [p moveToPoint:CGPointMake(7, 10)]; [p addLineToPoint:CGPointMake(12, 15)]; [p addLineToPoint:CGPointMake(17, 10)];
+        [p moveToPoint:CGPointMake(4, 14)]; [p addLineToPoint:CGPointMake(4, 20)]; [p addLineToPoint:CGPointMake(20, 20)]; [p addLineToPoint:CGPointMake(20, 14)];
+    } else if ([kind isEqual:@"delete"]) {
+        [p moveToPoint:CGPointMake(4, 6.5)]; [p addLineToPoint:CGPointMake(20, 6.5)];
+        [p moveToPoint:CGPointMake(9.5, 6.5)]; [p addLineToPoint:CGPointMake(9.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 6.5)];
+        [p moveToPoint:CGPointMake(6, 6.5)]; [p addLineToPoint:CGPointMake(7, 20.5)]; [p addLineToPoint:CGPointMake(17, 20.5)]; [p addLineToPoint:CGPointMake(18, 6.5)];
+        [p moveToPoint:CGPointMake(10, 10)]; [p addLineToPoint:CGPointMake(10.3, 17)];
+        [p moveToPoint:CGPointMake(14, 10)]; [p addLineToPoint:CGPointMake(13.7, 17)];
+    } else if ([kind isEqual:@"eye"]) {
+        // (1.16.1: Show in Chat) an eye with soft corners, the pupil with
+        // room around it
+        [p moveToPoint:CGPointMake(2.5, 12)];
+        [p addCurveToPoint:CGPointMake(12, 5) controlPoint1:CGPointMake(4.5, 8.5) controlPoint2:CGPointMake(8, 5)];
+        [p addCurveToPoint:CGPointMake(21.5, 12) controlPoint1:CGPointMake(16, 5) controlPoint2:CGPointMake(19.5, 8.5)];
+        [p addCurveToPoint:CGPointMake(12, 19) controlPoint1:CGPointMake(19.5, 15.5) controlPoint2:CGPointMake(16, 19)];
+        [p addCurveToPoint:CGPointMake(2.5, 12) controlPoint1:CGPointMake(8, 19) controlPoint2:CGPointMake(4.5, 15.5)];
+        [p closePath];
+        [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(9.75, 9.75, 4.5, 4.5)]];
+    } else if ([kind isEqual:@"arrow"]) {
+        // (1.16.1: Forward in the media list) a straight arrow →
+        [p moveToPoint:CGPointMake(3, 12)]; [p addLineToPoint:CGPointMake(20, 12)];
+        [p moveToPoint:CGPointMake(14, 6)]; [p addLineToPoint:CGPointMake(20, 12)]; [p addLineToPoint:CGPointMake(14, 18)];
+    } else {
+        // reply: ← curving down to the right; forward: its mirror
+        BOOL fwd = [kind isEqual:@"forward"];
+        CGFloat (^X)(CGFloat) = ^CGFloat(CGFloat x) { return fwd ? 24 - x : x; };
+        [p moveToPoint:CGPointMake(X(9), 5)]; [p addLineToPoint:CGPointMake(X(3), 11)]; [p addLineToPoint:CGPointMake(X(9), 17)];
+        [p moveToPoint:CGPointMake(X(3), 11)];
+        [p addCurveToPoint:CGPointMake(X(21), 19) controlPoint1:CGPointMake(X(14), 11) controlPoint2:CGPointMake(X(21), 12)];
+    }
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 @end

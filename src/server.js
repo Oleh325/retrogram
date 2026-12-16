@@ -476,7 +476,8 @@ function listChats(tg, n, key, unreadFirst) {
   const pinned = [], unread = [], rest = [];
   all.forEach(function (c) {
     if (tg.isPinnedIn(c, key)) pinned.push(c);
-    else if ((tg.listCounts(c).unread || 0) > 0 || c.is_marked_as_unread) unread.push(c);
+    // (1.16.1: unread and unmuted, like Telegram's experimental option)
+    else if (((tg.listCounts(c).unread || 0) > 0 || c.is_marked_as_unread) && !tg.isMuted(c)) unread.push(c);
     else rest.push(c);
   });
   return pinned.concat(unread, rest).slice(0, n);
@@ -1275,6 +1276,10 @@ function apiMessage(tg, chat, m, replies) {
     duration: played.duration || 0,
     name: fileName,
     title: played.title || fileName,
+    // 1.16.0, music on the lock screen: song, artist, the cover's picture
+    song: played.kind === 'audio' ? played.song : undefined,
+    artist: played.kind === 'audio' ? played.artist : undefined,
+    cover: played.kind === 'audio' && played.cover ? apiFileUrl(played.cover) || undefined : undefined,
     ext: ((/\.([A-Za-z0-9]{1,5})$/.exec(fileName) || [])[1] || '').toLowerCase(),
     // app 0.8.2: a voice message's waveform, 0-31 each (Telegram packs
     // them as 5-bit values)
@@ -2052,7 +2057,7 @@ app.get('/api/v1/chat/:id/common', async function (req, res) {
 app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
-  if (!profileViews.TYPES[req.params.type]) return res.status(404).json({ error: 'type', message: tr('Nothing like that here.') });
+  if (!profileViews.TYPES[req.params.type] && req.params.type !== 'music') return res.status(404).json({ error: 'type', message: tr('Nothing like that here.') });
   const from = parseId(String(req.query.from || '')) || 0;
   const found = await c.tg.sharedMedia(c.chat.id, req.params.type, from);
   res.json({

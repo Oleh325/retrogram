@@ -1392,6 +1392,71 @@ their own session.
   `rgSelectTools` (Save if `selectedSaveItems`, red Delete), the bottom
   bar Reply / Forward (`selectBarButton:icon:right:`, drawn
   `selectIcon:color:`).
+- **1.16.0 (music, background; app):** music items carry `song`,
+  `artist`, `cover` (`album_cover_thumbnail`, a /file link);
+  `/api/v1/chat/:id/info/music` (`searchMessagesFilterAudio`, 100 a
+  page; not on the website's info page; the app's Shared > Music rows,
+  a tap plays). `RGMedia`: a song starting
+  makes the chat's music the `playlist` (`takePlaylistFor:`, up to 3
+  pages, oldest first, `playlistSeq` drops stale answers); `playNext` /
+  `playPrevious` (music: the list, back to the start after 3 s; voice /
+  notes: `finished` = the chat's chain, previous = the start);
+  `preloadNext` fetches the next one while this plays; `remoteEvent:`
+  from the app delegate's `remoteControlReceivedWithEvent:`;
+  `updateNowPlaying` (MPNowPlayingInfoCenter: title, artist, the chat as
+  album, time, rate, queue, the cover through `RGImages full:`).
+  Background: `UIBackgroundModes` audio; a video message's layer lets go
+  of its player in the background (`wentBackground`, else iOS pauses
+  it) and takes it back (`cameBack`); between items in the background
+  the session stays active and a background task (`beginGap`, `gapOver`
+  after 25 s) covers fetching the next. `RGPlayerViewController`
+  (RGPlayer.m) from the strip's tap on music (voice / notes still open
+  the chat: `[RGNowPlaying showMessageOf:in:]`), keeping the last song
+  (`rgLast`) while nothing plays.
+- **1.16.1:** the info's `voice` list is
+  `searchMessagesFilterVoiceAndVideoNote`; music marked MP3 / AAC is
+  converted when ffprobe finds anything but one aac / mp3 stream
+  (`audioNeedsConverting`), and the app plays what AVAudioPlayer refuses
+  through AVPlayer (`viaPlayer`, no layer). The real cause of "This
+  phone can't play it": the phone named the file by Telegram's type (an
+  .m4a labelled audio/mpeg became audio.mp3; iOS's players go by the
+  ending): `sniffAudio:` names it by its first bytes (`ftyp` = m4a,
+  ID3 / an MPEG frame = mp3), `rightlyNamed:media:` renames kept ones,
+  and the server's `headersFor` types audio by the file's ending. In the
+  background a video message isn't hooked to `videoLayer` (iOS pauses a
+  shown player there), and `startAudio:` starts the player again after
+  0.4 / 1.2 s unless paused by hand (`userPaused`): iOS left the next
+  one paused. Lock screen and headphones
+  on iOS 6 need a first responder: `RGRemoteResponder` (a zero-sized
+  view in the key window) becomes it in the background, or when nothing
+  else is (`rgNoteFirst:` sent to nil finds the current one).
+  `RGMediaStarted` -> the chat's `audioStarted:` fetches the next voice /
+  video message while one plays. `RGSharedViewController`: voice / note
+  rows play (`upNext` = the newer rows), `mediaChanged` keeps the blue;
+  Select uses `[RGFormat selectIcon:color:]` / `selectBarButton:...` /
+  `composeBarImage:` (moved there from the chat, + `eye` and `arrow`),
+  ✕ + count left, Save / Delete / Show in Chat right (hidden when not
+  usable, laid out from the right), Forward in the toolbar (its
+  background the compose bar's while selecting). `RGSaver
+  itemsWithFilesOf:` adds { file } (voice / music / files) copied by
+  `copyFile:item:` into `saveFolderPath` (`RGSaveFolder`, as typed:
+  relative to the app's home or absolute; default the app's Documents
+  (a sideloaded app can't write /var/mobile/Documents), falling back to
+  it when the folder set can't be written; Settings > Media > Save
+  Files To, two buttons and no message (with three and a text, iOS 6
+  put the box over the title), empty = default; `setSaveFolder:`
+  checks it's writable); `UIFileSharingEnabled` for iTunes.
+  Between two items the session is kept unless the app is active (a
+  locked phone is *inactive*, not background: giving the session up
+  there made the next `setActive:YES` fail with '!cat'). "Unread unmuted
+  chats first" (`listChats`: unread and not `tg.isMuted`) is in
+  Settings > Experimental (`RGExperimental`, 7 taps on the version line
+  within 1.5 s of each other; `[RGTheme unreadFirst]` needs both).
+  `RGTitleBox` (the chat's title view) lays its labels out at its own
+  width: autoresizing lost their width once Select squeezed the box.
+  The player opens at the top (no scrolling to the song) and draws two
+  beamed notes when there's no cover. No title
+  while selecting (an empty titleView); unselecting the last ends it.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

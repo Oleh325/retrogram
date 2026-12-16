@@ -402,4 +402,10 @@ static BOOL chatsShown, preparingShown;
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[[RGLoginViewController alloc] initWithState:state]];
 }
 
+// (1.16.0) The lock screen's and the headphones' buttons end up here
+// (the end of the responder chain): what plays takes them.
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event {
+    [[RGMedia shared] remoteEvent:event];
+}
+
 @end

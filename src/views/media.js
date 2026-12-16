@@ -52,7 +52,9 @@ function mediaFile(content) {
       const au = content.audio;
       if (!au || !au.audio) return null;
       const title = [au.performer, au.title].filter(Boolean).join(' – ') || au.file_name || tr('Audio');
-      return { kind: 'audio', file: au.audio, mime: au.mime_type, name: au.file_name, duration: au.duration, title: title };
+      // (1.16.0: song, artist and the cover picture, for the lock screen.)
+      return { kind: 'audio', file: au.audio, mime: au.mime_type, name: au.file_name, duration: au.duration, title: title,
+        song: au.title || '', artist: au.performer || '', cover: jpeg(au.album_cover_thumbnail) };
     }
     case 'messageDocument': {
       const d = content.document;

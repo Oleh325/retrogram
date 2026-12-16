@@ -1,5 +1,6 @@
 #import "RGLang.h"
 #import "RGNowPlaying.h"
+#import "RGPlayer.h"
 #import "RGEmojiLabel.h"
 #import "RGMedia.h"
 #import "RGTheme.h"
@@ -334,14 +335,23 @@ static char kInsetKey;   // on a scroll view: the room it was given
     [[RGMedia shared] quietIfIdle];
 }
 
-// The chat at the message: the open one if it's in the stack, else a new one.
+// Music opens the player (1.16.0); voice and video messages the chat.
 - (void)stripTapped {
-    NSDictionary *media = [RGMedia shared].currentMedia;
+    NSDictionary *current = [RGMedia shared].currentMedia;
+    if ([current[@"kind"] isEqual:@"audio"]) { [RGPlayerViewController showFrom:self.rgNav]; return; }
+    [RGNowPlaying showCurrentMessage:self.rgNav];
+}
+
+// The chat at the message: the open one if it's in the stack, else a new one.
++ (void)showCurrentMessage:(UINavigationController *)nav {
+    [self showMessageOf:[RGMedia shared].currentMedia in:nav];
+}
+
++ (void)showMessageOf:(NSDictionary *)media in:(UINavigationController *)nav {
     NSArray *parts = [[media[@"url"] description] componentsSeparatedByString:@"/"];   // /media/<chat>/<msg>
     if (parts.count < 4) return;
     long long chatId = [parts[2] longLongValue], msgId = [parts[3] longLongValue];
-    if (!chatId || !msgId) return;
-    UINavigationController *nav = self.rgNav;
+    if (!chatId || !msgId || !nav) return;
     for (UIViewController *vc in [nav.viewControllers reverseObjectEnumerator]) {
         if ([vc isKindOfClass:[RGChatViewController class]] && ((RGChatViewController *)vc).rgChatId == chatId) {
             if (nav.topViewController != vc) [nav popToViewController:vc animated:YES];

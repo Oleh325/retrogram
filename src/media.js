@@ -210,6 +210,24 @@ function createMedia(cfg) {
     return verdict === 'convert';
   }
 
+  // (1.16.1) Music marked MP3 / AAC plays as it is only when it's just
+  // that: an M4A with its cover as a picture track, or another codec
+  // inside, made iOS 6's player give up ("This phone can't play it").
+  async function audioNeedsConverting(input) {
+    const key = 'audio:' + input;
+    if (probes.has(key)) return probes.get(key) === 'convert';
+    let verdict = 'ok';
+    try {
+      const out = JSON.parse(await exec(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', input], 30000));
+      const streams = out.streams || [];
+      if (!streams.length || streams.some(function (s) { return s.codec_type !== 'audio' || (s.codec_name !== 'aac' && s.codec_name !== 'mp3'); })) verdict = 'convert';
+    } catch (err) {
+      verdict = 'ok';
+    }
+    probes.set(key, verdict);
+    return verdict === 'convert';
+  }
+
   // seconds: the media's length (from Telegram), for GIFs.
   function argsFor(kind, input, output, seconds) {
     switch (kind) {
@@ -251,7 +269,7 @@ function createMedia(cfg) {
   async function needsConverting(kind, input, mime) {
     if (kind === 'gif') return String(mime || '').toLowerCase() !== 'image/gif'; // a real GIF already
     if (kind === 'voice') return true;
-    if (kind === 'audio') return !PLAYABLE_AUDIO.test(String(mime || '').toLowerCase());
+    if (kind === 'audio') return !PLAYABLE_AUDIO.test(String(mime || '').toLowerCase()) || await audioNeedsConverting(input);
     if (kind === 'video' || kind === 'note') return videoNeedsConverting(input);
     return false;
   }
@@ -312,7 +330,11 @@ function createMedia(cfg) {
     const converted = filePath.indexOf(path.sep + 'converted' + path.sep) !== -1;
     if (kind === 'gif') return { type: 'image/gif' };
     if (kind === 'voice' || kind === 'audio') {
-      return { type: converted || !PLAYABLE_AUDIO.test(String(mime || '').toLowerCase()) ? 'audio/mp4' : String(mime).toLowerCase() };
+      // (1.16.1: by the file's own ending, not Telegram's type: an .m4a
+      // labelled audio/mpeg was named .mp3 on the phone and wouldn't play.)
+      if (converted || ext === '.m4a' || ext === '.mp4' || ext === '.aac') return { type: 'audio/mp4' };
+      if (ext === '.mp3') return { type: 'audio/mpeg' };
+      return { type: !PLAYABLE_AUDIO.test(String(mime || '').toLowerCase()) ? 'audio/mp4' : String(mime).toLowerCase() };
     }
     if (kind === 'video' || kind === 'note') return { type: 'video/mp4' };
     // Documents: only safe types inline, by the name's extension.

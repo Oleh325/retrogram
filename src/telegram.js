@@ -1846,10 +1846,12 @@ function create(cfg, dir) {
     // 'voice', 'files' or 'links'; fromId: the oldest one already shown (0
     // for the first page). Returns { messages, next (fromId for more, or 0) }.
     async sharedMedia(chatId, type, fromId) {
-      const filters = { photos: 'searchMessagesFilterPhotoAndVideo', voice: 'searchMessagesFilterVoiceNote',
-        files: 'searchMessagesFilterDocument', links: 'searchMessagesFilterUrl' };
+      const filters = { photos: 'searchMessagesFilterPhotoAndVideo', voice: 'searchMessagesFilterVoiceAndVideoNote',   // (1.16.1: with video messages)
+        files: 'searchMessagesFilterDocument', links: 'searchMessagesFilterUrl',
+        // (1.16.0: the app's music playlist, not on the info page)
+        music: 'searchMessagesFilterAudio' };
       if (!filters[type]) return { messages: [], next: 0 };
-      const limit = type === 'photos' ? 60 : 40;
+      const limit = type === 'photos' ? 60 : type === 'music' ? 100 : 40;
       const r = await client.invoke({ _: 'searchChatMessages', chat_id: chatId, query: '', from_message_id: fromId || 0,
         offset: 0, limit: limit, filter: { _: filters[type] } }).catch(function () { return { messages: [] }; });
       const messages = (r.messages || []).filter(function (m) { return !fromId || m.id < fromId; });

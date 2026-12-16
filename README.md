@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.15.0**
+**Current version: 1.16.1**
 
 ## Features
 
@@ -46,6 +46,7 @@ light server-rendered HTML that works in Safari 6.
 - Unread reactions to your messages: a ♥ badge and a button that jumps to them
 - Scheduled messages: hold Send to send later; see, send now or delete them
 - Locations (app): a map of a shared place, venue or live location (tap: open it in Maps); send your location, a place picked on the map, or your live location for 15 minutes, 1 hour or 8 hours (it keeps moving with the phone, also in the background, until it ends or you stop it)
+- Music plays as a playlist of the chat's songs, with a player (cover, slider, previous / next, the list) from the Now playing strip; music, voice and video messages go on in the background and when locked, with the lock screen's and headphones' controls; Music in the info's Shared media; Voice Messages there also lists video messages and plays them in a row; Save puts voice messages, music and files in the app's Documents folder (or another: Settings > Media > Save Files To) (app)
 - Replies to one photo or video of an album (app: swipe on that photo, hold it in the viewer, or select it and tap Reply); Select has ✕ and the count at the top, Save and Delete beside them, Reply and Forward at the bottom; a reply's quote shows the photo, and jumping to it lights that photo up
 - Polls and quizzes: vote (one or several answers), take a vote back, see the results and who voted, the right answer and its explanation, add an option, stop a poll; create one with all of Telegram's settings (website: Create a poll on the chat's info or the attach page; app: the paperclip)
 - Drafts: unsent text stays in the box (and syncs with your other devices)
@@ -376,6 +377,8 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.16.1 | App: video messages in the info's Voice Messages, played there one after another; Select in Shared media like the chat's (Save, Delete, Show in Chat, Forward); saving voice, music and files to a folder (Settings > Media > Save Files To); music with a cover inside plays; voice / video messages go on and show on the lock screen in the background |
+| 1.16.0 | App: music as a playlist with a bigger player (cover, slider, previous / next, the chat's songs); music, voice and video messages play on in the background and when locked; lock screen and headphone controls |
 | 1.15.0 | App: locations (maps of places, venues and live locations; send your location, a picked place, or a live location for 15 min / 1 h / 8 h); replies to one photo of an album, with the photo in the quote and lit up when jumped to; photos in reply quotes; holding an album's photo selects just that photo; Reply in Select |
 | 1.14.1 | Reactions show at once with your picture on them and don't vanish for a moment; a post's reactions update when you come back from its comments; after peeking a chat, a tap on another chat opens that one, not the peeked one; search results' second line closer to the name, no longer cutting off g and y; in comments, reacting to the post reaches the channel post and shows at once; long comment threads open at the first comment; no faces on channel reactions; no connection keeps the kept chats instead of logging out |
 | 1.14.0 | The app in Ukrainian, Polish, German, French, Spanish, Norwegian and Japanese (Settings > Appearance > Language; also the server's statuses, previews, service messages and errors; Telegram's own translations where Telegram has the words); unread chats first (Settings, pinned chats stay on top); a country picker with flags on the login screen; cache limits (Keep Media, Maximum Size); folder and archive lists kept on the phone |

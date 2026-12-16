@@ -33,4 +33,10 @@
 // The photo's download button: a 40 pt dark circle with the arrow.
 + (UIImage *)downloadButtonImage;
 + (UIImage *)videoMarkImage;      // play mark on a video tile
+// 1.16.1: Select's look, shared by the chat and the media list: drawn
+// icons (close, save, delete, reply, forward, eye, arrow), a bottom-bar
+// button with its icon (after the word when `right`), the bar's picture.
++ (UIImage *)selectIcon:(NSString *)kind color:(UIColor *)color;
++ (UIButton *)selectBarButton:(NSString *)title icon:(NSString *)icon right:(BOOL)right;
++ (UIImage *)composeBarImage:(CGFloat)height;
 @end

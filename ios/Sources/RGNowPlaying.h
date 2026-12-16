@@ -27,4 +27,7 @@
 // The floating circle shows (it keeps the video layer meanwhile: tiles
 // taking it back on every refresh made both flicker black).
 + (BOOL)circleShown;
+// The chat at the playing message (1.16.0: also the player's Show in Chat).
++ (void)showCurrentMessage:(UINavigationController *)nav;
++ (void)showMessageOf:(NSDictionary *)media in:(UINavigationController *)nav;
 @end

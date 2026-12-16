@@ -1,6 +1,7 @@
 #import "RGLang.h"
 #import "RGCache.h"
 #import "RGSettingsViewController.h"
+#import "RGSaver.h"
 #import "RGPickers.h"
 #import "RGAccounts.h"
 #import "RGProfileViewController.h"
@@ -14,7 +15,8 @@
 
 static NSDictionary *lastSettings;
 
-enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
+enum { kSaveFolderAlert = 93 };
+enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kExperimentalSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
 @property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
@@ -189,7 +191,10 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 4 : section == kChatListSection ? 3 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 5 : section == kChatListSection ? 2 : section == kExperimentalSection ? ([RGSettingsViewController experimental] ? 1 : 0) : 1; }
+
+// (1.16.1) Experimental options: shown after 7 taps on the version line.
++ (BOOL)experimental { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGExperimental"]; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
@@ -200,6 +205,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (section == kChatListSection) return RGL(@"Chat List");
     if (section == kMediaSection) return RGL(@"Media");
     if (section == kAdvancedSection) return RGL(@"Advanced");
+    if (section == kExperimentalSection && [RGSettingsViewController experimental]) return RGL(@"Experimental");
     return nil;
 }
 
@@ -213,6 +219,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
             : RGL(@"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.");
     if (section == kMediaSection)
         return RGL(@"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.");
+    if (section == kExperimentalSection && [RGSettingsViewController experimental])
+        return RGL(@"Chats with unread messages that aren't muted come right after the pinned ones.");
     if (section == kAdvancedSection)
         return RGL(@"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.");
     if (section == kLogOutSection) {
@@ -234,9 +242,10 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == kProfileSection) return [self profileCell];
-    if (indexPath.section == kChatListSection && indexPath.row == 2) {
+    if (indexPath.section == kExperimentalSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = RGL(@"Unread chats first");
+        cell.textLabel.text = RGL(@"Unread unmuted chats first");
+        cell.textLabel.adjustsFontSizeToFitWidth = YES;
         cell.accessoryView = self.rgUnreadSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
@@ -284,6 +293,15 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.textLabel.text = RGL(@"Language");
         NSString *chosen = [RGLang chosen];
         for (NSArray *l in [RGLang languages]) if ([l[0] isEqual:chosen]) cell.detailTextLabel.text = chosen.length ? l[1] : RGL(@"Automatic");
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    if (indexPath.section == kMediaSection && indexPath.row == 4) {
+        // (1.16.1) Where Save puts voice messages, music and files.
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = RGL(@"Save Files To");
+        cell.detailTextLabel.text = [RGSaver saveFolderSetting];
+        cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
@@ -353,6 +371,20 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
     } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
         [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kMediaSection && indexPath.row == 4) {
+        // (1.16.1: two buttons and no text: with three and a message,
+        // iOS 6 put the box up over the title. Empty = the default.)
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:RGL(@"Save Files To") message:nil
+            delegate:self cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Save"), nil];
+        alert.alertViewStyle = UIAlertViewStylePlainTextInput;
+        alert.tag = kSaveFolderAlert;
+        UITextField *field = [alert textFieldAtIndex:0];
+        field.text = [RGSaver saveFolderSetting];
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.placeholder = @"Documents";
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        [alert show];
     } else if (indexPath.section == kThemeSection && indexPath.row == [self themeRows]) {
         [self.navigationController pushViewController:[[RGLanguageViewController alloc] init] animated:YES];
     } else if (indexPath.section == kChatListSection && indexPath.row == 1) {
@@ -361,7 +393,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         sheet.tag = 72;
         [sheet showInView:self.view.window];
-    } else if (indexPath.section == kChatListSection && indexPath.row == 2) {
+    } else if (indexPath.section == kExperimentalSection) {
         return;   // (the switch)
     } else if (indexPath.section == kChatListSection) {
         // (1.7.1) What a swipe in the chat list does.
@@ -392,6 +424,13 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 // answers), forget what's kept from it, then the new one's login.
 - (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
     if (index == alert.cancelButtonIndex) return;
+    if (alert.tag == kSaveFolderAlert) {
+        NSString *typed = [alert textFieldAtIndex:0].text;
+        if (![RGSaver setSaveFolder:typed])
+            [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Retrogram can't save files there.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        [self.tableView reloadData];
+        return;
+    }
     NSString *typed = [[alert textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     if (!typed.length) return;
     // (setServer: tidies the address up; it also forgets the token, which
@@ -454,10 +493,29 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     return RGGroupTitleHeight([self tableView:tableView titleForHeaderInSection:section], YES);
 }
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
-    return RGGroupTitleView([self tableView:tableView titleForFooterInSection:section], NO, NULL);
+    UIView *v = RGGroupTitleView([self tableView:tableView titleForFooterInSection:section], NO, NULL);
+    if (section == kLogOutSection && v) {
+        // (1.16.1) The version line: 7 taps turn on Experimental.
+        [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(versionTapped)]];
+        v.userInteractionEnabled = YES;
+    }
+    return v;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
     return RGGroupTitleHeight([self tableView:tableView titleForFooterInSection:section], NO);
+}
+
+- (void)versionTapped {
+    static NSInteger taps;
+    static NSTimeInterval last;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    taps = now - last < 1.5 ? taps + 1 : 1;
+    last = now;
+    if (taps < 7 || [RGSettingsViewController experimental]) return;
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"RGExperimental"];
+    [self.tableView reloadData];
+    [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Experimental options are on: see Experimental in Settings.") delegate:nil
+        cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 @end

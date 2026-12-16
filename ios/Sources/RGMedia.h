@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 @class AVPlayer;
 @class AVPlayerLayer;
 
@@ -15,7 +16,8 @@
 // are opened by the chat screen once they're on the phone.
 
 extern NSString * const RGMediaChanged;    // object: the media's key (progress, ready, failed, playing)
-extern NSString * const RGMediaFinished;   // object: the key of audio that played to its end
+extern NSString * const RGMediaFinished;
+extern NSString * const RGMediaStarted;    // (1.16.1) object: the key that started playing (the chat fetches its next one)   // object: the key of audio that played to its end
 // Something starts playing with sound (object: who): others go quiet.
 extern NSString * const RGMediaSoundStarted;
 
@@ -77,6 +79,17 @@ extern NSString * const RGMediaSoundStarted;
 // 1.8.0: what plays after it once the chat it came from isn't on screen
 // (that chat goes on with its voice and video messages: set when it's left).
 @property (nonatomic, strong) NSArray *upNext;
+// 1.16.0, music as a playlist: the chat's music (every song Telegram
+// finds there, oldest first) once one starts; next / previous step
+// through it (voice and video messages: the next one in the chat, or the
+// start of this one). Also the lock screen's and the headphones' buttons.
+@property (nonatomic, strong, readonly) NSArray *playlist;
+- (NSInteger)playlistIndex;                // of the current one, or NSNotFound
+- (BOOL)hasNext;
+- (BOOL)hasPrevious;
+- (void)playNext;
+- (void)playPrevious;
+- (void)remoteEvent:(UIEvent *)event;      // (the app delegate's remoteControlReceivedWithEvent:)
 - (NSTimeInterval)audioTime;               // of the current one
 - (NSTimeInterval)audioDuration;
 - (float)audioProgress;                    // 0-1

@@ -205,7 +205,7 @@ function mediaItems(chat, type, messages, peers) {
       const info = mediaFile(m.content);
       return html`<a href="/chat/${chat.id}?at=${m.id}" class="item shared-row">
   <span class="shared-icon voice">${icons.mic}</span>
-  <span class="shared-title">Voice message · ${duration(info ? info.duration : 0)}</span>
+  <span class="shared-title">${info && info.kind === 'note' ? 'Video message' : 'Voice message'} · ${duration(info ? info.duration : 0)}</span>
   <span class="shared-sub">${[from(m), dayLabel(m.date) + ', ' + timeOfDay(m.date)].filter(Boolean).join(' · ')}</span>
   <span class="chevron-right"></span>
 </a>`;

@@ -385,6 +385,23 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 
 @end
 
+// (1.16.1) The header's title and status: always as wide as the box.
+// Their autoresizing broke once Select squeezed the box to nothing and
+// it came back ("last seen 20 minut..." with room to spare).
+@interface RGTitleBox : UIView
+@end
+@implementation RGTitleBox
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    for (UIView *v in self.subviews) {
+        CGRect f = v.frame;
+        f.origin.x = 0;
+        f.size.width = self.bounds.size.width;
+        v.frame = f;
+    }
+}
+@end
+
 @implementation RGChatViewController
 
 
@@ -947,7 +964,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     input.onHeight = ^{ [weakInputSelf inputResized]; };
 
     // Title and the status line ("online", "12 members") in the nav bar.
-    UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 44)];
+    UIView *titleView = [[RGTitleBox alloc] initWithFrame:CGRectMake(0, 0, 200, 44)];
     titleView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.rgTitleLabel = [self navLabel:[UIFont boldSystemFontOfSize:17] frame:CGRectMake(0, 4, 200, 22)];
     self.rgStatusLabel = [self navLabel:[UIFont systemFontOfSize:13] frame:CGRectMake(0, 24, 200, 16)];
@@ -1025,23 +1042,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (UIImage *)barImage {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1, kBarHeight), YES, 0);
-    CGContextRef c = UIGraphicsGetCurrentContext();
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    // The website's compose bar: #f7f7f8 -> #dfe2e6 (dark: #26303a -> #1b2128).
-    BOOL dark = [RGTheme dark];
-    CGFloat light[] = { 0xf7 / 255.0, 0xf7 / 255.0, 0xf8 / 255.0, 1, 0xdf / 255.0, 0xe2 / 255.0, 0xe6 / 255.0, 1 };
-    CGFloat night[] = { 0x26 / 255.0, 0x30 / 255.0, 0x3a / 255.0, 1, 0x1b / 255.0, 0x21 / 255.0, 0x28 / 255.0, 1 };
-    CGFloat *comps = dark ? night : light;
-    CGGradientRef g = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-    CGContextDrawLinearGradient(c, g, CGPointZero, CGPointMake(0, kBarHeight), 0);
-    CGGradientRelease(g);
-    CGColorSpaceRelease(space);
-    [(dark ? RGColor(0, 0x0b0f14) : [UIColor colorWithWhite:0.62 alpha:1]) setFill];
-    UIRectFill(CGRectMake(0, 0, 1, 1));
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0]; // (no tiling: see RGFormat.h)
+    return [RGFormat composeBarImage:kBarHeight];
 }
 
 // A white circle with a thin edge and a gray ↓ chevron.
@@ -1316,6 +1317,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [nc addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:self selector:@selector(refresh) name:UIApplicationWillEnterForegroundNotification object:nil];
     [nc addObserver:self selector:@selector(audioFinished:) name:RGMediaFinished object:nil];
+    [nc addObserver:self selector:@selector(audioStarted:) name:RGMediaStarted object:nil];
     // Seen recently: show it as it was at once (no loader); the load
     // below then brings it up to date.
     [nc addObserver:self selector:@selector(saveToCache) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -1383,7 +1385,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     // and it showed 0% until sent.
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     for (NSString *name in @[UIKeyboardWillShowNotification, UIKeyboardWillHideNotification, UIApplicationWillEnterForegroundNotification,
-                             RGMediaFinished, UIApplicationDidEnterBackgroundNotification])
+                             RGMediaFinished, RGMediaStarted, UIApplicationDidEnterBackgroundNotification])
         [nc removeObserver:self name:name object:nil];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(scrollQuiet) object:nil];
     [self.rgTimer invalidate];
@@ -4266,6 +4268,14 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     return next;
 }
 
+// (1.16.1) One of ours started: the next voice / video message is
+// fetched meanwhile, so it starts at once, also in the background (where
+// there's no time to download between them).
+- (void)audioStarted:(NSNotification *)note {
+    NSDictionary *next = [[self playablesAfterCurrent] firstObject];
+    if (next && ![[RGMedia shared] fileFor:next] && ![[RGMedia shared] isLoading:next]) [[RGMedia shared] load:next byHand:NO];
+}
+
 - (void)audioFinished:(NSNotification *)note {
     BOOL after = NO;
     long long endedId = 0;
@@ -5354,67 +5364,11 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 // Select's buttons (1.15.0): a bottom-bar button with its arrow (Reply's
 // before the word, Forward's after it).
 - (UIButton *)selectBarButton:(NSString *)title icon:(NSString *)icon right:(BOOL)right {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    b.titleLabel.adjustsFontSizeToFitWidth = YES;
-    b.titleLabel.minimumScaleFactor = 0.6;
-    [b setTitle:title forState:UIControlStateNormal];
-    UIColor *on = RGColor(0x2a74c4, 0x8fc1f2), *down = RGColor(0x1d5c99, 0x3a5878), *off = RGColor(0xb8bfc6, 0x4d5864);
-    [b setTitleColor:on forState:UIControlStateNormal];
-    [b setTitleColor:down forState:UIControlStateHighlighted];
-    [b setTitleColor:off forState:UIControlStateDisabled];
-    [b setImage:[self selectIcon:icon color:on] forState:UIControlStateNormal];
-    [b setImage:[self selectIcon:icon color:down] forState:UIControlStateHighlighted];
-    [b setImage:[self selectIcon:icon color:off] forState:UIControlStateDisabled];
-    b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
-    if (right) {
-        // (The arrow after the word: picture and title change places.)
-        CGFloat tw = ceilf([title sizeWithFont:b.titleLabel.font].width), iw = 24, gap = 6;
-        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-        b.titleEdgeInsets = UIEdgeInsetsMake(0, -iw - gap, 0, iw + gap);
-        b.imageEdgeInsets = UIEdgeInsetsMake(0, tw, 0, -tw);
-    } else {
-        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        b.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, -6);
-    }
-    return b;
+    return [RGFormat selectBarButton:title icon:icon right:right];
 }
 
-// Drawn icons (no artwork of others'): close ✕, save (a tray with an
-// arrow down), delete (a bin), reply / forward (curved arrows).
 - (UIImage *)selectIcon:(NSString *)kind color:(UIColor *)color {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
-    UIBezierPath *p = [UIBezierPath bezierPath];
-    p.lineWidth = 2;
-    p.lineCapStyle = kCGLineCapRound;
-    p.lineJoinStyle = kCGLineJoinRound;
-    if ([kind isEqual:@"close"]) {
-        [p moveToPoint:CGPointMake(6, 6)]; [p addLineToPoint:CGPointMake(18, 18)];
-        [p moveToPoint:CGPointMake(18, 6)]; [p addLineToPoint:CGPointMake(6, 18)];
-        p.lineWidth = 2.4;
-    } else if ([kind isEqual:@"save"]) {
-        [p moveToPoint:CGPointMake(12, 3)]; [p addLineToPoint:CGPointMake(12, 15)];
-        [p moveToPoint:CGPointMake(7, 10)]; [p addLineToPoint:CGPointMake(12, 15)]; [p addLineToPoint:CGPointMake(17, 10)];
-        [p moveToPoint:CGPointMake(4, 14)]; [p addLineToPoint:CGPointMake(4, 20)]; [p addLineToPoint:CGPointMake(20, 20)]; [p addLineToPoint:CGPointMake(20, 14)];
-    } else if ([kind isEqual:@"delete"]) {
-        [p moveToPoint:CGPointMake(4, 6.5)]; [p addLineToPoint:CGPointMake(20, 6.5)];
-        [p moveToPoint:CGPointMake(9.5, 6.5)]; [p addLineToPoint:CGPointMake(9.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 6.5)];
-        [p moveToPoint:CGPointMake(6, 6.5)]; [p addLineToPoint:CGPointMake(7, 20.5)]; [p addLineToPoint:CGPointMake(17, 20.5)]; [p addLineToPoint:CGPointMake(18, 6.5)];
-        [p moveToPoint:CGPointMake(10, 10)]; [p addLineToPoint:CGPointMake(10.3, 17)];
-        [p moveToPoint:CGPointMake(14, 10)]; [p addLineToPoint:CGPointMake(13.7, 17)];
-    } else {
-        // reply: ← curving down to the right; forward: its mirror
-        BOOL fwd = [kind isEqual:@"forward"];
-        CGFloat (^X)(CGFloat) = ^CGFloat(CGFloat x) { return fwd ? 24 - x : x; };
-        [p moveToPoint:CGPointMake(X(9), 5)]; [p addLineToPoint:CGPointMake(X(3), 11)]; [p addLineToPoint:CGPointMake(X(9), 17)];
-        [p moveToPoint:CGPointMake(X(3), 11)];
-        [p addCurveToPoint:CGPointMake(X(21), 19) controlPoint1:CGPointMake(X(14), 11) controlPoint2:CGPointMake(X(21), 12)];
-    }
-    [color setStroke];
-    [p stroke];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
+    return [RGFormat selectIcon:kind color:color];
 }
 
 - (void)startSelecting:(NSDictionary *)m {

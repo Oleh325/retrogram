@@ -3,6 +3,49 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.16.1
+
+Shared media and fixes. (Needs server 1.16.1.)
+
+- Voice Messages in the info's Shared media also lists video messages;
+  a tap plays one there (the one playing in blue) and the newer ones
+  follow.
+- Selecting in Shared media looks like the chat's: ✕ and the count at
+  the top left, Save, Delete and Show in Chat (one item) at the top
+  right, Forward at the bottom; what can't be used is hidden (no Save
+  for links); unselecting the last one ends it; the photo grid shows
+  the chat's select circles.
+- Save also saves voice messages, music and files: into the app's own
+  Documents folder by default (it shows in iTunes; another folder in
+  Settings > Media > Save Files To).
+- "Unread chats first" is now "Unread unmuted chats first" (muted chats
+  stay in place), under Settings > Experimental, which shows after 7
+  taps on the version line.
+- The music player opens at the top, with a new note picture when a
+  song has no cover.
+- A chat's status line no longer ends in "..." with room to spare
+  (after selecting messages).
+- Music that showed "This phone can't play it" plays (the file is named
+  by what it really is, not by Telegram's type).
+- Voice and video messages carry on to the next one in the background
+  and with the phone locked (the sound was given up between two
+  messages, and a locked phone can't take it back), and the lock screen
+  shows them with their buttons.
+
+## 1.16.0
+
+Music and listening in the background. (Needs server 1.16.0.)
+
+- A chat's music plays as a playlist: every song in the chat, one after
+  another. Tap the Now playing strip while a song plays for the player:
+  the cover, song and artist, a slider, previous / play / next, and the
+  chat's songs below (a tap plays one); Show in Chat opens the message.
+- Music, voice messages and video messages go on in the background and
+  with the phone locked; the next one starts there too.
+- The info's Shared media has Music: the chat's songs, a tap plays one.
+- The lock screen shows what plays (song, artist, the cover) with its
+  buttons, and the headphones' remote plays, pauses and skips.
+
 ## 1.15.0
 
 Locations and replies to one photo of an album. (Needs server 1.15.0.)

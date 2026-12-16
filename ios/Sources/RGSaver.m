@@ -9,6 +9,8 @@
 @property (nonatomic, strong) NSMutableArray *rgQueue;
 @property (nonatomic, assign) NSInteger rgDone, rgFailed;
 @property (nonatomic, strong) id rgWait;
+@property (nonatomic, assign) NSInteger rgFiles, rgPhotos;
+@property (nonatomic, copy) NSString *rgFileDir;   // where this batch's files went   // (1.16.1: what went where)
 @property (nonatomic, strong) ALAssetsGroup *rgAlbum;   // 1.13.1: "Telegram" in Photos (found per batch)
 @end
 
@@ -37,6 +39,47 @@ static NSString *const kAlbumName = @"Telegram";
     return items;
 }
 
++ (NSArray *)itemsWithFilesOf:(NSDictionary *)m {
+    NSArray *items = [self itemsOf:m];
+    if (items.count) return items;
+    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSString *kind = media[@"kind"];
+    if ([kind isEqual:@"voice"] || [kind isEqual:@"audio"] || [kind isEqual:@"file"]) {
+        NSMutableDictionary *item = [@{ @"file": media } mutableCopy];
+        if (m[@"date"]) item[@"date"] = m[@"date"];
+        return @[item];
+    }
+    return @[];
+}
+
+static NSString *const kSaveFolderKey = @"RGSaveFolder";
+static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's own, which iTunes shows; /var/mobile/... is out of reach)
+
++ (NSString *)saveFolderSetting {
+    NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:kSaveFolderKey];
+    return s.length ? s : kDefaultFolder;
+}
+
++ (NSString *)resolve:(NSString *)typed {
+    typed = [typed stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!typed.length) typed = kDefaultFolder;
+    if ([typed hasPrefix:@"~/"]) typed = [typed substringFromIndex:2];
+    NSString *path = [typed hasPrefix:@"/"] ? typed : [NSHomeDirectory() stringByAppendingPathComponent:typed];
+    return [path stringByStandardizingPath];
+}
+
++ (NSString *)saveFolderPath { return [self resolve:[self saveFolderSetting]]; }
+
++ (BOOL)setSaveFolder:(NSString *)typed {
+    NSString *path = [self resolve:typed];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL] || ![fm isWritableFileAtPath:path]) return NO;
+    typed = [typed stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!typed.length || [typed isEqualToString:kDefaultFolder]) [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSaveFolderKey];
+    else [[NSUserDefaults standardUserDefaults] setObject:typed forKey:kSaveFolderKey];
+    return YES;
+}
+
 + (NSString *)titleFor:(NSArray *)items {
     if (!items.count) return nil;
     NSInteger videos = 0;
@@ -55,7 +98,8 @@ static NSString *const kAlbumName = @"Telegram";
         return;
     }
     s.rgQueue = [items mutableCopy];
-    s.rgDone = s.rgFailed = 0;
+    s.rgDone = s.rgFailed = s.rgFiles = s.rgPhotos = 0;
+    s.rgFileDir = nil;
     s.rgAlbum = nil;
     // (1.13.1) The album first: found, else made (it may have been
     // deleted in Photos since the last time, so it's looked up each time).
@@ -69,6 +113,10 @@ static NSString *const kAlbumName = @"Telegram";
         NSInteger n = self.rgDone, failed = self.rgFailed;
         self.rgQueue = nil;
         NSString *where = self.rgAlbum ? RGL(@"the Telegram album") : RGL(@"your Camera Roll");
+        // (1.16.1: files go to the save folder; both: "the Telegram album and ...")
+        NSString *dir = self.rgFileDir ?: [RGSaver saveFolderPath];
+        if (self.rgFiles && !self.rgPhotos) where = dir;
+        else if (self.rgFiles) where = [NSString stringWithFormat:RGL(@"%@ and %@"), where, dir];
         NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:RGL(@"Saved to %@."), where] : [NSString stringWithFormat:RGL(@"All %ld saved to %@."), (long)n, where])
             : !n ? RGL(@"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.")
             : [NSString stringWithFormat:RGL(@"%ld saved, %ld couldn't be."), (long)n, (long)failed];
@@ -88,10 +136,11 @@ static NSString *const kAlbumName = @"Telegram";
         }];
         return;
     }
-    NSDictionary *media = item[@"media"];
+    BOOL copy = item[@"file"] != nil;
+    NSDictionary *media = copy ? item[@"file"] : item[@"media"];
     RGMedia *rm = [RGMedia shared];
     NSString *file = [rm fileFor:media];
-    if (file) { [self saveVideo:file]; return; }
+    if (file) { if (copy) [self copyFile:file item:item]; else [self saveVideo:file]; return; }
     [rm load:media byHand:NO];
     __weak RGSaver *weakSelf = self;
     self.rgWait = [[NSNotificationCenter defaultCenter] addObserverForName:RGMediaChanged object:[RGMedia keyOf:media] queue:nil usingBlock:^(NSNotification *note) {
@@ -100,9 +149,48 @@ static NSString *const kAlbumName = @"Telegram";
         if (!me || (!have && [rm isLoading:media])) return;
         [[NSNotificationCenter defaultCenter] removeObserver:me.rgWait];
         me.rgWait = nil;
-        if (have) [me saveVideo:have];
+        if (have && copy) [me copyFile:have item:item];
+        else if (have) [me saveVideo:have];
         else { me.rgFailed++; [me saveNext]; }
     }];
+}
+
+// (1.16.1) A file into the save folder, under its own name (voice: the
+// date), never over another one.
+- (void)copyFile:(NSString *)file item:(NSDictionary *)item {
+    NSDictionary *media = item[@"file"];
+    NSString *dir = [RGSaver saveFolderPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    // (A folder the app may not write to: its own Documents/Telegram.)
+    if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL] || ![fm isWritableFileAtPath:dir]) {
+        dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    }
+    self.rgFileDir = dir;
+    NSString *ext = file.pathExtension;
+    NSString *name = [media[@"name"] isKindOfClass:[NSString class]] ? [media[@"name"] lastPathComponent] : @"";
+    if ([media[@"kind"] isEqual:@"audio"] && ![name.pathExtension.lowercaseString isEqualToString:ext.lowercaseString]) {
+        // (Music the server converted: the song's name with the new ending.)
+        NSString *base = name.length ? [name stringByDeletingPathExtension]
+            : [@[media[@"artist"] ?: @"", media[@"song"] ?: @""] componentsJoinedByString:@" - "];
+        name = [base stringByAppendingPathExtension:ext];
+    }
+    if ([media[@"kind"] isEqual:@"voice"] || !name.length || [name isEqualToString:@"."]) {
+        NSDateFormatter *f = [[NSDateFormatter alloc] init];
+        f.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+        NSDate *when = item[@"date"] ? [NSDate dateWithTimeIntervalSince1970:[item[@"date"] doubleValue]] : [NSDate date];
+        name = [NSString stringWithFormat:@"%@ %@.%@", [media[@"kind"] isEqual:@"voice"] ? @"Voice" : @"File", [f stringFromDate:when], ext.length ? ext : @"dat"];
+    }
+    name = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:\r\n"]] componentsJoinedByString:@"_"];
+    NSString *target = [dir stringByAppendingPathComponent:name];
+    for (NSInteger n = 2; [fm fileExistsAtPath:target] && n < 1000; n++) {
+        NSString *alt = [NSString stringWithFormat:@"%@ (%ld)", [name stringByDeletingPathExtension], (long)n];
+        if (name.pathExtension.length) alt = [alt stringByAppendingPathExtension:name.pathExtension];
+        target = [dir stringByAppendingPathComponent:alt];
+    }
+    if ([fm copyItemAtPath:file toPath:target error:NULL]) { self.rgDone++; self.rgFiles++; }
+    else self.rgFailed++;
+    [self saveNext];
 }
 
 - (void)saveVideo:(NSString *)file {
@@ -151,6 +239,7 @@ static NSString *const kAlbumName = @"Telegram";
 - (void)saved:(NSURL *)url error:(NSError *)error {
     if (error || !url) { self.rgFailed++; [self saveNext]; return; }
     self.rgDone++;
+    self.rgPhotos++;
     ALAssetsGroup *album = self.rgAlbum;
     if (!album) { [self saveNext]; return; }
     __weak RGSaver *weakSelf = self;
