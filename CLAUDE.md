@@ -1275,6 +1275,41 @@ their own session.
   `rgCompact` row, `kRGSearchRowHeight` 56, a 42 pt picture, one line). The forward picker's header
   floats over a spacer (`placeHead`). `mediaPreview` gives a spoiler's
   minithumbnail only. The list's tabs stay while the search box is empty.
+- **1.14.0 (languages, app):** the app's own text goes through
+  `RGL(@"English")` (RGLang.h: the English is the key into
+  `Resources/lang-<code>.json`, missing = English) and
+  `RGPlural(n, one, other)` (CLDR forms: uk / pl one / few / many, ja
+  other, fr 0 and 1 are one; an entry is a string or { one, few, many,
+  other }, each with `%ld`). `[RGLang choose:]` (NSUserDefaults
+  `RGLanguage`, "" = the phone's), Settings > Appearance > Language
+  (`RGLanguageViewController`, restyles); dates use `[RGLang locale]`.
+  Sheets dispatch on exact `RGL()` titles, never prefixes. The json files
+  are made from Telegram's iOS language packs (`getLanguagePackStrings`,
+  `localization_target` ios: words Telegram has use its translation)
+  plus hand translations in Telegram's terms; a format's specifiers must
+  match the English (positional `%1$@` when the order changes). Server
+  text the app gets is translated too: the app sends `X-RG-Lang`
+  (`[RGLang current]`), `src/lang.js` keeps it per request
+  (AsyncLocalStorage, `middleware`; no header = English, so the website
+  stays English) and `t(en, ...args)` / `tp(n, one, other, ...)` look
+  the English up in `src/lang/<code>.json` (same formats and plural
+  forms as the app's). telegram.js / server.js import it as `tr` (`t`
+  is the chat type there); content.js passes the `YOU` sentinel
+  through and words "You ..." sentences with `by()`, and "you" as the
+  only member added / removed / invited has its own sentence. New
+  user-facing server text goes through `tr()` with an entry in every
+  table. Ukrainian says "емоджі" (not Telegram's "емодзі") and
+  writes Japanese words by Kovalenko 2012 (ji джі, chi чі, shi ші), the
+  user's choice over Telegram's spelling. media.js's own errors are `ownError()` (marked `ours`, not
+  matched by their words). A language change clears RGCache. Also:
+  `/api/v1/chats?unread=1` (`listChats`: pinned, then unread, then the
+  rest; `[RGTheme unreadFirst]`), `/api/v1/countries` (`tg.countries`,
+  `getCountries`, kept in `data/countries.json`, a week; the app's
+  `RGCountryPicker`, `Library/RGCountries.json`), cache limits
+  (`[RGStorageViewController applyLimits]`, `RGCacheDays` /
+  `RGCacheMaxMB`, at launch and on becoming active; emoji files and
+  media written in the last 10 minutes stay), `[RGCache list:]` /
+  `saveList:answer:` (folders and the archive, `Library/.../lists`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
@@ -1889,6 +1924,7 @@ src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
 src/platform.js      user agent -> ios3/ios6
 src/version.js       app version from package.json
+src/lang.js          the app's language for server text (X-RG-Lang): t() / tp(), tables in src/lang/<code>.json
 src/media.js         ffmpeg conversions for iOS 6 (voice, music, GIFs, videos), cache, job limit
 src/views/*.js       HTML rendering (content.js: message labels, time.js: date labels, topics.js: topic list,
                      media.js: video/GIF/voice/music/file blocks,

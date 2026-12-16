@@ -14,6 +14,7 @@
 const { html } = require('./html');
 const { fileUrl } = require('./avatar');
 const icons = require('./icons');
+const { t: tr } = require('../lang');
 
 const MAX_W = 230;
 const MAX_H = 300;
@@ -45,17 +46,17 @@ function mediaFile(content) {
     }
     case 'messageVoiceNote': {
       const vn = content.voice_note;
-      return vn && vn.voice ? { kind: 'voice', file: vn.voice, mime: vn.mime_type, duration: vn.duration, title: 'Voice message' } : null;
+      return vn && vn.voice ? { kind: 'voice', file: vn.voice, mime: vn.mime_type, duration: vn.duration, title: tr('Voice message') } : null;
     }
     case 'messageAudio': {
       const au = content.audio;
       if (!au || !au.audio) return null;
-      const title = [au.performer, au.title].filter(Boolean).join(' – ') || au.file_name || 'Audio';
+      const title = [au.performer, au.title].filter(Boolean).join(' – ') || au.file_name || tr('Audio');
       return { kind: 'audio', file: au.audio, mime: au.mime_type, name: au.file_name, duration: au.duration, title: title };
     }
     case 'messageDocument': {
       const d = content.document;
-      return d && d.document ? { kind: 'file', file: d.document, mime: d.mime_type, name: d.file_name || 'File' } : null;
+      return d && d.document ? { kind: 'file', file: d.document, mime: d.mime_type, name: d.file_name || tr('File') } : null;
     }
     default:
       return null;

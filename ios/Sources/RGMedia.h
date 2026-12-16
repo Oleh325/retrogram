@@ -39,6 +39,7 @@ extern NSString * const RGMediaSoundStarted;
 // The Clear Cache page (1.1.18): bytes per kind on the phone ("note":
 // video messages, "gif", "other"), read on any thread, and deleting kinds.
 + (NSDictionary *)usage;
++ (NSString *)folder;      // (1.14.0: for the cache limits)
 - (void)clearKinds:(NSSet *)kinds;
 
 // The file on the phone, or nil.

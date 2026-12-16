@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGTextView.h"
 #import "RGTheme.h"
 #import "RGImages.h"

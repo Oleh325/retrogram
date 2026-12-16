@@ -1,3 +1,5 @@
+#import "RGLang.h"
+#import "RGCache.h"
 #import "RGSettingsViewController.h"
 #import "RGPickers.h"
 #import "RGAccounts.h"
@@ -15,7 +17,69 @@ static NSDictionary *lastSettings;
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch;
+@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
+@end
+
+// 1.14.0: the app's language, a list with a checkmark (eight languages
+// in an action sheet would scroll, which iOS 6 does badly).
+@interface RGLanguageViewController : UITableViewController
+@end
+
+@implementation RGLanguageViewController
+
+- (id)init {
+    if ((self = [super initWithStyle:UITableViewStyleGrouped])) self.title = RGL(@"Language");
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    RGStyleGroupedTable(self.tableView);
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return [RGLang languages].count; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    NSArray *l = [RGLang languages][indexPath.row];
+    cell.textLabel.text = [l[0] length] ? l[1] : RGL(@"Automatic");
+    cell.accessoryType = [l[0] isEqual:[RGLang chosen]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGStyleGroupedCell(cell);
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    return RGGroupTitleView([self tableView:tableView titleForFooterInSection:section], NO, NULL);
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    return RGGroupTitleHeight([self tableView:tableView titleForFooterInSection:section], NO);
+}
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return RGL(@"Automatic: the phone's language, if Retrogram has it.");
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *code = [RGLang languages][indexPath.row][0];
+    if ([code isEqual:[RGLang chosen]]) return;
+    NSString *before = [RGLang current];
+    [RGLang choose:code];
+    [tableView reloadData];
+    if ([before isEqual:[RGLang current]]) return;
+    // Every screen again, in the new language (rows kept in memory hold
+    // the old words: "Forwarded from", "N comments"; the server words
+    // statuses, previews and service messages in it too (X-RG-Lang), so
+    // the kept answers go).
+    [RGChatViewController clearMemory];
+    [RGCache clear];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate restyle];
+    });
+}
+
 @end
 
 @implementation RGSettingsViewController
@@ -47,7 +111,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
-        self.title = @"Settings";
+        self.title = RGL(@"Settings");
     }
     return self;
 }
@@ -70,9 +134,17 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgNoteSwitch = [[UISwitch alloc] init];
     self.rgNoteSwitch.on = [RGTheme autoplayNotes];
     [self.rgNoteSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgUnreadSwitch = [[UISwitch alloc] init];
+    self.rgUnreadSwitch.on = [RGTheme unreadFirst];
+    [self.rgUnreadSwitch addTarget:self action:@selector(unreadFirstChanged) forControlEvents:UIControlEventValueChanged];
     self.rgSnowSwitch = [[UISwitch alloc] init];
     self.rgSnowSwitch.on = [RGTheme snowOn];
     [self.rgSnowSwitch addTarget:self action:@selector(snowChanged) forControlEvents:UIControlEventValueChanged];
+}
+
+- (void)unreadFirstChanged {
+    [RGTheme setUnreadFirst:self.rgUnreadSwitch.on];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"RGChatOrderChanged" object:nil];
 }
 
 - (void)snowChanged {
@@ -89,6 +161,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [self.tableView reloadData];
     }];
 }
+
+- (NSInteger)themeRows { return [RGTheme snowSeason] ? 3 : 2; }
 
 - (void)darkChanged {
     [RGTheme setDark:self.rgDarkSwitch.on];
@@ -115,32 +189,32 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? ([RGTheme snowSeason] ? 3 : 2) : section == kMediaSection ? 4 : section == kChatListSection ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 4 : section == kChatListSection ? 3 : 1; }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return indexPath.section == kProfileSection ? 80 : 44;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == kThemeSection) return @"Appearance";
-    if (section == kChatListSection) return @"Chat List";
-    if (section == kMediaSection) return @"Media";
-    if (section == kAdvancedSection) return @"Advanced";
+    if (section == kThemeSection) return RGL(@"Appearance");
+    if (section == kChatListSection) return RGL(@"Chat List");
+    if (section == kMediaSection) return RGL(@"Media");
+    if (section == kAdvancedSection) return RGL(@"Advanced");
     return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == kThemeSection && [RGTheme snowSeason])
-        return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji. Winter snow: snow in the chat list's bar for the holidays (December and January).";
+        return RGL(@"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji. Winter snow: snow in the chat list's bar for the holidays (December and January).");
     if (section == kThemeSection)
-        return @"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.";
+        return RGL(@"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.");
     if (section == kChatListSection)
-        return [[RGTheme swipeAction] isEqual:@"folders"] ? @"Swipe the chat list left or right to go to the next or previous folder. Double-tap a message to react with the quick reaction."
-            : @"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.";
+        return [[RGTheme swipeAction] isEqual:@"folders"] ? RGL(@"Swipe the chat list left or right to go to the next or previous folder. Double-tap a message to react with the quick reaction.")
+            : RGL(@"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.");
     if (section == kMediaSection)
-        return @"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.";
+        return RGL(@"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.");
     if (section == kAdvancedSection)
-        return @"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.";
+        return RGL(@"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.");
     if (section == kLogOutSection) {
         NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
         return [NSString stringWithFormat:@"Retrogram %@", app];   // (one number for app and server)
@@ -160,12 +234,19 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == kProfileSection) return [self profileCell];
+    if (indexPath.section == kChatListSection && indexPath.row == 2) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.textLabel.text = RGL(@"Unread chats first");
+        cell.accessoryView = self.rgUnreadSwitch;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
     if (indexPath.section == kChatListSection && indexPath.row == 1) {
         // 1.10.5: a double tap on a message reacts with it.
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-        cell.textLabel.text = @"Quick Reaction";
+        cell.textLabel.text = RGL(@"Quick Reaction");
         NSString *q = [RGTheme quickReaction];
-        cell.detailTextLabel.text = q.length ? @" " : @"Off";
+        cell.detailTextLabel.text = q.length ? @" " : RGL(@"Off");
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         NSString *pic = nil;
         for (NSDictionary *c in [RGTheme quickReactionChoices]) if ([c[@"emoji"] isEqual:q]) pic = c[@"pic"];
@@ -183,14 +264,14 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }
     if (indexPath.section == kChatListSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-        cell.textLabel.text = @"Swipe Gesture";
+        cell.textLabel.text = RGL(@"Swipe Gesture");
         for (NSArray *k in [RGTheme swipeActions]) if ([k[0] isEqual:[RGTheme swipeAction]]) cell.detailTextLabel.text = k[1];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
     if (indexPath.section == kAdvancedSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-        cell.textLabel.text = @"Server";
+        cell.textLabel.text = RGL(@"Server");
         NSString *server = [[RGAPI shared] server];
         NSRange scheme = [server rangeOfString:@"://"];
         cell.detailTextLabel.text = scheme.location != NSNotFound ? [server substringFromIndex:NSMaxRange(scheme)] : server;
@@ -198,24 +279,32 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
+    if (indexPath.section == kThemeSection && indexPath.row == [self themeRows]) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = RGL(@"Language");
+        NSString *chosen = [RGLang chosen];
+        for (NSArray *l in [RGLang languages]) if ([l[0] isEqual:chosen]) cell.detailTextLabel.text = chosen.length ? l[1] : RGL(@"Automatic");
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
-        cell.textLabel.text = @[@"Dark theme", @"Big animated emoji", @"Winter snow"][MIN(indexPath.row, 2)];
+        cell.textLabel.text = @[RGL(@"Dark theme"), RGL(@"Big animated emoji"), RGL(@"Winter snow")][MIN(indexPath.row, 2)];
         cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgSnowSwitch][MIN(indexPath.row, 2)];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection && (indexPath.row == 1 || indexPath.row == 2)) {
-        cell.textLabel.text = indexPath.row == 1 ? @"Autoplay GIFs" : @"Autoplay video messages";
+        cell.textLabel.text = indexPath.row == 1 ? RGL(@"Autoplay GIFs") : RGL(@"Autoplay video messages");
         cell.accessoryView = indexPath.row == 1 ? self.rgGifSwitch : self.rgNoteSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
-        cell.textLabel.text = @"Sticker Packs";   // (1.7.0: their order)
+        cell.textLabel.text = RGL(@"Sticker Packs");   // (1.7.0: their order)
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == kMediaSection) {
-        cell.textLabel.text = @"Auto-download media";
+        cell.textLabel.text = RGL(@"Auto-download media");
         cell.accessoryView = self.rgAutoSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
-        cell.textLabel.text = @"Log Out";
+        cell.textLabel.text = RGL(@"Log Out");
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.textColor = RGColor(0xd9383a, 0xff6b6b);
     }
@@ -240,7 +329,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [cell.contentView addSubview:photo];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(82, 14, 190, 22)];
     title.font = [UIFont boldSystemFontOfSize:18];
-    title.text = name.length ? name : @"Loading...";
+    title.text = name.length ? name : RGL(@"Loading...");
     title.textColor = me ? RGColor(0x000000, 0xe8eaed) : RGColor(0x8c8c8c, 0x8b96a2);
     title.backgroundColor = [UIColor clearColor];
     [cell.contentView addSubview:title];
@@ -264,23 +353,27 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
     } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
         [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kThemeSection && indexPath.row == [self themeRows]) {
+        [self.navigationController pushViewController:[[RGLanguageViewController alloc] init] animated:YES];
     } else if (indexPath.section == kChatListSection && indexPath.row == 1) {
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Double-tap a message to react with it" delegate:self
-            cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Choose Emoji...", @"Off", nil];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Double-tap a message to react with it") delegate:self
+            cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:RGL(@"Choose Emoji..."), RGL(@"Off"), nil];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         sheet.tag = 72;
         [sheet showInView:self.view.window];
+    } else if (indexPath.section == kChatListSection && indexPath.row == 2) {
+        return;   // (the switch)
     } else if (indexPath.section == kChatListSection) {
         // (1.7.1) What a swipe in the chat list does.
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Swipe in the chat list" delegate:self
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Swipe in the chat list") delegate:self
             cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         for (NSArray *k in [RGTheme swipeActions]) [sheet addButtonWithTitle:k[1]];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         sheet.tag = 71;
         [sheet showInView:self.view.window];
     } else if (indexPath.section == kAdvancedSection) {
-        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Server" message:[RGAccounts others].count ? @"Changing it logs every account out of this server." : @"Changing it logs you out of this server."
-            delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Change", nil];
+        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:RGL(@"Server") message:[RGAccounts others].count ? RGL(@"Changing it logs every account out of this server.") : RGL(@"Changing it logs you out of this server.")
+            delegate:self cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Change"), nil];
         ask.alertViewStyle = UIAlertViewStylePlainTextInput;
         UITextField *field = [ask textFieldAtIndex:0];
         field.text = [[RGAPI shared] server];
@@ -289,8 +382,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         [ask show];
     } else if (indexPath.section == kLogOutSection) {
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Log out? Your session will be deleted from this server."
-            delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:@"Log Out" otherButtonTitles:nil];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Log out? Your session will be deleted from this server.")
+            delegate:self cancelButtonTitle:RGL(@"Cancel") destructiveButtonTitle:RGL(@"Log Out") otherButtonTitles:nil];
         [sheet showInView:self.view.window];
     }
 }
@@ -345,7 +438,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (index != sheet.destructiveButtonIndex) return;
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         if (error && status != 403) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [(RGAppDelegate *)[UIApplication sharedApplication].delegate loggedOut:json];   // (1.10.0: another account, if any)

@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGPickers.h"
 #import "RGImages.h"
 #import "RGTheme.h"
@@ -143,7 +144,7 @@ static UIButton *glossButton(NSString *title, RGGloss kind, CGRect frame) {
 
 // Cancel at the bottom: the dark glossy button, like iOS 6's.
 - (UIButton *)cancelAt:(CGFloat)y {
-    UIButton *b = glossButton(@"Cancel", RGGlossDark, CGRectMake(20, y, self.rgPanel.bounds.size.width - 40, 44));
+    UIButton *b = glossButton(RGL(@"Cancel"), RGGlossDark, CGRectMake(20, y, self.rgPanel.bounds.size.width - 40, 44));
     [b addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [self.rgPanel addSubview:b];
     return b;
@@ -278,7 +279,7 @@ static const CGFloat kGridCell = 46, kGridCols = 6;
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     bar.barStyle = [RGTheme dark] ? UIBarStyleBlack : UIBarStyleDefault;
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 140, 44)];
-    title.text = @"Send at";
+    title.text = RGL(@"Send at");
     title.textAlignment = NSTextAlignmentCenter;
     title.font = [UIFont boldSystemFontOfSize:17];
     title.textColor = [UIColor whiteColor];
@@ -287,9 +288,9 @@ static const CGFloat kGridCell = 46, kGridCols = 6;
     title.backgroundColor = [UIColor clearColor];
     UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
     bar.items = @[
-        [[UIBarButtonItem alloc] initWithTitle:@"Cancel" style:UIBarButtonItemStyleBordered target:o action:@selector(close)],
+        [[UIBarButtonItem alloc] initWithTitle:RGL(@"Cancel") style:UIBarButtonItemStyleBordered target:o action:@selector(close)],
         flex, [[UIBarButtonItem alloc] initWithCustomView:title], flex,
-        [[UIBarButtonItem alloc] initWithTitle:@"Schedule" style:UIBarButtonItemStyleDone target:p action:@selector(done)] ];
+        [[UIBarButtonItem alloc] initWithTitle:RGL(@"Schedule") style:UIBarButtonItemStyleDone target:p action:@selector(done)] ];
     [p addSubview:bar];
     UIDatePicker *wheels = [[UIDatePicker alloc] initWithFrame:CGRectMake(0, 44, p.bounds.size.width, 216)];
     wheels.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -392,7 +393,7 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
             UIButton *arrow = [UIButton buttonWithType:UIButtonTypeCustom];
             arrow.frame = CGRectMake(box.bounds.size.width - arrowW - 4, 0, arrowW, kRowH);
             arrow.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
-            arrow.accessibilityLabel = @"All reactions";
+            arrow.accessibilityLabel = RGL(@"All reactions");
             arrow.showsTouchWhenHighlighted = YES;
             [arrow setImage:moreArrow() forState:UIControlStateNormal];
             [arrow addTarget:menu action:@selector(moreTapped) forControlEvents:UIControlEventTouchUpInside];

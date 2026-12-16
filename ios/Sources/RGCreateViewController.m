@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGCreateViewController.h"
 #import "RGChatViewController.h"
 #import "RGAPI.h"
@@ -29,7 +30,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
         _rgChannel = channel;
         _rgPicked = [NSMutableOrderedSet orderedSet];
         _rgContacts = _rgShown = @[];
-        self.title = channel ? @"New Channel" : @"New Group";
+        self.title = channel ? RGL(@"New Channel") : RGL(@"New Group");
     }
     return self;
 }
@@ -38,7 +39,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
     if ((self = [self initChannel:NO])) {
         _rgAddTo = chatId;
         _rgExcept = memberIds ?: [NSSet set];
-        self.title = @"Add Members";
+        self.title = RGL(@"Add Members");
     }
     return self;
 }
@@ -58,9 +59,9 @@ enum { kNameSection, kSecondSection, kContactsSection };
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:self.rgAddTo ? @"Add" : @"Create"
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:self.rgAddTo ? RGL(@"Add") : RGL(@"Create")
         style:UIBarButtonItemStyleDone target:self action:@selector(create)];
-    self.rgName = [self field:self.rgChannel ? @"Channel name" : @"Group name"];
+    self.rgName = [self field:self.rgChannel ? RGL(@"Channel name") : RGL(@"Group name")];
     self.rgName.autocapitalizationType = UITextAutocapitalizationTypeSentences;
     self.rgName.returnKeyType = self.rgChannel ? UIReturnKeyNext : UIReturnKeyDone;
     if (self.rgChannel) {
@@ -72,11 +73,11 @@ enum { kNameSection, kSecondSection, kContactsSection };
         self.rgAbout.delegate = self;
         return;
     }
-    self.rgSearch = [self field:@"Search contacts"];
+    self.rgSearch = [self field:RGL(@"Search contacts")];
     self.rgSearch.autocorrectionType = UITextAutocorrectionTypeNo;
     self.rgSearch.returnKeyType = UIReturnKeyDone;
     [self.rgSearch addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
-    if (self.rgAddTo) self.rgSearch.placeholder = @"Search people and bots";
+    if (self.rgAddTo) self.rgSearch.placeholder = RGL(@"Search people and bots");
     [self loadContacts];
 }
 
@@ -165,20 +166,20 @@ enum { kNameSection, kSecondSection, kContactsSection };
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == kNameSection) return self.rgAddTo ? nil : @"Name";
+    if (section == kNameSection) return self.rgAddTo ? nil : RGL(@"Name");
     if (section == kSecondSection) {
-        if (self.rgChannel) return @"Description";
-        return self.rgPicked.count ? [NSString stringWithFormat:@"Members · %lu selected", (unsigned long)self.rgPicked.count] : @"Members";
+        if (self.rgChannel) return RGL(@"Description");
+        return self.rgPicked.count ? [NSString stringWithFormat:RGL(@"Members · %lu selected"), (unsigned long)self.rgPicked.count] : RGL(@"Members");
     }
     return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (self.rgChannel && section == kSecondSection) return @"Optional: what the channel is about.";
+    if (self.rgChannel && section == kSecondSection) return RGL(@"Optional: what the channel is about.");
     if (self.rgAddTo && section == kContactsSection)
-        return @"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.";
+        return RGL(@"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.");
     if (!self.rgChannel && section == kContactsSection)
-        return @"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.";
+        return RGL(@"Some people's privacy settings don't let others add them; you'll see how many couldn't be added.");
     return nil;
 }
 
@@ -203,9 +204,9 @@ enum { kNameSection, kSecondSection, kContactsSection };
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.text = self.rgState == 0 ? (self.rgAddTo ? @"Loading..." : @"Loading contacts...") : self.rgState == 2 ? @"Couldn't load contacts. Tap to try again."
-            : self.rgAddTo ? (self.rgSearch.text.length ? @"Nobody found." : @"Nobody to add yet. Search by name or @username.")
-            : self.rgContacts.count ? @"No contacts match." : @"No contacts yet.";
+        cell.textLabel.text = self.rgState == 0 ? (self.rgAddTo ? RGL(@"Loading...") : RGL(@"Loading contacts...")) : self.rgState == 2 ? RGL(@"Couldn't load contacts. Tap to try again.")
+            : self.rgAddTo ? (self.rgSearch.text.length ? RGL(@"Nobody found.") : RGL(@"Nobody to add yet. Search by name or @username."))
+            : self.rgContacts.count ? RGL(@"No contacts match.") : RGL(@"No contacts yet.");
         cell.selectionStyle = self.rgState == 2 ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
         return cell;
     }
@@ -280,8 +281,8 @@ enum { kNameSection, kSecondSection, kContactsSection };
     if (self.rgAddTo) { [self addPicked]; return; }
     NSString *title = [self.rgName.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!title.length) {
-        [[[UIAlertView alloc] initWithTitle:nil message:self.rgChannel ? @"Enter a channel name." : @"Enter a group name."
-            delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:self.rgChannel ? RGL(@"Enter a channel name.") : RGL(@"Enter a group name.")
+            delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     [self.view endEditing:YES];
@@ -300,8 +301,8 @@ enum { kNameSection, kSecondSection, kContactsSection };
         self.navigationItem.rightBarButtonItem = button;
         NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
         if (error || ![chat isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:@"Not created" message:error ?: @"Try again." delegate:nil
-                cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Not created") message:error ?: RGL(@"Try again.") delegate:nil
+                cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         // Into the new chat, with the chat list under it.
@@ -310,10 +311,10 @@ enum { kNameSection, kSecondSection, kContactsSection };
         [nav setViewControllers:@[nav.viewControllers[0], vc] animated:YES];
         NSInteger failed = [json[@"failed"] integerValue];
         if (failed > 0) {
-            [[[UIAlertView alloc] initWithTitle:@"Group created"
-                message:[NSString stringWithFormat:@"%ld %@ couldn't be added because of their privacy settings. You can send them an invite link instead.",
-                         (long)failed, failed == 1 ? @"person" : @"people"]
-                delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Group created")
+                message:RGPlural(failed, @"%ld person couldn't be added because of their privacy settings. You can send them an invite link instead.",
+                         @"%ld people couldn't be added because of their privacy settings. You can send them an invite link instead.")
+                delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         }
     }];
 }
@@ -321,7 +322,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 // 1.10.7: POST /members/add; back to the info, which reloads.
 - (void)addPicked {
     if (!self.rgPicked.count) {
-        [[[UIAlertView alloc] initWithTitle:nil message:@"Pick the people to add." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Pick the people to add.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     [self.view endEditing:YES];
@@ -337,17 +338,17 @@ enum { kNameSection, kSecondSection, kContactsSection };
         self.rgCreating = NO;
         self.navigationItem.rightBarButtonItem = button;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:@"Not added" message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Not added") message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         NSInteger failed = [json[@"failed"] integerValue], added = [json[@"added"] integerValue];
         if (self.onAdded) self.onAdded();
         [self.navigationController popViewControllerAnimated:YES];
         if (failed > 0) {
-            NSString *who = [NSString stringWithFormat:@"%ld %@", (long)failed, failed == 1 ? @"person" : @"people"];
-            [[[UIAlertView alloc] initWithTitle:added ? [NSString stringWithFormat:@"%ld added", (long)added] : @"Not added"
-                message:[NSString stringWithFormat:@"%@ couldn't be added: their privacy settings, or they're already in it. You can send them an invite link instead.", who]
-                delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            NSString *who = RGPlural(failed, @"%ld person", @"%ld people");
+            [[[UIAlertView alloc] initWithTitle:added ? [NSString stringWithFormat:RGL(@"%ld added"), (long)added] : RGL(@"Not added")
+                message:[NSString stringWithFormat:RGL(@"%@ couldn't be added: their privacy settings, or they're already in it. You can send them an invite link instead."), who]
+                delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         }
     }];
 }

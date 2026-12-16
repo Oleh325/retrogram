@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGFormat.h"
 #import "RGTheme.h"
 
@@ -53,11 +54,14 @@ static NSString *initials(NSString *title) {
 + (NSString *)listTime:(NSTimeInterval)unix {
     if (unix <= 0) return @"";
     static NSDateFormatter *timeF, *dayF, *dateF;
-    if (!timeF) {
+    static NSString *code;   // (1.14.0: day names in the app's language)
+    if (!timeF || ![code isEqual:[RGLang current]]) {
+        code = [RGLang current];
         timeF = [[NSDateFormatter alloc] init];
         timeF.timeStyle = NSDateFormatterShortStyle;
         timeF.dateStyle = NSDateFormatterNoStyle;
         dayF = [[NSDateFormatter alloc] init];
+        dayF.locale = [RGLang locale];
         dayF.dateFormat = @"EEE";
         dateF = [[NSDateFormatter alloc] init];
         dateF.dateFormat = @"dd.MM.yy";
@@ -103,17 +107,25 @@ static NSString *initials(NSString *title) {
 }
 
 + (NSString *)dayLabel:(NSTimeInterval)unix {
-    static NSDateFormatter *thisYear, *otherYear;
-    if (!thisYear) {
-        thisYear = [[NSDateFormatter alloc] init];
-        thisYear.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMM" options:0 locale:[NSLocale currentLocale]];
-        otherYear = [[NSDateFormatter alloc] init];
-        otherYear.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMMyyyy" options:0 locale:[NSLocale currentLocale]];
+    // (Made on any thread: rows are measured in the background.)
+    NSMutableDictionary *local = [NSThread currentThread].threadDictionary;
+    NSString *code = [RGLang current];
+    if (![local[@"RGDayCode"] isEqual:code]) {
+        NSLocale *locale = [RGLang locale];
+        NSDateFormatter *a = [[NSDateFormatter alloc] init], *b = [[NSDateFormatter alloc] init];
+        a.locale = locale;
+        b.locale = locale;
+        a.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMM" options:0 locale:locale];
+        b.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMMyyyy" options:0 locale:locale];
+        local[@"RGDayThis"] = a;
+        local[@"RGDayOther"] = b;
+        local[@"RGDayCode"] = code;
     }
+    NSDateFormatter *thisYear = local[@"RGDayThis"], *otherYear = local[@"RGDayOther"];
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSInteger day = [self dayNumber:unix];
-    if (day == [self dayNumber:now]) return @"Today";
-    if (day == [self dayNumber:now - 86400]) return @"Yesterday";
+    if (day == [self dayNumber:now]) return RGL(@"Today");
+    if (day == [self dayNumber:now - 86400]) return RGL(@"Yesterday");
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:unix];
     return day / 10000 == [self dayNumber:now] / 10000 ? [thisYear stringFromDate:date] : [otherYear stringFromDate:date];
 }

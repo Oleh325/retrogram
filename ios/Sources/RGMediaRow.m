@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGMediaRow.h"
 #import "RGMedia.h"
 #import "RGTheme.h"
@@ -205,11 +206,11 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     self.rgSub.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x7b8a99, 0x8b96a2);
     NSString *kind = media[@"kind"];
     NSString *title = [media[@"title"] isKindOfClass:[NSString class]] ? media[@"title"] : @"";
-    if ([kind isEqual:@"voice"]) title = @"Voice message";
-    else if ([kind isEqual:@"note"]) title = @"Video message";
-    else if (!title.length && [kind isEqual:@"video"]) title = @"Video";
+    if ([kind isEqual:@"voice"]) title = RGL(@"Voice message");
+    else if ([kind isEqual:@"note"]) title = RGL(@"Video message");
+    else if (!title.length && [kind isEqual:@"video"]) title = RGL(@"Video");
     else if (!title.length && [kind isEqual:@"gif"]) title = @"GIF";
-    self.rgTitle.text = title.length ? title : [kind isEqual:@"file"] ? @"File" : @"Audio";
+    self.rgTitle.text = title.length ? title : [kind isEqual:@"file"] ? RGL(@"File") : RGL(@"Audio");
     self.rgTitle.lineBreakMode = [kind isEqual:@"file"] ? NSLineBreakByTruncatingMiddle : NSLineBreakByTruncatingTail;
     // A voice message: its waveform instead of the title (0.8.2).
     NSArray *wave = [media[@"waveform"] isKindOfClass:[NSArray class]] ? media[@"waveform"] : nil;
@@ -267,7 +268,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     if (loading) {
         icon = RGIconLoading;
         int percent = (int)roundf(100 * [m progressOf:media]);
-        sub = size.length && ![kind isEqual:@"voice"] ? [NSString stringWithFormat:@"%d%% of %@", percent, size] : [NSString stringWithFormat:@"Loading... %d%%", percent];
+        sub = size.length && ![kind isEqual:@"voice"] ? [NSString stringWithFormat:RGL(@"%d%% of %@"), percent, size] : [NSString stringWithFormat:RGL(@"Loading... %d%%"), percent];
     } else if ([self isFile]) {
         icon = here ? RGIconExt : RGIconDownload;
         NSString *ext = [media[@"ext"] isKindOfClass:[NSString class]] ? [media[@"ext"] uppercaseString] : @"";

@@ -132,8 +132,39 @@ static NSMutableDictionary *keptIndex;
     [self write:@{ @"list": list } name:[NSString stringWithFormat:@"reactions-%lld.json", chatId] prune:NO];
 }
 
++ (NSString *)listsFolder { return [RGAccounts folder:@"lists" caches:NO]; }
+
++ (NSString *)listFile:(NSString *)list {
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < list.length; i++) {
+        unichar c = [list characterAtIndex:i];
+        BOOL ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+        [safe appendString:ok ? [NSString stringWithFormat:@"%C", c] : @"_"];
+    }
+    return [[self listsFolder] stringByAppendingPathComponent:[NSString stringWithFormat:@"list-%@.json", safe]];
+}
+
++ (NSDictionary *)list:(NSString *)list {
+    if (!list.length) return [self chatList];
+    NSData *data = [NSData dataWithContentsOfFile:[self listFile:list]];
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    return [json isKindOfClass:[NSDictionary class]] ? json : nil;
+}
+
++ (void)saveList:(NSString *)list answer:(NSDictionary *)json {
+    if (!list.length) return;
+    NSString *path = [self listFile:list], *folder = [self listsFolder];
+    dispatch_async([self queue], ^{
+        if (![NSJSONSerialization isValidJSONObject:json]) return;
+        [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+        [[NSJSONSerialization dataWithJSONObject:json options:0 error:NULL] writeToFile:path atomically:YES];
+    });
+}
+
 + (void)clear {
     [[self index] removeAllObjects];
+    NSString *lists = [self listsFolder];
+    dispatch_async([self queue], ^{ [[NSFileManager defaultManager] removeItemAtPath:lists error:NULL]; });
     NSString *folder = [self folder];
     dispatch_async([self queue], ^{
         NSFileManager *fm = [NSFileManager defaultManager];

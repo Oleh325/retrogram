@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGAssetPicker.h"
 #import "RGTheme.h"
 #import <QuartzCore/QuartzCore.h>
@@ -12,7 +13,7 @@ static void denied(UIViewController *vc) {
     l.font = [UIFont systemFontOfSize:16];
     l.textColor = RGColor(0x6d7884, 0x8b96a2);
     l.backgroundColor = [UIColor clearColor];
-    l.text = @"Retrogram can't see your photos.\nAllow it in Settings > Privacy > Photos.";
+    l.text = RGL(@"Retrogram can't see your photos.\nAllow it in Settings > Privacy > Photos.");
     [vc.view addSubview:l];
 }
 
@@ -81,7 +82,7 @@ static const CGFloat kGap = 2;
 
 - (void)updateDone {
     NSUInteger n = self.choice.picked.count;
-    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:n ? [NSString stringWithFormat:@"Done (%lu)", (unsigned long)n] : @"Done"
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:n ? [NSString stringWithFormat:RGL(@"Done (%lu)"), (unsigned long)n] : RGL(@"Done")
         style:UIBarButtonItemStyleDone target:self action:@selector(finish)];
     done.enabled = n > 0;
     self.navigationItem.rightBarButtonItem = done;
@@ -191,8 +192,8 @@ static const CGFloat kGap = 2;
     if (have != NSNotFound) {
         [self.choice.picked removeObjectAtIndex:have];
     } else if (self.choice.picked.count >= self.choice.max) {
-        [[[UIAlertView alloc] initWithTitle:nil message:[NSString stringWithFormat:@"Up to %lu at a time.", (unsigned long)self.choice.max]
-            delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:[NSString stringWithFormat:RGL(@"Up to %lu at a time."), (unsigned long)self.choice.max]
+            delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     } else {
         [self.choice.picked addObject:a];
@@ -217,7 +218,7 @@ static const CGFloat kGap = 2;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Albums";
+    self.title = RGL(@"Albums");
     self.tableView.rowHeight = 60;
     self.tableView.backgroundColor = RGColor(0xffffff, 0x1b2128);
     self.tableView.separatorColor = RGColor(0xd9d9d9, 0x2a323c);

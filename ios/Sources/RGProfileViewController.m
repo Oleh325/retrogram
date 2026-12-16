@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGProfileViewController.h"
 #import "RGSettingsViewController.h"
 #import "RGPhotoViewer.h"
@@ -32,7 +33,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
-        self.title = @"Edit Profile";
+        self.title = RGL(@"Edit Profile");
         _rgSettings = [RGSettingsViewController lastSettings];
     }
     return self;
@@ -55,13 +56,13 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Save"
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save")
         style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     self.navigationItem.rightBarButtonItem.enabled = NO;
 
-    self.rgFirst = [self field:@"First name (required)"];
+    self.rgFirst = [self field:RGL(@"First name (required)")];
     self.rgFirst.autocapitalizationType = UITextAutocapitalizationTypeWords;
-    self.rgLast = [self field:@"Last name"];
+    self.rgLast = [self field:RGL(@"Last name")];
     self.rgLast.autocapitalizationType = UITextAutocapitalizationTypeWords;
     self.rgUsername = [self field:@"username"];
     self.rgUsername.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -142,7 +143,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
     UIButton *choose = [UIButton buttonWithType:UIButtonTypeCustom];
     choose.frame = CGRectMake(60, 132, 200, 36);
     choose.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [choose setTitle:@"Choose a New Photo" forState:UIControlStateNormal];
+    [choose setTitle:RGL(@"Choose a New Photo") forState:UIControlStateNormal];
     [choose setTitleColor:RGColor(0x3a6aa3, 0x6fb0f0) forState:UIControlStateNormal];
     [choose setTitleColor:RGColor(0x1d3f66, 0x9ec6f0) forState:UIControlStateHighlighted];
     [choose addTarget:self action:@selector(choosePhoto) forControlEvents:UIControlEventTouchUpInside];
@@ -180,7 +181,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
     }
     self.rgPhotoURL = url;
     NSUInteger n = [s[@"photos"] isKindOfClass:[NSArray class]] ? [s[@"photos"] count] : 0;
-    self.rgPhotoCount.text = n > 1 ? [NSString stringWithFormat:@"%lu photos · tap to see them", (unsigned long)n] : @"";
+    self.rgPhotoCount.text = n > 1 ? RGPlural(n, @"%ld photo · tap to see them", @"%ld photos · tap to see them") : @"";
     [self textViewFooter];
 }
 
@@ -213,16 +214,16 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section == kNameSection ? @"Name" : section == kBioSection ? @"Bio" : @"Username";
+    return section == kNameSection ? RGL(@"Name") : section == kBioSection ? RGL(@"Bio") : RGL(@"Username");
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == kBioSection) {
         NSInteger left = [self bioMax] - (NSInteger)self.rgBio.text.length;
-        return [NSString stringWithFormat:@"A few words about you, up to %ld characters (%ld left).", (long)[self bioMax], (long)MAX(0, left)];
+        return [NSString stringWithFormat:RGL(@"A few words about you, up to %ld characters (%ld left)."), (long)[self bioMax], (long)MAX(0, left)];
     }
     if (section == kUsernameSection)
-        return @"People can find you by it and write to you without your phone number. 5–32 characters: a–z, 0–9 and underscores.";
+        return RGL(@"People can find you by it and write to you without your phone number. 5–32 characters: a–z, 0–9 and underscores.");
     return nil;
 }
 
@@ -280,7 +281,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 - (void)save {
     NSString *first = [self.rgFirst.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!first.length) {
-        [[[UIAlertView alloc] initWithTitle:nil message:@"Enter a first name." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Enter a first name.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     [self.view endEditing:YES];
@@ -295,8 +296,8 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
         self.rgSaving = NO;
         self.navigationItem.rightBarButtonItem = saveButton;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:@"Not saved" message:error ?: @"Try again." delegate:nil
-                cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Not saved") message:error ?: RGL(@"Try again.") delegate:nil
+                cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         self.rgEdited = NO;
@@ -314,8 +315,8 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
         [self pickFrom:UIImagePickerControllerSourceTypePhotoLibrary];
         return;
     }
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:@"Cancel"
-        destructiveButtonTitle:nil otherButtonTitles:@"Take Photo", @"Choose Existing", nil];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:RGL(@"Cancel")
+        destructiveButtonTitle:nil otherButtonTitles:RGL(@"Take Photo"), RGL(@"Choose Existing"), nil];
     sheet.tag = kPhotoTakeSheet;
     [sheet showInView:self.view.window];
 }
@@ -359,8 +360,8 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
         self.rgUploading = NO;
         self.rgPhotoLoader.rgState = RGLoaderHidden;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:@"Photo not set" message:error ?: @"Try again." delegate:nil
-                cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Photo not set") message:error ?: RGL(@"Try again.") delegate:nil
+                cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             self.rgPhotoURL = nil;
             self.rgPhoto.image = nil;
             [self fill];
@@ -409,9 +410,9 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
     self.rgHeldImage = image;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil
         destructiveButtonTitle:nil otherButtonTitles:nil];
-    if (image) [sheet addButtonWithTitle:@"Save Image"];
-    sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    if (image) [sheet addButtonWithTitle:RGL(@"Save Image")];
+    sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Delete")];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kPhotoMenuSheet;
     [sheet showInView:viewer.view];
 }
@@ -420,18 +421,18 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
     if (index == sheet.cancelButtonIndex) return;
     NSString *title = [sheet buttonTitleAtIndex:index];
     if (sheet.tag == kPhotoTakeSheet) {
-        [self pickFrom:[title isEqualToString:@"Take Photo"] ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary];
+        [self pickFrom:[title isEqualToString:RGL(@"Take Photo")] ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary];
         return;
     }
-    if ([title isEqualToString:@"Save Image"] && self.rgHeldImage) {
+    if ([title isEqualToString:RGL(@"Save Image")] && self.rgHeldImage) {
         UIImageWriteToSavedPhotosAlbum(self.rgHeldImage, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
     } else if (index == sheet.destructiveButtonIndex) {
         NSString *photoId = self.rgHeldItem[@"photoId"];
         if (!photoId.length) return;
         [[RGAPI shared] post:@"/api/v1/settings/photo/delete" fields:@{ @"id": photoId } done:^(NSInteger status, id json, NSString *error) {
             if (error || ![json isKindOfClass:[NSDictionary class]]) {
-                [[[UIAlertView alloc] initWithTitle:@"Not deleted" message:error ?: @"Try again." delegate:nil
-                    cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                [[[UIAlertView alloc] initWithTitle:RGL(@"Not deleted") message:error ?: RGL(@"Try again.") delegate:nil
+                    cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
                 return;
             }
             [self.rgViewer close];
@@ -443,9 +444,9 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 
 - (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info {
     if (!error) return;
-    [[[UIAlertView alloc] initWithTitle:@"Not saved"
-        message:@"Retrogram may not have access to your photos: Settings > Privacy > Photos." delegate:nil
-        cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:RGL(@"Not saved")
+        message:RGL(@"Retrogram may not have access to your photos: Settings > Privacy > Photos.") delegate:nil
+        cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 #pragma mark - section titles (0.6.2: drawn by the app)

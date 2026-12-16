@@ -16,6 +16,15 @@
 // conversion is never started twice.
 
 const fs = require('node:fs');
+const { t: tr } = require('./lang');
+
+// An error of ours, in plain words for the user (in the app's language:
+// src/lang.js); others are logged and replaced by a general message.
+function ownError(message) {
+  const err = new Error(tr(message));
+  err.ours = true;
+  return err;
+}
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const sharp = require('sharp');
@@ -256,11 +265,11 @@ function createMedia(cfg) {
     const output = outputPath(sessionDir, uniqueId, kind);
     if (fs.existsSync(output) && !jobs.has(output)) return { path: output };
     if (!(await hasFfmpeg())) {
-      return { error: 'This can\'t be played here: the server can\'t convert it (ffmpeg isn\'t installed).' };
+      return { error: tr('This can\'t be played here: the server can\'t convert it (ffmpeg isn\'t installed).') };
     }
     if (failed.has(output)) {
       failed.delete(output);
-      return { error: 'This file couldn\'t be converted for this phone.' };
+      return { error: tr('This file couldn\'t be converted for this phone.') };
     }
     if (!jobs.has(output)) {
       const tmp = output.replace(/(\.\w+)$/, '.part$1');
@@ -425,7 +434,7 @@ function createMedia(cfg) {
       try {
         v = await probeVideo(input);
       } catch (err) {
-        throw new Error('That file isn\'t a video Retrogram can read.');
+        throw ownError('That file isn\'t a video Retrogram can read.');
       }
       const size = fs.statSync(input).size;
       const bitrate = v.duration > 0 ? size * 8 / v.duration : 0;
@@ -451,9 +460,9 @@ function createMedia(cfg) {
         thumbWidth: thumb.width, thumbHeight: thumb.height, compressed: compress });
     } catch (err) {
       ['.mp4', '-thumb.jpg', '-preview.jpg'].forEach(function (s) { fs.rmSync(base + s, { force: true }); });
-      if (!/Retrogram/.test(err.message)) console.error('[media] video upload failed:', err.message);
+      if (!err.ours) console.error('[media] video upload failed:', err.message);
       done({ token: token, kind: 'video', status: 'error',
-        error: /Retrogram/.test(err.message) ? err.message : 'That video couldn\'t be prepared for sending.' });
+        error: err.ours ? err.message : tr('That video couldn\'t be prepared for sending.') });
     } finally {
       release();
       fs.rm(input, { force: true }, function () {});
@@ -479,7 +488,7 @@ function createMedia(cfg) {
     } catch (err) {
       fs.rmSync(base + '.ogg', { force: true });
       console.error('[media] voice upload failed:', err.message);
-      done({ token: token, kind: 'voice', status: 'error', error: 'That recording couldn\'t be prepared for sending.' });
+      done({ token: token, kind: 'voice', status: 'error', error: tr('That recording couldn\'t be prepared for sending.') });
     } finally {
       release();
       fs.rm(input, { force: true }, function () {});
@@ -581,7 +590,7 @@ function createMedia(cfg) {
       try {
         v = await probeVideo(input);
       } catch (err) {
-        throw new Error('That recording isn\'t a video Retrogram can read.');
+        throw ownError('That recording isn\'t a video Retrogram can read.');
       }
       await runWithProgress(['-y', '-i', input, '-t', '60', '-threads', '2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
         '-profile:v', 'main', '-pix_fmt', 'yuv420p',
@@ -597,9 +606,9 @@ function createMedia(cfg) {
         duration: Math.max(1, Math.round(v.duration)), thumbWidth: 240, thumbHeight: 240 });
     } catch (err) {
       ['.mp4', '-thumb.jpg', '-preview.jpg'].forEach(function (s) { fs.rmSync(base + s, { force: true }); });
-      if (!/Retrogram/.test(err.message)) console.error('[media] video message upload failed:', err.message);
+      if (!err.ours) console.error('[media] video message upload failed:', err.message);
       done({ token: token, kind: 'note', status: 'error',
-        error: /Retrogram/.test(err.message) ? err.message : 'That recording couldn\'t be prepared for sending.' });
+        error: err.ours ? err.message : tr('That recording couldn\'t be prepared for sending.') });
     } finally {
       release();
       fs.rm(input, { force: true }, function () {});
@@ -629,7 +638,7 @@ function createMedia(cfg) {
     }
     if (kind === 'voice' || kind === 'note') {
       // 1.12.0: recorded in the app, prepared in the background like videos.
-      if (!(await hasFfmpeg())) throw new Error('Recordings can\'t be sent from this server (ffmpeg isn\'t installed).');
+      if (!(await hasFfmpeg())) throw ownError('Recordings can\'t be sent from this server (ffmpeg isn\'t installed).');
       meta = { token: token, kind: kind, status: 'processing' };
       fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
       progress.set(token, 0);
@@ -645,11 +654,11 @@ function createMedia(cfg) {
         await sharp(base + '.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' })
           .jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
       } catch (err) {
-        throw new Error('That file isn\'t a photo Retrogram can read.');
+        throw ownError('That file isn\'t a photo Retrogram can read.');
       }
       meta = { token: token, kind: 'photo', width: info.width, height: info.height };
     } else {
-      if (!(await hasFfmpeg())) throw new Error('Videos can\'t be sent from this server (ffmpeg isn\'t installed).');
+      if (!(await hasFfmpeg())) throw ownError('Videos can\'t be sent from this server (ffmpeg isn\'t installed).');
       // Videos are prepared in the background (compressing a long one takes
       // minutes): the page asks uploadState() until it's ready.
       meta = { token: token, kind: 'video', status: 'processing' };

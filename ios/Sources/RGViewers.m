@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGViewers.h"
 #import "RGTheme.h"
 #import "RGAPI.h"
@@ -22,7 +23,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
         _rgChat = chatId;
         _rgMessage = messageId;
-        self.title = @"Seen By";
+        self.title = RGL(@"Seen By");
     }
     return self;
 }
@@ -30,7 +31,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 - (id)initReactorsInChat:(long long)chatId message:(long long)messageId {
     if ((self = [self initWithChat:chatId message:messageId])) {
         _rgReactors = YES;
-        self.title = @"Reactions";
+        self.title = RGL(@"Reactions");
     }
     return self;
 }
@@ -60,7 +61,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
             me.rgNext = [json[@"next"] isKindOfClass:[NSString class]] ? json[@"next"] : nil;
         } else if (!me.rgViewers) {
             me.rgViewers = @[];
-            me.rgError = error ?: (me.rgReactors ? @"Couldn't load who reacted." : @"Couldn't load who read it.");
+            me.rgError = error ?: (me.rgReactors ? RGL(@"Couldn't load who reacted.") : RGL(@"Couldn't load who read it."));
         }
         [me.tableView reloadData];
     }];
@@ -80,8 +81,8 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 
 - (NSString *)titleFor:(NSInteger)section {
     NSUInteger n = self.rgViewers.count;
-    if (self.rgReactors) return n && !self.rgNext.length ? [NSString stringWithFormat:@"%lu %@", (unsigned long)n, n == 1 ? @"reaction" : @"reactions"] : nil;
-    return n ? [NSString stringWithFormat:@"Read by %lu", (unsigned long)n] : nil;
+    if (self.rgReactors) return n && !self.rgNext.length ? RGPlural(n, @"%ld reaction", @"%ld reactions") : nil;
+    return n ? [NSString stringWithFormat:RGL(@"Read by %lu"), (unsigned long)n] : nil;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
@@ -98,7 +99,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (!self.rgViewers.count) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = !self.rgViewers ? @"Loading..." : self.rgError ?: (self.rgReactors ? @"No reactions." : @"Nobody has read it yet.");
+        cell.textLabel.text = !self.rgViewers ? RGL(@"Loading...") : self.rgError ?: (self.rgReactors ? RGL(@"No reactions.") : RGL(@"Nobody has read it yet."));
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.numberOfLines = 2;
@@ -112,7 +113,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     cell.textLabel.text = name;
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     NSTimeInterval date = [v[@"date"] doubleValue];
-    cell.detailTextLabel.text = date > 0 ? [NSString stringWithFormat:@"%@ at %@", [RGFormat dayLabel:date], [RGFormat timeOfDay:date]] : @"";
+    cell.detailTextLabel.text = date > 0 ? [NSString stringWithFormat:RGL(@"%@ at %@"), [RGFormat dayLabel:date], [RGFormat timeOfDay:date]] : @"";
     cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
     cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
     NSString *url = str(v[@"photo"]);

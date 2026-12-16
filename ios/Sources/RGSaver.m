@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGSaver.h"
 #import "RGImages.h"
 #import "RGMedia.h"
@@ -41,16 +42,16 @@ static NSString *const kAlbumName = @"Telegram";
     NSInteger videos = 0;
     for (NSDictionary *i in items) if (i[@"media"]) videos++;
     NSInteger n = items.count;
-    if (n == 1) return videos ? @"Save Video" : @"Save Photo";
-    if (videos == n) return [NSString stringWithFormat:@"Save %ld Videos", (long)n];
-    if (!videos) return [NSString stringWithFormat:@"Save %ld Photos", (long)n];
-    return [NSString stringWithFormat:@"Save %ld Media", (long)n];
+    if (n == 1) return videos ? RGL(@"Save Video") : RGL(@"Save Photo");
+    if (videos == n) return RGPlural(n, @"Save %ld Video", @"Save %ld Videos");
+    if (!videos) return RGPlural(n, @"Save %ld Photo", @"Save %ld Photos");
+    return RGPlural(n, @"Save %ld Media", @"Save %ld Media");
 }
 
 + (void)save:(NSArray *)items {
     RGSaver *s = [self shared];
     if (s.rgQueue.count) {
-        [[[UIAlertView alloc] initWithTitle:nil message:@"Still saving the last ones." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Still saving the last ones.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     s.rgQueue = [items mutableCopy];
@@ -67,11 +68,11 @@ static NSString *const kAlbumName = @"Telegram";
     if (!self.rgQueue.count) {
         NSInteger n = self.rgDone, failed = self.rgFailed;
         self.rgQueue = nil;
-        NSString *where = self.rgAlbum ? @"the Telegram album" : @"your Camera Roll";
-        NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:@"Saved to %@.", where] : [NSString stringWithFormat:@"All %ld saved to %@.", (long)n, where])
-            : !n ? @"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos."
-            : [NSString stringWithFormat:@"%ld saved, %ld couldn't be.", (long)n, (long)failed];
-        [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        NSString *where = self.rgAlbum ? RGL(@"the Telegram album") : RGL(@"your Camera Roll");
+        NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:RGL(@"Saved to %@."), where] : [NSString stringWithFormat:RGL(@"All %ld saved to %@."), (long)n, where])
+            : !n ? RGL(@"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.")
+            : [NSString stringWithFormat:RGL(@"%ld saved, %ld couldn't be."), (long)n, (long)failed];
+        [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     NSDictionary *item = self.rgQueue[0];

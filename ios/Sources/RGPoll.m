@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGPoll.h"
 #import <CoreText/CoreText.h>
 #import "RGTheme.h"
@@ -76,7 +77,7 @@ static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) 
         y += h;
     }
     if ([poll[@"canAdd"] boolValue]) {
-        if (items) put(@{ @"kind": @"add", @"frame": [NSValue valueWithCGRect:CGRectMake(0, y, w, 30)], @"text": @"+ Add an option" });
+        if (items) put(@{ @"kind": @"add", @"frame": [NSValue valueWithCGRect:CGRectMake(0, y, w, 30)], @"text": RGL(@"+ Add an option") });
         y += 30;
     }
     for (NSString *key in @[@"explanation", @"restriction"]) {
@@ -205,12 +206,12 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
 - (NSString *)footText {
     NSDictionary *p = self.rgPoll;
     BOOL quiz = [p[@"quiz"] boolValue];
-    if ([p[@"multiple"] boolValue] && [p[@"canVote"] boolValue]) return @"Vote";
-    if ([p[@"voted"] boolValue] && ![p[@"results"] boolValue]) return @"Results when it ends";
-    if ([p[@"canVoters"] boolValue]) return @"View Results";
+    if ([p[@"multiple"] boolValue] && [p[@"canVote"] boolValue]) return RGL(@"Vote");
+    if ([p[@"voted"] boolValue] && ![p[@"results"] boolValue]) return RGL(@"Results when it ends");
+    if ([p[@"canVoters"] boolValue]) return RGL(@"View Results");
     NSInteger n = [p[@"total"] integerValue];
-    if (!n) return quiz ? @"No answers" : @"No votes";
-    return [NSString stringWithFormat:@"%ld %@", (long)n, quiz ? (n == 1 ? @"answer" : @"answers") : (n == 1 ? @"vote" : @"votes")];
+    if (!n) return quiz ? RGL(@"No answers") : RGL(@"No votes");
+    return quiz ? RGPlural(n, @"%ld answer", @"%ld answers") : RGPlural(n, @"%ld vote", @"%ld votes");
 }
 
 - (NSString *)kindText {
@@ -364,7 +365,7 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
         self.rgChat = chatId;
         self.rgMessage = messageId;
         self.rgQuiz = [poll[@"quiz"] boolValue];
-        self.title = self.rgQuiz ? @"Quiz Results" : @"Poll Results";
+        self.title = self.rgQuiz ? RGL(@"Quiz Results") : RGL(@"Poll Results");
         NSMutableArray *options = [NSMutableArray array];
         for (NSDictionary *o in optionsOf(poll)) if ([o[@"votes"] integerValue] > 0) [options addObject:o];
         self.rgOptions = options;
@@ -410,11 +411,11 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
 }
 
 - (NSString *)titleFor:(NSInteger)section {
-    if (!self.rgOptions.count) return @"Nobody has voted yet.";
+    if (!self.rgOptions.count) return RGL(@"Nobody has voted yet.");
     NSDictionary *o = self.rgOptions[section];
     NSInteger n = [o[@"votes"] integerValue];
-    return [NSString stringWithFormat:@"%@ — %@%% · %ld %@%@", str(o[@"text"]), o[@"percent"], (long)n,
-        self.rgQuiz ? (n == 1 ? @"answer" : @"answers") : (n == 1 ? @"vote" : @"votes"),
+    return [NSString stringWithFormat:@"%@ — %@%% · %@%@", str(o[@"text"]), o[@"percent"],
+        self.rgQuiz ? RGPlural(n, @"%ld answer", @"%ld answers") : RGPlural(n, @"%ld vote", @"%ld votes"),
         self.rgQuiz && [o[@"correct"] boolValue] ? @" ✓" : @""];
 }
 
@@ -434,7 +435,7 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
     NSNumber *i = self.rgOptions[indexPath.section][@"i"];
     NSArray *list = self.rgVoters[i];
     if (!list || (NSUInteger)indexPath.row >= list.count) {
-        cell.textLabel.text = list ? @"Show More" : @"Loading...";
+        cell.textLabel.text = list ? RGL(@"Show More") : RGL(@"Loading...");
         cell.textLabel.textColor = list ? RGColor(0x2481cc, 0x6fb0f0) : RGColor(0x8c8c8c, 0x8b96a2);
         cell.selectionStyle = list ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
         return cell;
@@ -483,17 +484,17 @@ static const NSInteger kMaxOptions = 10;
 
 static NSArray *settingRows(BOOL channel) {
     NSMutableArray *rows = [NSMutableArray array];
-    if (!channel) [rows addObject:@[@"public", @"Show Who Voted"]];
-    [rows addObject:@[@"multiple", @"Multiple Answers"]];
-    if (!channel) [rows addObject:@[@"adding", @"Allow Adding Options"]];
-    [rows addObject:@[@"revote", @"Allow Changing the Vote"]];
-    [rows addObject:@[@"shuffle", @"Shuffle Options"]];
-    [rows addObject:@[@"quiz", @"Quiz Mode"]];
+    if (!channel) [rows addObject:@[@"public", RGL(@"Show Who Voted")]];
+    [rows addObject:@[@"multiple", RGL(@"Multiple Answers")]];
+    if (!channel) [rows addObject:@[@"adding", RGL(@"Allow Adding Options")]];
+    [rows addObject:@[@"revote", RGL(@"Allow Changing the Vote")]];
+    [rows addObject:@[@"shuffle", RGL(@"Shuffle Options")]];
+    [rows addObject:@[@"quiz", RGL(@"Quiz Mode")]];
     return rows;
 }
 
 static NSArray *durations(void) {
-    return @[@[@0, @"No Limit"], @[@300, @"5 Minutes"], @[@3600, @"1 Hour"], @[@21600, @"6 Hours"], @[@86400, @"1 Day"], @[@604800, @"1 Week"]];
+    return @[@[@0, RGL(@"No Limit")], @[@300, RGL(@"5 Minutes")], @[@3600, RGL(@"1 Hour")], @[@21600, RGL(@"6 Hours")], @[@86400, RGL(@"1 Day")], @[@604800, RGL(@"1 Week")]];
 }
 
 @implementation RGPollComposeViewController
@@ -501,7 +502,7 @@ static NSArray *durations(void) {
 - (id)initWithChannel:(BOOL)channel {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
         self.rgChannel = channel;
-        self.title = @"New Poll";
+        self.title = RGL(@"New Poll");
         self.rgQuestion = self.rgDescription = self.rgExplanation = @"";
         self.rgOptionTexts = [NSMutableArray arrayWithObjects:@"", @"", nil];
         self.rgSwitches = [NSMutableDictionary dictionary];
@@ -519,7 +520,7 @@ static NSArray *durations(void) {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(send)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Send") style:UIBarButtonItemStyleDone target:self action:@selector(send)];
 }
 
 - (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
@@ -551,10 +552,10 @@ static NSArray *durations(void) {
     [self.view endEditing:YES];
     NSString *q = [self.rgQuestion stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSArray *options = [self filledOptions];
-    NSString *problem = !q.length ? @"Type a question." : options.count < 2 ? @"Add at least two options." :
-        ([self isQuiz] && self.rgCorrect >= (NSInteger)options.count) ? @"Choose the right answer." : nil;
+    NSString *problem = !q.length ? RGL(@"Type a question.") : options.count < 2 ? RGL(@"Add at least two options.") :
+        ([self isQuiz] && self.rgCorrect >= (NSInteger)options.count) ? RGL(@"Choose the right answer.") : nil;
     if (problem) {
-        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:options options:0 error:NULL];
@@ -581,19 +582,19 @@ static NSArray *durations(void) {
 
 - (NSString *)titleFor:(NSInteger)section {
     switch (section) {
-        case kQuestion: return @"Question";
-        case kDescription: return @"Description";
-        case kOptions: return @"Options";
-        case kSettings: return @"Settings";
-        case kQuiz: return [self isQuiz] ? @"Right Answer" : nil;
-        case kDuration: return @"Duration";
+        case kQuestion: return RGL(@"Question");
+        case kDescription: return RGL(@"Description");
+        case kOptions: return RGL(@"Options");
+        case kSettings: return RGL(@"Settings");
+        case kQuiz: return [self isQuiz] ? RGL(@"Right Answer") : nil;
+        case kDuration: return RGL(@"Duration");
     }
     return nil;
 }
 
 - (NSString *)footFor:(NSInteger)section {
-    if (section == kOptions) return [NSString stringWithFormat:@"Up to %ld options.", (long)kMaxOptions];
-    if (section == kSettings) return self.rgChannel ? @"Polls in channels are anonymous." : @"Adding options works only when voters are shown.";
+    if (section == kOptions) return [NSString stringWithFormat:RGL(@"Up to %ld options."), (long)kMaxOptions];
+    if (section == kSettings) return self.rgChannel ? RGL(@"Polls in channels are anonymous.") : RGL(@"Adding options works only when voters are shown.");
     return nil;
 }
 
@@ -660,14 +661,14 @@ static NSArray *durations(void) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     switch (indexPath.section) {
         case kQuestion:
-            [self fieldIn:cell text:self.rgQuestion placeholder:@"Ask a question" tag:1 max:255];
+            [self fieldIn:cell text:self.rgQuestion placeholder:RGL(@"Ask a question") tag:1 max:255];
             break;
         case kDescription:
-            [self fieldIn:cell text:self.rgDescription placeholder:@"Description (optional)" tag:2 max:1024];
+            [self fieldIn:cell text:self.rgDescription placeholder:RGL(@"Description (optional)") tag:2 max:1024];
             break;
         case kOptions:
             [self fieldIn:cell text:self.rgOptionTexts[indexPath.row]
-              placeholder:indexPath.row < 2 ? @"Option" : @"Add an option" tag:100 + indexPath.row max:100];
+              placeholder:indexPath.row < 2 ? RGL(@"Option") : RGL(@"Add an option") tag:100 + indexPath.row max:100];
             break;
         case kSettings: {
             NSArray *r = settingRows(self.rgChannel)[indexPath.row];
@@ -679,15 +680,15 @@ static NSArray *durations(void) {
         case kQuiz:
             if (indexPath.row == 0) {
                 NSArray *options = [self filledOptions];
-                cell.textLabel.text = @"Right Answer";
-                cell.detailTextLabel.text = self.rgCorrect < (NSInteger)options.count ? options[self.rgCorrect] : @"Choose";
+                cell.textLabel.text = RGL(@"Right Answer");
+                cell.detailTextLabel.text = self.rgCorrect < (NSInteger)options.count ? options[self.rgCorrect] : RGL(@"Choose");
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             } else {
-                [self fieldIn:cell text:self.rgExplanation placeholder:@"Explanation (optional)" tag:3 max:200];
+                [self fieldIn:cell text:self.rgExplanation placeholder:RGL(@"Explanation (optional)") tag:3 max:200];
             }
             break;
         case kDuration:
-            cell.textLabel.text = @"Ends After";
+            cell.textLabel.text = RGL(@"Ends After");
             for (NSArray *d in durations()) if ([d[0] integerValue] == self.rgPeriod) cell.detailTextLabel.text = d[1];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             break;
@@ -701,15 +702,15 @@ static NSArray *durations(void) {
     if (indexPath.section == kQuiz && indexPath.row == 0) {
         NSArray *options = [self filledOptions];
         if (!options.count) return;
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"The right answer" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"The right answer") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         for (NSString *o in options) [sheet addButtonWithTitle:o];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         sheet.tag = 1;
         [sheet showInView:self.view];
     } else if (indexPath.section == kDuration) {
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"The poll ends after" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"The poll ends after") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         for (NSArray *d in durations()) [sheet addButtonWithTitle:d[1]];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         sheet.tag = 2;
         [sheet showInView:self.view];
     }

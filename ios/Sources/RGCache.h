@@ -23,6 +23,11 @@
 // shown at once, then updated from the server's answer.
 + (NSArray *)reactions:(long long)chatId;
 + (void)saveReactions:(long long)chatId list:(NSArray *)list;
+// 1.14.0: a folder's or the archive's rows ("folder=5", "list=archive"),
+// kept for good (Library, not Caches: iOS may empty those), so the tab
+// shows its chats at once. Cleared with the rest at log out.
++ (NSDictionary *)list:(NSString *)list;
++ (void)saveList:(NSString *)list answer:(NSDictionary *)json;
 + (void)clear;
 + (void)accountChanged;   // (1.10.0) another account's files from now on
 @end

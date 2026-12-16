@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGOutbox.h"
 #import "RGStorageViewController.h"
 #import "RGAccounts.h"
@@ -6,7 +7,16 @@
 #import "RGStickers.h"
 #import "RGTheme.h"
 
-enum { kKindsSection, kClearSection, kSections };
+enum { kKindsSection, kClearSection, kLimitsSection, kSections };
+
+static NSArray *keepChoices(void) { return @[@[@0, RGL(@"Forever")], @[@30, RGL(@"1 Month")], @[@7, RGL(@"1 Week")], @[@3, RGL(@"3 Days")]]; }
+static NSArray *sizeChoices(void) { return @[@[@0, RGL(@"No Limit")], @[@5120, RGL(@"5 GB")], @[@2048, RGL(@"2 GB")], @[@1024, RGL(@"1 GB")], @[@500, RGL(@"500 MB")]]; }
+static NSInteger keepDays(void) { return [[NSUserDefaults standardUserDefaults] integerForKey:@"RGCacheDays"]; }
+static NSInteger maxMB(void) { return [[NSUserDefaults standardUserDefaults] integerForKey:@"RGCacheMaxMB"]; }
+static NSString *choiceName(NSArray *choices, NSInteger value) {
+    for (NSArray *c in choices) if ([c[0] integerValue] == value) return c[1];
+    return [choices[0] objectAtIndex:1];
+}
 
 // The ring: one slice per kind, the unticked ones faint.
 @interface RGStorageRing : UIView
@@ -79,7 +89,7 @@ enum { kKindsSection, kClearSection, kSections };
 
 @end
 
-@interface RGStorageViewController ()
+@interface RGStorageViewController () <UIActionSheetDelegate>
 @property (nonatomic, strong) NSArray *rgSizes;      // per kind, nil while counting
 @property (nonatomic, assign) unsigned long long rgKept;   // the kept chats
 @property (nonatomic, strong) NSMutableSet *rgChosen;
@@ -89,7 +99,7 @@ enum { kKindsSection, kClearSection, kSections };
 
 @implementation RGStorageViewController
 
-static NSArray *kindNames(void) { return @[@"Images", @"Stickers", @"Video Messages", @"GIFs", @"Other Media"]; }
+static NSArray *kindNames(void) { return @[RGL(@"Images"), RGL(@"Stickers"), RGL(@"Video Messages"), RGL(@"GIFs"), RGL(@"Other Media")]; }
 
 static NSArray *kindColors(void) {
     return @[RGColor(0x3d8fd8, 0x4a9de6), RGColor(0xf0a030, 0xf2ab45), RGColor(0x9b62c9, 0xaa78d6),
@@ -110,9 +120,59 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
     return n;
 }
 
+#pragma mark - limits (1.14.0)
+
++ (void)applyLimits {
+    NSInteger days = keepDays(), mb = maxMB();
+    if (days <= 0 && mb <= 0) return;
+    static dispatch_queue_t q;
+    static BOOL running;
+    if (!q) q = dispatch_queue_create("retrogram.limits", DISPATCH_QUEUE_SERIAL);
+    if (running) return;
+    running = YES;
+    NSString *images = [RGImages folder], *media = [RGMedia folder];
+    dispatch_async(q, ^{
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        NSDate *now = [NSDate date];
+        // Everything that may go: a picture is one entry, a media folder one.
+        NSMutableArray *entries = [NSMutableArray array];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:images error:NULL]) {
+            if ([RGImages isEmojiFile:name]) continue;   // (kept for good)
+            NSString *p = [images stringByAppendingPathComponent:name];
+            NSDictionary *a = [fm attributesOfItemAtPath:p error:NULL];
+            if (a) [entries addObject:@{ @"path": p, @"date": a.fileModificationDate ?: now, @"size": @(a.fileSize) }];
+        }
+        for (NSString *name in [fm contentsOfDirectoryAtPath:media error:NULL]) {
+            if ([name hasPrefix:@"_"]) continue;   // (_uids: names only)
+            NSString *dir = [media stringByAppendingPathComponent:name];
+            unsigned long long n = 0;
+            NSDate *newest = nil;
+            for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+                NSDictionary *a = [fm attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL];
+                n += a.fileSize;
+                if (!newest || [a.fileModificationDate compare:newest] == NSOrderedDescending) newest = a.fileModificationDate;
+            }
+            // (One written in the last 10 minutes may be loading or playing.)
+            if (newest && [now timeIntervalSinceDate:newest] < 600) continue;
+            [entries addObject:@{ @"path": dir, @"date": newest ?: now, @"size": @(n) }];
+        }
+        [entries sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"date"] compare:b[@"date"]]; }];
+        unsigned long long total = 0;
+        for (NSDictionary *e in entries) total += [e[@"size"] unsignedLongLongValue];
+        unsigned long long limit = mb > 0 ? (unsigned long long)mb * 1024 * 1024 : 0;
+        for (NSDictionary *e in entries) {
+            BOOL old = days > 0 && [now timeIntervalSinceDate:e[@"date"]] > days * 86400.0;
+            BOOL over = limit && total > limit;
+            if (!old && !over) break;   // (oldest first: the rest are newer)
+            if ([fm removeItemAtPath:e[@"path"] error:NULL]) total -= [e[@"size"] unsignedLongLongValue];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ running = NO; });
+    });
+}
+
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
-        self.title = @"Clear Cache";
+        self.title = RGL(@"Clear Cache");
         self.rgChosen = [NSMutableSet set];
     }
     return self;
@@ -172,8 +232,8 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
     for (NSNumber *n in self.rgSizes) total += [n unsignedLongLongValue];
     self.rgRing.sizes = self.rgSizes;
     self.rgRing.chosen = [self.rgChosen copy];
-    self.rgRing.rgTotal.text = self.rgSizes ? sizeText(total) : @"Counting...";
-    self.rgRing.rgSub.text = self.rgSizes ? @"on this phone" : @"";
+    self.rgRing.rgTotal.text = self.rgSizes ? sizeText(total) : RGL(@"Counting...");
+    self.rgRing.rgSub.text = self.rgSizes ? RGL(@"on this phone") : @"";
     [self.rgRing setNeedsDisplay];
     [self.tableView reloadData];
 }
@@ -183,21 +243,29 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == kKindsSection ? kindNames().count : 1;
+    return section == kKindsSection ? kindNames().count : section == kLimitsSection ? 2 : 1;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == kKindsSection) return @"Everything loads from the server again when it's needed.";
+    if (section == kKindsSection) return RGL(@"Everything loads from the server again when it's needed.");
+    if (section == kLimitsSection) return RGL(@"Older pictures and media are deleted first, also in the background. Emoji pictures always stay.");
     if (!self.rgSizes) return nil;
-    return [NSString stringWithFormat:@"The chats you opened lately stay on the phone (%@), so they open at once, also offline.", sizeText(self.rgKept)];
+    return [NSString stringWithFormat:RGL(@"The chats you opened lately stay on the phone (%@), so they open at once, also offline."), sizeText(self.rgKept)];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == kLimitsSection) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = indexPath.row == 0 ? RGL(@"Keep Media") : RGL(@"Maximum Size");
+        cell.detailTextLabel.text = indexPath.row == 0 ? choiceName(keepChoices(), keepDays()) : choiceName(sizeChoices(), maxMB());
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     if (indexPath.section == kClearSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         unsigned long long n = [self chosenBytes];
         BOOL can = self.rgSizes && n && !self.rgClearing;
-        cell.textLabel.text = self.rgClearing ? @"Clearing..." : n ? [NSString stringWithFormat:@"Clear Selected (%@)", sizeText(n)] : @"Clear Selected";
+        cell.textLabel.text = self.rgClearing ? RGL(@"Clearing...") : n ? [NSString stringWithFormat:RGL(@"Clear Selected (%@)"), sizeText(n)] : RGL(@"Clear Selected");
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.textColor = can ? RGColor(0xd9383a, 0xff6b6b) : RGColor(0x8c8c8c, 0x8b96a2);
         cell.selectionStyle = can ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
@@ -227,6 +295,16 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == kLimitsSection) {
+        BOOL keep = indexPath.row == 0;
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:keep ? RGL(@"Delete media older than") : RGL(@"Keep the cache under")
+            delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+        for (NSArray *c in keep ? keepChoices() : sizeChoices()) [sheet addButtonWithTitle:c[1]];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
+        sheet.tag = keep ? 1 : 2;
+        [sheet showInView:self.view.window];
+        return;
+    }
     if (indexPath.section == kKindsSection) {
         NSNumber *i = @(indexPath.row);
         if ([self.rgChosen containsObject:i]) [self.rgChosen removeObject:i]; else [self.rgChosen addObject:i];
@@ -235,6 +313,16 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
     }
     if (!self.rgSizes || ![self chosenBytes] || self.rgClearing) return;
     [self clearChosen];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
+    NSArray *choices = sheet.tag == 1 ? keepChoices() : sizeChoices();
+    if (index == sheet.cancelButtonIndex || index < 0 || index >= (NSInteger)choices.count) return;
+    [[NSUserDefaults standardUserDefaults] setInteger:[choices[index][0] integerValue] forKey:sheet.tag == 1 ? @"RGCacheDays" : @"RGCacheMaxMB"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [RGStorageViewController applyLimits];
+    [self.tableView reloadData];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self count]; });
 }
 
 - (void)clearChosen {
@@ -256,8 +344,8 @@ static unsigned long long folderSize(NSString *dir, NSFileManager *fm) {
         self.rgClearing = NO;
         [self.rgChosen removeAllObjects];
         [self count];
-        [[[UIAlertView alloc] initWithTitle:@"Cache cleared" message:[NSString stringWithFormat:@"%@ freed.", sizeText(freed)]
-            delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:RGL(@"Cache cleared") message:[NSString stringWithFormat:RGL(@"%@ freed."), sizeText(freed)]
+            delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
     });
 }
 

@@ -1,4 +1,6 @@
+#import "RGLang.h"
 #import "RGAppDelegate.h"
+#import "RGStorageViewController.h"
 #import "RGNowPlaying.h"
 #import "RGChatViewController.h"
 #import "RGAPI.h"
@@ -45,7 +47,7 @@ static BOOL keepOutbox;
         UIColor *soft = dark ? [RGFormat hex:0x9aa8b6] : [RGFormat hex:0x5d6d7e];
 
         UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 28)];
-        title.text = @"Preparing emoji";
+        title.text = RGL(@"Preparing emoji");
         title.font = [UIFont boldSystemFontOfSize:20];
         title.textColor = text;
         title.shadowColor = dark ? [UIColor blackColor] : [UIColor whiteColor];
@@ -55,7 +57,7 @@ static BOOL keepOutbox;
         [box addSubview:title];
 
         UILabel *about = [[UILabel alloc] initWithFrame:CGRectMake(0, 36, w, 54)];
-        about.text = @"Downloading pictures of the emoji iOS 6 doesn't have. This happens only once.";
+        about.text = RGL(@"Downloading pictures of the emoji iOS 6 doesn't have. This happens only once.");
         about.numberOfLines = 3;
         about.font = [UIFont systemFontOfSize:14];
         about.textColor = soft;
@@ -76,7 +78,7 @@ static BOOL keepOutbox;
 
         UIButton *later = [UIButton buttonWithType:UIButtonTypeRoundedRect];
         later.frame = CGRectMake((w - 120) / 2, 160, 120, 40);
-        [later setTitle:@"Later" forState:UIControlStateNormal];
+        [later setTitle:RGL(@"Later") forState:UIControlStateNormal];
         [later addTarget:self action:@selector(later) forControlEvents:UIControlEventTouchUpInside];
         [box addSubview:later];
 
@@ -101,17 +103,17 @@ static BOOL keepOutbox;
             : [NSString stringWithFormat:@"%.1f MB", got / 1048576];
     } else if ([state isEqualToString:@"unpacking"]) {
         self.bar.progress = 1;
-        self.status.text = @"Unpacking...";
+        self.status.text = RGL(@"Unpacking...");
     } else if ([state isEqualToString:@"done"]) {
         self.bar.progress = 1;
-        self.status.text = @"Done";
+        self.status.text = RGL(@"Done");
         [self performSelector:@selector(later) withObject:nil afterDelay:0.4];
     } else {
         self.bar.progress = 0;
-        self.status.text = [state isEqualToString:@"making"] ? @"The server is making them (a minute or two)..."
-            : [state isEqualToString:@"offline"] ? @"Can't reach the server. Trying again..."
-            : [state isEqualToString:@"failed"] ? @"That didn't work. Trying again..."
-            : @"Asking the server...";
+        self.status.text = [state isEqualToString:@"making"] ? RGL(@"The server is making them (a minute or two)...")
+            : [state isEqualToString:@"offline"] ? RGL(@"Can't reach the server. Trying again...")
+            : [state isEqualToString:@"failed"] ? RGL(@"That didn't work. Trying again...")
+            : RGL(@"Asking the server...");
     }
 }
 
@@ -128,6 +130,10 @@ static BOOL keepOutbox;
     [RGCrash install];
     [RGMedia quietSession];   // (1.6.3: GIFs don't stop the phone's music)
     [RGOutbox shared];   // (1.3.0: what's waiting to be sent goes on)
+    // 1.14.0: the cache limits, now and whenever the app comes back.
+    [RGStorageViewController applyLimits];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { [RGStorageViewController applyLimits]; }];
     [self applyAppearance];
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window.backgroundColor = [UIColor whiteColor];
@@ -145,9 +151,9 @@ static BOOL keepOutbox;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(emojiPackChanged) name:RGEmojiPackChanged object:nil];
     [RGImages updateEmojiPack];
     if ([RGCrash lastReport]) {
-        [[[UIAlertView alloc] initWithTitle:@"Retrogram closed unexpectedly"
-            message:@"Send the crash report to the server? It says where the app stopped, not what was on screen."
-            delegate:self cancelButtonTitle:@"Don't Send" otherButtonTitles:@"Send", nil] show];
+        [[[UIAlertView alloc] initWithTitle:RGL(@"Retrogram closed unexpectedly")
+            message:RGL(@"Send the crash report to the server? It says where the app stopped, not what was on screen.")
+            delegate:self cancelButtonTitle:RGL(@"Don't Send") otherButtonTitles:RGL(@"Send"), nil] show];
     }
     return YES;
 }
@@ -214,9 +220,9 @@ static BOOL keepOutbox;
             keepOutbox = YES;
             [self showLogin:@{ @"state": @"phone" }];
             keepOutbox = NO;
-            [[[UIAlertView alloc] initWithTitle:@"Can't reach the server"
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Can't reach the server")
                 message:[NSString stringWithFormat:@"%@\n%@", [[RGAPI shared] server], error ?: @""]
-                delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         }
     }];
 }
@@ -295,8 +301,8 @@ static BOOL keepOutbox;
         [RGAccounts dropCurrent];
         [RGAccounts switchTo:same];
         [self accountSwitched];
-        [[[UIAlertView alloc] initWithTitle:nil message:@"This account is already logged in." delegate:nil
-            cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"This account is already logged in.") delegate:nil
+            cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
     }];
 }
 

@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGQuotePicker.h"
 #import "RGTheme.h"
 
@@ -25,7 +26,7 @@
     if ((self = [super init])) {
         _rgText = text ?: @"";
         _rgPicked = picked;
-        self.title = @"Quote";
+        self.title = RGL(@"Quote");
     }
     return self;
 }
@@ -55,10 +56,10 @@
     [super viewDidLoad];
     self.view.backgroundColor = RGColor(0xffffff, 0x1b2128);
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Quote" style:UIBarButtonItemStyleDone target:self action:@selector(quote)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Quote") style:UIBarButtonItemStyleDone target:self action:@selector(quote)];
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, self.view.bounds.size.width - 24, 20)];
     hint.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    hint.text = @"Select the part to quote (hold a word, then drag).";
+    hint.text = RGL(@"Select the part to quote (hold a word, then drag).");
     hint.font = [UIFont systemFontOfSize:13];
     hint.textColor = RGColor(0x6d7884, 0x8b96a2);
     hint.backgroundColor = [UIColor clearColor];

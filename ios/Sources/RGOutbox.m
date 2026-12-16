@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGOutbox.h"
 #import "RGAPI.h"
 #import "RGAccounts.h"
@@ -237,7 +238,7 @@ static NSString *durationText(long d) {
                 NSMutableDictionary *m = [base mutableCopy];
                 NSString *state = a[@"state"];
                 NSString *label = [state isEqual:@"uploading"] || [state isEqual:@"processing"]
-                    ? [NSString stringWithFormat:@"Sending... %d%%", (int)roundf([a[@"progress"] floatValue] * 100)] : @"Sending...";
+                    ? [NSString stringWithFormat:RGL(@"Sending... %d%%"), (int)roundf([a[@"progress"] floatValue] * 100)] : RGL(@"Sending...");
                 if ([a[@"record"] isEqual:@"voice"]) {
                     // (1.12.0) A recorded voice message: its row.
                     m[@"media"] = @{ @"kind": @"voice", @"duration": a[@"duration"] ?: @0, @"src": @"", @"label": label,
@@ -247,7 +248,7 @@ static NSString *durationText(long d) {
                 }
                 if ([a[@"asFile"] boolValue]) {
                     // (1.12.0) A file: its row (a group of them, one bubble).
-                    NSString *name = [a[@"fileName"] isKindOfClass:[NSString class]] ? a[@"fileName"] : @"File";
+                    NSString *name = [a[@"fileName"] isKindOfClass:[NSString class]] ? a[@"fileName"] : RGL(@"File");
                     NSDictionary *attrs = [a[@"file"] isKindOfClass:[NSString class]] ? [[NSFileManager defaultManager] attributesOfItemAtPath:a[@"file"] error:NULL] : nil;
                     m[@"media"] = @{ @"kind": @"file", @"name": name, @"title": name, @"ext": [name pathExtension] ?: @"", @"src": @"",
                         @"size": @([attrs fileSize]), @"label": label };
@@ -283,7 +284,7 @@ static NSString *durationText(long d) {
                     photo[@"label"] = [NSString stringWithFormat:@"%d%%", (int)roundf([a[@"progress"] floatValue] * 100)];
                 else if ([state isEqual:@"preparing"] && [a[@"record"] isEqual:@"note"])
                     photo[@"label"] = [a[@"progress"] floatValue] > 0
-                        ? [NSString stringWithFormat:@"Preparing %d%%", (int)roundf([a[@"progress"] floatValue] * 100)] : @"Preparing";
+                        ? [NSString stringWithFormat:RGL(@"Preparing %d%%"), (int)roundf([a[@"progress"] floatValue] * 100)] : RGL(@"Preparing");
                 else if (video && [a[@"duration"] longValue] > 0) photo[@"label"] = durationText([a[@"duration"] longValue]);
                 m[@"photo"] = photo;
                 [out addObject:m];
@@ -294,7 +295,7 @@ static NSString *durationText(long d) {
         if (show[@"sticker"]) base[@"sticker"] = show[@"sticker"];
         else if (show[@"photo"]) base[@"photo"] = show[@"photo"];
         else {
-            base[@"text"] = text.length ? text : @"Sticker";
+            base[@"text"] = text.length ? text : RGL(@"Sticker");
             if (text.length && format) base[@"entities"] = format;
         }
         [out addObject:base];
@@ -310,11 +311,11 @@ static NSString *durationText(long d) {
         NSArray *as = item[@"attachments"];
         if (as.count && !text.length) {
             BOOL video = [[as[0] objectForKey:@"kind"] isEqual:@"video"];
-            text = as.count > 1 ? @"Album" : video ? @"Video" : @"Photo";
+            text = as.count > 1 ? RGL(@"Album") : video ? RGL(@"Video") : RGL(@"Photo");
         } else if (!as.count && [item[@"path"] isEqual:@"/sticker"]) {
             NSDictionary *show = [item[@"show"] isKindOfClass:[NSDictionary class]] ? item[@"show"] : @{};
             NSString *emoji = [show[@"sticker"] isKindOfClass:[NSDictionary class]] ? show[@"sticker"][@"emoji"] : nil;
-            text = show[@"photo"] ? @"GIF" : [emoji length] ? [emoji stringByAppendingString:@" Sticker"] : @"Sticker";
+            text = show[@"photo"] ? @"GIF" : [emoji length] ? [NSString stringWithFormat:@"%@ %@", emoji, RGL(@"Sticker")] : RGL(@"Sticker");
         }
         NSMutableDictionary *entry = [@{ @"text": text, @"date": item[@"date"] ?: @0 } mutableCopy];
         if (item[@"failed"]) entry[@"failed"] = @YES;
@@ -437,7 +438,7 @@ static NSString *durationText(long d) {
 }
 
 - (void)fail:(NSMutableDictionary *)item message:(NSString *)message {
-    item[@"failed"] = message.length ? message : @"Couldn't send it.";
+    item[@"failed"] = message.length ? message : RGL(@"Couldn't send it.");
     [self save];
     [self changedChat:item[@"chat"]];
     [[NSNotificationCenter defaultCenter] postNotificationName:RGOutboxFailed object:nil
@@ -734,7 +735,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     if (!data.length) {
         a[@"state"] = @"error";
         a[@"hard"] = @YES;
-        a[@"error"] = @"A photo or video isn't on the phone any more. Pick it again.";
+        a[@"error"] = RGL(@"A photo or video isn't on the phone any more. Pick it again.");
         [self changedAttachment:a error:a[@"error"]];
         [self pump];
         return;
@@ -788,7 +789,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
         }
         a[@"state"] = @"error";
         a[@"hard"] = @YES;
-        a[@"error"] = error ?: @"The upload failed.";
+        a[@"error"] = error ?: RGL(@"The upload failed.");
         [self changedAttachment:a error:a[@"error"]];
         [self pump];
     }];
@@ -814,7 +815,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
             } else if ([state isEqual:@"error"]) {
                 a[@"state"] = @"error";
                 a[@"hard"] = @YES;
-                a[@"error"] = [json[@"error"] length] ? json[@"error"] : @"The video couldn't be prepared for sending.";
+                a[@"error"] = [json[@"error"] length] ? json[@"error"] : RGL(@"The video couldn't be prepared for sending.");
                 [self changedAttachment:a error:a[@"error"]];
                 [self pump];
                 return;

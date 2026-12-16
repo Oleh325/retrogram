@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGTopicsViewController.h"
 #import "RGAccounts.h"
 #import "RGChatViewController.h"
@@ -140,7 +141,7 @@ static BOOL forumsAsking;
         if ([t isKindOfClass:[NSDictionary class]]) [rows addObject:[self rowFor:t]];
     }
     self.rgTopics = rows;
-    self.rgStatus.text = rows.count ? @"" : @"No topics here.";
+    self.rgStatus.text = rows.count ? @"" : RGL(@"No topics here.");
     [self.tableView reloadData];
 }
 
@@ -148,10 +149,10 @@ static BOOL forumsAsking;
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _rgChat = chat;
         _rgTopics = @[];
-        self.title = [chat[@"title"] isKindOfClass:[NSString class]] ? chat[@"title"] : @"Topics";
+        self.title = [chat[@"title"] isKindOfClass:[NSString class]] ? chat[@"title"] : RGL(@"Topics");
         // A topic's Back says "Topics", not the group's (long) name, which
         // pushed the topic's name off center.
-        self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Topics"
+        self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Topics")
             style:UIBarButtonItemStyleBordered target:nil action:NULL];
     }
     return self;
@@ -175,7 +176,7 @@ static BOOL forumsAsking;
     self.rgStatus.textColor = [UIColor grayColor];
     self.rgStatus.backgroundColor = [UIColor clearColor];
     self.rgStatus.font = [UIFont systemFontOfSize:14];
-    self.rgStatus.text = @"Loading topics...";
+    self.rgStatus.text = RGL(@"Loading topics...");
     self.tableView.tableFooterView = self.rgStatus;
     // Seen before (1.4.3): the kept list at once, then brought up to date.
     NSDictionary *kept = [RGCache topics:[self.rgChat[@"id"] longLongValue]];
@@ -260,7 +261,7 @@ static BOOL forumsAsking;
         }
         if (status == 204) return;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            if (!self.rgTopics.count) self.rgStatus.text = error ?: @"Couldn't load the topics.";
+            if (!self.rgTopics.count) self.rgStatus.text = error ?: RGL(@"Couldn't load the topics.");
             return;
         }
         self.rgVersion = [json[@"version"] description];

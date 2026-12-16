@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGAPI.h"
 
 NSString * const RGServerKey = @"RGServer";
@@ -160,6 +161,7 @@ static NSString *zoneHeader(void) {
 
 - (void)send:(NSMutableURLRequest *)req done:(RGAPIDone)done {
     [req setValue:zoneHeader() forHTTPHeaderField:@"X-RG-TZ"];
+    [req setValue:[RGLang current] forHTTPHeaderField:@"X-RG-Lang"];
     done = [self guarded:done];
     if (req.timeoutInterval == 60) req.timeoutInterval = 45;   // (60 = not chosen; uploads choose more)
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
@@ -181,7 +183,7 @@ static NSString *zoneHeader(void) {
 - (void)finish:(NSURLResponse *)response data:(NSData *)data error:(NSError *)error json:(id)json done:(RGAPIDone)done {
     {
         if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
-            done(0, nil, error.localizedDescription ?: @"Couldn't reach the server.");
+            done(0, nil, error.localizedDescription ?: RGL(@"Couldn't reach the server."));
             return;
         }
         NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
@@ -191,7 +193,7 @@ static NSString *zoneHeader(void) {
             // Not JSON (a page instead?): say what came, to find out why.
             NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
             if (body.length > 160) body = [body substringToIndex:160];
-            done(status, nil, [NSString stringWithFormat:@"Unexpected answer (%ld): %@", (long)status, body]);
+            done(status, nil, [NSString stringWithFormat:RGL(@"Unexpected answer (%ld): %@"), (long)status, body]);
             return;
         }
         NSString *message = nil;
@@ -201,8 +203,8 @@ static NSString *zoneHeader(void) {
             if ([json[@"message"] isKindOfClass:[NSString class]]) message = json[@"message"];
         }
         if (status >= 400 && !message) {
-            message = status == 503 ? @"The server is busy. Try again in a minute."
-                : [NSString stringWithFormat:@"The server answered %ld.", (long)status];
+            message = status == 503 ? RGL(@"The server is busy. Try again in a minute.")
+                : [NSString stringWithFormat:RGL(@"The server answered %ld."), (long)status];
         }
         done(status, json, status >= 400 ? message : nil);
     }
@@ -214,7 +216,7 @@ static NSString *zoneHeader(void) {
 
 - (void)get:(NSString *)path done:(RGAPIDone)done {
     NSURL *url = [self urlFor:path];
-    if (!url) { done(0, nil, @"The server address isn't valid."); return; }
+    if (!url) { done(0, nil, RGL(@"The server address isn't valid.")); return; }
     [self send:[NSMutableURLRequest requestWithURL:url] done:done];
 }
 
@@ -222,13 +224,13 @@ static NSString *zoneHeader(void) {
     if (!self.csrf) {
         // No token yet: get one from the state first.
         [self get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
-            if (!self.csrf) { done(status, json, error ?: @"Couldn't reach the server."); return; }
+            if (!self.csrf) { done(status, json, error ?: RGL(@"Couldn't reach the server.")); return; }
             [self post:path fields:fields done:done];
         }];
         return;
     }
     NSURL *url = [self urlFor:path];
-    if (!url) { done(0, nil, @"The server address isn't valid."); return; }
+    if (!url) { done(0, nil, RGL(@"The server address isn't valid.")); return; }
     NSMutableArray *pairs = [NSMutableArray arrayWithObject:[@"_csrf=" stringByAppendingString:formEscape(self.csrf)]];
     for (NSString *key in fields) {
         [pairs addObject:[NSString stringWithFormat:@"%@=%@", formEscape(key), formEscape([fields[key] description])]];
@@ -253,13 +255,13 @@ static NSString *zoneHeader(void) {
       filename:(NSString *)filename fields:(NSDictionary *)fields progress:(void (^)(float sent))progress done:(RGAPIDone)done {
     if (!self.csrf) {
         [self get:@"/api/v1/state" done:^(NSInteger status, id json, NSString *error) {
-            if (!self.csrf) { done(status, json, error ?: @"Couldn't reach the server."); return; }
+            if (!self.csrf) { done(status, json, error ?: RGL(@"Couldn't reach the server.")); return; }
             [self upload:path name:name data:data type:type filename:filename fields:fields progress:progress done:done];
         }];
         return;
     }
     NSURL *url = [self urlFor:path];
-    if (!url) { done(0, nil, @"The server address isn't valid."); return; }
+    if (!url) { done(0, nil, RGL(@"The server address isn't valid.")); return; }
     NSString *boundary = [NSString stringWithFormat:@"RGBoundary%08x%08x", arc4random(), arc4random()];
     NSMutableData *body = [NSMutableData data];
     NSMutableString *head = [NSMutableString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n%@\r\n", boundary, self.csrf];
@@ -280,6 +282,7 @@ static NSString *zoneHeader(void) {
     if (!progress) { [self send:req done:done]; return; }
     req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     [req setValue:zoneHeader() forHTTPHeaderField:@"X-RG-TZ"];
+    [req setValue:[RGLang current] forHTTPHeaderField:@"X-RG-Lang"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
     RGUploadTask *task = [[RGUploadTask alloc] init];

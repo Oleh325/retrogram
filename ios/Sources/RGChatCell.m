@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGChatCell.h"
 #import "RGTheme.h"
 #import "RGFormat.h"
@@ -299,9 +300,12 @@ static NSArray *rangesFor(id given, NSString *text) {
     NSArray *spans;
     NSArray *ranges;
     if (draft) {
-        full = [@"Draft: " stringByAppendingString:draft];
-        spans = @[@[@0, @6, [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]];
-        ranges = shifted(rangesFor(emoji[@"draft"], draft), 7);
+        // (The word as long as the language has it: "Чернетка: ".)
+        NSString *head = RGL(@"Draft: ");
+        NSString *word = [head stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        full = [head stringByAppendingString:draft];
+        spans = @[@[@0, @(word.length), [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]];
+        ranges = shifted(rangesFor(emoji[@"draft"], draft), head.length);
     } else {
         NSString *lead = who.length ? [who stringByAppendingString:@": "] : @"";
         full = [lead stringByAppendingString:text];

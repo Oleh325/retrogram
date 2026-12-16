@@ -13,6 +13,9 @@
 + (void)setSmallEmoji:(BOOL)on;
 // (1.8.1) GIFs and video messages loop silently in chats by themselves
 // (on by default); off, they show their picture and play when tapped.
+// 1.14.0: the chat list puts unread chats first (after the pinned ones).
++ (BOOL)unreadFirst;
++ (void)setUnreadFirst:(BOOL)on;
 + (BOOL)autoplayGifs;
 + (void)setAutoplayGifs:(BOOL)on;
 + (BOOL)autoplayNotes;

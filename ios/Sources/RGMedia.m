@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGMedia.h"
 #import "RGAPI.h"
 #import "RGAccounts.h"
@@ -347,7 +348,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
             return;
         }
         NSString *why = [json isKindOfClass:[NSDictionary class]] && [json[@"error"] isKindOfClass:[NSString class]] ? json[@"error"]
-            : status == 404 ? @"This file isn't available any more." : error ?: @"Couldn't load it.";
+            : status == 404 ? RGL(@"This file isn't available any more.") : error ?: RGL(@"Couldn't load it.");
         [self fail:job message:why];
     }];
 }
@@ -399,7 +400,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 - (void)download:(RGMediaJob *)job {
     job.downloading = YES;
     NSURL *url = [NSURL URLWithString:[[[RGAPI shared] server] stringByAppendingString:job.key]];
-    if (!url) { [self fail:job message:@"The server address isn't valid."]; return; }
+    if (!url) { [self fail:job message:RGL(@"The server address isn't valid.")]; return; }
     NSString *dir = [RGMedia folderFor:job.key];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     job.temp = [dir stringByAppendingPathComponent:@".loading"];
@@ -441,7 +442,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
 - (void)job:(RGMediaJob *)job failedWith:(NSError *)error {
     job.connection = nil;
     if (job.cancelled) return;
-    [self fail:job message:error.localizedDescription ?: @"Couldn't load it."];
+    [self fail:job message:error.localizedDescription ?: RGL(@"Couldn't load it.")];
 }
 
 - (void)jobFinished:(RGMediaJob *)job {
@@ -450,14 +451,14 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [job.out closeFile];
     job.out = nil;
     if (job.status >= 300 || job.received == 0) {
-        NSString *why = job.failure.length && job.failure.length < 300 ? job.failure : @"Couldn't load it.";
+        NSString *why = job.failure.length && job.failure.length < 300 ? job.failure : RGL(@"Couldn't load it.");
         [self fail:job message:why];
         return;
     }
     NSString *path = [[RGMedia folderFor:job.key] stringByAppendingPathComponent:[self nameFor:job]];
     [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
     if (![[NSFileManager defaultManager] moveItemAtPath:job.temp toPath:path error:NULL]) {
-        [self fail:job message:@"Couldn't keep it on this phone."];
+        [self fail:job message:RGL(@"Couldn't keep it on this phone.")];
         return;
     }
     [RGMedia markKind:job.media in:[RGMedia folderFor:job.key]];
@@ -501,7 +502,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
     [self nextDownload];
     if ([self.playWhenReady isEqualToString:job.key]) self.playWhenReady = nil;
     [self changed:job.key];
-    if (job.byHand) [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    if (job.byHand) [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 #pragma mark - playing (voice and music: AVAudioPlayer; a video message with sound: AVPlayer)
@@ -670,7 +671,7 @@ NSString * const RGMediaSoundStarted = @"RGMediaSoundStarted";
         NSError *error = nil;
         AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&error];
         if (!player) {
-            [[[UIAlertView alloc] initWithTitle:nil message:@"This phone can't play it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"This phone can't play it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         player.delegate = self;

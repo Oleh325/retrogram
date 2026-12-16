@@ -1,5 +1,7 @@
 'use strict';
 
+const { t: tr } = require('../lang');
+
 // Polls and quizzes (1.9.0): the data both the website and the app use
 // (`pollData`), the block in a chat bubble (`pollBlock`), the poll's own
 // page (`pollPage`: voting without JavaScript, results, who voted, take a
@@ -13,9 +15,9 @@ const { avatar } = require('./avatar');
 // Why we can't vote, in plain words (null: we can, or it doesn't matter).
 function restrictionText(r) {
   switch (r && r._) {
-    case 'pollVoteRestrictionReasonMembershipRequired': return 'Only people who have been members for a day can vote.';
-    case 'pollVoteRestrictionReasonCountryRestricted': return 'Voting isn\'t open to your country.';
-    case 'pollVoteRestrictionReasonOther': return 'You can\'t vote in this poll.';
+    case 'pollVoteRestrictionReasonMembershipRequired': return tr('Only people who have been members for a day can vote.');
+    case 'pollVoteRestrictionReasonCountryRestricted': return tr('Voting isn\'t open to your country.');
+    case 'pollVoteRestrictionReasonOther': return tr('You can\'t vote in this poll.');
     default: return null;
   }
 }
@@ -47,7 +49,7 @@ function pollData(m) {
     };
   });
   const anonymous = !!p.is_anonymous;
-  const kind = closed ? 'Final Results' : quiz ? (anonymous ? 'Anonymous Quiz' : 'Quiz') : (anonymous ? 'Anonymous Poll' : 'Public Poll');
+  const kind = closed ? tr('Final Results') : quiz ? (anonymous ? tr('Anonymous Quiz') : tr('Quiz')) : (anonymous ? tr('Anonymous Poll') : tr('Public Poll'));
   const sending = !!m.sending_state || m.scheduling_state;
   return {
     question: p.question ? p.question.text : '',
@@ -238,18 +240,18 @@ function readNewPoll(body, channel) {
   };
   const filled = options.filter(Boolean);
   const fail = function (message) { return { error: message, values: values }; };
-  if (!values.question) return fail('Type a question.');
-  if (values.question.length > 255) return fail('The question is too long (255 characters at most).');
-  if (values.description.length > 1024) return fail('The description is too long.');
-  if (filled.length < 2) return fail('Add at least two options.');
-  if (filled.length > POLL_OPTIONS) return fail('At most ' + POLL_OPTIONS + ' options.');
-  if (filled.some(function (o) { return o.length > 100; })) return fail('An option is 100 characters at most.');
-  if (values.explanation.length > 200) return fail('The explanation is 200 characters at most.');
+  if (!values.question) return fail(tr('Type a question.'));
+  if (values.question.length > 255) return fail(tr('The question is too long (255 characters at most).'));
+  if (values.description.length > 1024) return fail(tr('The description is too long.'));
+  if (filled.length < 2) return fail(tr('Add at least two options.'));
+  if (filled.length > POLL_OPTIONS) return fail(tr('At most %ld options.', POLL_OPTIONS));
+  if (filled.some(function (o) { return o.length > 100; })) return fail(tr('An option is 100 characters at most.'));
+  if (values.explanation.length > 200) return fail(tr('The explanation is 200 characters at most.'));
   if (DURATIONS.every(function (d) { return d[0] !== values.period; })) values.period = 0;
   // The right answer counts among the filled options (empty ones are left out).
   let correct = -1;
   if (values.quiz) {
-    if (!options[values.correct]) return fail('The right answer must be one of the options.');
+    if (!options[values.correct]) return fail(tr('The right answer must be one of the options.'));
     correct = options.slice(0, values.correct).filter(Boolean).length;
   }
   const anonymous = channel || !values.public;

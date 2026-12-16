@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGPhotoEditor.h"
 #import "RGTheme.h"
 
@@ -103,7 +104,7 @@ static const CGFloat kMinCrop = 44;   // the frame's smallest side, in points
     if ((self = [super init])) {
         _rgImage = image;
         _rgDone = done;
-        self.title = @"Edit Photo";
+        self.title = RGL(@"Edit Photo");
         self.wantsFullScreenLayout = YES;
     }
     return self;
@@ -129,9 +130,9 @@ static const CGFloat kMinCrop = 44;   // the frame's smallest side, in points
     [self.view addSubview:canvas];
     self.rgCanvas = canvas;
     // The tools: Crop | Draw, and Undo while drawing.
-    self.rgCropItem = [[UIBarButtonItem alloc] initWithTitle:@"Crop" style:UIBarButtonItemStyleBordered target:self action:@selector(cropTapped)];
-    self.rgDrawItem = [[UIBarButtonItem alloc] initWithTitle:@"Draw" style:UIBarButtonItemStyleBordered target:self action:@selector(drawTapped)];
-    self.rgUndoItem = [[UIBarButtonItem alloc] initWithTitle:@"Undo" style:UIBarButtonItemStyleBordered target:self action:@selector(undo)];
+    self.rgCropItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Crop") style:UIBarButtonItemStyleBordered target:self action:@selector(cropTapped)];
+    self.rgDrawItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Draw") style:UIBarButtonItemStyleBordered target:self action:@selector(drawTapped)];
+    self.rgUndoItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Undo") style:UIBarButtonItemStyleBordered target:self action:@selector(undo)];
     UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
     self.toolbarItems = @[self.rgCropItem, flex, self.rgDrawItem, flex, self.rgUndoItem];
     // The colors, over the toolbar while drawing.
@@ -149,7 +150,7 @@ static const CGFloat kMinCrop = 44;   // the frame's smallest side, in points
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.frame = CGRectMake(x0 + i * wstep, 0, wstep, 44);
         b.tag = 100 + [widths[i] integerValue];
-        b.accessibilityLabel = @"Line width";
+        b.accessibilityLabel = RGL(@"Line width");
         b.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
         [b setImage:[RGPhotoEditor widthDot:[widths[i] floatValue] chosen:NO] forState:UIControlStateNormal];
         [b setImage:[RGPhotoEditor widthDot:[widths[i] floatValue] chosen:YES] forState:UIControlStateSelected];
@@ -163,7 +164,7 @@ static const CGFloat kMinCrop = 44;   // the frame's smallest side, in points
         b.frame = CGRectMake(x0 + i * step, 0, step, 44);
         b.tag = i;
         b.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-        b.accessibilityLabel = @"Color";
+        b.accessibilityLabel = RGL(@"Color");
         [b setImage:[RGPhotoEditor dot:colors[i] chosen:NO] forState:UIControlStateNormal];
         [b setImage:[RGPhotoEditor dot:colors[i] chosen:YES] forState:UIControlStateSelected];
         [b addTarget:self action:@selector(colorTapped:) forControlEvents:UIControlEventTouchUpInside];

@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGRecorder.h"
 #import <AVFoundation/AVFoundation.h>
 #import "RGTheme.h"
@@ -120,7 +121,7 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
             return;
         }
         NSLog(@"[rec] the microphone failed:%@", self.rgWhy);
-        [self failed:@"The microphone couldn't be used."];
+        [self failed:RGL(@"The microphone couldn't be used.")];
         return;
     }
     if (self.rgRetried) NSLog(@"[rec] worked on the second try:%@", self.rgWhy);
@@ -195,7 +196,7 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
     AVCaptureDeviceInput *video = [self cameraInput:self.rgBack];
     AVCaptureDevice *mic = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
     AVCaptureDeviceInput *audio = mic ? [AVCaptureDeviceInput deviceInputWithDevice:mic error:NULL] : nil;
-    if (!video) { [self failed:@"The camera couldn't be used."]; return; }
+    if (!video) { [self failed:RGL(@"The camera couldn't be used.")]; return; }
     AVCaptureSession *s = [[AVCaptureSession alloc] init];
     if ([s canSetSessionPreset:AVCaptureSessionPreset640x480]) s.sessionPreset = AVCaptureSessionPreset640x480;
     if ([s canAddInput:video]) [s addInput:video];
@@ -348,7 +349,7 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
 }
 
 - (void)failed:(NSString *)why {
-    [[[UIAlertView alloc] initWithTitle:nil message:why delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:nil message:why delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
     self.rgCancelled = YES;
     [self stop];
 }
@@ -591,13 +592,13 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
     slide.font = [UIFont systemFontOfSize:15];
     slide.textColor = RGColor(0x8a96a3, 0x8b96a2);
     slide.textAlignment = NSTextAlignmentCenter;
-    slide.text = @"‹ Slide to cancel";
+    slide.text = RGL(@"‹ Slide to cancel");
     [strip addSubview:slide];
     self.rgSlide = slide;
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeCustom];
     cancel.frame = slide.frame;
     cancel.titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
+    [cancel setTitle:RGL(@"Cancel") forState:UIControlStateNormal];
     [cancel setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
     [cancel addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
     cancel.hidden = YES;

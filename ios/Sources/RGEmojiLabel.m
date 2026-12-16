@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGEmojiLabel.h"
 #import "RGTextView.h"
 #import <CoreText/CoreText.h>

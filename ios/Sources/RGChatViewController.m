@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGChatViewController.h"
 #import "RGAccounts.h"
 #import "RGNowPlaying.h"
@@ -172,6 +173,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) NSDictionary *rgReplyMsg;     // what the reply is to (its text for Select Quote)
 @property (nonatomic, strong) NSNumber *rgReplyElsewhere;   // may be replied to in another chat (nil: not asked yet)
 @property (nonatomic, assign) long long rgReplyChat;        // a reply to a message of that chat (Reply in Another Chat)
+@property (nonatomic, copy) NSString *rgReplyWho;   // (1.14.0) the replied sender: nil = us, "" = unknown
 @property (nonatomic, strong) NSDictionary *rgReplyQuoteShown;   // its quote while it waits to be sent
 @property (nonatomic, assign) BOOL rgFwdCopy;               // Hide Sender's Name
 @property (nonatomic, copy) NSString *rgFwdLine;
@@ -296,7 +298,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
     panel.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleWidth;
     panel.backgroundColor = RGColor(0xf4f4f4, 0x1e252d);
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 10, w - 20, 20)];
-    title.text = @"Tap the one to replace";
+    title.text = RGL(@"Tap the one to replace");
     title.textAlignment = NSTextAlignmentCenter;
     title.font = [UIFont boldSystemFontOfSize:15];
     title.textColor = RGColor(0x4d4d4d, 0xaab3bc);
@@ -340,7 +342,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     cancel.frame = CGRectMake(10, h - 50, w - 20, 42);
     cancel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
+    [cancel setTitle:RGL(@"Cancel") forState:UIControlStateNormal];
     cancel.titleLabel.font = [UIFont boldSystemFontOfSize:17];
     [cancel addTarget:c action:@selector(dismiss) forControlEvents:UIControlEventTouchUpInside];
     [panel addSubview:cancel];
@@ -464,7 +466,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // (The row's line is the whole chat's; a topic's comes from its
         // own row (1.6.2), else it opened at the bottom, then jumped.)
         _rgUnreadAfter = lastRead;
-        if ([self isComments]) _rgTitleText = @"Comments";
+        if ([self isComments]) _rgTitleText = RGL(@"Comments");
     }
     return self;
 }
@@ -624,7 +626,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [close setTitle:@"\u2715" forState:UIControlStateNormal];
     [close setTitleColor:[UIColor colorWithWhite:0.5 alpha:1] forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:17];
-    close.accessibilityLabel = @"Cancel";
+    close.accessibilityLabel = RGL(@"Cancel");
     [close addTarget:self action:@selector(cancelMode) forControlEvents:UIControlEventTouchUpInside];
     // (1.13.0) A tap on the rest of it: its options.
     UIButton *options = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -643,7 +645,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIButton *clip = [UIButton buttonWithType:UIButtonTypeCustom];
     clip.frame = CGRectMake(2, 5, 34, 34);
     clip.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
-    clip.accessibilityLabel = @"Attach";
+    clip.accessibilityLabel = RGL(@"Attach");
     [clip setImage:[self clipImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
     [clip setImage:[self clipImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
     [clip addTarget:self action:@selector(attachTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -694,14 +696,14 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIButton *smiley = [UIButton buttonWithType:UIButtonTypeCustom];
     smiley.frame = CGRectMake(b.size.width - 6 - 34 - 4 - 32, 6, 32, 32);
     smiley.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
-    smiley.accessibilityLabel = @"Stickers";
+    smiley.accessibilityLabel = RGL(@"Stickers");
     smiley.adjustsImageWhenHighlighted = NO;
     [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
     [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateHighlighted];
     [smiley setImage:[RGStickerPanel smileyImage:RGColor(0x3a84cf, 0x6fb0f0)] forState:UIControlStateSelected];
     [smiley addTarget:self action:@selector(smileyTapped) forControlEvents:UIControlEventTouchUpInside];
     self.rgSmiley = smiley;
-    input.placeholder = @"Message";
+    input.placeholder = RGL(@"Message");
     [bar addSubview:input];
     self.rgInput = input;
     [bar addSubview:smiley];
@@ -710,7 +712,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIButton *send = [UIButton buttonWithType:UIButtonTypeCustom];
     send.frame = CGRectMake(b.size.width - 6 - 34, 5, 34, 34);
     send.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
-    send.accessibilityLabel = @"Send";
+    send.accessibilityLabel = RGL(@"Send");
     [send setImage:[RGFormat sendButtonImage] forState:UIControlStateNormal];
     send.showsTouchWhenHighlighted = NO;
     send.adjustsImageWhenHighlighted = YES;
@@ -768,7 +770,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     UIButton *selDelete = [UIButton buttonWithType:UIButtonTypeCustom];
     selDelete.frame = CGRectMake(0, 0, 90, kBarHeight);
     selDelete.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [selDelete setTitle:@"Delete" forState:UIControlStateNormal];
+    [selDelete setTitle:RGL(@"Delete") forState:UIControlStateNormal];
     [selDelete setTitleColor:RGColor(0xd9383a, 0xf0686a) forState:UIControlStateNormal];
     [selDelete setTitleColor:RGColor(0x9a2a2b, 0x9a4446) forState:UIControlStateHighlighted];
     [selDelete setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
@@ -778,7 +780,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     selForward.frame = CGRectMake(b.size.width - 90, 0, 90, kBarHeight);
     selForward.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     selForward.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [selForward setTitle:@"Forward" forState:UIControlStateNormal];
+    [selForward setTitle:RGL(@"Forward") forState:UIControlStateNormal];
     [selForward setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
     [selForward setTitleColor:RGColor(0x1d5c99, 0x3a5878) forState:UIControlStateHighlighted];
     [selForward setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
@@ -823,7 +825,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     pinTitle.font = [UIFont boldSystemFontOfSize:13];
     pinTitle.textColor = [RGFormat hex:0x3a84cf];
     pinTitle.backgroundColor = [UIColor clearColor];
-    pinTitle.text = @"Pinned message";
+    pinTitle.text = RGL(@"Pinned message");
     [pinned addSubview:pinTitle];
     UILabel *pinText = [[UILabel alloc] initWithFrame:CGRectMake(20, 20, b.size.width - 30 - 34, 16)];
     pinText.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -993,7 +995,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)showUpdating {
-    if (self.rgFetching && self.rgNetStale && !self.rgNetOffline) [self setNetText:@"Updating..."];
+    if (self.rgFetching && self.rgNetStale && !self.rgNetOffline) [self setNetText:RGL(@"Updating...")];
 }
 
 // Without a status line (Saved Messages), the title is centered.
@@ -1468,7 +1470,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 - (void)botKeyTapped:(UIButton *)b {
     NSDictionary *k = b.tag < (NSInteger)self.rgKeyButtons.count ? self.rgKeyButtons[b.tag] : nil;
     if (!k) return;
-    if (![k[@"kind"] isEqual:@"text"]) { [self tell:@"Retrogram can't do what this button does yet."]; return; }
+    if (![k[@"kind"] isEqual:@"text"]) { [self tell:RGL(@"Retrogram can't do what this button does yet.")]; return; }
     NSString *text = [k[@"text"] isKindOfClass:[NSString class]] ? k[@"text"] : @"";
     if (!text.length) return;
     // (Sent like typed text, through the outbox; what's in the box stays.)
@@ -1497,7 +1499,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     self.rgSchedLink.hidden = !sched;
     if (sched) {
         self.rgSchedLink.frame = CGRectMake(0, y, w, kSchedHeight);
-        NSString *t = self.rgScheduledCount == 1 ? @"1 scheduled message" : [NSString stringWithFormat:@"%ld scheduled messages", (long)self.rgScheduledCount];
+        NSString *t = RGPlural(self.rgScheduledCount, @"%ld scheduled message", @"%ld scheduled messages");
         [self.rgSchedLink setTitle:t forState:UIControlStateNormal];
         y += kSchedHeight;
     }
@@ -1583,7 +1585,7 @@ static UIImage *keyPressedImage(UIColor *color) {
         return;
     }
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
-        [self tell:@"Stickers can't be sent while editing or forwarding."];
+        [self tell:RGL(@"Stickers can't be sent while editing or forwarding.")];
         return;
     }
     // (One panel for all chats: it opens with what it showed last.)
@@ -1712,7 +1714,7 @@ static UIImage *keyPressedImage(UIColor *color) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showUpdating) object:nil];
         if (status == 0) {
             self.rgNetStale = self.rgNetOffline = YES;
-            [self setNetText:@"Waiting for network..."];
+            [self setNetText:RGL(@"Waiting for network...")];
         } else if (status == 204 || [json isKindOfClass:[NSDictionary class]]) {
             self.rgNetStale = self.rgNetOffline = NO;
             [self setNetText:nil];
@@ -1726,7 +1728,7 @@ static UIImage *keyPressedImage(UIColor *color) {
         if (status == 204) return;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
             if (!self.rgLoaded && error) {
-                [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             }
             return;
         }
@@ -1758,7 +1760,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     self.rgBlock.text = block;
     self.rgBlock.hidden = !block || button;
     self.rgBarButton.hidden = !button;
-    if (button) [self.rgBarButton setTitle:self.rgJoin ? @"Join" : (self.rgMuted ? @"Unmute" : @"Mute") forState:UIControlStateNormal];
+    if (button) [self.rgBarButton setTitle:self.rgJoin ? RGL(@"Join") : (self.rgMuted ? RGL(@"Unmute") : RGL(@"Mute")) forState:UIControlStateNormal];
     self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = self.rgSmiley.hidden = !!block;
     if (block) [self.rgInput resignFirstResponder];
 }
@@ -2436,7 +2438,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     // then a "Comments" line (or "No comments yet").
     if (self.rgRoot.count && !self.rgHasOlder) {
         [rows addObjectsFromArray:[self rowsOf:self.rgRoot unread:0]];
-        [rows addObject:[@{ @"kind": @"divider", @"text": messages.count ? @"Comments" : @"No comments yet" } mutableCopy]];
+        [rows addObject:[@{ @"kind": @"divider", @"text": messages.count ? RGL(@"Comments") : RGL(@"No comments yet") } mutableCopy]];
     }
     // The "Unread messages" line, when the last read one is loaded.
     long long unread = self.rgUnreadAfter;
@@ -2479,7 +2481,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *t = [media[@"transcript"] isKindOfClass:[NSDictionary class]] ? media[@"transcript"] : nil;
     NSString *said = [t[@"text"] isKindOfClass:[NSString class]] ? t[@"text"] : @"";
     if ([t[@"error"] isKindOfClass:[NSString class]]) said = t[@"error"];
-    else if (!t || [t[@"pending"] boolValue]) said = said.length ? [said stringByAppendingString:@"\u2026"] : @"Recognizing speech\u2026";
+    else if (!t || [t[@"pending"] boolValue]) said = said.length ? [said stringByAppendingString:@"\u2026"] : RGL(@"Recognizing speech\u2026");
     NSMutableDictionary *c = [m mutableCopy];
     // (A video message stays a bare circle: its text goes in a bubble of
     // its own under it.)
@@ -2525,7 +2527,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (status >= 300 || status == 0) {
             [self.rgTranscripts removeObject:mid];
             [self showMessages:self.rgMessages];
-            [self tell:error ?: @"Couldn't recognize the speech."];
+            [self tell:error ?: RGL(@"Couldn't recognize the speech.")];
             return;
         }
         [self load:YES];
@@ -2556,7 +2558,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (!unreadPlaced && ![m[@"out"] boolValue] && [m[@"id"] longLongValue] > unreadAfter) {
             unreadPlaced = YES;
             if (prevRow) prevRow[@"last"] = @YES;
-            [rows addObject:[@{ @"kind": @"divider", @"text": @"Unread messages", @"unread": @YES } mutableCopy]];
+            [rows addObject:[@{ @"kind": @"divider", @"text": RGL(@"Unread messages"), @"unread": @YES } mutableCopy]];
             prev = nil;
             prevRow = nil;
         }
@@ -2785,7 +2787,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)tell:(NSString *)message {
-    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 // when: unix time to send it at (0.9.8, scheduled), or 0 for now.
@@ -2803,8 +2805,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (!edit && !forward && !when) { [self queueText:text format:format attachments:attachments]; return; }
     NSMutableArray *tokens = [NSMutableArray array];
     for (NSDictionary *a in attachments) {
-        if ([a[@"state"] isEqualToString:@"error"]) { [self tell:@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again."]; return; }
-        if (![a[@"state"] isEqualToString:@"ready"]) { [self tell:@"A photo or video is still being uploaded. Wait until it's ready."]; return; }
+        if ([a[@"state"] isEqualToString:@"error"]) { [self tell:RGL(@"A photo or video couldn't be uploaded. Remove it (the ✕) and pick it again.")]; return; }
+        if (![a[@"state"] isEqualToString:@"ready"]) { [self tell:RGL(@"A photo or video is still being uploaded. Wait until it's ready.")]; return; }
         [tokens addObject:a[@"token"]];
     }
     // (1.13.1) Editing: the picks replace the message's photos / videos.
@@ -2813,8 +2815,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         for (NSDictionary *a in attachments) if (a[@"token"] && a[@"replaces"]) [swaps addObject:[NSString stringWithFormat:@"%@:%@", a[@"replaces"], a[@"token"]]];
         [tokens removeAllObjects];
     }
-    if (when && forward) { [self tell:@"Forwarded messages can't be scheduled."]; return; }
-    if (tokens.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
+    if (when && forward) { [self tell:RGL(@"Forwarded messages can't be scheduled.")]; return; }
+    if (tokens.count && text.length > 1024) { [self tell:RGL(@"A caption can be at most 1024 characters.")]; return; }
     self.rgSending = YES;
     self.rgAround = NO;   // (the answer is the newest messages)
     self.rgInput.text = @"";
@@ -2893,7 +2895,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
                 self.rgEditMedia = editMedia;
                 [self showStrip];
             }
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't send it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         if (sentLocal) {
@@ -2918,11 +2920,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)queueText:(NSString *)text format:(NSArray *)format attachments:(NSArray *)attachments {
     for (NSDictionary *a in attachments) {
         if ([a[@"hard"] boolValue]) {
-            [self tell:[NSString stringWithFormat:@"%@ Remove it (the ✕) and pick it again.", a[@"error"] ?: @"A photo or video couldn't be uploaded."]];
+            [self tell:[NSString stringWithFormat:RGL(@"%@ Remove it (the ✕) and pick it again."), a[@"error"] ?: RGL(@"A photo or video couldn't be uploaded.")]];
             return;
         }
     }
-    if (attachments.count && text.length > 1024) { [self tell:@"A caption can be at most 1024 characters."]; return; }
+    if (attachments.count && text.length > 1024) { [self tell:RGL(@"A caption can be at most 1024 characters.")]; return; }
     NSMutableDictionary *fields = [@{ @"text": text } mutableCopy];
     if (self.rgMentionIds.count) fields[@"mentions"] = [self.rgMentionIds componentsJoinedByString:@","];
     if (self.rgFilesApart && attachments.count > 1) fields[@"apart"] = @"1";   // (1.12.0)
@@ -2970,7 +2972,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (NSDictionary *)quoteOf:(long long)mid {
     for (NSDictionary *m in self.rgMessages) {
         if ([m[@"id"] longLongValue] != mid) continue;
-        NSString *name = [m[@"out"] boolValue] ? @"You" : ([m[@"sender"] isKindOfClass:[NSString class]] ? m[@"sender"] : @"");
+        NSString *name = [m[@"out"] boolValue] ? RGL(@"You") : ([m[@"sender"] isKindOfClass:[NSString class]] ? m[@"sender"] : @"");
         return @{ @"id": @(mid), @"name": name, @"text": [self lineOf:m] ?: @"",
             @"senderId": m[@"senderId"] ?: @0, @"color": m[@"senderColor"] ?: @0 };
     }
@@ -3021,7 +3023,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)outboxFailed:(NSNotification *)n {
     if (![self outboxIsMine:n] || !self.view.window) return;
-    [self tell:[NSString stringWithFormat:@"A message couldn't be sent: %@\n\nTap it to try again or delete it.", n.userInfo[@"message"]]];
+    [self tell:[NSString stringWithFormat:RGL(@"A message couldn't be sent: %@\n\nTap it to try again or delete it."), n.userInfo[@"message"]]];
 }
 
 - (void)attachmentChanged:(NSNotification *)n {
@@ -3039,10 +3041,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [self.rgInput resignFirstResponder];
     self.rgQueuedUid = uid;
     NSString *failed = item[@"failed"];
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:failed ? [@"Not sent: " stringByAppendingString:failed] : @"Waiting to be sent."
-        delegate:self cancelButtonTitle:nil destructiveButtonTitle:@"Delete" otherButtonTitles:nil];
-    [sheet addButtonWithTitle:failed ? @"Try Again" : @"Try Now"];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:failed ? [RGL(@"Not sent: ") stringByAppendingString:failed] : RGL(@"Waiting to be sent.")
+        delegate:self cancelButtonTitle:nil destructiveButtonTitle:RGL(@"Delete") otherButtonTitles:nil];
+    [sheet addButtonWithTitle:failed ? RGL(@"Try Again") : RGL(@"Try Now")];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kQueuedSheet;
     [sheet showInView:self.view];
 }
@@ -3064,19 +3066,19 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     day.day += 1;
     NSDate *tomorrow = [cal dateFromComponents:day];
     NSMutableArray *times = [NSMutableArray array];
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Send later" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Send later") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     sheet.tag = kScheduleSheet;
-    [sheet addButtonWithTitle:@"In 1 Hour"];
+    [sheet addButtonWithTitle:RGL(@"In 1 Hour")];
     [times addObject:@([now timeIntervalSince1970] + 3600)];
     if (hour < 19) {
-        [sheet addButtonWithTitle:[@"Tonight at " stringByAppendingString:[RGFormat timeOfDay:[tonight timeIntervalSince1970]]]];
+        [sheet addButtonWithTitle:[NSString stringWithFormat:RGL(@"Tonight at %@"), [RGFormat timeOfDay:[tonight timeIntervalSince1970]]]];
         [times addObject:@([tonight timeIntervalSince1970])];
     }
-    [sheet addButtonWithTitle:[@"Tomorrow at " stringByAppendingString:[RGFormat timeOfDay:[tomorrow timeIntervalSince1970]]]];
+    [sheet addButtonWithTitle:[NSString stringWithFormat:RGL(@"Tomorrow at %@"), [RGFormat timeOfDay:[tomorrow timeIntervalSince1970]]]];
     [times addObject:@([tomorrow timeIntervalSince1970])];
-    [sheet addButtonWithTitle:@"Choose a Time..."];
+    [sheet addButtonWithTitle:RGL(@"Choose a Time...")];
     [times addObject:@0];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     self.rgScheduleTimes = times;
     [sheet showInView:self.view];
 }
@@ -3124,7 +3126,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([m[@"id"] longLongValue] != replyTo) continue;
         // The strip without the keyboard (startReply opens it).
         self.rgModeId = replyTo;
-        self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
+        self.rgReplyWho = [m[@"out"] boolValue] ? nil : [m[@"sender"] length] ? m[@"sender"] : @"";
+        self.rgStripTitle.text = [self replyTitle:NO];
         self.rgStripText.text = [self lineOf:m];
         self.rgMode = @"reply";
         [self showStrip];
@@ -3192,10 +3195,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (BOOL)canAttach {
     if ([self.rgMode isEqualToString:@"edit"] && self.rgSwapTarget) return YES;   // (1.13.1: a replacement)
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
-        [self tell:self.rgEditMedia ? @"To change a photo or video, tap the strip above the box." : @"Photos can't be added while editing or forwarding."];
+        [self tell:self.rgEditMedia ? RGL(@"To change a photo or video, tap the strip above the box.") : RGL(@"Photos can't be added while editing or forwarding.")];
         return NO;
     }
-    if (self.rgAttachments.count >= kMaxAttachments) { [self tell:@"Up to 10 photos and videos at a time."]; return NO; }
+    if (self.rgAttachments.count >= kMaxAttachments) { [self tell:RGL(@"Up to 10 photos and videos at a time.")]; return NO; }
     return YES;
 }
 
@@ -3204,10 +3207,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (![self canAttach]) return;
     BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    if (camera) [sheet addButtonWithTitle:@"Take Photo or Video"];
-    [sheet addButtonWithTitle:@"Choose Photo or Video"];   // (1.11.0: was Choose Existing)
-    if (self.rgPolls && !self.rgSwapTarget) [sheet addButtonWithTitle:@"Poll"];   // (1.9.0)
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    if (camera) [sheet addButtonWithTitle:RGL(@"Take Photo or Video")];
+    [sheet addButtonWithTitle:RGL(@"Choose Photo or Video")];   // (1.11.0: was Choose Existing)
+    if (self.rgPolls && !self.rgSwapTarget) [sheet addButtonWithTitle:RGL(@"Poll")];   // (1.9.0)
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kAttachSheet;
     [self.rgInput resignFirstResponder];
     [self closeStickers:YES];
@@ -3268,7 +3271,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             if (!file) {
                 a[@"state"] = @"error";
                 a[@"hard"] = @YES;
-                a[@"error"] = @"This photo or video couldn't be read.";
+                a[@"error"] = RGL(@"This photo or video couldn't be read.");
                 [self showAttachments];
                 return;
             }
@@ -3375,7 +3378,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (!file) {
             a[@"state"] = @"error";
             a[@"hard"] = @YES;
-            a[@"error"] = @"This photo or video couldn't be read.";
+            a[@"error"] = RGL(@"This photo or video couldn't be read.");
             [self showAttachments];
             [[RGOutbox shared] kick];   // (sent already: it says so)
             return;
@@ -3586,7 +3589,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([a[@"spoiler"] boolValue]) {
             // (1.11.0) Hidden with a spoiler: dimmed, and says so.
             UILabel *l = [[UILabel alloc] initWithFrame:pic.frame];
-            l.text = @"Spoiler";
+            l.text = RGL(@"Spoiler");
             l.textAlignment = NSTextAlignmentCenter;
             l.font = [UIFont boldSystemFontOfSize:11];
             l.textColor = [UIColor whiteColor];
@@ -3613,7 +3616,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         UIButton *more = [UIButton buttonWithType:UIButtonTypeCustom];
         more.frame = CGRectMake(x - 2, 12, 44, side);
         more.tag = 9;
-        more.accessibilityLabel = @"More";
+        more.accessibilityLabel = RGL(@"More");
         [more setImage:[RGChatViewController moreDots] forState:UIControlStateNormal];
         [more addTarget:self action:@selector(attachMoreTapped) forControlEvents:UIControlEventTouchUpInside];
         [self.rgAttach addSubview:more];
@@ -3662,15 +3665,15 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)attachMoreTapped {
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    [sheet addButtonWithTitle:self.rgAsFiles ? @"Send as Photos and Videos" : @"Send as Files"];
+    [sheet addButtonWithTitle:self.rgAsFiles ? RGL(@"Send as Photos and Videos") : RGL(@"Send as Files")];
     // (1.12.0) Files: a group (one message, like Telegram's), or one by one.
-    if (self.rgAsFiles && self.rgAttachments.count > 1) [sheet addButtonWithTitle:self.rgFilesApart ? @"Send as a Group" : @"Send Separately"];
+    if (self.rgAsFiles && self.rgAttachments.count > 1) [sheet addButtonWithTitle:self.rgFilesApart ? RGL(@"Send as a Group") : RGL(@"Send Separately")];
     if (!self.rgAsFiles) {
         BOOL all = YES;
         for (NSDictionary *a in self.rgAttachments) if (![a[@"spoiler"] boolValue]) all = NO;
-        [sheet addButtonWithTitle:all ? @"Remove All Spoilers" : @"Hide All with Spoiler"];
+        [sheet addButtonWithTitle:all ? RGL(@"Remove All Spoilers") : RGL(@"Hide All with Spoiler")];
     }
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kAttachMoreSheet;
     [self.rgInput resignFirstResponder];
     [sheet showInView:self.view];
@@ -3682,9 +3685,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if ([a[@"asFile"] boolValue]) { [self attachMoreTapped]; return; }   // (files: only the row's choices)
     self.rgSheetAttachment = a;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    if ([a[@"kind"] isEqual:@"photo"] && [a[@"local"] isKindOfClass:[NSString class]]) [sheet addButtonWithTitle:@"Edit Photo"];
-    [sheet addButtonWithTitle:[a[@"spoiler"] boolValue] ? @"Remove Spoiler" : @"Hide with Spoiler"];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    if ([a[@"kind"] isEqual:@"photo"] && [a[@"local"] isKindOfClass:[NSString class]]) [sheet addButtonWithTitle:RGL(@"Edit Photo")];
+    [sheet addButtonWithTitle:[a[@"spoiler"] boolValue] ? RGL(@"Remove Spoiler") : RGL(@"Hide with Spoiler")];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kAttachItemSheet;
     [self.rgInput resignFirstResponder];
     [sheet showInView:self.view];
@@ -3902,7 +3905,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             if (status >= 300 || status == 0) [self.rgPendingReactions removeObjectForKey:pendingKey];
             else { p[@"sent"] = @YES; self.rgPendingReactions[pendingKey] = p; }
         }
-        if (status >= 300 || status == 0) { [self tell:error ?: @"Couldn't react."]; [self load:YES]; return; }
+        if (status >= 300 || status == 0) { [self tell:error ?: RGL(@"Couldn't react.")]; [self load:YES]; return; }
         [self recheck:messageId];
         // (1.4.4: the answer has the message's reactions as Telegram's
         // library has them now, ours with Premium included; ours still not
@@ -4070,7 +4073,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (!menu && [doc presentPreviewAnimated:YES]) return;
     if ([doc presentOpenInMenuFromRect:self.view.bounds inView:self.view animated:YES]) return;
     self.rgDoc = nil;
-    [[[UIAlertView alloc] initWithTitle:nil message:@"No app on this phone can open this kind of file." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"No app on this phone can open this kind of file.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 - (UIViewController *)documentInteractionControllerViewControllerForPreview:(UIDocumentInteractionController *)controller {
@@ -4131,8 +4134,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)saveAll:(NSArray *)items { [RGSaver save:items]; }
 
 - (void)saved:(NSError *)error what:(NSString *)what {
-    [[[UIAlertView alloc] initWithTitle:nil message:error ? [NSString stringWithFormat:@"Couldn't save the %@: %@", what, error.localizedDescription]
-        : [NSString stringWithFormat:@"The %@ is in your Camera Roll.", what] delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:nil message:error ? [NSString stringWithFormat:RGL(@"Couldn't save the photo: %@"), error.localizedDescription]
+        : RGL(@"The photo is in your Camera Roll.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 - (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)info { [self saved:error what:@"photo"]; }
@@ -4151,11 +4154,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         self.rgViewerProps = p;
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kViewerSheet;
-        if (image) [sheet addButtonWithTitle:@"Save Image"];
-        [sheet addButtonWithTitle:@"Go to Message"];
-        if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [sheet addButtonWithTitle:@"Reply"];
-        if ([p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        if (image) [sheet addButtonWithTitle:RGL(@"Save Image")];
+        [sheet addButtonWithTitle:RGL(@"Go to Message")];
+        if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [sheet addButtonWithTitle:RGL(@"Reply")];
+        if ([p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Delete")];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         [sheet showInView:viewer.view];
     }];
 }
@@ -4166,10 +4169,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     long long mid = [self.rgViewerItem[@"id"] longLongValue];
     RGPhotoViewer *viewer = self.rgViewer;
     if (sheet.tag == kViewerDeleteSheet) {
-        NSDictionary *fields = @{ @"ids": [NSString stringWithFormat:@"%lld", mid], @"revoke": [title isEqualToString:@"Delete for everyone"] ? @"1" : @"0" };
+        NSDictionary *fields = @{ @"ids": [NSString stringWithFormat:@"%lld", mid], @"revoke": [title isEqualToString:RGL(@"Delete for everyone")] ? @"1" : @"0" };
         [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
             if (status >= 300 || status == 0) {
-                [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't delete it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't delete it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
                 return;
             }
             [viewer close];
@@ -4177,25 +4180,25 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         }];
         return;
     }
-    if ([title isEqualToString:@"Save Image"] && self.rgViewerImage) {
+    if ([title isEqualToString:RGL(@"Save Image")] && self.rgViewerImage) {
         [RGSaver save:@[@{ @"image": self.rgViewerImage }]];   // (1.13.1: into the Telegram album too)
-    } else if ([title isEqualToString:@"Go to Message"]) {
+    } else if ([title isEqualToString:RGL(@"Go to Message")]) {
         [self dismissViewControllerAnimated:YES completion:^{ [self jumpTo:mid animated:YES]; }];
-    } else if ([title isEqualToString:@"Reply"]) {
+    } else if ([title isEqualToString:RGL(@"Reply")]) {
         NSDictionary *m = nil;
         for (NSDictionary *one in self.rgMessages) if ([one[@"id"] longLongValue] == mid) m = one;
         if (!m) m = @{ @"id": @(mid), @"photo": @{}, @"sender": @"" };
         [self dismissViewControllerAnimated:YES completion:^{ [self startReply:m]; }];
-    } else if ([title isEqualToString:@"Delete"]) {
+    } else if ([title isEqualToString:RGL(@"Delete")]) {
         NSDictionary *p = self.rgViewerProps;
         UIActionSheet *next = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         next.tag = kViewerDeleteSheet;
-        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:@"Delete for everyone"];
+        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:RGL(@"Delete for everyone")];
         if ([p[@"deleteForMe"] boolValue]) {
-            NSInteger i = [next addButtonWithTitle:@"Delete for me"];
+            NSInteger i = [next addButtonWithTitle:RGL(@"Delete for me")];
             if (![p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = i;
         }
-        next.cancelButtonIndex = [next addButtonWithTitle:@"Cancel"];
+        next.cancelButtonIndex = [next addButtonWithTitle:RGL(@"Cancel")];
         dispatch_async(dispatch_get_main_queue(), ^{ if (viewer.view.window) [next showInView:viewer.view]; });
     }
 }
@@ -4232,7 +4235,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgStrip.hidden = !self.rgMode;
     [self layoutForKeyboard];
     if (atBottom) [self scrollToBottom:NO];
-    self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? @"Add a comment" : @"Message";
+    self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? RGL(@"Add a comment") : RGL(@"Message");
     [self updateSendLook];
 }
 
@@ -4252,7 +4255,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         self.rgSendLook = look;
         [self.rgSend setImage:[look isEqualToString:@"send"] ? [RGFormat sendButtonImage] : [RGFormat roundButtonWith:look] forState:UIControlStateNormal];
     }
-    self.rgSend.accessibilityLabel = edit ? @"Save" : mic ? (video ? @"Record video message" : @"Record voice message") : @"Send";
+    self.rgSend.accessibilityLabel = edit ? RGL(@"Save") : mic ? (video ? RGL(@"Record video message") : RGL(@"Record voice message")) : RGL(@"Send");
 }
 
 - (void)recordHeld:(UILongPressGestureRecognizer *)g {
@@ -4370,13 +4373,13 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
     NSString *kind = media[@"kind"];
     if (!text.length && media && [m[@"albumItems"] count] <= 1) {
-        text = [kind isEqual:@"voice"] ? @"Voice message" : [kind isEqual:@"note"] ? @"Video message" : [kind isEqual:@"gif"] ? @"GIF"
-            : [kind isEqual:@"video"] ? @"Video" : [media[@"title"] length] ? media[@"title"] : @"File";
+        text = [kind isEqual:@"voice"] ? RGL(@"Voice message") : [kind isEqual:@"note"] ? RGL(@"Video message") : [kind isEqual:@"gif"] ? @"GIF"
+            : [kind isEqual:@"video"] ? RGL(@"Video") : [media[@"title"] length] ? media[@"title"] : RGL(@"File");
     }
     NSDictionary *st = [m[@"sticker"] isKindOfClass:[NSDictionary class]] ? m[@"sticker"] : nil;
-    if (!text.length && st) text = [st[@"emoji"] length] ? [st[@"emoji"] stringByAppendingString:@" Sticker"] : @"Sticker";
-    if (!text.length) text = [m[@"albumItems"] count] > 1 ? @"Album" : [m[@"photo"] isKindOfClass:[NSDictionary class]]
-        ? ([m[@"photo"][@"video"] boolValue] ? @"Video" : @"Photo") : @"Message";
+    if (!text.length && st) text = [st[@"emoji"] length] ? [NSString stringWithFormat:@"%@ %@", st[@"emoji"], RGL(@"Sticker")] : RGL(@"Sticker");
+    if (!text.length) text = [m[@"albumItems"] count] > 1 ? RGL(@"Album") : [m[@"photo"] isKindOfClass:[NSDictionary class]]
+        ? ([m[@"photo"][@"video"] boolValue] ? RGL(@"Video") : RGL(@"Photo")) : RGL(@"Message");
     return [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
 }
 
@@ -4389,7 +4392,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgReplyQuoteShown = nil;
     NSDictionary *props = [m[@"_props"] isKindOfClass:[NSDictionary class]] ? m[@"_props"] : nil;
     self.rgReplyElsewhere = props ? @([props[@"replyElsewhere"] boolValue]) : nil;
-    self.rgStripTitle.text = [@"Reply to " stringByAppendingString:[m[@"out"] boolValue] ? @"yourself" : ([m[@"sender"] length] ? m[@"sender"] : @"message")];
+    self.rgReplyWho = [m[@"out"] boolValue] ? nil : [m[@"sender"] length] ? m[@"sender"] : @"";
+        self.rgStripTitle.text = [self replyTitle:NO];
     self.rgStripText.text = [self lineOf:m];
     self.rgMode = @"reply";
     [self showStrip];
@@ -4426,10 +4430,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         }
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kStripSheet;
-        if ([self replyText].length) [sheet addButtonWithTitle:self.rgQuote ? @"Change Quote" : @"Select Quote"];
-        if ([self.rgReplyElsewhere boolValue] || self.rgReplyChat) [sheet addButtonWithTitle:@"Reply in Another Chat"];
-        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Reply"];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        if ([self replyText].length) [sheet addButtonWithTitle:self.rgQuote ? RGL(@"Change Quote") : RGL(@"Select Quote")];
+        if ([self.rgReplyElsewhere boolValue] || self.rgReplyChat) [sheet addButtonWithTitle:RGL(@"Reply in Another Chat")];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel Reply")];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         [sheet showInView:self.view];
     } else if ([self.rgMode isEqualToString:@"edit"] && self.rgEditMedia) {
         // (1.13.1) Which photo / video to replace.
@@ -4454,23 +4458,31 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     } else if ([self.rgMode isEqualToString:@"forward"]) {
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kStripSheet;
-        [sheet addButtonWithTitle:self.rgFwdCopy ? @"Show Sender's Name" : @"Hide Sender's Name"];
-        [sheet addButtonWithTitle:@"Change Recipient"];
-        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Cancel Forward"];
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        [sheet addButtonWithTitle:self.rgFwdCopy ? RGL(@"Show Sender's Name") : RGL(@"Hide Sender's Name")];
+        [sheet addButtonWithTitle:RGL(@"Change Recipient")];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel Forward")];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         [sheet showInView:self.view];
     }
 }
 
+// "Reply to Name" / "Quote from Name", whole sentences for translations.
+- (NSString *)replyTitle:(BOOL)quote {
+    NSString *who = self.rgReplyWho;
+    if (!who) return quote ? RGL(@"Quote from yourself") : RGL(@"Reply to yourself");
+    if (!who.length) return quote ? RGL(@"Quote") : RGL(@"Reply to message");
+    return [NSString stringWithFormat:quote ? RGL(@"Quote from %@") : RGL(@"Reply to %@"), who];
+}
+
 - (void)stripOption:(NSString *)title {
-    if ([title isEqualToString:@"Cancel Reply"] || [title isEqualToString:@"Cancel Forward"] || [title isEqualToString:@"Cancel Edit"]) { [self setMode:nil]; return; }
-    if ([title isEqualToString:@"Select Quote"] || [title isEqualToString:@"Change Quote"]) {
+    if ([title isEqualToString:RGL(@"Cancel Reply")] || [title isEqualToString:RGL(@"Cancel Forward")] || [title isEqualToString:RGL(@"Cancel Edit")]) { [self setMode:nil]; return; }
+    if ([title isEqualToString:RGL(@"Select Quote")] || [title isEqualToString:RGL(@"Change Quote")]) {
         __weak RGChatViewController *weakSelf = self;
         RGQuotePicker *picker = [[RGQuotePicker alloc] initWithText:[self replyText] picked:^(NSString *quote, NSUInteger position) {
             RGChatViewController *me = weakSelf;
             if (!me || ![me.rgMode isEqualToString:@"reply"]) return;
             me.rgQuote = @{ @"text": quote, @"pos": @(position) };
-            me.rgStripTitle.text = [me.rgStripTitle.text stringByReplacingOccurrencesOfString:@"Reply to " withString:@"Quote from "];
+            me.rgStripTitle.text = [me replyTitle:YES];
             me.rgStripText.text = [[quote componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
             if (me.rgReplyQuoteShown) {
                 NSMutableDictionary *q = [me.rgReplyQuoteShown mutableCopy];
@@ -4482,13 +4494,13 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
         return;
     }
-    if ([title isEqualToString:@"Hide Sender's Name"] || [title isEqualToString:@"Show Sender's Name"]) {
-        self.rgFwdCopy = [title hasPrefix:@"Hide"];
-        self.rgStripTitle.text = self.rgFwdCopy ? @"Forward without the sender's name" : @"Forward message";
+    if ([title isEqualToString:RGL(@"Hide Sender's Name")] || [title isEqualToString:RGL(@"Show Sender's Name")]) {
+        self.rgFwdCopy = [title isEqualToString:RGL(@"Hide Sender's Name")];
+        self.rgStripTitle.text = self.rgFwdCopy ? RGL(@"Forward without the sender's name") : RGL(@"Forward message");
         return;
     }
-    if ([title isEqualToString:@"Reply in Another Chat"] || [title isEqualToString:@"Change Recipient"]) {
-        BOOL reply = [title hasPrefix:@"Reply"];
+    if ([title isEqualToString:RGL(@"Reply in Another Chat")] || [title isEqualToString:RGL(@"Change Recipient")]) {
+        BOOL reply = [title isEqualToString:RGL(@"Reply in Another Chat")];
         // What goes with it to the picked chat.
         long long from = reply ? (self.rgReplyChat ?: self.rgChatId) : self.rgFwdFrom;
         long long mid = self.rgModeId;
@@ -4564,7 +4576,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgEditPhotos = [m[@"albumItems"] isKindOfClass:[NSArray class]] ? m[@"albumItems"]
         : [m[@"photo"] isKindOfClass:[NSDictionary class]] ? @[m[@"photo"]] : @[];
     NSArray *items = [em[@"swappable"] isKindOfClass:[NSArray class]] ? em[@"swappable"] : @[];
-    self.rgStripTitle.text = items.count ? @"Edit \u00b7 tap here to replace media" : @"Edit caption";
+    self.rgStripTitle.text = items.count ? RGL(@"Edit \u00b7 tap here to replace media") : RGL(@"Edit caption");
     [self updateSendLook];
 }
 
@@ -4573,7 +4585,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgSwapTarget = 0;
     if (![self.rgMode isEqualToString:@"edit"]) { self.rgTextBeforeEdit = self.rgInput.text; self.rgFormatBeforeEdit = [self.rgInput entities]; }
     self.rgModeId = [m[@"id"] longLongValue];
-    self.rgStripTitle.text = @"Edit message";
+    self.rgStripTitle.text = RGL(@"Edit message");
     self.rgStripText.text = [self lineOf:m];
     self.rgMode = @"edit";
     [self.rgInput setText:text ?: @"" entities:[m[@"_entities"] isKindOfClass:[NSArray class]] ? m[@"_entities"] : nil];
@@ -4586,7 +4598,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgFwdFrom = chatId;
     self.rgFwdIds = ids;
     self.rgFwdLine = line;
-    self.rgStripTitle.text = self.rgFwdCopy ? @"Forward without the sender's name" : @"Forward message";
+    self.rgStripTitle.text = self.rgFwdCopy ? RGL(@"Forward without the sender's name") : RGL(@"Forward message");
     self.rgStripText.text = line;
     self.rgMode = @"forward";
     [self showStrip];
@@ -4610,11 +4622,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     long long mid = [m[@"id"] longLongValue];
     if (!mid) return;
     if ([action isEqual:@"vote"]) {
-        [self pollRequest:mid action:@"vote" fields:@{ @"options": [options componentsJoinedByString:@","] } failure:@"Couldn't vote."];
+        [self pollRequest:mid action:@"vote" fields:@{ @"options": [options componentsJoinedByString:@","] } failure:RGL(@"Couldn't vote.")];
     } else if ([action isEqual:@"results"]) {
         [self showPollResults:m];
     } else if ([action isEqual:@"add"]) {
-        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:@"Add an option" message:nil delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Add", nil];
+        UIAlertView *ask = [[UIAlertView alloc] initWithTitle:RGL(@"Add an option") message:nil delegate:self cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Add"), nil];
         ask.alertViewStyle = UIAlertViewStylePlainTextInput;
         ask.tag = 870;
         objc_setAssociatedObject(ask, "rgPollMessage", @(mid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -4626,7 +4638,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (alert.tag != 870 || index == alert.cancelButtonIndex) return;
     long long mid = [objc_getAssociatedObject(alert, "rgPollMessage") longLongValue];
     NSString *text = [[alert textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (mid && text.length) [self pollRequest:mid action:@"add" fields:@{ @"text": text } failure:@"Couldn't add it."];
+    if (mid && text.length) [self pollRequest:mid action:@"add" fields:@{ @"text": text } failure:RGL(@"Couldn't add it.")];
 }
 
 // 1.10.7: after we changed a message (a vote, an edit, a transcript, a
@@ -4717,7 +4729,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [[RGAPI shared] post:[me path:@"/poll"] fields:fields done:^(NSInteger status, id json, NSString *error) {
             weakForm.navigationItem.rightBarButtonItem.enabled = YES;
             if (status >= 300 || status == 0 || ![json isKindOfClass:[NSDictionary class]]) {
-                [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't send the poll." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't send the poll.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
                 return;
             }
             if ([me.rgMode isEqualToString:@"reply"]) [me cancelMode];
@@ -4788,8 +4800,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)showMenu:(NSDictionary *)m props:(NSDictionary *)p reactions:(NSArray *)reactions error:(NSString *)error status:(NSInteger)status {
     NSMutableArray *actions = [NSMutableArray array];
     NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
-    if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:@"Reply"];
-    if (text.length) [actions addObject:@"Copy"];
+    if ([p[@"reply"] boolValue] && !self.rgInput.hidden) [actions addObject:RGL(@"Reply")];
+    if (text.length) [actions addObject:RGL(@"Copy")];
     // 1.11.0: a reply quoting a piece.
     // (1.13.0: quoting is in the reply strip's options.)
 
@@ -4798,24 +4810,24 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSString *file = media ? [[RGMedia shared] fileFor:media] : nil;
     NSString *save = [self saveTitle:[self saveItems:m]];
     if (save) [actions addObject:save];
-    if (file && ([media[@"kind"] isEqual:@"file"] || [media[@"kind"] isEqual:@"audio"])) [actions addObject:@"Open In..."];
-    if ([p[@"forward"] boolValue]) [actions addObject:@"Forward"];
-    if ([p[@"pin"] boolValue]) [actions addObject:@"Pin"];
-    if ([p[@"unpin"] boolValue]) [actions addObject:@"Unpin"];
-    if ([p[@"edit"] boolValue] || [p[@"editMedia"] isKindOfClass:[NSDictionary class]]) [actions addObject:@"Edit"];
+    if (file && ([media[@"kind"] isEqual:@"file"] || [media[@"kind"] isEqual:@"audio"])) [actions addObject:RGL(@"Open In...")];
+    if ([p[@"forward"] boolValue]) [actions addObject:RGL(@"Forward")];
+    if ([p[@"pin"] boolValue]) [actions addObject:RGL(@"Pin")];
+    if ([p[@"unpin"] boolValue]) [actions addObject:RGL(@"Unpin")];
+    if ([p[@"edit"] boolValue] || [p[@"editMedia"] isKindOfClass:[NSDictionary class]]) [actions addObject:RGL(@"Edit")];
     // 1.9.0: a poll's results (who voted), taking our vote back, stopping it.
     NSDictionary *pollProps = [p[@"poll"] isKindOfClass:[NSDictionary class]] ? p[@"poll"] : nil;
     NSDictionary *pollData = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
-    if (pollData && [pollData[@"canVoters"] boolValue]) [actions addObject:[pollData[@"quiz"] boolValue] ? @"Quiz Results" : @"Poll Results"];
-    if ([pollProps[@"retract"] boolValue]) [actions addObject:@"Retract Vote"];
-    if ([pollProps[@"stop"] boolValue]) [actions addObject:[pollProps[@"quiz"] boolValue] ? @"Stop Quiz" : @"Stop Poll"];
-    if ([p[@"viewers"] boolValue]) [actions addObject:@"Seen By"];   // (1.10.7)
+    if (pollData && [pollData[@"canVoters"] boolValue]) [actions addObject:[pollData[@"quiz"] boolValue] ? RGL(@"Quiz Results") : RGL(@"Poll Results")];
+    if ([pollProps[@"retract"] boolValue]) [actions addObject:RGL(@"Retract Vote")];
+    if ([pollProps[@"stop"] boolValue]) [actions addObject:[pollProps[@"quiz"] boolValue] ? RGL(@"Stop Quiz") : RGL(@"Stop Poll")];
+    if ([p[@"viewers"] boolValue]) [actions addObject:RGL(@"Seen By")];   // (1.10.7)
     // (1.12.0: no Select here: holding a message starts it.)
     // 1.1.17: a sticker's favorite, a GIF's place in My GIFs.
     if ([p[@"sticker"] isKindOfClass:[NSDictionary class]])
-        [actions addObject:[p[@"sticker"][@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
+        [actions addObject:[p[@"sticker"][@"fav"] boolValue] ? RGL(@"Remove from Favorites") : RGL(@"Add to Favorites")];
     if ([p[@"gif"] isKindOfClass:[NSDictionary class]])
-        [actions addObject:[p[@"gif"][@"saved"] boolValue] ? @"Remove from My GIFs" : @"Add to My GIFs"];
+        [actions addObject:[p[@"gif"][@"saved"] boolValue] ? RGL(@"Remove from My GIFs") : RGL(@"Add to My GIFs")];
     BOOL canDelete = [p[@"deleteForMe"] boolValue] || [p[@"deleteForAll"] boolValue];
     if (!actions.count && !canDelete && !reactions.count) {
         if (error && status != 404) [self tell:error];
@@ -4833,7 +4845,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     long long reactId = [m[@"reactId"] longLongValue] ?: [m[@"id"] longLongValue];
     __weak RGChatViewController *weakSelf = self;
     [self.rgInput resignFirstResponder];
-    [RGMessageMenu showIn:(self.navigationController.view ?: self.view) reactions:reactions chosen:chosen actions:actions destructive:canDelete ? @"Delete" : nil
+    [RGMessageMenu showIn:(self.navigationController.view ?: self.view) reactions:reactions chosen:chosen actions:actions destructive:canDelete ? RGL(@"Delete") : nil
         picked:^(NSString *action) { [weakSelf runMenu:action message:keep]; }
         reacted:^(NSDictionary *r) {
             if ([r[@"emoji"] isKindOfClass:[NSString class]]) [weakSelf react:r message:reactId on:![chosen containsObject:r[@"emoji"]]];
@@ -4841,63 +4853,64 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)runMenu:(NSString *)title message:(NSDictionary *)m {
-    if ([title isEqualToString:@"Delete"]) {
+    if ([title isEqualToString:RGL(@"Delete")]) {
         // The second step, like the website's: for everyone and / or for me.
         NSDictionary *p = m[@"_props"];
         self.rgSheetMsg = m;
         self.rgDeleteSheet = YES;
         UIActionSheet *next = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:@"Delete for everyone"];
+        if ([p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = [next addButtonWithTitle:RGL(@"Delete for everyone")];
         if ([p[@"deleteForMe"] boolValue]) {
-            NSInteger i = [next addButtonWithTitle:@"Delete for me"];
+            NSInteger i = [next addButtonWithTitle:RGL(@"Delete for me")];
             if (![p[@"deleteForAll"] boolValue]) next.destructiveButtonIndex = i;
         }
-        next.cancelButtonIndex = [next addButtonWithTitle:@"Cancel"];
+        next.cancelButtonIndex = [next addButtonWithTitle:RGL(@"Cancel")];
         [next showInView:self.view];
         return;
     }
-    if ([title hasSuffix:@" Results"]) { [self showPollResults:m]; return; }
-    if ([title isEqualToString:@"Retract Vote"]) {
-        [self pollRequest:[m[@"id"] longLongValue] action:@"retract" fields:@{} failure:@"Couldn't take the vote back."];
+    if (([title isEqualToString:RGL(@"Quiz Results")] || [title isEqualToString:RGL(@"Poll Results")])) { [self showPollResults:m]; return; }
+    if ([title isEqualToString:RGL(@"Retract Vote")]) {
+        [self pollRequest:[m[@"id"] longLongValue] action:@"retract" fields:@{} failure:RGL(@"Couldn't take the vote back.")];
         return;
     }
-    if ([title hasPrefix:@"Stop "]) {
+    if (([title isEqualToString:RGL(@"Stop Quiz")] || [title isEqualToString:RGL(@"Stop Poll")])) {
         self.rgStopPoll = [m[@"id"] longLongValue];
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Nobody can vote after it's stopped." delegate:self cancelButtonTitle:@"Cancel"
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Nobody can vote after it's stopped.") delegate:self cancelButtonTitle:RGL(@"Cancel")
             destructiveButtonTitle:title otherButtonTitles:nil];
         sheet.tag = kStopPollSheet;
         [sheet showInView:self.view];
         return;
     }
-    if ([title isEqualToString:@"Who Reacted"]) {
+    if ([title isEqualToString:RGL(@"Who Reacted")]) {
         RGViewersViewController *vc = [[RGViewersViewController alloc] initReactorsInChat:self.rgChatId message:[m[@"id"] longLongValue]];
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }
-    if ([title isEqualToString:@"Seen By"]) {
+    if ([title isEqualToString:RGL(@"Seen By")]) {
         RGViewersViewController *vc = [[RGViewersViewController alloc] initWithChat:self.rgChatId message:[m[@"id"] longLongValue]];
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }
-    if ([title isEqualToString:@"Select"]) [self startSelecting:m];
-    else if ([title isEqualToString:@"Reply"]) [self startReply:m];
-    else if ([title isEqualToString:@"Copy"]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
-    else if ([title isEqualToString:@"Edit"]) {
+    if ([title isEqualToString:RGL(@"Select")]) [self startSelecting:m];
+    else if ([title isEqualToString:RGL(@"Reply")]) [self startReply:m];
+    else if ([title isEqualToString:RGL(@"Copy")]) [UIPasteboard generalPasteboard].string = m[@"_text"] ?: m[@"text"];
+    else if ([title isEqualToString:RGL(@"Edit")]) {
         NSDictionary *em = [m[@"_props"] isKindOfClass:[NSDictionary class]] && [m[@"_props"][@"editMedia"] isKindOfClass:[NSDictionary class]] ? m[@"_props"][@"editMedia"] : nil;
         if (em) [self startEditMedia:m info:em];
         else [self startEdit:m text:m[@"_text"]];
     }
-    else if ([title isEqualToString:@"Pin"] || [title isEqualToString:@"Unpin"]) [self pin:m on:[title isEqualToString:@"Pin"]];
-    else if ([title isEqualToString:@"Forward"]) [self forward:m];
-    else if ([title hasSuffix:@" Favorites"] || [title hasSuffix:@" My GIFs"]) {
-        BOOL fav = [title hasSuffix:@" Favorites"];
-        NSDictionary *fields = @{ @"chat": @(self.rgChatId), @"msg": m[@"id"] ?: @0, @"on": [title hasPrefix:@"Add"] ? @"1" : @"0" };
+    else if ([title isEqualToString:RGL(@"Pin")] || [title isEqualToString:RGL(@"Unpin")]) [self pin:m on:[title isEqualToString:RGL(@"Pin")]];
+    else if ([title isEqualToString:RGL(@"Forward")]) [self forward:m];
+    else if ([@[RGL(@"Add to Favorites"), RGL(@"Remove from Favorites"), RGL(@"Add to My GIFs"), RGL(@"Remove from My GIFs")] containsObject:title]) {
+        BOOL fav = [title isEqualToString:RGL(@"Add to Favorites")] || [title isEqualToString:RGL(@"Remove from Favorites")];
+        BOOL on = [title isEqualToString:RGL(@"Add to Favorites")] || [title isEqualToString:RGL(@"Add to My GIFs")];
+        NSDictionary *fields = @{ @"chat": @(self.rgChatId), @"msg": m[@"id"] ?: @0, @"on": on ? @"1" : @"0" };
         [[RGAPI shared] post:fav ? @"/api/v1/stickers/favorite" : @"/api/v1/stickers/gif" fields:fields done:^(NSInteger status, id json, NSString *error) {
             if (error) [self tell:error];
         }];
     }
-    else if ([title hasPrefix:@"Save "]) [self saveAll:[self saveItems:m]];
-    else if ([title isEqualToString:@"Open In..."]) {
+    else if ([title isEqualToString:[self saveTitle:[self saveItems:m]]]) [self saveAll:[self saveItems:m]];
+    else if ([title isEqualToString:RGL(@"Open In...")]) {
         NSString *file = [[RGMedia shared] fileFor:m[@"media"]];
         if (file) [self openDocument:file menu:YES];
     }
@@ -4908,52 +4921,52 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (sheet.tag == kStripSheet) { if (index >= 0 && index != sheet.cancelButtonIndex) [self stripOption:[sheet buttonTitleAtIndex:index]]; return; }
     if (sheet.tag == kScheduleSheet) { if (index != sheet.cancelButtonIndex) [self scheduleSheetClicked:index]; return; }
     if (sheet.tag == kSelectDeleteSheet) {
-        if (index >= 0 && index != sheet.cancelButtonIndex) [self deleteSelected:[[sheet buttonTitleAtIndex:index] isEqualToString:@"Delete for everyone"]];
+        if (index >= 0 && index != sheet.cancelButtonIndex) [self deleteSelected:[[sheet buttonTitleAtIndex:index] isEqualToString:RGL(@"Delete for everyone")]];
         return;
     }
     if (sheet.tag == kQueuedSheet) {
         NSString *uid = self.rgQueuedUid, *title = index >= 0 ? [sheet buttonTitleAtIndex:index] : @"";
         self.rgQueuedUid = nil;
         if (!uid || index == sheet.cancelButtonIndex) return;
-        if ([title isEqualToString:@"Delete"]) [[RGOutbox shared] cancel:uid];
-        else if ([title isEqualToString:@"Try Again"]) [[RGOutbox shared] retry:uid];
-        else if ([title isEqualToString:@"Try Now"]) [[RGOutbox shared] retry:uid];
+        if ([title isEqualToString:RGL(@"Delete")]) [[RGOutbox shared] cancel:uid];
+        else if ([title isEqualToString:RGL(@"Try Again")]) [[RGOutbox shared] retry:uid];
+        else if ([title isEqualToString:RGL(@"Try Now")]) [[RGOutbox shared] retry:uid];
         return;
     }
     if (sheet.tag == kAttachMoreSheet || sheet.tag == kAttachItemSheet) {
         NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
         NSMutableDictionary *a = self.rgSheetAttachment;
         self.rgSheetAttachment = nil;
-        if ([title isEqualToString:@"Send Separately"] || [title isEqualToString:@"Send as a Group"]) {
-            self.rgFilesApart = [title isEqualToString:@"Send Separately"];
+        if ([title isEqualToString:RGL(@"Send Separately")] || [title isEqualToString:RGL(@"Send as a Group")]) {
+            self.rgFilesApart = [title isEqualToString:RGL(@"Send Separately")];
             [self showAttachments];
         }
-        else if ([title isEqualToString:@"Send as Files"]) [self setAsFiles:YES];
-        else if ([title isEqualToString:@"Send as Photos and Videos"]) [self setAsFiles:NO];
-        else if ([title isEqualToString:@"Hide All with Spoiler"] || [title isEqualToString:@"Remove All Spoilers"]) {
-            BOOL on = [title hasPrefix:@"Hide"];
+        else if ([title isEqualToString:RGL(@"Send as Files")]) [self setAsFiles:YES];
+        else if ([title isEqualToString:RGL(@"Send as Photos and Videos")]) [self setAsFiles:NO];
+        else if ([title isEqualToString:RGL(@"Hide All with Spoiler")] || [title isEqualToString:RGL(@"Remove All Spoilers")]) {
+            BOOL on = [title isEqualToString:RGL(@"Hide All with Spoiler")];
             for (NSMutableDictionary *x in self.rgAttachments) { if (on) x[@"spoiler"] = @YES; else [x removeObjectForKey:@"spoiler"]; }
             [self showAttachments];
-        } else if ([title isEqualToString:@"Hide with Spoiler"] || [title isEqualToString:@"Remove Spoiler"]) {
-            if ([title hasPrefix:@"Hide"]) a[@"spoiler"] = @YES; else [a removeObjectForKey:@"spoiler"];
+        } else if ([title isEqualToString:RGL(@"Hide with Spoiler")] || [title isEqualToString:RGL(@"Remove Spoiler")]) {
+            if ([title isEqualToString:RGL(@"Hide with Spoiler")]) a[@"spoiler"] = @YES; else [a removeObjectForKey:@"spoiler"];
             [self showAttachments];
-        } else if ([title isEqualToString:@"Edit Photo"]) {
+        } else if ([title isEqualToString:RGL(@"Edit Photo")]) {
             [self editAttachment:a];
         }
         return;
     }
     if (sheet.tag == kAttachSheet) {
         NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
-        if ([title isEqualToString:@"Take Photo or Video"]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
-        else if ([title isEqualToString:@"Choose Photo or Video"]) [self chooseExisting];
-        else if ([title isEqualToString:@"Poll"]) [self newPoll];
+        if ([title isEqualToString:RGL(@"Take Photo or Video")]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
+        else if ([title isEqualToString:RGL(@"Choose Photo or Video")]) [self chooseExisting];
+        else if ([title isEqualToString:RGL(@"Poll")]) [self newPoll];
         else self.rgSwapTarget = 0;
         return;
     }
     if (sheet.tag == kStopPollSheet) {
         long long mid = self.rgStopPoll;
         self.rgStopPoll = 0;
-        if (mid && index == sheet.destructiveButtonIndex) [self pollRequest:mid action:@"stop" fields:@{} failure:@"Couldn't stop it."];
+        if (mid && index == sheet.destructiveButtonIndex) [self pollRequest:mid action:@"stop" fields:@{} failure:RGL(@"Couldn't stop it.")];
         return;
     }
     // Delete's second step.
@@ -4962,7 +4975,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     BOOL deleting = self.rgDeleteSheet;
     self.rgDeleteSheet = NO;
     if (!deleting || !m || index == sheet.cancelButtonIndex || index < 0) return;
-    [self deleteMessage:m forAll:[[sheet buttonTitleAtIndex:index] isEqualToString:@"Delete for everyone"]];
+    [self deleteMessage:m forAll:[[sheet buttonTitleAtIndex:index] isEqualToString:RGL(@"Delete for everyone")]];
 }
 
 - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
@@ -4977,7 +4990,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *fields = @{ @"ids": ids, @"revoke": all ? @"1" : @"0" };
     [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         if (status >= 300 || status == 0) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't delete it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't delete it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [self dropDeleted:ids];
@@ -4989,7 +5002,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *fields = @{ @"msg": m[@"id"], @"pin": on ? @"1" : @"0" };
     [[RGAPI shared] post:[self path:@"/pin"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         if (status >= 300 || status == 0) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't pin it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't pin it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [self load:YES];
@@ -5051,7 +5064,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     for (id n in ids) [self.rgSelected addObject:@([n longLongValue])];
     self.rgSelectTap.enabled = YES;
     self.rgHeaderItem = self.navigationItem.rightBarButtonItem;
-    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:@"Cancel" style:UIBarButtonItemStyleBordered
+    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:RGL(@"Cancel") style:UIBarButtonItemStyleBordered
         target:self action:@selector(endSelecting)] animated:YES];
     self.rgBar.hidden = YES;
     self.rgSelectBar.hidden = NO;
@@ -5173,7 +5186,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([cell isKindOfClass:[RGMessageCell class]]) [(RGMessageCell *)cell showSelecting:self.rgSelecting selected:picked animated:animated];
     }
     NSUInteger n = self.rgSelected.count;
-    self.rgSelectCount.text = !n ? @"Select messages" : n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n];
+    self.rgSelectCount.text = !n ? RGL(@"Select messages") : RGPlural(n, @"%ld message", @"%ld messages");
     self.rgSelectDelete.enabled = self.rgSelectForward.enabled = n > 0;
     NSArray *save = [self selectedSaveItems];
     self.rgSelectSave.hidden = !save.count;
@@ -5234,7 +5247,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     } else {
         NSMutableArray *add = [NSMutableArray array];
         for (NSNumber *n in picked) if (![self.rgSelected containsObject:n]) [add addObject:n];
-        if (self.rgSelected.count + add.count > 100) { [self tell:@"You can select up to 100 messages."]; return; }
+        if (self.rgSelected.count + add.count > 100) { [self tell:RGL(@"You can select up to 100 messages.")]; return; }
         [self.rgSelected addObjectsFromArray:add];
     }
     [self updateSelection:NO];
@@ -5252,7 +5265,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     self.rgSelectBusy = YES;
     [[RGAPI shared] get:[self path:[@"/props?ids=" stringByAppendingString:[self selectedIds]]] done:^(NSInteger status, id json, NSString *error) {
         self.rgSelectBusy = NO;
-        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: @"Couldn't reach the server. Try again."]; return; }
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: RGL(@"Couldn't reach the server. Try again.")]; return; }
         if (self.rgSelecting) done(json);
     }];
 }
@@ -5260,8 +5273,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)selectForward {
     NSUInteger n = self.rgSelected.count;
     [self selectionProps:^(NSDictionary *p) {
-        if (![p[@"forward"] boolValue]) { [self tell:n == 1 ? @"This message can't be forwarded." : @"Some of these messages can't be forwarded."]; return; }
-        [self forwardIds:[self selectedIds] line:n == 1 ? @"1 message" : [NSString stringWithFormat:@"%lu messages", (unsigned long)n]];
+        if (![p[@"forward"] boolValue]) { [self tell:n == 1 ? RGL(@"This message can't be forwarded.") : RGL(@"Some of these messages can't be forwarded.")]; return; }
+        [self forwardIds:[self selectedIds] line:RGPlural(n, @"%ld message", @"%ld messages")];
     }];
 }
 
@@ -5269,16 +5282,16 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSUInteger n = self.rgSelected.count;
     [self selectionProps:^(NSDictionary *p) {
         BOOL all = [p[@"deleteForAll"] boolValue], me = [p[@"deleteForMe"] boolValue];
-        if (!all && !me) { [self tell:n == 1 ? @"This message can't be deleted." : @"Some of these messages can't be deleted."]; return; }
-        NSString *title = n == 1 ? @"Delete 1 message?" : [NSString stringWithFormat:@"Delete %lu messages?", (unsigned long)n];
+        if (!all && !me) { [self tell:n == 1 ? RGL(@"This message can't be deleted.") : RGL(@"Some of these messages can't be deleted.")]; return; }
+        NSString *title = RGPlural(n, @"Delete %ld message?", @"Delete %ld messages?");
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
         sheet.tag = kSelectDeleteSheet;
-        if (all) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete for everyone"];
+        if (all) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Delete for everyone")];
         if (me) {
-            NSInteger i = [sheet addButtonWithTitle:@"Delete for me"];
+            NSInteger i = [sheet addButtonWithTitle:RGL(@"Delete for me")];
             if (!all) sheet.destructiveButtonIndex = i;
         }
-        sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+        sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
         [sheet showInView:self.view];
     }];
 }
@@ -5288,7 +5301,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSString *ids = [self selectedIds];
     NSDictionary *fields = @{ @"ids": ids, @"revoke": forAll ? @"1" : @"0" };
     [[RGAPI shared] post:[self path:@"/delete"] fields:fields done:^(NSInteger status, id json, NSString *error) {
-        if (status >= 300 || status == 0) { [self tell:error ?: @"Couldn't delete them."]; return; }
+        if (status >= 300 || status == 0) { [self tell:error ?: RGL(@"Couldn't delete them.")]; return; }
         [self endSelecting];
         [self dropDeleted:ids];
         [self load:YES];
@@ -5306,7 +5319,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *p = pins[i];
     self.rgPinnedId = [p[@"id"] longLongValue];
     self.rgPinnedText.text = [p[@"text"] isKindOfClass:[NSString class]] ? p[@"text"] : @"";
-    self.rgPinTitle.text = pins.count > 1 ? [NSString stringWithFormat:@"Pinned message #%lu", (unsigned long)(pins.count - i)] : @"Pinned message";
+    self.rgPinTitle.text = pins.count > 1 ? [NSString stringWithFormat:RGL(@"Pinned message #%lu"), (unsigned long)(pins.count - i)] : RGL(@"Pinned message");
 }
 
 // The closest pin above the middle of the screen (where a jump puts a
@@ -5486,7 +5499,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (!there) {
             self.rgLoadingAround = NO;
             if (self.rgSkeleton) { [self dropSkeleton]; [self scrollToBottom:NO]; }
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"That message isn't available any more." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"That message isn't available any more.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         self.rgAround = [json[@"hasNewer"] boolValue];
@@ -5732,8 +5745,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSInteger i = [self searchIndex];
     self.rgSearchTitle.text = self.rgSearchQ;
     self.rgSearchCount.text = i == NSNotFound
-        ? [NSString stringWithFormat:@"%ld %@", (long)self.rgSearchTotal, self.rgSearchTotal == 1 ? @"match" : @"matches"]
-        : [NSString stringWithFormat:@"%ld of %ld", (long)i + 1, (long)self.rgSearchTotal];
+        ? RGPlural(self.rgSearchTotal, @"%ld match", @"%ld matches")
+        : [NSString stringWithFormat:RGL(@"%ld of %ld"), (long)i + 1, (long)self.rgSearchTotal];
     self.rgSearchOlder.enabled = i != NSNotFound && (i + 1 < (NSInteger)self.rgSearchIds.count || self.rgSearchNext);
     self.rgSearchNewer.enabled = i != NSNotFound && i > 0;
 }
@@ -5759,7 +5772,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if (!me || ![me.rgSearchQ isEqualToString:query]) return;
         me.rgSearchLoading = NO;
         if (![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't load more matches." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't load more matches.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         for (NSDictionary *r in [json[@"results"] isKindOfClass:[NSArray class]] ? json[@"results"] : @[])
@@ -5793,14 +5806,14 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     long long chatId = [reply[@"chat"] longLongValue], mid = [reply[@"msg"] longLongValue];
     if (!chatId || !mid) {
         // (Like Telegram: where it's from, since it can't be opened.)
-        [self notice:[reply[@"away"] isEqual:@"private"] ? @"This reply is from a private chat." : @"The original message isn't available here."];
+        [self notice:[reply[@"away"] isEqual:@"private"] ? RGL(@"This reply is from a private chat.") : RGL(@"The original message isn't available here.")];
         return;
     }
     NSString *quote = [reply[@"quoteText"] isKindOfClass:[NSString class]] ? reply[@"quoteText"] : nil;
     NSInteger pos = [reply[@"quotePos"] integerValue];
     [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat-row/%lld", chatId] done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] isKindOfClass:[NSNumber class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't open that chat." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't open that chat.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:json];
@@ -5840,16 +5853,16 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *fields = @{ @"msg": @(mid), @"row": button[@"row"] ?: @0, @"col": button[@"col"] ?: @0 };
     [[RGAPI shared] post:[self path:@"/button"] fields:fields done:^(NSInteger status, id json, NSString *error) {
         [self recheck:mid];
-        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: @"The bot didn't answer."]; return; }
+        if (error || ![json isKindOfClass:[NSDictionary class]]) { [self tell:error ?: RGL(@"The bot didn't answer.")]; return; }
         NSString *url = [json[@"url"] isKindOfClass:[NSString class]] ? json[@"url"] : @"";
         NSString *text = [json[@"text"] isKindOfClass:[NSString class]] ? json[@"text"] : @"";
         if ([button[@"kind"] isEqual:@"copy"] && text.length) {
             [UIPasteboard generalPasteboard].string = text;
-            [self tell:@"Copied."];
+            [self tell:RGL(@"Copied.")];
             return;
         }
         if (text.length && [json[@"alert"] boolValue])
-            [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         else if (text.length) [self tell:text];
         if (url.length) [self messageCell:cell openLink:@"url" value:url];
     }];
@@ -5891,7 +5904,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/comments/%lld", self.rgChatId, postId] done:^(NSInteger status, id json, NSString *error) {
         NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
         if (![chat isKindOfClass:[NSDictionary class]] || ![json[@"thread"] isKindOfClass:[NSString class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Comments aren't available for this post." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Comments aren't available for this post.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:json[@"thread"]];
@@ -5903,7 +5916,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)openChatAt:(NSString *)path {
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"id"] isKindOfClass:[NSNumber class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't open it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't open it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         long long msg = [json[@"msg"] longLongValue];
@@ -5927,7 +5940,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [[RGAPI shared] post:[self path:@"/join"] fields:@{} done:^(NSInteger status, id json, NSString *error) {
             self.rgBarButton.enabled = YES;
             if (error || ![json isKindOfClass:[NSDictionary class]]) {
-                [[[UIAlertView alloc] initWithTitle:@"Couldn't join" message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+                [[[UIAlertView alloc] initWithTitle:RGL(@"Couldn't join") message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
                 return;
             }
             [self apply:json];
@@ -5938,11 +5951,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     [[RGAPI shared] post:[self path:@"/mute"] fields:@{ @"mute": mute ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
         self.rgBarButton.enabled = YES;
         if (status >= 300 || status == 0) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         self.rgMuted = mute;
-        [self.rgBarButton setTitle:mute ? @"Unmute" : @"Mute" forState:UIControlStateNormal];
+        [self.rgBarButton setTitle:mute ? RGL(@"Unmute") : RGL(@"Mute") forState:UIControlStateNormal];
     }];
 }
 

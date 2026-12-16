@@ -13,6 +13,8 @@ const express = require('express');
 const config = require('./config');
 const appAuthLib = require('./appAuth');
 const timeZone = require('./views/time');
+const lang = require('./lang');
+const tr = lang.t, tp = lang.tp;
 const { pickerTabs, stickerGrid, gifGrid, stickersPage, recentGrid, packView, stickerSources, fitSticker, packCover, animatedEmoji } = require('./views/stickers');
 const platform = require('./platform');
 const sessionsLib = require('./sessions');
@@ -125,6 +127,8 @@ app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(platform.middleware);
 // The visitor's time zone for dates and times (rg_tz cookie, 1.0.2).
 app.use(timeZone.middleware);
+// 1.14.0: the app's language (X-RG-Lang) for the text made here.
+app.use(lang.middleware);
 app.use(prefs.middleware);
 app.use(function (req, res, next) {
   res.set('Cache-Control', 'no-store');
@@ -209,7 +213,7 @@ app.use(function (req, res, next) {
   if (/^(\/api\/v1)?\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
   const t = req.body && req.body._csrf;
   if (typeof t === 'string' && t === req.rgSession.csrf) return next();
-  if (req.path.indexOf('/api/') === 0) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
+  if (req.path.indexOf('/api/') === 0) return res.status(403).json({ error: 'expired', message: tr('The session changed. Try again.') });
   send(res, messagePage(res.locals.platform, 'Expired form',
     'This form has expired. Go back, reload the page and try again.'), 403);
 });
@@ -318,9 +322,9 @@ function describeError(err) {
   if (err instanceof UserError) return err.message;
   const msg = (err && err.message) || String(err);
   for (const key of Object.keys(FRIENDLY_ERRORS)) {
-    if (msg.indexOf(key) !== -1) return FRIENDLY_ERRORS[key];
+    if (msg.indexOf(key) !== -1) return tr(FRIENDLY_ERRORS[key]);
   }
-  return 'Telegram error: ' + msg;
+  return tr('Telegram error: %@', msg);
 }
 
 // ---- JSON API for the native app (app 0.0.1) -----------------------------
@@ -371,7 +375,7 @@ function apiState(req, tg) {
 // Asked with that account's own cookie, at most once a minute.
 app.get('/api/v1/unread', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   if (!tg.unreadKnown('chatListMain')) await tg.ensureChats(20, 'chatListMain').catch(function () {});
   res.set('Cache-Control', 'no-store');
   res.json({ unread: tg.unreadChatCount('chatListMain') });
@@ -391,9 +395,9 @@ function apiLoginStep(expectedState, method) {
     let tg = await currentClient(req);
     const state = tg ? tg.getAuthState() : WAIT_PHONE;
     if ((!tg && !isPhone) || state._ !== expectedState) {
-      return res.status(409).json(Object.assign(apiState(req, tg), { error: 'state', message: 'The login moved on. Try again.' }));
+      return res.status(409).json(Object.assign(apiState(req, tg), { error: 'state', message: tr('The login moved on. Try again.') }));
     }
-    if (method !== 'resendCode' && method !== 'requestQr' && !value) return res.status(400).json(Object.assign(apiState(req, tg), { error: 'empty', message: 'This field is required.' }));
+    if (method !== 'resendCode' && method !== 'requestQr' && !value) return res.status(400).json(Object.assign(apiState(req, tg), { error: 'empty', message: tr('This field is required.') }));
     try {
       if (!tg) tg = await sessions.getClient(req.rgSession, { create: true, ip: req.ip });
       const before = tg.getAuthState();
@@ -440,7 +444,7 @@ app.post('/api/v1/logout', async function (req, res) {
 // the app formats them in the phone's own time zone.
 app.get('/api/v1/chats', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   const n = Math.min(Math.max(parseInt(req.query.n, 10) || CHATS_FIRST, 1), CHATS_MAX);
   // app 0.7.5: ?list=archive / ?folder=<id> as for /chats; the answer
@@ -459,9 +463,24 @@ app.get('/api/v1/chats', async function (req, res) {
     folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name, unread: tg.unreadChatCount('folder:' + f.id) }; }),
     allUnread: tg.unreadChatCount('chatListMain'),
     archive: archive && archive.count ? { count: archive.count, unread: archive.unread, names: archive.names.filter(Boolean).join(', ') } : null,
-    chats: tg.getChats(n, list.key).map(function (chat) { return apiChat(tg, chat, list.key); })
+    chats: listChats(tg, n, list.key, req.query.unread === '1').map(function (chat) { return apiChat(tg, chat, list.key); })
   });
 });
+
+// The list's first n chats; unreadFirst (1.14.0, the app's setting, like
+// Telegram Desktop's): of the loaded ones, pinned first as always, then
+// the unread (or marked unread) ones, then the rest, each newest first.
+function listChats(tg, n, key, unreadFirst) {
+  if (!unreadFirst) return tg.getChats(n, key);
+  const all = tg.getChats(CHATS_MAX, key);
+  const pinned = [], unread = [], rest = [];
+  all.forEach(function (c) {
+    if (tg.isPinnedIn(c, key)) pinned.push(c);
+    else if ((tg.listCounts(c).unread || 0) > 0 || c.is_marked_as_unread) unread.push(c);
+    else rest.push(c);
+  });
+  return pinned.concat(unread, rest).slice(0, n);
+}
 
 // A crash report from the app (app 0.1.1), sent when the user agrees:
 // the app version and the call stack (code addresses), printed to the log
@@ -487,7 +506,7 @@ app.set('json replacer', function (key, value) {
 // messages in all chats (30 a page; next = the offset of more).
 app.get('/api/v1/search', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   const query = String(req.query.q || '').replace(/^\s+|\s+$/g, '').slice(0, 100);
   const offset = String(req.query.offset || '');
@@ -504,7 +523,7 @@ app.get('/api/v1/search', async function (req, res) {
     offset ? Promise.resolve([]) : tg.searchChats(query, SEARCH_CHATS)
   ]);
   const found = both[0], chats = both[1];
-  if (failed && !chats.length) return res.status(502).json({ error: 'search', message: 'Search failed. Try again.' });
+  if (failed && !chats.length) return res.status(502).json({ error: 'search', message: tr('Search failed. Try again.') });
   const messages = found.messages.map(function (m) {
     const chat = tg.getChat(m.chat_id);
     if (!chat) return null;
@@ -513,7 +532,7 @@ app.get('/api/v1/search', async function (req, res) {
     // A chat row showing this message (the list's look), plus msg: its id.
     row.msg = m.id;
     row.date = m.date;
-    row.who = showWho ? (m.is_outgoing ? 'You' : tg.senderName(m).split(' ')[0]) : '';
+    row.who = showWho ? (m.is_outgoing ? tr('You') : tg.senderName(m).split(' ')[0]) : '';
     row.preview = searchSnippet(m, query);
     row.thumb = null;
     row.draft = null;
@@ -548,7 +567,7 @@ function apiSearchChat(tg, chat) {
 // 20; chats this session doesn't know are left out).
 app.get('/api/v1/search/recent', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   const ids = idList(req.query.ids).slice(0, 20);
   res.json({ chats: ids.map(function (id) { return tg.getChat(id); }).filter(Boolean).map(function (c) { return apiSearchChat(tg, c); }) });
@@ -573,11 +592,11 @@ function searchSnippet(m, query) {
 // list row, plus msg (TDLib's id for the post: post x 2^20).
 app.get('/api/v1/resolve/:username', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const username = String(req.params.username || '');
-  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) return res.status(404).json({ error: 'name', message: 'That isn\'t a username.' });
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) return res.status(404).json({ error: 'name', message: tr('That isn\'t a username.') });
   const chat = await tg.resolveUsername(username);
-  if (!chat) return res.status(404).json({ error: 'missing', message: '@' + username + ' doesn\'t exist.' });
+  if (!chat) return res.status(404).json({ error: 'missing', message: tr('%@ doesn\'t exist.', '@' + username) });
   const post = parseInt(req.query.post, 10);
   const row = apiChat(tg, chat);
   if (post > 0) row.msg = post * 1048576;
@@ -588,20 +607,20 @@ app.get('/api/v1/resolve/:username', async function (req, res) {
 // there opens it).
 app.get('/api/v1/chat-row/:id', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const id = parseId(req.params.id);
   const chat = id ? tg.getChat(id) : null;
-  if (!chat) return res.status(404).json({ error: 'missing', message: 'That chat isn\'t available.' });
+  if (!chat) return res.status(404).json({ error: 'missing', message: tr('That chat isn\'t available.') });
   res.json(apiChat(tg, chat));
 });
 
 // A mention by id (/api/v1/user/<id>): the private chat with them.
 app.get('/api/v1/user/:id', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const id = parseId(req.params.id);
   const chat = id ? await tg.privateChat(id) : null;
-  if (!chat) return res.status(404).json({ error: 'missing', message: 'This person isn\'t available.' });
+  if (!chat) return res.status(404).json({ error: 'missing', message: tr('This person isn\'t available.') });
   res.json(apiChat(tg, chat));
 });
 
@@ -633,7 +652,7 @@ async function apiSettings(tg) {
 
 app.get('/api/v1/settings', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   res.json(await apiSettings(tg));
 });
@@ -641,7 +660,7 @@ app.get('/api/v1/settings', async function (req, res) {
 // Name, bio and @username, checked like the page's form.
 app.post('/api/v1/settings/profile', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const clean = function (v, max) { return String(v || '').replace(/^\s+|\s+$/g, '').slice(0, max); };
   const values = {
     first: clean(req.body.first, 64),
@@ -649,9 +668,9 @@ app.post('/api/v1/settings/profile', async function (req, res) {
     bio: clean(String(req.body.bio || '').replace(/\s*[\r\n]+\s*/g, ' '), (tg.me() || {}).bioMax || 70),
     username: clean(req.body.username, 32).replace(/^@/, '')
   };
-  if (!values.first) return res.status(400).json({ error: 'first', message: 'Enter a first name.' });
+  if (!values.first) return res.status(400).json({ error: 'first', message: tr('Enter a first name.') });
   if (values.username && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(values.username)) {
-    return res.status(400).json({ error: 'username', message: FRIENDLY_ERRORS.USERNAME_INVALID });
+    return res.status(400).json({ error: 'username', message: tr(FRIENDLY_ERRORS.USERNAME_INVALID) });
   }
   try {
     await tg.saveProfile(values);
@@ -665,7 +684,7 @@ app.post('/api/v1/settings/profile', async function (req, res) {
 // and Scale), multipart with _csrf first. Made upright and 640 x 640.
 app.post('/api/v1/settings/photo', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const dir = path.join(req.rgSession.dir, 'uploads');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.readdirSync(dir).forEach(function (name) {
@@ -674,41 +693,41 @@ app.post('/api/v1/settings/photo', async function (req, res) {
       if (Date.now() - fs.statSync(f).mtimeMs > UPLOAD_KEEP_MS) fs.unlinkSync(f);
     } catch (e) { /* gone already */ }
   });
-  let csrfOk = false, problem = '', saving = null, target = '';
+  let csrfOk = false, problem = tr(''), saving = null, target = '';
   let bb;
   try {
     bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 5, fileSize: PHOTO_UPLOAD_MAX } });
   } catch (err) {
-    return res.status(400).json({ error: 'upload', message: 'The upload failed. Try again.' });
+    return res.status(400).json({ error: 'upload', message: tr('The upload failed. Try again.') });
   }
   bb.on('field', function (name, value) {
     if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
   });
   bb.on('file', function (name, file, info) {
     if (!csrfOk || name !== 'photo' || !/^image\/(jpeg|png)$/.test(info.mimeType)) {
-      if (csrfOk) problem = 'Choose a JPEG or PNG photo.';
+      if (csrfOk) problem = tr('Choose a JPEG or PNG photo.');
       file.resume();
       return;
     }
     target = path.join(dir, 'photo-' + Date.now() + '.img');
     const out = fs.createWriteStream(target, { mode: 0o600 });
-    file.on('limit', function () { problem = 'That photo is too big (at most 10 MB).'; });
+    file.on('limit', function () { problem = tr('That photo is too big (at most 10 MB).'); });
     saving = new Promise(function (resolve, reject) { out.on('finish', resolve); out.on('error', reject); });
     file.pipe(out);
   });
   bb.on('close', async function () {
-    if (!csrfOk) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
-    if (saving) await saving.catch(function () { problem = problem || 'The upload failed. Try again.'; });
+    if (!csrfOk) return res.status(403).json({ error: 'expired', message: tr('The session changed. Try again.') });
+    if (saving) await saving.catch(function () { problem = problem || tr('The upload failed. Try again.'); });
     if (problem || !saving) {
       if (target) fs.unlink(target, function () {});
-      return res.status(400).json({ error: 'upload', message: problem || 'Choose a photo first.' });
+      return res.status(400).json({ error: 'upload', message: problem || tr('Choose a photo first.') });
     }
     const square = target.replace(/\.img$/, '-square.jpg');
     try {
       await sharp(target).rotate().flatten({ background: '#ffffff' })
         .resize(PROFILE_PHOTO, PROFILE_PHOTO, { fit: 'cover' }).jpeg({ quality: 90 }).toFile(square);
     } catch (err) {
-      return res.status(400).json({ error: 'upload', message: 'That file isn\'t a photo Retrogram can read. Try another one.' });
+      return res.status(400).json({ error: 'upload', message: tr('That file isn\'t a photo Retrogram can read. Try another one.') });
     } finally {
       fs.unlink(target, function () {});
     }
@@ -720,16 +739,16 @@ app.post('/api/v1/settings/photo', async function (req, res) {
     res.json(await apiSettings(tg));
   });
   bb.on('error', function () {
-    if (!res.headersSent) res.status(400).json({ error: 'upload', message: 'The upload failed. Try again.' });
+    if (!res.headersSent) res.status(400).json({ error: 'upload', message: tr('The upload failed. Try again.') });
   });
   req.pipe(bb);
 });
 
 app.post('/api/v1/settings/photo/delete', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const id = String(req.body.id || '');
-  if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'id', message: 'That photo doesn\'t exist.' });
+  if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'id', message: tr('That photo doesn\'t exist.') });
   try {
     await tg.deleteProfilePhoto(id);
   } catch (err) {
@@ -741,7 +760,7 @@ app.post('/api/v1/settings/photo/delete', async function (req, res) {
 // Contacts, to pick a new group's members.
 app.get('/api/v1/contacts', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   const contacts = await tg.contacts();
   res.json({ contacts: contacts.map(function (c) {
@@ -753,11 +772,11 @@ app.get('/api/v1/contacts', async function (req, res) {
 // description): { chat: the chat's row, failed: people who couldn't be added }.
 app.post('/api/v1/new/group', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
   const picked = String(req.body.members || '').split(',').map(function (v) { return parseId(v); })
     .filter(function (v) { return v && v > 0; }).slice(0, 200);
-  if (!title) return res.status(400).json({ error: 'title', message: 'Enter a group name.' });
+  if (!title) return res.status(400).json({ error: 'title', message: tr('Enter a group name.') });
   let created;
   try {
     created = await tg.createGroup(title, picked);
@@ -770,10 +789,10 @@ app.post('/api/v1/new/group', async function (req, res) {
 
 app.post('/api/v1/new/channel', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const title = String(req.body.title || '').replace(/^\s+|\s+$/g, '').slice(0, 128);
   const description = String(req.body.description || '').replace(/^\s+|\s+$/g, '').slice(0, 255);
-  if (!title) return res.status(400).json({ error: 'title', message: 'Enter a channel name.' });
+  if (!title) return res.status(400).json({ error: 'title', message: tr('Enter a channel name.') });
   let chatId;
   try {
     chatId = await tg.createChannel(title, description);
@@ -788,7 +807,7 @@ app.post('/api/v1/new/channel', async function (req, res) {
 // can post in (tg.canPostTo), as /api/v1/chats rows.
 app.get('/api/v1/forward-targets', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   // ?q= (1.6.1): chats by name (Telegram's search: also archived ones and
   // chats not loaded yet).
@@ -817,7 +836,7 @@ const crashTimes = [];
 app.post('/api/v1/crash', function (req, res) {
   const last = crashReports.get(req.rgSession.key) || 0;
   while (crashTimes.length && Date.now() - crashTimes[0] > 3600 * 1000) crashTimes.shift();
-  if (Date.now() - last < 60000 || crashTimes.length >= 30) return res.status(429).json({ error: 'later', message: 'Try again in a minute.' });
+  if (Date.now() - last < 60000 || crashTimes.length >= 30) return res.status(429).json({ error: 'later', message: tr('Try again in a minute.') });
   crashTimes.push(Date.now());
   crashReports.set(req.rgSession.key, Date.now());
   // (Only the last minute matters: the map doesn't grow with every session.)
@@ -837,10 +856,10 @@ app.post('/api/v1/crash', function (req, res) {
 
 async function apiChatFor(req, res) {
   const tg = await readyClient(req);
-  if (!tg) { res.status(401).json({ error: 'login', message: 'Log in first.' }); return null; }
+  if (!tg) { res.status(401).json({ error: 'login', message: tr('Log in first.') }); return null; }
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
-  if (!chat) { res.status(404).json({ error: 'chat', message: 'This chat isn\'t available.' }); return null; }
+  if (!chat) { res.status(404).json({ error: 'chat', message: tr('This chat isn\'t available.') }); return null; }
   res.set('Cache-Control', 'no-store');
   return { tg: tg, chat: chat };
 }
@@ -849,7 +868,7 @@ async function apiChatFor(req, res) {
 // answer and null (app 1.1.17).
 async function apiClient(req, res) {
   const tg = await readyClient(req);
-  if (!tg) { res.status(401).json({ error: 'login', message: 'Log in first.' }); return null; }
+  if (!tg) { res.status(401).json({ error: 'login', message: tr('Log in first.') }); return null; }
   res.set('Cache-Control', 'no-store');
   return tg;
 }
@@ -909,8 +928,8 @@ function apiReply(tg, chat, m, replies) {
     const other = tg.getChat(r.chat_id);
     const who = r.origin ? tg.forwardedFrom({ forward_info: { origin: r.origin } }) : '';
     // (A tap opens that chat at it when we know where it is: chat / msg.)
-    return { id: 0, name: who || (other ? other.title : '') || 'Reply',
-      text: quoted ? '\u201c' + quoted + '\u201d' : (r.content ? contentText(r.content) || '' : '') || 'Message',
+    return { id: 0, name: who || (other ? other.title : '') || tr('Reply'),
+      text: quoted ? '\u201c' + quoted + '\u201d' : (r.content ? contentText(r.content) || '' : '') || tr('Message'),
       quote: !!quoted, color: -1,
       // (Can't be opened: a person's message is from a private chat.)
       away: other && r.message_id ? undefined
@@ -922,7 +941,7 @@ function apiReply(tg, chat, m, replies) {
   if (!r.message_id) return null;
   const target = replies ? replies.get(r.message_id) : undefined;
   if (target === undefined) return null;
-  if (!target) return { id: r.message_id, name: '', text: 'Deleted message', deleted: true, color: -1 };
+  if (!target) return { id: r.message_id, name: '', text: tr('Deleted message'), deleted: true, color: -1 };
   const a = tg.senderAccent(target);
   // (1.11.0: a reply quoting a piece shows the piece; 1.13.0: the whole
   // piece and where it starts, highlighted when the quote is tapped.)
@@ -1189,8 +1208,8 @@ function apiMessage(tg, chat, m, replies) {
     // it already has.
     uid: (played.file.remote && played.file.remote.unique_id) || undefined,
     // 1.8.0, the Now playing strip: who sent it, in which chat.
-    who: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (m.is_outgoing ? 'You' : tg.senderName(m)) : undefined,
-    chatTitle: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (tg.isSavedMessages(chat) ? 'Saved Messages' : chat.title || '') : undefined,
+    who: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (m.is_outgoing ? tr('You') : tg.senderName(m)) : undefined,
+    chatTitle: played.kind === 'voice' || played.kind === 'note' || played.kind === 'audio' ? (tg.isSavedMessages(chat) ? tr('Saved Messages') : chat.title || '') : undefined,
     // 1.10.2: also an incoming one we haven't played (`open`: playing it
     // tells the server, POST /opened).
     unheard: (!tg.isSavedMessages(chat) && (!m.is_outgoing || !isChannelChat(chat)) && notOpened(m)) || undefined,
@@ -1323,7 +1342,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
       out.comments = -1;
       return out;
     });
-    title = 'Comments';
+    title = tr('Comments');
     status = channel ? channel.title : (chat.title || '');
   }
   return {
@@ -1341,7 +1360,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     pinned: pinned ? { id: pinned.id, name: tg.senderName(pinned), text: quoteLine(pinned) } : null,
     // 1.2.0: all of them, newest first (the bar steps through them).
     pins: pins.map(function (m) { return { id: m.id, text: quoteLine(m) }; }),
-    title: title || (tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account')),
+    title: title || (tg.isSavedMessages(chat) ? tr('Saved Messages') : (chat.title || tr('Deleted account'))),
     saved: tg.isSavedMessages(chat),
     color: chat.accent_color_id,
     photo: tg.isSavedMessages(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
@@ -1384,7 +1403,7 @@ app.get('/api/v1/chat/:id', async function (req, res) {
 // 15, 30 messages each), so they open at once. Nothing is marked read.
 app.get('/api/v1/preload', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   // One preload at a time per session (1.4.4): it's only a head start, and
   // several at once (the app asked again while a slow one ran) kept the
@@ -1450,7 +1469,7 @@ app.get('/api/v1/chat/:id/older', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const before = parseId(String(req.query.before || ''));
-  if (!before) return res.status(400).json({ error: 'before', message: 'Which messages?' });
+  if (!before) return res.status(400).json({ error: 'before', message: tr('Which messages?') });
   const count = apiCount(req, OLDER_BATCH, 100);
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const older = await c.tg.getHistory(c.chat.id, before, count, thread).catch(function () { return []; });
@@ -1465,7 +1484,7 @@ app.get('/api/v1/chat/:id/around', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const at = parseId(String(req.query.at || ''));
-  if (!at) return res.status(400).json({ error: 'at', message: 'Which message?' });
+  if (!at) return res.status(400).json({ error: 'at', message: tr('Which message?') });
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const page = await c.tg.getHistoryAround(c.chat.id, at, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, page);
@@ -1485,7 +1504,7 @@ app.get('/api/v1/chat/:id/day', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const start = parseInt(req.query.start, 10), end = parseInt(req.query.end, 10);
-  if (!(start > 0 && end > start && end - start <= 90000)) return res.status(400).json({ error: 'day', message: 'Which day?' });
+  if (!(start > 0 && end > start && end - start <= 90000)) return res.status(400).json({ error: 'day', message: tr('Which day?') });
   const id = await c.tg.firstOfDay(c.chat.id, start, end).catch(function () { return 0; });
   res.json({ id: id });
 });
@@ -1494,7 +1513,7 @@ app.get('/api/v1/chat/:id/newer', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const after = parseId(String(req.query.after || ''));
-  if (!after) return res.status(400).json({ error: 'after', message: 'Which messages?' });
+  if (!after) return res.status(400).json({ error: 'after', message: tr('Which messages?') });
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const got = await c.tg.getHistoryAfter(c.chat.id, after, 50, thread).catch(function () { return { messages: [], hasMore: false }; });
   const replies = await c.tg.replyTargets(c.chat.id, got.messages);
@@ -1537,9 +1556,9 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   // and schedule (unix time) for later
   const tokens = String(req.body.media || '').split(',').filter(Boolean).slice(0, 10);
   const sendAt = parseInt(req.body.schedule, 10) || 0;
-  if (!text && !fwdIds.length && !tokens.length && !editId) return res.status(400).json({ error: 'empty', message: 'Type a message first.' });
+  if (!text && !fwdIds.length && !tokens.length && !editId) return res.status(400).json({ error: 'empty', message: tr('Type a message first.') });
   if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
-    return res.status(400).json({ error: 'schedule', message: 'Choose a time at least a minute from now (and within a year).' });
+    return res.status(400).json({ error: 'schedule', message: tr('Choose a time at least a minute from now (and within a year).') });
   }
   // (In a topic or comments: ?topic= / ?thread= as for GET.)
   const thread = await threadOf(req.query, c.tg, c.chat);
@@ -1549,12 +1568,12 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
   // outbox uploads it again.)
   const uploads = tokens.map(function (t) { return media.upload(req.rgSession.dir, t); });
   if (tokens.length && !editId && uploads.some(function (u) { return !u; }) && !(req.rgSession.clientSends && req.rgSession.clientSends.has(String(req.body.client_id || '')))) {
-    return res.status(400).json({ error: 'expired', message: 'An attached photo or video has expired. Attach it again.' });
+    return res.status(400).json({ error: 'expired', message: tr('An attached photo or video has expired. Attach it again.') });
   }
   let sent = null;   // (1.3.1: the photos' and videos' message ids)
   try {
     if (tokens.length && !editId) {
-      if (text.length > 1024) throw new UserError('A caption can be at most 1024 characters.');
+      if (text.length > 1024) throw new UserError(tr('A caption can be at most 1024 characters.'));
       // (1.11.0: spoilers = the tokens of those hidden with a spoiler.)
       const spoilers = String(req.body.spoilers || '').split(',');
       const items = readyUploads(uploads).map(function (u) { return Object.assign({}, u, { spoiler: spoilers.indexOf(u.token) !== -1 }); });
@@ -1570,7 +1589,7 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
         const spoilers = String(req.body.spoilers || '').split(',');
         for (const p of swaps) {
           const mid = parseId(p[0]);
-          if (!allowed.has(mid)) throw new UserError('That photo isn\'t part of this message.');
+          if (!allowed.has(mid)) throw new UserError(tr('That photo isn\'t part of this message.'));
           const u = readyUploads([media.upload(req.rgSession.dir, p[1])])[0];
           await c.tg.editMedia(c.chat.id, mid, Object.assign({}, u, { spoiler: spoilers.indexOf(p[1]) !== -1 }));
         }
@@ -1581,10 +1600,10 @@ app.post('/api/v1/chat/:id/send', async function (req, res) {
         throw err;
       });
     } else {
-      if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
+      if (sendAt && fwdIds.length) throw new UserError(tr('Forwarded messages can\'t be scheduled.'));
       if (text) await sendOnce(req, function () { return c.tg.sendText(c.chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions), format); });
       if (fwdIds.length) {
-        if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError('These messages can\'t be forwarded here.');
+        if (!c.tg.getChat(fwdFrom) || !c.tg.canPostTo(c.chat)) throw new UserError(tr('These messages can\'t be forwarded here.'));
         await c.tg.forwardMessages(c.chat.id, fwdFrom, fwdIds, req.body.fwd_copy === '1');
       }
     }
@@ -1603,13 +1622,13 @@ app.post('/api/v1/chat/:id/upload', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const got = await receiveUploads(req, 1);
-  if (!got.csrfOk) return res.status(403).json({ error: 'expired', message: 'The session changed. Try again.' });
-  if (!got.files.length) return res.status(400).json({ error: 'empty', message: 'Choose a photo or video.' });
+  if (!got.csrfOk) return res.status(403).json({ error: 'expired', message: tr('The session changed. Try again.') });
+  if (!got.files.length) return res.status(400).json({ error: 'empty', message: tr('Choose a photo or video.') });
   try {
     const meta = (await processUploads(req, got.files))[0];
     res.json({ token: meta.token, kind: meta.kind, status: meta.status || 'ready', duration: meta.duration || 0 });
   } catch (err) {
-    res.status(400).json({ error: 'upload', message: err instanceof UserError ? err.message : 'The upload failed. Try again.' });
+    res.status(400).json({ error: 'upload', message: err instanceof UserError ? err.message : tr('The upload failed. Try again.') });
   }
 });
 
@@ -1710,7 +1729,7 @@ app.get('/api/v1/stickers/list', async function (req, res) {
         const saved = await tg.savedGifIds();
         return res.json({ sections: [{ title: '', items: r.items.map(function (it) {
           return apiGif(it.animation, r.queryId + ':' + it.resultId, saved.has(it.animation.animation.id));
-        }) }], next: r.next, empty: offset ? '' : 'No GIFs found.' });
+        }) }], next: r.next, empty: offset ? '' : tr('No GIFs found.') });
       }
       // 30 at a time (the panel asks for more near the end): all at once
       // took long with many saved.
@@ -1718,22 +1737,22 @@ app.get('/api/v1/stickers/list', async function (req, res) {
       const from = Math.max(0, parseInt(offset, 10) || 0);
       const page = gifs.slice(from, from + 30);
       return res.json({ sections: [{ title: '', items: page.map(function (a) { return apiGif(a, '', true); }) }],
-        next: from + 30 < gifs.length ? String(from + 30) : '', empty: from ? '' : 'No saved GIFs yet. Search for one above.' });
+        next: from + 30 < gifs.length ? String(from + 30) : '', empty: from ? '' : tr('No saved GIFs yet. Search for one above.') });
     }
     const favs = await tg.favoriteStickerIds();
     if (tab === 'search') {
       const found = await tg.searchStickers(q);
-      return res.json({ sections: [{ title: '', items: found.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: 'No stickers found.' });
+      return res.json({ sections: [{ title: '', items: found.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: tr('No stickers found.') });
     }
     if (tab === 'recent') {
       const r = await tg.recentStickers();
       const sections = [];
-      if (r.favorites.length) sections.push({ title: 'Favorites', edit: true, items: r.favorites.map(function (st) { return apiSticker(st, favs); }) });
-      if (r.recent.length) sections.push({ title: 'Recently used', items: r.recent.map(function (st) { return apiSticker(st, favs); }) });
-      return res.json({ sections: sections, next: '', empty: 'No recent stickers yet. Pick a set above, or search.' });
+      if (r.favorites.length) sections.push({ title: tr('Favorites'), edit: true, items: r.favorites.map(function (st) { return apiSticker(st, favs); }) });
+      if (r.recent.length) sections.push({ title: tr('Recently used'), items: r.recent.map(function (st) { return apiSticker(st, favs); }) });
+      return res.json({ sections: sections, next: '', empty: tr('No recent stickers yet. Pick a set above, or search.') });
     }
     const list = await tg.stickers(tab);
-    res.json({ sections: [{ title: '', items: list.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: 'This set is empty.' });
+    res.json({ sections: [{ title: '', items: list.map(function (st) { return apiSticker(st, favs); }) }], next: '', empty: tr('This set is empty.') });
   } catch (err) {
     res.status(400).json({ error: 'stickers', message: err instanceof UserError ? err.message : describeError(err) });
   }
@@ -1744,7 +1763,7 @@ app.get('/api/v1/stickers/pack', async function (req, res) {
   const tg = await apiClient(req, res);
   if (!tg) return;
   const pack = await tg.stickerPack(String(req.query.set || ''));
-  if (!pack) return res.status(404).json({ error: 'missing', message: 'This sticker pack isn\'t available.' });
+  if (!pack) return res.status(404).json({ error: 'missing', message: tr('This sticker pack isn\'t available.') });
   const favs = await tg.favoriteStickerIds();
   res.json({ id: pack.id, title: pack.title, installed: pack.installed, items: pack.stickers.map(function (st) { return apiSticker(st, favs); }) });
 });
@@ -1791,7 +1810,7 @@ app.post('/api/v1/chat/:id/sticker', async function (req, res) {
   try {
     const block = postBlockIn(c.tg, c.chat, thread);
     if (block) throw new UserError(block.text);
-    if (!pick.file && !pick.inline) throw new UserError('Pick a sticker or GIF.');
+    if (!pick.file && !pick.inline) throw new UserError(tr('Pick a sticker or GIF.'));
     await sendOnce(req, function () { return c.tg.sendPicked(c.chat.id, pick, parseId(String(req.body.reply_to || '')) || 0, thread); });
   } catch (err) {
     return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
@@ -1805,7 +1824,7 @@ app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const mid = parseId(req.params.mid);
-  if (!mid) return res.status(404).json({ error: 'missing', message: 'No such message.' });
+  if (!mid) return res.status(404).json({ error: 'missing', message: tr('No such message.') });
   const list = await c.tg.availableReactions(c.chat.id, mid).catch(function () { return []; });
   res.json({ reactions: list.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }) });
 });
@@ -1831,11 +1850,11 @@ app.post('/api/v1/chat/:id/scheduled/:mid/:action', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const mid = parseId(req.params.mid);
-  if (!mid || (req.params.action !== 'send' && req.params.action !== 'delete')) return res.status(404).json({ error: 'missing', message: 'No such message.' });
+  if (!mid || (req.params.action !== 'send' && req.params.action !== 'delete')) return res.status(404).json({ error: 'missing', message: tr('No such message.') });
   const scheduled = (await c.tg.scheduledMessages(c.chat.id)).map(function (m) { return m.id; });
   const ids = idList(req.body.ids).filter(function (x) { return scheduled.indexOf(x) !== -1; });
   if (!ids.length && scheduled.indexOf(mid) !== -1) ids.push(mid);
-  if (!ids.length) return res.status(404).json({ error: 'missing', message: 'It isn\'t scheduled any more.' });
+  if (!ids.length) return res.status(404).json({ error: 'missing', message: tr('It isn\'t scheduled any more.') });
   try {
     if (req.params.action === 'send') {
       for (const one of ids) await c.tg.sendScheduledNow(c.chat.id, one);
@@ -1870,7 +1889,7 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
   const out = {
     id: chat.id,
     kind: info.kind,
-    title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+    title: saved ? tr('Saved Messages') : (chat.title || tr('Deleted account')),
     color: chat.accent_color_id,
     saved: saved,
     photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
@@ -1923,7 +1942,7 @@ app.get('/api/v1/chat/:id/common', async function (req, res) {
 app.get('/api/v1/chat/:id/info/:type', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
-  if (!profileViews.TYPES[req.params.type]) return res.status(404).json({ error: 'type', message: 'Nothing like that here.' });
+  if (!profileViews.TYPES[req.params.type]) return res.status(404).json({ error: 'type', message: tr('Nothing like that here.') });
   const from = parseId(String(req.query.from || '')) || 0;
   const found = await c.tg.sharedMedia(c.chat.id, req.params.type, from);
   res.json({
@@ -1967,7 +1986,7 @@ app.post('/api/v1/chat/:id/delete-chat', async function (req, res) {
 app.post('/api/v1/chat/:id/leave', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
-  if (!(await c.tg.membership(c.chat)).canLeave) return res.status(400).json({ error: 'leave', message: 'You can\'t leave this chat here.' });
+  if (!(await c.tg.membership(c.chat)).canLeave) return res.status(400).json({ error: 'leave', message: tr('You can\'t leave this chat here.') });
   try {
     await c.tg.leaveGroup(c.chat.id);
   } catch (err) {
@@ -1980,7 +1999,7 @@ app.post('/api/v1/chat/:id/leave', async function (req, res) {
 function apiInfoUser(c, res) {
   const t = c.chat.type || {};
   if (t._ !== 'chatTypePrivate') {
-    res.status(400).json({ error: 'user', message: 'This isn\'t a person.' });
+    res.status(400).json({ error: 'user', message: tr('This isn\'t a person.') });
     return null;
   }
   return t.user_id;
@@ -1993,7 +2012,7 @@ app.post('/api/v1/chat/:id/info/contact', async function (req, res) {
   if (!userId) return;
   const first = String(req.body.first || '').trim().slice(0, 64);
   const last = String(req.body.last || '').trim().slice(0, 64);
-  if (!first) return res.status(400).json({ error: 'first', message: 'Enter a first name.' });
+  if (!first) return res.status(400).json({ error: 'first', message: tr('Enter a first name.') });
   try {
     await c.tg.saveContact(userId, first, last);
   } catch (err) {
@@ -2035,14 +2054,14 @@ app.post('/api/v1/chat/:id/info/share', async function (req, res) {
   if (!c) return;
   const to = parseId(String(req.body.to || ''));
   const target = to === null ? null : c.tg.getChat(to);
-  if (!target || !c.tg.canPostTo(target)) return res.status(400).json({ error: 'target', message: 'You can\'t post there.' });
+  if (!target || !c.tg.canPostTo(target)) return res.status(400).json({ error: 'target', message: tr('You can\'t post there.') });
   try {
     if ((c.chat.type || {})._ === 'chatTypePrivate') {
       await c.tg.sendContact(target.id, c.chat.type.user_id);
     } else {
       const info = await c.tg.profile(c.chat);
       const link = info.username ? 'https://t.me/' + info.username : info.inviteLink;
-      if (!link) throw new UserError('This chat has no link to share.');
+      if (!link) throw new UserError(tr('This chat has no link to share.'));
       await c.tg.sendText(target.id, link, 0);
     }
   } catch (err) {
@@ -2058,7 +2077,7 @@ app.get('/api/v1/chat/:id/topics', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const tg = c.tg, chat = c.chat;
-  if (!tg.isForum(chat)) return res.status(404).json({ error: 'topics', message: 'This group has no topics.' });
+  if (!tg.isForum(chat)) return res.status(404).json({ error: 'topics', message: tr('This group has no topics.') });
   const version = String(tg.getMessagesVersion(chat.id));
   if (String(req.query.v) === version) return res.status(204).end();
   res.json(await apiTopics(tg, chat, version));
@@ -2070,7 +2089,7 @@ async function apiTopics(tg, chat, version) {
   const muted = !!tg.isMuted(chat);
   return {
     version: version,
-    title: chat.title || 'Topics',
+    title: chat.title || tr('Topics'),
     status: tg.chatSubtitle(chat) || '',
     topics: topics.filter(function (t) { return !t.info.is_hidden; }).map(row),
     // 1.10.5: topics Telegram hides (a hidden General): the app shows them
@@ -2086,7 +2105,7 @@ async function apiTopics(tg, chat, version) {
         preview = media ? media.text : previewText(msg, service ? (msg.is_outgoing ? 'You' : tg.senderName(msg)) : '', tg, { channel: isChannelChat(chat) });
       }
       const who = msg ? previewAuthor(chat, msg, tg, false) : '';
-      const shown = msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : 'No messages yet';
+      const shown = msg ? String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200) : tr('No messages yet');
       return {
         id: t.info.forum_topic_id,
         name: t.info.name,
@@ -2122,7 +2141,7 @@ app.get('/api/v1/chat/:id/comments/:post', async function (req, res) {
   const post = parseId(req.params.post);
   const t = post ? await c.tg.commentThread(c.chat.id, post) : null;
   const group = t ? c.tg.getChat(t.chatId) : null;
-  if (!group) return res.status(404).json({ error: 'comments', message: 'Comments aren\'t available for this post.' });
+  if (!group) return res.status(404).json({ error: 'comments', message: tr('Comments aren\'t available for this post.') });
   res.json({ chat: apiChat(c.tg, group), thread: 'thread=' + t.root + '&from=' + c.chat.id + '&post=' + post });
 });
 
@@ -2130,14 +2149,14 @@ app.get('/api/v1/chat/:id/comments/:post', async function (req, res) {
 // to choose from (?chat= starts a new one with that chat).
 app.get('/api/v1/folders/:id', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   res.set('Cache-Control', 'no-store');
   const id = req.params.id === 'new' ? 0 : parseInt(req.params.id, 10) || 0;
   const preset = parseId(String(req.query.chat || ''));
   let folder = { name: '', chatIds: preset !== null && !id ? [preset] : [] };
   if (id) {
     folder = await tg.getFolder(id);
-    if (!folder) return res.status(404).json({ error: 'folder', message: 'This folder is gone.' });
+    if (!folder) return res.status(404).json({ error: 'folder', message: tr('This folder is gone.') });
   }
   await tg.ensureChats(CHATS_MAX);
   res.json({
@@ -2148,7 +2167,7 @@ app.get('/api/v1/folders/:id', async function (req, res) {
       const saved = tg.isSavedMessages(chat);
       return {
         id: chat.id,
-        title: saved ? 'Saved Messages' : (chat.title || 'Deleted account'),
+        title: saved ? tr('Saved Messages') : (chat.title || tr('Deleted account')),
         saved: saved,
         color: chat.accent_color_id,
         photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null)
@@ -2160,13 +2179,13 @@ app.get('/api/v1/folders/:id', async function (req, res) {
 // Saves a folder (id 0: a new one; chats: comma-separated ids). { id }
 app.post('/api/v1/folders/save', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const id = parseInt(req.body.id, 10) || 0;
   const name = String(req.body.name || '').replace(/^\s+|\s+$/g, '').slice(0, 12);
   const chatIds = String(req.body.chats || '').split(',').map(function (v) { return parseId(v.trim()); })
     .filter(function (v) { return v !== null; }).slice(0, 200);
-  if (!name) return res.status(400).json({ error: 'name', message: 'Enter a folder name.' });
-  if (!chatIds.length) return res.status(400).json({ error: 'chats', message: 'Choose at least one chat.' });
+  if (!name) return res.status(400).json({ error: 'name', message: tr('Enter a folder name.') });
+  if (!chatIds.length) return res.status(400).json({ error: 'chats', message: tr('Choose at least one chat.') });
   try {
     res.json({ id: await tg.saveFolder(id, name, chatIds) });
   } catch (err) {
@@ -2176,7 +2195,7 @@ app.post('/api/v1/folders/save', async function (req, res) {
 
 app.post('/api/v1/folders/:id/delete', async function (req, res) {
   const tg = await readyClient(req);
-  if (!tg) return res.status(401).json({ error: 'login', message: 'Log in first.' });
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
   const id = parseInt(req.params.id, 10);
   if (id > 0) {
     try {
@@ -2200,7 +2219,7 @@ function listPreview(msg, media) {
   const cap = c.caption && c.caption.text ? c.caption.text.replace(/\s+/g, ' ').trim() : '';
   if (media) return cap ? { text: cap, label: 0 } : { text: media.text, label: media.text.length };
   if (c._ === 'messageDocument') {
-    const name = (c.document && c.document.file_name) || 'File';
+    const name = (c.document && c.document.file_name) || tr('File');
     return { text: cap ? name + ', ' + cap : name, label: name.length };
   }
   const t = contentText(c) || '';
@@ -2238,7 +2257,7 @@ function apiChat(tg, chat, key) {
   }
   preview = String(preview || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   label = Math.min(label, preview.length);
-  const title = saved ? 'Saved Messages' : (chat.title || 'Deleted account');
+  const title = saved ? tr('Saved Messages') : (chat.title || tr('Deleted account'));
   // 1.6.2: "You:" / "Name:" only in groups, like Telegram (none in
   // private chats or channels).
   const who = msg && isGroupChat(chat) ? previewAuthor(chat, msg, tg, saved) : '';
@@ -2486,7 +2505,7 @@ app.post(['/chat/:id/pin-chat', '/api/v1/chat/:id/pin-chat'], async function (re
   const c = await chatForAction(req, res);
   if (!c) return;
   const list = chatListOf(req.body, c.tg);
-  if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return failAction(req, res, 'This chat isn\'t in this list.');
+  if (!c.tg.isInList(c.chat, list.key) && !c.tg.isPinnedIn(c.chat, list.key)) return failAction(req, res, tr('This chat isn\'t in this list.'));
   try {
     await c.tg.setPinnedIn(c.chat.id, list.key, req.body.on === '1');
   } catch (err) {
@@ -2514,7 +2533,7 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
   if (!c) return;
   const mid = parseId(String(req.body.msg || ''));
   const emoji = String(req.body.emoji || '');
-  if (!mid || !emoji || emoji.length > 16) return failAction(req, res, 'Not a reaction.');
+  if (!mid || !emoji || emoji.length > 16) return failAction(req, res, tr('Not a reaction.'));
   // (1.4.4: TDLib puts the reaction on the message at once; Telegram's
   // answer can take seconds when the session is busy. After half a second
   // the answer goes without it: a later failure only shows in the next
@@ -2571,7 +2590,7 @@ app.post(['/chat/:id/folder', '/api/v1/chat/:id/folder'], async function (req, r
   if (!folder) return res.status(404).end();
   const ids = folder.chatIds.filter(function (x) { return x !== c.chat.id; });
   if (req.body.on === '1') ids.push(c.chat.id);
-  if (!ids.length) return failAction(req, res, 'A folder needs at least one chat. Delete the folder instead.');
+  if (!ids.length) return failAction(req, res, tr('A folder needs at least one chat. Delete the folder instead.'));
   try {
     await c.tg.saveFolder(folderId, folder.name, ids);
   } catch (err) {
@@ -2751,7 +2770,7 @@ app.post('/settings/photo', async function (req, res) {
   });
 
   let csrfOk = false;
-  let problem = '';
+  let problem = tr('');
   let saving = null;
   let target = '';
   const bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 5, fileSize: PHOTO_UPLOAD_MAX } });
@@ -2761,13 +2780,13 @@ app.post('/settings/photo', async function (req, res) {
   bb.on('file', function (name, file, info) {
     const type = info.mimeType;
     if (!csrfOk || name !== 'photo' || !/^image\/(jpeg|png)$/.test(type)) {
-      if (csrfOk && info.filename) problem = 'Choose a JPEG or PNG photo.';
+      if (csrfOk && info.filename) problem = tr('Choose a JPEG or PNG photo.');
       file.resume();
       return;
     }
     target = path.join(dir, 'photo-' + Date.now() + (type === 'image/png' ? '.png' : '.jpg'));
     const out = fs.createWriteStream(target, { mode: 0o600 });
-    file.on('limit', function () { problem = 'That photo is too big (at most 10 MB).'; });
+    file.on('limit', function () { problem = tr('That photo is too big (at most 10 MB).'); });
     saving = new Promise(function (resolve, reject) {
       out.on('finish', resolve);
       out.on('error', reject);
@@ -2779,10 +2798,10 @@ app.post('/settings/photo', async function (req, res) {
       return send(res, messagePage(res.locals.platform, 'Expired form',
         'This form has expired. Go back, reload the page and try again.'), 403);
     }
-    if (saving) await saving.catch(function () { problem = problem || 'The upload failed. Try again.'; });
+    if (saving) await saving.catch(function () { problem = problem || tr('The upload failed. Try again.'); });
     if (problem || !saving) {
       if (target) fs.unlink(target, function () {});
-      return renderProfile(req, res, tg, { error: problem || 'Choose a photo first.' }, 400);
+      return renderProfile(req, res, tg, { error: problem || tr('Choose a photo first.') }, 400);
     }
     // Next: the crop page. Turn the photo upright (EXIF), and make a
     // smaller preview for the phone to frame on.
@@ -2884,8 +2903,35 @@ async function readyClient(req) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return null;
   if (!QUIET_PATHS.test(req.path)) tg.touchOnline();
+  refreshCountries(tg);
   return tg;
 }
+
+// 1.14.0: Telegram's countries for the app's login screen (a visitor
+// there has no Telegram client yet): asked through any visitor's ready
+// client once a week, kept in data/countries.json for everyone.
+let countryList = null, countriesAt = 0, countriesAsking = false;
+try {
+  const kept = JSON.parse(fs.readFileSync(path.join(cfg.dataDir, 'countries.json'), 'utf8'));
+  if (Array.isArray(kept.countries) && kept.countries.length) { countryList = kept.countries; countriesAt = kept.at || 0; }
+} catch (e) { /* not yet */ }
+function refreshCountries(tg) {
+  if (countriesAsking || Date.now() - countriesAt < 7 * 86400 * 1000) return;
+  countriesAsking = true;
+  tg.countries().then(function (list) {
+    if (!list.length) return;
+    countryList = list;
+    countriesAt = Date.now();
+    fs.writeFile(path.join(cfg.dataDir, 'countries.json'), JSON.stringify({ at: countriesAt, countries: list }), function () {});
+  }, function () { countriesAt = Date.now() - 6 * 86400 * 1000; })   // (again in a day)
+    .then(function () { countriesAsking = false; });
+}
+
+app.get('/api/v1/countries', function (req, res) {
+  if (!countryList) return res.status(503).json({ error: 'later', message: tr('Not known yet.') });
+  res.set('Cache-Control', 'no-store');
+  res.json({ countries: countryList });
+});
 
 // 1.10.5: a message's inline keyboard for the app (what a tap does is
 // looked up again on the server: POST /button).
@@ -2946,7 +2992,7 @@ function hasUnreadReactions(m) {
 // `quick`, takes over 1.5 s: routes that only need its id): a request in
 // a topic used to fall back to the whole group (the @ button found other
 // topics' mentions), or wait for getForumTopic (flood waits).
-const TOPIC_STUB = { info: { name: 'Topic', is_closed: false }, unread_count: 0, unread_mention_count: 0, unread_reaction_count: 0,
+const TOPIC_STUB = { info: { get name() { return tr('Topic'); }, is_closed: false }, unread_count: 0, unread_mention_count: 0, unread_reaction_count: 0,
   last_read_inbox_message_id: 0, last_read_outbox_message_id: 0, last_message: null };
 
 async function threadOf(fields, tg, chat, quick) {
@@ -3235,7 +3281,7 @@ async function sendLiveList(res, tg, chat, since, unreadAfter, thread) {
   res.set('X-Scheduled', String(thread ? 0 : (await tg.scheduledMessages(chat.id)).length));
   send(res, messageItems(chat, messages, tg, {
     back: chatHref(chat, thread),
-    replies: replies, unreadAfter: unreadAfter, empty: thread && thread.root ? 'No comments yet.' : '',
+    replies: replies, unreadAfter: unreadAfter, empty: thread && thread.root ? tr('No comments yet.') : '',
     hideReplyTo: thread && thread.root
   }).__raw);
 }
@@ -3355,7 +3401,7 @@ app.post('/chat/:id/send', async function (req, res) {
   // A topic or comments: from the form's action URL (?topic= / ?thread=).
   const thread = await threadOf(req.query, tg, chat);
   if (sendAt && (sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
-    const msg = 'Choose a time at least a minute from now (and within a year).';
+    const msg = tr('Choose a time at least a minute from now (and within a year).');
     return xhr ? res.status(400).type('text/plain').send(msg) : renderChat(req, res, tg, chat, { error: msg, draft: text, thread: thread }, 400);
   }
   const block = postBlockIn(tg, chat, thread);
@@ -3371,10 +3417,10 @@ app.post('/chat/:id/send', async function (req, res) {
         await tg.editText(chat.id, editId, text);
       } else {
         // The comment goes first, then the forwarded messages (like Telegram).
-        if (sendAt && fwdIds.length) throw new UserError('Forwarded messages can\'t be scheduled.');
+        if (sendAt && fwdIds.length) throw new UserError(tr('Forwarded messages can\'t be scheduled.'));
         if (text && !tokens.length) await tg.sendText(chat.id, text, replyTo, thread, sendAt, idList(req.body.mentions));
         if (fwdIds.length) {
-          if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError('These messages can\'t be forwarded here.');
+          if (!tg.getChat(fwdFrom) || !tg.canPostTo(chat)) throw new UserError(tr('These messages can\'t be forwarded here.'));
           await tg.forwardMessages(chat.id, fwdFrom, fwdIds);
         }
       }
@@ -3561,7 +3607,7 @@ app.post('/chat/:id/sticker', async function (req, res) {
   try {
     const block = postBlockIn(tg, chat, thread);
     if (block) throw new UserError(block.text);
-    if (!pick.file && !pick.inline) throw new UserError('Pick a sticker or GIF.');
+    if (!pick.file && !pick.inline) throw new UserError(tr('Pick a sticker or GIF.'));
     await tg.sendPicked(chat.id, pick, replyTo, thread);
   } catch (err) {
     const msg = err instanceof UserError ? err.message : describeError(err);
@@ -3579,10 +3625,10 @@ app.post('/chat/:id/sticker', async function (req, res) {
 app.get(['/chat/:id/pinned', '/api/v1/chat/:id/pinned'], async function (req, res) {
   const api = req.path.indexOf('/api/') === 0;
   const tg = await readyClient(req);
-  if (!tg) return api ? res.status(401).json({ error: 'login', message: 'Log in first.' }) : res.redirect(303, '/tg');
+  if (!tg) return api ? res.status(401).json({ error: 'login', message: tr('Log in first.') }) : res.redirect(303, '/tg');
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
-  if (!chat) return api ? res.status(404).json({ error: 'not_found', message: 'Chat not found.' }) : chatNotFound(res);
+  if (!chat) return api ? res.status(404).json({ error: 'not_found', message: tr('Chat not found.') }) : chatNotFound(res);
   let list;
   try {
     // (1.9.1: ?topic= a topic's own)
@@ -3606,10 +3652,10 @@ app.get(['/chat/:id/pinned', '/api/v1/chat/:id/pinned'], async function (req, re
 app.get(['/chat/:id/search', '/api/v1/chat/:id/search'], async function (req, res) {
   const api = req.path.indexOf('/api/') === 0;
   const tg = await readyClient(req);
-  if (!tg) return api || isXhr(req) ? res.status(401).json({ error: 'login', message: 'Log in first.' }) : res.redirect(303, '/tg');
+  if (!tg) return api || isXhr(req) ? res.status(401).json({ error: 'login', message: tr('Log in first.') }) : res.redirect(303, '/tg');
   const id = parseId(req.params.id);
   const chat = id === null ? null : tg.getChat(id);
-  if (!chat) return api || isXhr(req) ? res.status(404).json({ error: 'not_found', message: 'Chat not found.' }) : chatNotFound(res);
+  if (!chat) return api || isXhr(req) ? res.status(404).json({ error: 'not_found', message: tr('Chat not found.') }) : chatNotFound(res);
   const thread = await threadOf(req.query, tg, chat);
   const query = String(req.query.q || '').replace(/\s+/g, ' ').trim().slice(0, 64);
   const after = parseId(String(req.query.after || '')) || 0;
@@ -3625,7 +3671,7 @@ app.get(['/chat/:id/search', '/api/v1/chat/:id/search'], async function (req, re
   if (api) {
     return res.json({
       results: found.messages.map(function (m) {
-        return { id: m.id, date: m.date, out: !!m.is_outgoing, who: m.is_outgoing ? 'You' : tg.senderName(m), text: messageLine(m) };
+        return { id: m.id, date: m.date, out: !!m.is_outgoing, who: m.is_outgoing ? tr('You') : tg.senderName(m), text: messageLine(m) };
       }),
       total: found.total, next: found.next
     });
@@ -3643,7 +3689,7 @@ app.get(['/chat/:id/search', '/api/v1/chat/:id/search'], async function (req, re
     const kv = pair.split('=');
     if (kv[0]) fields[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
   });
-  const title = tg.isSavedMessages(chat) ? 'Saved Messages' : (chat.title || 'Deleted account');
+  const title = tg.isSavedMessages(chat) ? tr('Saved Messages') : (chat.title || tr('Deleted account'));
   send(res, chatSearchPage(res.locals.platform, chat, title, query, found.total, rows, base, fields));
 });
 
@@ -3724,7 +3770,7 @@ function receiveUploads(req, maxFiles) {
   media.cleanOutbox(req.rgSession.dir);
   if (outboxBytes(dir) > OUTBOX_MAX_BYTES) {
     req.resume();
-    return Promise.resolve({ csrfOk: true, fields: {}, files: [{ problem: 'Too many uploads are waiting to be sent. Send or remove some, or try again tomorrow.' }] });
+    return Promise.resolve({ csrfOk: true, fields: {}, files: [{ problem: tr('Too many uploads are waiting to be sent. Send or remove some, or try again tomorrow.') }] });
   }
   return new Promise(function (resolve) {
     let csrfOk = false;
@@ -3746,7 +3792,7 @@ function receiveUploads(req, maxFiles) {
       const recorded = fields.record === 'voice' || fields.record === 'note' ? fields.record : '';
       const kind = recorded || (asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '');
       if (!csrfOk || !kind) {
-        if (csrfOk && info.filename) files.push({ problem: 'Only photos and videos can be sent.' });
+        if (csrfOk && info.filename) files.push({ problem: tr('Only photos and videos can be sent.') });
         file.resume();
         return;
       }
@@ -3758,12 +3804,12 @@ function receiveUploads(req, maxFiles) {
       let size = 0;
       file.on('data', function (d) {
         size += d.length;
-        if (kind === 'photo' && size > SEND_PHOTO_MAX) item.problem = 'That photo is too big (at most 10 MB).';
+        if (kind === 'photo' && size > SEND_PHOTO_MAX) item.problem = tr('That photo is too big (at most 10 MB).');
       });
-      file.on('limit', function () { item.problem = 'That ' + (kind === 'file' ? 'file' : 'video') + ' is too big (at most ' + cfg.sendVideoMaxMb + ' MB).'; });
+      file.on('limit', function () { item.problem = kind === 'file' ? tr('That file is too big (at most %ld MB).', cfg.sendVideoMaxMb) : tr('That video is too big (at most %ld MB).', cfg.sendVideoMaxMb); });
       saving.push(new Promise(function (done) {
         out.on('finish', done);
-        out.on('error', function () { item.problem = 'The upload failed. Try again.'; done(); });
+        out.on('error', function () { item.problem = tr('The upload failed. Try again.'); done(); });
       }));
       file.pipe(out);
     });
@@ -3772,7 +3818,7 @@ function receiveUploads(req, maxFiles) {
       resolve({ csrfOk: csrfOk, fields: fields, files: files });
     });
     bb.on('error', function () {
-      resolve({ csrfOk: csrfOk, fields: fields, files: [{ problem: 'The upload failed. Try again.' }] });
+      resolve({ csrfOk: csrfOk, fields: fields, files: [{ problem: tr('The upload failed. Try again.') }] });
     });
     req.pipe(bb);
   });
@@ -3816,8 +3862,8 @@ async function waitForUploads(req, metas, ms) {
 // Checks uploads before sending: all there and ready (else a UserError).
 function readyUploads(items) {
   items.forEach(function (u) {
-    if (!u) throw new UserError('An attached photo or video has expired. Attach it again.');
-    if (u.status === 'processing') throw new UserError('A video is still being prepared. Wait until it\'s ready.');
+    if (!u) throw new UserError(tr('An attached photo or video has expired. Attach it again.'));
+    if (u.status === 'processing') throw new UserError(tr('A video is still being prepared. Wait until it\'s ready.'));
     if (u.status === 'error') throw new UserError(u.error || 'A video couldn\'t be prepared for sending.');
   });
   return items;
@@ -3838,7 +3884,7 @@ app.post('/chat/:id/upload', async function (req, res) {
     const meta = (await processUploads(req, got.files))[0];
     res.json({ token: meta.token, kind: meta.kind, status: meta.status || 'ready', duration: meta.duration || 0, preview: '/chat/' + chat.id + '/upload/' + meta.token });
   } catch (err) {
-    res.status(400).type('text/plain').send(err instanceof UserError ? err.message : 'The upload failed. Try again.');
+    res.status(400).type('text/plain').send(err instanceof UserError ? err.message : tr('The upload failed. Try again.'));
   }
 });
 
@@ -3890,7 +3936,7 @@ app.post('/chat/:id/attach', async function (req, res) {
   const block = postBlockIn(tg, chat, thread);
   try {
     if (block) throw new UserError(block.text);
-    if (!got.files.length) throw new UserError('Choose a photo or video.');
+    if (!got.files.length) throw new UserError(tr('Choose a photo or video.'));
     // Without JavaScript the page waits for compressing (a long video may
     // take longer than this: then it says so).
     const items = readyUploads(await waitForUploads(req, await processUploads(req, got.files), 5 * 60 * 1000));
@@ -4147,7 +4193,7 @@ app.post('/chat/:id/info/share', async function (req, res) {
     } else {
       const info = await c.tg.profile(c.chat);
       const link = info.username ? 'https://t.me/' + info.username : info.inviteLink;
-      if (!link) throw new UserError('This chat has no link to share.');
+      if (!link) throw new UserError(tr('This chat has no link to share.'));
       await c.tg.sendText(target.id, link, 0);
     }
   } catch (err) {
@@ -4280,7 +4326,7 @@ app.get('/api/v1/chat/:id/msg/:mid/reactors', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const mid = parseId(req.params.mid);
-  if (!mid) return res.status(404).json({ error: 'message', message: 'This message isn\u2019t available.' });
+  if (!mid) return res.status(404).json({ error: 'message', message: tr('This message isn\u2019t available.') });
   try {
     const got = await c.tg.addedReactions(c.chat.id, mid, String(req.query.offset || '').slice(0, 200));
     res.json({
@@ -4294,7 +4340,7 @@ app.get('/api/v1/chat/:id/msg/:mid/reactors', async function (req, res) {
       next: got.next
     });
   } catch (err) {
-    res.status(502).json({ error: 'telegram', message: 'Telegram doesn\u2019t say who reacted to this one.' });
+    res.status(502).json({ error: 'telegram', message: tr('Telegram doesn\u2019t say who reacted to this one.') });
   }
 });
 
@@ -4304,14 +4350,14 @@ app.get('/api/v1/chat/:id/msg/:mid/viewers', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const mid = parseId(req.params.mid);
-  if (!mid) return res.status(404).json({ error: 'message', message: 'This message isn\u2019t available.' });
+  if (!mid) return res.status(404).json({ error: 'message', message: tr('This message isn\u2019t available.') });
   try {
     const list = await c.tg.messageViewers(c.chat.id, mid);
     res.json({ viewers: list.map(function (v) {
       return { id: v.id, name: v.name, color: Number.isInteger(v.accent) ? v.accent : -1, photo: apiFileUrl(v.photo), date: v.date };
     }) });
   } catch (err) {
-    res.status(502).json({ error: 'telegram', message: 'Telegram doesn\u2019t say who read this one.' });
+    res.status(502).json({ error: 'telegram', message: tr('Telegram doesn\u2019t say who read this one.') });
   }
 });
 
@@ -4403,7 +4449,7 @@ app.get('/api/v1/chat/:id/poll/:mid/voters', async function (req, res) {
   const c = await pollFor(req, res);
   if (!c) return;
   const option = parseInt(req.query.option, 10);
-  if (!(option >= 0 && option < c.msg.content.poll.options.length)) return res.status(400).json({ error: 'option', message: 'No such option.' });
+  if (!(option >= 0 && option < c.msg.content.poll.options.length)) return res.status(400).json({ error: 'option', message: tr('No such option.') });
   try {
     const r = await c.tg.pollVoters(c.chat.id, c.msg.id, option, Math.max(0, parseInt(req.query.offset, 10) || 0));
     res.json({
@@ -4423,7 +4469,7 @@ app.post(['/chat/:id/poll/:mid/vote', '/api/v1/chat/:id/poll/:mid/vote'], async 
     .map(function (v) { return parseInt(v, 10); })
     .filter(function (v, i, all) { return v >= 0 && v < count && all.indexOf(v) === i; })
     .sort(function (a, b) { return a - b; });
-  if (!picked.length) return pollFailed(req, res, c, new UserError('Choose an option first.'));
+  if (!picked.length) return pollFailed(req, res, c, new UserError(tr('Choose an option first.')));
   const ids = c.msg.content.poll.allows_multiple_answers ? picked : picked.slice(0, 1);
   try {
     await c.tg.votePoll(c.chat.id, c.msg.id, ids);
@@ -4443,7 +4489,7 @@ app.post(['/chat/:id/poll/:mid/retract', '/api/v1/chat/:id/poll/:mid/retract'], 
   } catch (err) {
     return pollFailed(req, res, c, err);
   }
-  pollDone(req, res, c, 'Vote retracted.');
+  pollDone(req, res, c, tr('Vote retracted.'));
 });
 
 app.post(['/chat/:id/poll/:mid/stop', '/api/v1/chat/:id/poll/:mid/stop'], async function (req, res) {
@@ -4455,7 +4501,7 @@ app.post(['/chat/:id/poll/:mid/stop', '/api/v1/chat/:id/poll/:mid/stop'], async 
   } catch (err) {
     return pollFailed(req, res, c, err);
   }
-  pollDone(req, res, c, 'The poll is stopped.');
+  pollDone(req, res, c, tr('The poll is stopped.'));
 });
 
 app.post(['/chat/:id/poll/:mid/add', '/api/v1/chat/:id/poll/:mid/add'], async function (req, res) {
@@ -4467,7 +4513,7 @@ app.post(['/chat/:id/poll/:mid/add', '/api/v1/chat/:id/poll/:mid/add'], async fu
   } catch (err) {
     return pollFailed(req, res, c, err);
   }
-  pollDone(req, res, c, 'Option added.');
+  pollDone(req, res, c, tr('Option added.'));
 });
 
 // A new poll: the page (thread and reply in the query, like the chat's).
@@ -4481,7 +4527,7 @@ app.get('/chat/:id/poll', async function (req, res) {
   send(res, newPollPage({
     platform: res.locals.platform, csrf: req.rgSession.csrf, chat: chat, channel: isChannelChat(chat),
     query: query, back: '/chat/' + chat.id + (query ? '?' + query : '') + '#bottom',
-    error: tg.canSendPoll(chat) ? '' : 'Polls can\'t be sent to this chat (only to groups, channels, bots and Saved Messages).'
+    error: tg.canSendPoll(chat) ? '' : tr('Polls can\'t be sent to this chat (only to groups, channels, bots and Saved Messages).')
   }));
 });
 
@@ -4509,7 +4555,7 @@ app.post(['/chat/:id/poll', '/api/v1/chat/:id/poll'], async function (req, res) 
   let error = r.error;
   if (!error) {
     try {
-      if (!tg.canSendPoll(chat)) throw new UserError('Polls can\'t be sent to this chat.');
+      if (!tg.canSendPoll(chat)) throw new UserError(tr('Polls can\'t be sent to this chat.'));
       const replyTo = parseId(String(req.body.reply_to || req.query.reply || '')) || 0;
       await sendOnce(req, function () { return tg.sendPoll(chat.id, r.poll, replyTo, thread); });
     } catch (err) {
@@ -4535,7 +4581,7 @@ app.get('/api/v1/chat/:id/props', async function (req, res) {
   const c = await chatForAction(req, res);
   if (!c) return;
   const ids = idList(req.query.ids);
-  if (!ids.length) return res.status(400).json({ error: 'empty', message: 'Select messages first.' });
+  if (!ids.length) return res.status(400).json({ error: 'empty', message: tr('Select messages first.') });
   const props = await Promise.all(ids.map(function (mid) { return c.tg.messageProperties(c.chat.id, mid); }));
   const all = function (key) { return props.every(function (p) { return !!(p && p[key]); }); };
   res.json({
@@ -4552,12 +4598,12 @@ app.get('/api/v1/chat/:id/messages', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
   const ids = idList(req.query.ids);
-  if (!ids.length) return res.status(400).json({ error: 'ids', message: 'Which messages?' });
+  if (!ids.length) return res.status(400).json({ error: 'ids', message: tr('Which messages?') });
   let got;
   try {
     got = await c.tg.messagesById(c.chat.id, ids);
   } catch (e) {
-    return res.status(503).json({ error: 'busy', message: 'Telegram didn\u2019t answer.' });
+    return res.status(503).json({ error: 'busy', message: tr('Telegram didn\u2019t answer.') });
   }
   const found = got.filter(Boolean);
   const replies = await c.tg.replyTargets(c.chat.id, found);
@@ -4631,7 +4677,7 @@ app.post('/api/v1/chat/:id/button', async function (req, res) {
     res.json(await c.tg.pressButton(c.chat.id, mid, row, col));
   } catch (e) {
     const msg = String((e && e.message) || '');
-    return failAction(req, res, !msg || /^[A-Z0-9_]+$/.test(msg) ? 'The bot didn\u2019t answer.' : msg);
+    return failAction(req, res, !msg || /^[A-Z0-9_]+$/.test(msg) ? tr('The bot didn\u2019t answer.') : msg);
   }
 });
 
@@ -4646,7 +4692,7 @@ app.post('/api/v1/chat/:id/transcribe', async function (req, res) {
     await c.tg.transcribe(c.chat.id, mid);
   } catch (e) {
     const premium = /PREMIUM|TRIAL|LIMIT/i.test(String(e && e.message));
-    return failAction(req, res, premium ? 'Turning speech into text needs Telegram Premium.' : (e && e.code === undefined && e.message) || 'Couldn\u2019t recognize the speech.');
+    return failAction(req, res, premium ? tr('Turning speech into text needs Telegram Premium.') : (e && e.code === undefined && e.message) || tr('Couldn\u2019t recognize the speech.'));
   }
   res.json({ ok: true });
 });
@@ -4784,7 +4830,7 @@ async function mediaStateOf(req, tg, info) {
   if (!file) return { status: 404 };
   const size = file.size || file.expected_size || 0;
   if (size > cfg.mediaMaxMb * 1024 * 1024) {
-    return { state: 'error', error: 'This file is too big to open here (' + fileSize(size) + '; the limit is ' + cfg.mediaMaxMb + ' MB).' };
+    return { state: 'error', error: tr('This file is too big to open here (%@; the limit is %ld MB).', fileSize(size), cfg.mediaMaxMb) };
   }
   if (!file.local.is_downloading_completed) {
     if (!file.local.is_downloading_active) file = (await tg.startDownload(file.id)) || file;
@@ -4969,7 +5015,7 @@ let packStarting = cfg.emojiSet === 'apple';
 // (No login needed: the app gets it on its first launch, before login.)
 app.get('/api/v1/emoji/pack', async function (req, res) {
   res.set('Cache-Control', 'no-store');
-  const making = { error: 'making', message: 'The server is making the emoji pack.' };
+  const making = { error: 'making', message: tr('The server is making the emoji pack.') };
   if (packStarting) return res.status(503).json(making);
   // (Building takes a minute or more: answered at once, the app asks
   // again; a pack made before is served meanwhile.)
@@ -4978,7 +5024,7 @@ app.get('/api/v1/emoji/pack', async function (req, res) {
     return null;
   });
   const pack = packing ? emojiPack : await job;
-  if (!pack) return res.status(503).json(packing ? making : { error: 'pack', message: 'No emoji pack yet.' });
+  if (!pack) return res.status(503).json(packing ? making : { error: 'pack', message: tr('No emoji pack yet.') });
   // ?info=1: just which version there is (the app asks on launch).
   if (req.query.info) return res.json({ version: pack.version, count: pack.count, bytes: pack.bytes });
   res.set('X-Pack-Version', pack.version);

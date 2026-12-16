@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGStickers.h"
 #import "RGAccounts.h"
 #import "RGAPI.h"
@@ -187,7 +188,7 @@ static UIView *hostOf(UIView *v) {
 }
 
 static void say(NSString *message) {
-    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
 }
 
 // Lays items out in rows (stickers: as many 64 pt cells as fit; GIFs: 3
@@ -383,7 +384,7 @@ static int sharedTheme = -1;
 }
 
 - (void)placeholder {
-    self.rgSearch.placeholder = [self.rgTab isEqualToString:@"gifs"] ? @"Search GIFs" : @"Search stickers";
+    self.rgSearch.placeholder = [self.rgTab isEqualToString:@"gifs"] ? RGL(@"Search GIFs") : RGL(@"Search stickers");
 }
 
 - (void)opened {
@@ -586,7 +587,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     for (NSDictionary *set in sets) [ids addObject:str(set[@"id"])];
     [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't move it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         // (Both ways: the server's order, here and on Sticker Packs.)
         [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
     }];
@@ -646,7 +647,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         showingKept = YES;
     } else {
         self.rgShownList = nil;
-        [self showMessage:@"Loading..."];
+        [self showMessage:RGL(@"Loading...")];
     }
     __weak RGStickerPanel *weakSelf = self;
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
@@ -655,7 +656,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"sections"] isKindOfClass:[NSArray class]]) {
             if (showingKept) return;   // (the kept one stays)
             me.rgSections = nil;
-            [me showMessage:error ?: @"Couldn't load them."];
+            [me showMessage:error ?: RGL(@"Couldn't load them.")];
             return;
         }
         // GIF search results aren't kept (their ids last only a while).
@@ -720,7 +721,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
                 edit.frame = CGRectMake(width - 70, y, 64, 28);
                 edit.titleLabel.font = [UIFont boldSystemFontOfSize:13];
                 edit.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-                [edit setTitle:self.rgEditing ? @"Done" : @"Edit" forState:UIControlStateNormal];
+                [edit setTitle:self.rgEditing ? RGL(@"Done") : RGL(@"Edit") forState:UIControlStateNormal];
                 [edit setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
                 [edit addTarget:self action:@selector(editTapped) forControlEvents:UIControlEventTouchUpInside];
                 [self.rgGrid addSubview:edit];
@@ -746,7 +747,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         }
         y += 4;
     }
-    if (!any) { [self showMessage:self.rgEmpty.length ? self.rgEmpty : @"Nothing here."]; return; }
+    if (!any) { [self showMessage:self.rgEmpty.length ? self.rgEmpty : RGL(@"Nothing here.")]; return; }
     self.rgGrid.contentSize = CGSizeMake(width, y + 4);
     if (toTop) self.rgGrid.contentOffset = CGPointZero;
     [self loadFirst];
@@ -843,9 +844,9 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         if ([item[@"kind"] isEqual:@"gif"]) {
             self.rgHeldGif = item;
             UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-            if ([item[@"saved"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Remove from My GIFs"];
-            else [sheet addButtonWithTitle:@"Add to My GIFs"];
-            sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+            if ([item[@"saved"] boolValue]) sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Remove from My GIFs")];
+            else [sheet addButtonWithTitle:RGL(@"Add to My GIFs")];
+            sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
             [sheet showInView:hostOf(self)];
             return;
         }
@@ -957,12 +958,12 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         title.textAlignment = NSTextAlignmentCenter;
         title.font = [UIFont boldSystemFontOfSize:17];
         title.textColor = RGColor(0x000000, 0xe8eaed);
-        title.text = @"Loading...";
+        title.text = RGL(@"Loading...");
         [box addSubview:title];
         self.rgTitle = title;
         UIButton *x = [UIButton buttonWithType:UIButtonTypeCustom];
         x.frame = CGRectMake(0, 0, 44, 44);
-        x.accessibilityLabel = @"Close";
+        x.accessibilityLabel = RGL(@"Close");
         [x setTitle:@"✕" forState:UIControlStateNormal];
         x.titleLabel.font = [UIFont systemFontOfSize:20];
         [x setTitleColor:RGColor(0x8a96a3, 0x8b96a2) forState:UIControlStateNormal];
@@ -1000,9 +1001,9 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         RGStickerPack *me = weakSelf;
         if (!me) return;
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"items"] isKindOfClass:[NSArray class]]) {
-            me.rgTitle.text = @"Sticker pack";
+            me.rgTitle.text = RGL(@"Sticker pack");
             [me close];
-            say(error ?: @"This sticker pack isn't available.");
+            say(error ?: RGL(@"This sticker pack isn't available."));
             return;
         }
         me.rgPack = json;
@@ -1019,7 +1020,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     self.rgGrid.contentSize = CGSizeMake(self.rgGrid.bounds.size.width, y + 4);
     NSUInteger n = [p[@"items"] count];
     BOOL installed = [p[@"installed"] boolValue];
-    [self.rgToggle setTitle:[NSString stringWithFormat:@"%@ %lu Sticker%@", installed ? @"Remove" : @"Add", (unsigned long)n, n == 1 ? @"" : @"s"] forState:UIControlStateNormal];
+    [self.rgToggle setTitle:installed ? RGPlural(n, @"Remove %ld Sticker", @"Remove %ld Stickers") : RGPlural(n, @"Add %ld Sticker", @"Add %ld Stickers") forState:UIControlStateNormal];
     UIColor *c = installed ? RGColor(0xd9383a, 0xff6b6b) : RGColor(0x2a74c4, 0x8fc1f2);
     [self.rgToggle setTitleColor:c forState:UIControlStateNormal];
     [self.rgToggle setTitleColor:[c colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
@@ -1045,9 +1046,9 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     NSDictionary *item = self.rgItems[i];
     self.rgPicked = item;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    if (self.rgSend) [sheet addButtonWithTitle:@"Send Sticker"];
-    [sheet addButtonWithTitle:[item[@"fav"] boolValue] ? @"Remove from Favorites" : @"Add to Favorites"];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    if (self.rgSend) [sheet addButtonWithTitle:RGL(@"Send Sticker")];
+    [sheet addButtonWithTitle:[item[@"fav"] boolValue] ? RGL(@"Remove from Favorites") : RGL(@"Add to Favorites")];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     [sheet showInView:self];
 }
 
@@ -1056,7 +1057,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     self.rgPicked = nil;
     if (!item || index == sheet.cancelButtonIndex || index < 0) return;
     NSString *title = [sheet buttonTitleAtIndex:index];
-    if ([title isEqualToString:@"Send Sticker"]) {
+    if ([title isEqualToString:RGL(@"Send Sticker")]) {
         RGStickerSend send = self.rgSend;
         [self close];
         if (send) send(@{ @"sticker": item[@"file"], @"_item": item });

@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGStickerSetsViewController.h"
 #import "RGStickers.h"
 #import "RGDrag.h"
@@ -17,7 +18,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        self.title = @"Sticker Packs";
+        self.title = RGL(@"Sticker Packs");
         _rgSets = [NSMutableArray array];
     }
     return self;
@@ -40,7 +41,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     status.font = [UIFont systemFontOfSize:13];
     status.textColor = RGColor(0x8c8c8c, 0x8b96a2);
     status.backgroundColor = [UIColor clearColor];
-    status.text = @"Loading...";
+    status.text = RGL(@"Loading...");
     self.tableView.tableFooterView = status;
     self.rgStatus = status;
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
@@ -55,10 +56,10 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     [[RGAPI shared] get:@"/api/v1/stickers/tabs" done:^(NSInteger status, id json, NSString *error) {
         if (self.rgDrag.active) return;
         NSArray *sets = [json isKindOfClass:[NSDictionary class]] && [json[@"sets"] isKindOfClass:[NSArray class]] ? json[@"sets"] : nil;
-        if (!sets) { self.rgStatus.text = error ?: @"Couldn't load your packs."; return; }
+        if (!sets) { self.rgStatus.text = error ?: RGL(@"Couldn't load your packs."); return; }
         [self.rgSets removeAllObjects];
         for (NSDictionary *s in sets) if ([s isKindOfClass:[NSDictionary class]]) [self.rgSets addObject:s];
-        self.rgStatus.text = self.rgSets.count ? @"Hold a pack and drag it to move it." : @"No sticker packs yet.";
+        self.rgStatus.text = self.rgSets.count ? RGL(@"Hold a pack and drag it to move it.") : RGL(@"No sticker packs yet.");
         [self.tableView reloadData];
     }];
 }
@@ -93,7 +94,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     for (NSDictionary *s in self.rgSets) [ids addObject:str(s[@"id"])];
     [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't move it." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             [self load];
             return;
         }
@@ -119,7 +120,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     NSDictionary *s = self.rgSets[indexPath.row];
     cell.textLabel.text = str(s[@"title"]);
     NSInteger n = [s[@"count"] integerValue];
-    cell.detailTextLabel.text = n ? [NSString stringWithFormat:@"%ld sticker%@", (long)n, n == 1 ? @"" : @"s"] : @"";
+    cell.detailTextLabel.text = n ? RGPlural(n, @"%ld sticker", @"%ld stickers") : @"";
     NSString *cover = str(s[@"cover"]);
     CGSize size = CGSizeMake(40, 40);
     UIImage *pic = cover.length ? [RGImages cachedSticker:cover size:size] : nil;

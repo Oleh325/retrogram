@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGFolderViewController.h"
 #import "RGAPI.h"
 #import "RGFormat.h"
@@ -16,7 +17,7 @@
 
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
-        self.title = @"Folders";
+        self.title = RGL(@"Folders");
         _rgFolders = @[];
     }
     return self;
@@ -46,18 +47,18 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return section == 0 ? @"Folders sort your chats into tabs above the chat list. Hold a chat there to add it to one." : nil;
+    return section == 0 ? RGL(@"Folders sort your chats into tabs above the chat list. Hold a chat there to add it to one.") : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == 0) {
-        cell.textLabel.text = @"New Folder";
+        cell.textLabel.text = RGL(@"New Folder");
         cell.textLabel.textColor = RGColor(0x2481cc, 0x6fb0f0);
         return cell;
     }
     if (!self.rgFolders.count) {
-        cell.textLabel.text = self.rgLoaded ? @"No folders yet." : @"Loading...";
+        cell.textLabel.text = self.rgLoaded ? RGL(@"No folders yet.") : RGL(@"Loading...");
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -120,7 +121,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
         _rgPreset = chatId;
         _rgPicked = [NSMutableOrderedSet orderedSet];
         _rgChats = _rgShown = @[];
-        self.title = folderId ? @"Edit Folder" : @"New Folder";
+        self.title = folderId ? RGL(@"Edit Folder") : RGL(@"New Folder");
     }
     return self;
 }
@@ -141,11 +142,11 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Save"
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save")
         style:UIBarButtonItemStyleDone target:self action:@selector(save)];
-    self.rgName = [self field:@"Folder name"];
+    self.rgName = [self field:RGL(@"Folder name")];
     self.rgName.autocapitalizationType = UITextAutocapitalizationTypeWords;
-    self.rgSearch = [self field:@"Search chats"];
+    self.rgSearch = [self field:RGL(@"Search chats")];
     self.rgSearch.autocorrectionType = UITextAutocorrectionTypeNo;
     [self.rgSearch addTarget:self action:@selector(filter) forControlEvents:UIControlEventEditingChanged];
     UITableView *picker = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 300, kPickerH) style:UITableViewStylePlain];
@@ -216,9 +217,9 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (tableView == self.rgPicker) return nil;
-    if (section == kNameSection) return @"Name";
+    if (section == kNameSection) return RGL(@"Name");
     if (section == kSearchSection) {
-        return self.rgPicked.count ? [NSString stringWithFormat:@"Chats · %lu selected", (unsigned long)self.rgPicked.count] : @"Chats";
+        return self.rgPicked.count ? [NSString stringWithFormat:RGL(@"Chats · %lu selected"), (unsigned long)self.rgPicked.count] : RGL(@"Chats");
     }
     return nil;
 }
@@ -250,7 +251,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     }
     if (tableView == self.tableView && indexPath.section == kDeleteSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = @"Delete Folder";
+        cell.textLabel.text = RGL(@"Delete Folder");
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         return cell;
     }
@@ -258,8 +259,8 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.text = self.rgState == 0 ? @"Loading chats..." : self.rgState == 2 ? @"Couldn't load the chats. Tap to try again."
-            : @"No chats match.";
+        cell.textLabel.text = self.rgState == 0 ? RGL(@"Loading chats...") : self.rgState == 2 ? RGL(@"Couldn't load the chats. Tap to try again.")
+            : RGL(@"No chats match.");
         cell.selectionStyle = self.rgState == 2 ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
         return cell;
     }
@@ -297,8 +298,8 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     }
     if (tableView == self.tableView) {
         [self.view endEditing:YES];
-        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Delete this folder? Its chats stay in your chat list."
-            delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:@"Delete Folder" otherButtonTitles:nil];
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Delete this folder? Its chats stay in your chat list.")
+            delegate:self cancelButtonTitle:RGL(@"Cancel") destructiveButtonTitle:RGL(@"Delete Folder") otherButtonTitles:nil];
         [sheet showInView:self.view.window];
         return;
     }
@@ -330,7 +331,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
         [spin startAnimating];
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:spin];
     } else {
-        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Save"
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save")
             style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     }
 }
@@ -338,9 +339,9 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
 - (void)save {
     if (self.rgSaving) return;
     NSString *name = [self.rgName.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    NSString *problem = !name.length ? @"Enter a folder name." : !self.rgPicked.count ? @"Choose at least one chat." : nil;
+    NSString *problem = !name.length ? RGL(@"Enter a folder name.") : !self.rgPicked.count ? RGL(@"Choose at least one chat.") : nil;
     if (problem) {
-        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         return;
     }
     [self.view endEditing:YES];
@@ -351,7 +352,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     [[RGAPI shared] post:@"/api/v1/folders/save" fields:fields done:^(NSInteger status, id json, NSString *error) {
         [self busy:NO];
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:@"Not saved" message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:RGL(@"Not saved") message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [self.navigationController popViewControllerAnimated:YES];
@@ -365,7 +366,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     [[RGAPI shared] post:path fields:@{} done:^(NSInteger status, id json, NSString *error) {
         [self busy:NO];
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [self.navigationController popViewControllerAnimated:YES];

@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGSidebar.h"
 #import "RGEmojiLabel.h"
 #import <QuartzCore/QuartzCore.h>
@@ -277,7 +278,7 @@ static const CGFloat kWidth = 260;
         self.rgAccounts = keys;
         [self showUnread];
         if ([RGAccounts canAdd]) {
-            UIButton *add = [self item:@"Add Account" y:y];
+            UIButton *add = [self item:RGL(@"Add Account") y:y];
             [add setImage:[RGSidebar menuIcon:@"add" color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
             [add addTarget:self action:@selector(addAccount) forControlEvents:UIControlEventTouchUpInside];
             y += 48;
@@ -287,11 +288,11 @@ static const CGFloat kWidth = 260;
 
         // The website's menu items (0.6.2).
         // 0.7.5: Folders, and Archived Chats while its row is hidden.
-        NSMutableArray *items = [@[@[@"New Group", @"newGroup", @"group"], @[@"New Channel", @"newChannel", @"channel"],
-                                   @[@"Folders", @"openFolders", @"folders"]] mutableCopy];
-        if ([RGChatListViewController archiveHidden]) [items addObject:@[@"Archived Chats", @"openArchive", @"archive"]];
-        [items addObject:@[@"Clear Cache", @"openStorage", @"trash"]];
-        [items addObject:@[@"Settings", @"openSettings", @"settings"]];
+        NSMutableArray *items = [@[@[RGL(@"New Group"), @"newGroup", @"group"], @[RGL(@"New Channel"), @"newChannel", @"channel"],
+                                   @[RGL(@"Folders"), @"openFolders", @"folders"]] mutableCopy];
+        if ([RGChatListViewController archiveHidden]) [items addObject:@[RGL(@"Archived Chats"), @"openArchive", @"archive"]];
+        [items addObject:@[RGL(@"Clear Cache"), @"openStorage", @"trash"]];
+        [items addObject:@[RGL(@"Settings"), @"openSettings", @"settings"]];
         for (NSArray *item in items) {
             UIButton *b = [self item:item[0] y:y];
             [b setImage:[RGSidebar menuIcon:item[2] color:[UIColor colorWithWhite:1 alpha:0.75]] forState:UIControlStateNormal];
@@ -307,7 +308,7 @@ static const CGFloat kWidth = 260;
         logout.contentEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
         logout.titleLabel.font = [UIFont boldSystemFontOfSize:16];
         logout.titleLabel.shadowOffset = CGSizeMake(0, -1);
-        [logout setTitle:@"Log out" forState:UIControlStateNormal];
+        [logout setTitle:RGL(@"Log out") forState:UIControlStateNormal];
         [logout setImage:[RGSidebar menuIcon:@"logout" color:[RGFormat hex:0xff8a8a]] forState:UIControlStateNormal];
         logout.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, -14);
         [logout setTitleColor:[RGFormat hex:0xff8a8a] forState:UIControlStateNormal];
@@ -469,8 +470,8 @@ static const CGFloat kWidth = 260;
 }
 
 - (void)askLogOut {
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Log out? Your session will be deleted from this server."
-        delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:@"Log Out" otherButtonTitles:nil];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Log out? Your session will be deleted from this server.")
+        delegate:self cancelButtonTitle:RGL(@"Cancel") destructiveButtonTitle:RGL(@"Log Out") otherButtonTitles:nil];
     [sheet showInView:self.window];
 }
 
@@ -478,7 +479,7 @@ static const CGFloat kWidth = 260;
     if (index != sheet.destructiveButtonIndex) return;
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         if (error && status != 403) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [self removeFromSuperview];

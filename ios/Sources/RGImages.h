@@ -35,6 +35,8 @@ extern NSString * const RGEmojiPackChanged;
 // The Clear Cache page: bytes on disk { images, stickers } (any thread),
 // and deleting either (memory is cleared too).
 + (NSDictionary *)usage;
++ (NSString *)folder;      // (1.14.0: for the cache limits)
++ (BOOL)isEmojiFile:(NSString *)name;
 + (void)clearImages:(BOOL)images stickers:(BOOL)stickers;
 
 // Is it being fetched from the server now (or waiting to be)?

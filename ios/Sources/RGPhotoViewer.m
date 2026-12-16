@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGPhotoViewer.h"
 #import "RGLoader.h"
 #import "RGImages.h"
@@ -353,7 +354,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 - (void)showCounter {
     NSDictionary *item = self.rgIndex < (NSInteger)self.rgItems.count ? self.rgItems[self.rgIndex] : nil;
     NSNumber *pos = [item[@"pos"] isKindOfClass:[NSNumber class]] ? item[@"pos"] : nil;
-    self.rgCounter.text = pos && self.rgTotal ? [NSString stringWithFormat:@"%@ of %ld", pos, (long)self.rgTotal] : @"";
+    self.rgCounter.text = pos && self.rgTotal ? [NSString stringWithFormat:RGL(@"%@ of %ld"), pos, (long)self.rgTotal] : @"";
     self.rgInfo.text = [item[@"info"] isKindOfClass:[NSString class]] ? item[@"info"] : @"";
     BOOL counter = self.rgCounter.text.length > 0, info = self.rgInfo.text.length > 0;
     self.rgTopBar.hidden = !counter && !info;

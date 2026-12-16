@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
 #import <CoreText/CoreText.h>
@@ -78,8 +79,8 @@ static NSInteger commentsOf(NSDictionary *m) {
     return [m[@"comments"] isKindOfClass:[NSNumber class]] ? [m[@"comments"] integerValue] : -1;
 }
 static NSString *commentsText(NSInteger n) {
-    if (n <= 0) return @"Leave a comment";
-    return n == 1 ? @"1 comment" : [NSString stringWithFormat:@"%ld comments", (long)n];
+    if (n <= 0) return RGL(@"Leave a comment");
+    return RGPlural(n, @"%ld comment", @"%ld comments");
 }
 // 0.8.1: what shows as a row in the bubble (voice, music, a file; a video
 // or GIF without any preview picture too), or nil.
@@ -320,7 +321,7 @@ static CGFloat headWidth(NSDictionary *row, NSDictionary *m, CGFloat inner) {
     CGFloat w = 0;
     if ([row[@"name"] boolValue]) w = ceilf(widthOf(m[@"sender"], nameFont()));
     NSString *fwd = fwdOf(m);
-    if (fwd) w = MAX(w, ceilf(widthOf(@"Forwarded from ", fwdFont()) + widthOf(fwd, nameFont())));
+    if (fwd) w = MAX(w, ceilf(widthOf(RGL(@"Forwarded from "), fwdFont()) + widthOf(fwd, nameFont())));
     return MIN(inner, w);
 }
 
@@ -1090,7 +1091,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         RGMessageCell *me = weakSelf;
         if (!me || ![me.rgStickerURL isEqualToString:still]) return;
         if (image) { me.rgSticker.image = image; animate(); }
-        else me.rgStickerAlt.text = [st[@"emoji"] length] ? st[@"emoji"] : @"Sticker";
+        else me.rgStickerAlt.text = [st[@"emoji"] length] ? st[@"emoji"] : RGL(@"Sticker");
     }];
 }
 
@@ -1404,9 +1405,12 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     self.rgFwd.hidden = !fwd || !row[@"fwdFrame"];
     if (!self.rgFwd.hidden) {
         UIColor *color = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
-        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:[@"Forwarded from " stringByAppendingString:fwd]
+        // (The name starts where the language's words end: never a fixed
+        // length, Japanese's is shorter than English's.)
+        NSString *head = RGL(@"Forwarded from ");
+        NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:[head stringByAppendingString:fwd]
             attributes:@{ NSFontAttributeName: fwdFont(), NSForegroundColorAttributeName: color }];
-        [a addAttribute:NSFontAttributeName value:nameFont() range:NSMakeRange(15, fwd.length)];
+        [a addAttribute:NSFontAttributeName value:nameFont() range:NSMakeRange(head.length, fwd.length)];
         self.rgFwd.attributedText = a;
         self.rgFwd.frame = [row[@"fwdFrame"] CGRectValue];
         // The name is tappable (as wide as it is); with no id (hidden by
@@ -1414,7 +1418,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         // nothing rather than opening the menu.
         {
             CGRect ff = self.rgFwd.frame;
-            CGFloat lead = ceilf(widthOf(@"Forwarded from ", fwdFont()));
+            CGFloat lead = ceilf(widthOf(RGL(@"Forwarded from "), fwdFont()));
             CGFloat w = MIN(ff.size.width - lead, ceilf(widthOf(fwd, nameFont())) + 6);
             self.rgFwdTap.frame = CGRectInset(CGRectMake(ff.origin.x + lead, ff.origin.y, MAX(w, 0), ff.size.height), -4, -4);
             self.rgFwdTap.hidden = NO;

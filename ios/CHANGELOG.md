@@ -3,6 +3,23 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.14.0
+
+Languages, country codes, cache limits. (Needs server 1.14.0.)
+
+- Retrogram in Ukrainian, Polish, German, French, Spanish, Norwegian and
+  Japanese (Settings > Appearance > Language; Automatic follows the
+  phone), including what comes from the server: last seen and typing,
+  previews, service messages, member counts and error messages. Words
+  Telegram's apps have use Telegram's official translations.
+- Unread chats first (Settings > Chat List): pinned chats stay on top.
+- The login screen has a country picker (flags, search by name or code);
+  the code is filled in from the phone's region and follows what's typed.
+- Clear Cache: Keep Media (forever / a month / a week / 3 days) and a
+  Maximum Size; the oldest go first, also in the background.
+- Folder and archive lists are kept on the phone, so a folder tab shows
+  its chats at once.
+
 ## 1.13.2
 
 Login, chat picking and fixes. (Needs server 1.13.2.)

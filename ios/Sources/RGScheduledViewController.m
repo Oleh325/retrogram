@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGScheduledViewController.h"
 #import "RGChatViewController.h"
 #import "RGMessageCell.h"
@@ -28,7 +29,7 @@ extern UIColor *RGChatBackground(void);
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _rgChatId = chatId;
         _rgRows = @[];
-        self.title = @"Scheduled";
+        self.title = RGL(@"Scheduled");
     }
     return self;
 }
@@ -41,7 +42,7 @@ extern UIColor *RGChatBackground(void);
     if ((self = [self initWithChat:chatId])) {
         _rgPinnedList = YES;
         _rgPinsThread = [thread hasPrefix:@"topic="] ? [thread copy] : nil;
-        self.title = @"Pinned";
+        self.title = RGL(@"Pinned");
     }
     return self;
 }
@@ -68,7 +69,7 @@ extern UIColor *RGChatBackground(void);
         if (!me) return;
         NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
         if (!list) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't load them." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't load them.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         [me show:list];
@@ -136,13 +137,13 @@ extern UIColor *RGChatBackground(void);
     self.rgSheetIds = ids;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     if (self.rgPinnedList) {
-        [sheet addButtonWithTitle:@"Go to Message"];
-        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Unpin"];
+        [sheet addButtonWithTitle:RGL(@"Go to Message")];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Unpin")];
     } else {
-        [sheet addButtonWithTitle:@"Send Now"];
-        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:@"Delete"];
+        [sheet addButtonWithTitle:RGL(@"Send Now")];
+        sheet.destructiveButtonIndex = [sheet addButtonWithTitle:RGL(@"Delete")];
     }
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     [sheet showInView:self.view];
 }
 
@@ -151,14 +152,14 @@ extern UIColor *RGChatBackground(void);
     self.rgSheetIds = nil;
     if (index < 0 || index == sheet.cancelButtonIndex || !ids.count) return;
     NSString *title = [sheet buttonTitleAtIndex:index];
-    if ([title isEqualToString:@"Go to Message"]) {
+    if ([title isEqualToString:RGL(@"Go to Message")]) {
         void (^go)(long long) = self.onGoTo;
         [self.navigationController popViewControllerAnimated:YES];
         if (go) go([ids.firstObject longLongValue]);
-    } else if ([title isEqualToString:@"Unpin"]) {
+    } else if ([title isEqualToString:RGL(@"Unpin")]) {
         [self unpin:[ids.firstObject longLongValue]];
     } else {
-        [self act:[title isEqualToString:@"Send Now"] ? @"send" : @"delete" ids:ids];
+        [self act:[title isEqualToString:RGL(@"Send Now")] ? @"send" : @"delete" ids:ids];
     }
 }
 
@@ -170,7 +171,7 @@ extern UIColor *RGChatBackground(void);
         RGScheduledViewController *me = weakSelf;
         if (!me) return;
         me.rgBusy = NO;
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         [me load];
     }];
 }
@@ -185,7 +186,7 @@ extern UIColor *RGChatBackground(void);
         if (!me) return;
         me.rgBusy = NO;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Try again." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
         }
         [me load];
     }];

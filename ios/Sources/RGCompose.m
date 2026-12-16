@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGCompose.h"
 #import "RGTheme.h"
 
@@ -45,21 +46,21 @@ static BOOL isFormatAction(SEL a) {
 
 static NSArray *formatItem(void) {
     static NSArray *items;
-    if (!items) items = @[[[UIMenuItem alloc] initWithTitle:@"Format" action:@selector(rgFormat:)]];
+    if (!items) items = @[[[UIMenuItem alloc] initWithTitle:RGL(@"Format") action:@selector(rgFormat:)]];
     return items;
 }
 
 static NSArray *formatItems(void) {
     static NSArray *items;
     if (!items) items = @[
-        [[UIMenuItem alloc] initWithTitle:@"Bold" action:@selector(rgBold:)],
-        [[UIMenuItem alloc] initWithTitle:@"Italic" action:@selector(rgItalic:)],
-        [[UIMenuItem alloc] initWithTitle:@"Underline" action:@selector(rgUnderline:)],
-        [[UIMenuItem alloc] initWithTitle:@"Strikethrough" action:@selector(rgStrike:)],
-        [[UIMenuItem alloc] initWithTitle:@"Spoiler" action:@selector(rgSpoiler:)],
-        [[UIMenuItem alloc] initWithTitle:@"Monospace" action:@selector(rgMono:)],
-        [[UIMenuItem alloc] initWithTitle:@"Create Link..." action:@selector(rgLink:)],
-        [[UIMenuItem alloc] initWithTitle:@"Regular" action:@selector(rgPlain:)]];
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Bold") action:@selector(rgBold:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Italic") action:@selector(rgItalic:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Underline") action:@selector(rgUnderline:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Strikethrough") action:@selector(rgStrike:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Spoiler") action:@selector(rgSpoiler:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Monospace") action:@selector(rgMono:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Create Link...") action:@selector(rgLink:)],
+        [[UIMenuItem alloc] initWithTitle:RGL(@"Regular") action:@selector(rgPlain:)]];
     return items;
 }
 
@@ -482,8 +483,8 @@ static UIImage *fieldImage(void) {
         NSInteger o = [e[@"o"] integerValue];
         if ([e[@"t"] isEqual:@"link"] && o <= (NSInteger)r.location && o + [e[@"l"] integerValue] > (NSInteger)r.location) url = e[@"u"];
     }
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Create Link" message:[self.text substringWithRange:r] delegate:self
-        cancelButtonTitle:@"Cancel" otherButtonTitles:@"Done", nil];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:RGL(@"Create Link") message:[self.text substringWithRange:r] delegate:self
+        cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Done"), nil];
     alert.alertViewStyle = UIAlertViewStylePlainTextInput;
     UITextField *field = [alert textFieldAtIndex:0];
     field.placeholder = @"https://";

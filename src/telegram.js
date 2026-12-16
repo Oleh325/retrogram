@@ -16,6 +16,7 @@ const path = require('node:path');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
 const { lastSeenLabel } = require('./views/time');
+const { t: tr, tp } = require('./lang');
 // Telegram's usual free reactions, for a chat allowing all of them while
 // Telegram's own list is slow to come (1.10.4).
 const USUAL_REACTIONS = ['👍', '👎', '❤', '🔥', '🥰', '👏', '😁', '🤔', '🤯', '😱', '🤬', '😢', '🎉', '🤩', '🤮', '💩', '🙏', '👌', '🕊', '🤡',
@@ -134,7 +135,7 @@ function create(cfg, dir) {
     const now = Date.now();
     while (sendTimes.length && now - sendTimes[0] > 60000) sendTimes.shift();
     if (sendTimes.length >= SENDS_PER_MINUTE) {
-      throw new UserError('You are sending messages too fast. Wait a minute.');
+      throw new UserError(tr('You are sending messages too fast. Wait a minute.'));
     }
     sendTimes.push(now);
   }
@@ -151,13 +152,13 @@ function create(cfg, dir) {
   function limit(times, windowMs, max, message) {
     const now = Date.now();
     while (times.length && now - times[0] > windowMs) times.shift();
-    if (times.length >= max) throw new UserError(message);
+    if (times.length >= max) throw new UserError(tr(message));
     times.push(now);
   }
 
   function checkLength(text) {
     if (text.length > MAX_MESSAGE_LENGTH) {
-      throw new UserError('That message is too long (at most ' + MAX_MESSAGE_LENGTH + ' characters).');
+      throw new UserError(tr('That message is too long (at most %ld characters).', MAX_MESSAGE_LENGTH));
     }
   }
 
@@ -389,7 +390,8 @@ function create(cfg, dir) {
       case 'updateUser': {
         const name = [u.user.first_name, u.user.last_name].filter(Boolean).join(' ');
         users.set(u.user.id, {
-          name: name || 'Deleted account',
+          // (1.14.0: worded when read, in the asking app's language.)
+          get name() { return name || tr('Deleted account'); },
           username: u.user.usernames && u.user.usernames.active_usernames.length ? u.user.usernames.active_usernames[0] : '',
           first: u.user.first_name || '',
           last: u.user.last_name || '',
@@ -731,10 +733,7 @@ function create(cfg, dir) {
     });
   }
 
-  function plural(n, word) {
-    return n + ' ' + word + (n === 1 ? '' : 's');
-  }
-
+  // (1.14.0: English keys; chatSubtitle words them through tr().)
   function actionLabel(action) {
     switch (action) {
       case 'chatActionRecordingVoiceNote': return 'recording a voice message';
@@ -747,23 +746,27 @@ function create(cfg, dir) {
     }
   }
 
+  function members(n, channel) {
+    return channel ? tp(n, '%ld subscriber', '%ld subscribers') : tp(n, '%ld member', '%ld members');
+  }
+
   // A user's status as Telegram apps show it ("online", "last seen ...").
   function statusText(status) {
     if (!status) return '';
     switch (status._) {
-      case 'userStatusOnline': return 'online';
-      case 'userStatusRecently': return 'last seen recently';
-      case 'userStatusLastWeek': return 'last seen within a week';
-      case 'userStatusLastMonth': return 'last seen within a month';
+      case 'userStatusOnline': return tr('online');
+      case 'userStatusRecently': return tr('last seen recently');
+      case 'userStatusLastWeek': return tr('last seen within a week');
+      case 'userStatusLastMonth': return tr('last seen within a month');
       case 'userStatusOffline': {
         const when = new Date(status.was_online * 1000);
         const mins = Math.floor((Date.now() - when.getTime()) / 60000);
-        if (mins < 1) return 'last seen just now';
-        if (mins < 60) return 'last seen ' + plural(mins, 'minute') + ' ago';
+        if (mins < 1) return tr('last seen just now');
+        if (mins < 60) return tp(mins, 'last seen %ld minute ago', 'last seen %ld minutes ago');
         // (In the visitor's time zone: views/time.js.)
         return lastSeenLabel(status.was_online);
       }
-      default: return 'last seen a long time ago';
+      default: return tr('last seen a long time ago');
     }
   }
 
@@ -1112,6 +1115,14 @@ function create(cfg, dir) {
       return authState;
     },
 
+    // Telegram's countries (1.14.0, for the app's login): [{ iso, name,
+    // flag, codes }], hidden ones left out.
+    async countries() {
+      const r = await client.invoke({ _: 'getCountries' });
+      return (r.countries || []).filter(function (c) { return !c.is_hidden && c.calling_codes && c.calling_codes.length; })
+        .map(function (c) { return { iso: c.country_code, name: c.english_name || c.name, flag: c.flag_emoji || '', codes: c.calling_codes }; });
+    },
+
     // Seconds until the code may be sent again (Telegram's timeout).
     resendIn() {
       const info = authState._ === 'authorizationStateWaitCode' && authState.code_info;
@@ -1266,9 +1277,9 @@ function create(cfg, dir) {
     // 1.10.7: adds people offered by memberCandidates (never others) to
     // a group. { added, failed } (failed: privacy settings, already in...).
     async addMembers(chat, userIds) {
-      if (!this.canAddMembers(chat)) throw new UserError('You can\u2019t add members here.');
+      if (!this.canAddMembers(chat)) throw new UserError(tr('You can\u2019t add members here.'));
       const ids = userIds.filter(function (id) { return offeredMembers.has(id); }).slice(0, 50);
-      if (!ids.length) throw new UserError('Pick the people to add.');
+      if (!ids.length) throw new UserError(tr('Pick the people to add.'));
       countAction();
       let failed = 0;
       if ((chat.type || {})._ === 'chatTypeSupergroup') {
@@ -1311,7 +1322,7 @@ function create(cfg, dir) {
       const r = await client.invoke({ _: 'getMessageViewers', chat_id: chatId, message_id: messageId });
       return (r.viewers || []).map(function (v) {
         const u = users.get(v.user_id) || {};
-        return { id: v.user_id, name: u.name || 'Deleted Account', accent: u.accent, photo: u.photo, date: v.view_date };
+        return { id: v.user_id, name: u.name || tr('Deleted account'), accent: u.accent, photo: u.photo, date: v.view_date };
       }).sort(function (a, b) { return b.date - a.date; });
     },
 
@@ -1483,7 +1494,7 @@ function create(cfg, dir) {
       if (!s) return '';
       if (s._ === 'messageSenderUser') {
         const u = users.get(s.user_id);
-        return u ? u.name : 'Unknown';
+        return u ? u.name : tr('Unknown');
       }
       const c = chats.get(s.chat_id);
       return c ? c.title : '';
@@ -1619,9 +1630,9 @@ function create(cfg, dir) {
       const t = chat.type || {};
       if (t._ === 'chatTypePrivate') {
         const u = users.get(t.user_id);
-        return u && u.deleted ? { text: 'This account is deleted.', join: false } : null;
+        return u && u.deleted ? { text: tr('This account is deleted.'), join: false } : null;
       }
-      if (t._ === 'chatTypeSecret') return { text: 'Secret chats aren\'t supported.', join: false };
+      if (t._ === 'chatTypeSecret') return { text: tr('Secret chats aren\'t supported.'), join: false };
       const status = memberStatus(chat);
       if (!status) return null;
       const isChannel = t._ === 'chatTypeSupergroup' && t.is_channel;
@@ -1632,22 +1643,22 @@ function create(cfg, dir) {
         case 'chatMemberStatusAdministrator':
           return !isChannel || (status.rights && status.rights.can_post_messages)
             ? null
-            : { text: 'Only admins with posting rights can post here.', join: false, mute: true };
+            : { text: tr('Only admins with posting rights can post here.'), join: false, mute: true };
         case 'chatMemberStatusMember':
           // In a channel you only read, the bar offers Mute/Unmute (like Telegram).
-          if (isChannel) return { text: 'Only the channel\'s admins can post here.', join: false, mute: true };
-          return membersMayWrite ? null : { text: 'Only admins can write in this group.', join: false };
+          if (isChannel) return { text: tr('Only the channel\'s admins can post here.'), join: false, mute: true };
+          return membersMayWrite ? null : { text: tr('Only admins can write in this group.'), join: false };
         case 'chatMemberStatusRestricted':
-          if (!status.is_member) return { text: isChannel ? 'You\'re not subscribed to this channel.' : 'You\'re not a member of this group.', join: true };
+          if (!status.is_member) return { text: isChannel ? tr('You\'re not subscribed to this channel.') : tr('You\'re not a member of this group.'), join: true };
           return status.permissions && status.permissions.can_send_basic_messages
             ? null
-            : { text: 'You can\'t write in this group.', join: false };
+            : { text: tr('You can\'t write in this group.'), join: false };
         case 'chatMemberStatusLeft':
-          return { text: isChannel ? 'You\'re not subscribed to this channel.' : 'You\'re not a member of this group.', join: true };
+          return { text: isChannel ? tr('You\'re not subscribed to this channel.') : tr('You\'re not a member of this group.'), join: true };
         case 'chatMemberStatusBanned':
-          return { text: isChannel ? 'You were banned from this channel.' : 'You were removed from this group.', join: false };
+          return { text: isChannel ? tr('You were banned from this channel.') : tr('You were removed from this group.'), join: false };
         default:
-          return { text: 'You can\'t send messages here.', join: false };
+          return { text: tr('You can\'t send messages here.'), join: false };
       }
     },
 
@@ -1823,7 +1834,7 @@ function create(cfg, dir) {
           const id = m.member_id.user_id;
           const u = users.get(id) || {};
           const st = m.status ? m.status._ : '';
-          return { id: id, name: u.name || 'Unknown', accent: u.accent, photo: u.photo || null,
+          return { id: id, name: u.name || tr('Unknown'), accent: u.accent, photo: u.photo || null,
             status: id === myId ? 'you' : statusText(u.status),
             role: st === 'chatMemberStatusCreator' ? 'owner' : st === 'chatMemberStatusAdministrator' ? 'admin' : '' };
         });
@@ -1980,7 +1991,7 @@ function create(cfg, dir) {
       const status = memberStatus(chat);
       const manages = status && (status._ === 'chatMemberStatusCreator' ||
         (status._ === 'chatMemberStatusAdministrator' && status.rights && status.rights.can_manage_topics));
-      return manages ? null : { text: 'This topic is closed.', join: false };
+      return manages ? null : { text: tr('This topic is closed.'), join: false };
     },
 
     // A channel post's comments: { chatId (the discussion group), root (the
@@ -2022,7 +2033,7 @@ function create(cfg, dir) {
       if (status && status._ === 'chatMemberStatusLeft' && sg && !sg.joinToSend) return null;
       if (!status && sg && !sg.joinToSend) return null;
       const block = this.postBlock(chat);
-      return block && block.join ? { text: 'Join the discussion group to comment.', join: true } : block;
+      return block && block.join ? { text: tr('Join the discussion group to comment.'), join: true } : block;
     },
 
     // Can we send (or forward) messages into this chat? Like postBlock, but
@@ -2399,7 +2410,7 @@ function create(cfg, dir) {
     },
 
     async setPackInstalled(setId, on) {
-      if (!/^\d{1,20}$/.test(String(setId))) throw new UserError('Unknown sticker pack.');
+      if (!/^\d{1,20}$/.test(String(setId))) throw new UserError(tr('Unknown sticker pack.'));
       countAction();
       await client.invoke({ _: 'changeStickerSet', set_id: String(setId), is_installed: !!on, is_archived: false });
     },
@@ -2438,14 +2449,14 @@ function create(cfg, dir) {
     // was shown (offered), like sending.
     async setFavorite(fileId, on) {
       const o = offered.get(Number(fileId));
-      if (!o || o.kind !== 'sticker') throw new UserError('That sticker isn\'t available any more.');
+      if (!o || o.kind !== 'sticker') throw new UserError(tr('That sticker isn\'t available any more.'));
       countAction();
       await client.invoke({ _: on ? 'addFavoriteSticker' : 'removeFavoriteSticker', sticker: { _: 'inputFileId', id: Number(fileId) } });
     },
 
     async setGifSaved(fileId, on) {
       const o = offered.get(Number(fileId));
-      if (!o || o.kind !== 'gif') throw new UserError('That GIF isn\'t available any more.');
+      if (!o || o.kind !== 'gif') throw new UserError(tr('That GIF isn\'t available any more.'));
       countAction();
       await client.invoke({ _: on ? 'addSavedAnimation' : 'removeSavedAnimation', animation: { _: 'inputFileId', id: Number(fileId) } });
     },
@@ -2467,7 +2478,7 @@ function create(cfg, dir) {
         const name = opt && opt.value ? opt.value : 'gif';
         const bot = await client.invoke({ _: 'searchPublicChat', username: name });
         gifBotId = bot.type && bot.type.user_id;
-        if (!gifBotId) throw new UserError('GIF search isn\'t available.');
+        if (!gifBotId) throw new UserError(tr('GIF search isn\'t available.'));
       }
       const r = await client.invoke({
         _: 'getInlineQueryResults', bot_user_id: gifBotId, chat_id: chatId || 0,
@@ -2495,7 +2506,7 @@ function create(cfg, dir) {
         const m = /^(\d{1,20}):(.{1,64})$/.exec(String(pick.inline));
         const results = m ? inlineQueries.get(m[1]) : null;
         const animation = results ? results.get(m[2]) : null;
-        if (!animation) throw new UserError('That GIF isn\'t available any more. Search again.');
+        if (!animation) throw new UserError(tr('That GIF isn\'t available any more. Search again.'));
         countSend();
         const pending = await client.invoke(Object.assign({
           _: 'sendInlineQueryResultMessage', query_id: m[1], result_id: m[2], hide_via_bot: true
@@ -2505,7 +2516,7 @@ function create(cfg, dir) {
         return;
       }
       const o = offered.get(Number(pick.file));
-      if (!o || o.kind !== (pick.gif ? 'gif' : 'sticker')) throw new UserError('That one isn\'t available any more. Open the stickers again.');
+      if (!o || o.kind !== (pick.gif ? 'gif' : 'sticker')) throw new UserError(tr('That one isn\'t available any more. Open the stickers again.'));
       countSend();
       if (o.kind === 'sticker') {
         const st = o.item;
@@ -2539,13 +2550,13 @@ function create(cfg, dir) {
 
     // (apart, 1.12.0: files one message each instead of a group.)
     async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format, apart) {
-      if (!items.length || items.length > 10) throw new UserError('Send 1 to 10 photos or videos at a time.');
+      if (!items.length || items.length > 10) throw new UserError(tr('Send 1 to 10 photos or videos at a time.'));
       // (An album is all files or no files: Telegram's rule.)
       if (items.length > 1 && items.some(function (it) { return it.kind === 'file'; }) && !items.every(function (it) { return it.kind === 'file'; }))
-        throw new UserError('Send files and photos separately.');
+        throw new UserError(tr('Send files and photos separately.'));
       if (items.length > 1 && items.some(function (it) { return it.kind === 'voice' || it.kind === 'note'; }))
-        throw new UserError('Send a recording on its own.');
-      if (caption && caption.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
+        throw new UserError(tr('Send a recording on its own.'));
+      if (caption && caption.length > CAPTION_MAX) throw new UserError(tr('A caption can be at most %ld characters.', CAPTION_MAX));
       countSend();
       const contents = items.map(function (it, i) {
         return inputContent(it, i === 0 && caption ? withMentions(caption, mentions, format) : undefined);
@@ -2618,13 +2629,13 @@ function create(cfg, dir) {
     async editText(chatId, messageId, text, format) {
       const m = await this.getMessage(chatId, messageId);
       if (m && m.content._ !== 'messageText' && m.content.caption !== undefined) {
-        if (text.length > CAPTION_MAX) throw new UserError('A caption can be at most ' + CAPTION_MAX + ' characters.');
+        if (text.length > CAPTION_MAX) throw new UserError(tr('A caption can be at most %ld characters.', CAPTION_MAX));
         countAction();
         await client.invoke({ _: 'editMessageCaption', chat_id: chatId, message_id: messageId,
           caption: text ? withMentions(text, [], format) : { _: 'formattedText', text: '', entities: [] } });
         return;
       }
-      if (!text) throw new UserError('Type a message first.');
+      if (!text) throw new UserError(tr('Type a message first.'));
       countAction();
       checkLength(text);
       await client.invoke({
@@ -2642,10 +2653,10 @@ function create(cfg, dir) {
     // keeping its caption (and spoiler, unless the new one says).
     async editMedia(chatId, messageId, item) {
       const m = await this.getMessage(chatId, messageId);
-      if (!m) throw new UserError('That message is gone.');
-      if (item.kind !== 'photo' && item.kind !== 'video') throw new UserError('Only photos and videos can be swapped in.');
+      if (!m) throw new UserError(tr('That message is gone.'));
+      if (item.kind !== 'photo' && item.kind !== 'video') throw new UserError(tr('Only photos and videos can be swapped in.'));
       const kind = m.content._;
-      if (kind !== 'messagePhoto' && kind !== 'messageVideo') throw new UserError('Only a photo or a video can be swapped.');
+      if (kind !== 'messagePhoto' && kind !== 'messageVideo') throw new UserError(tr('Only a photo or a video can be swapped.'));
       countAction();
       const content = inputContent(Object.assign({}, item, { spoiler: item.spoiler || !!m.content.has_spoiler }), m.content.caption);
       await client.invoke({ _: 'editMessageMedia', chat_id: chatId, message_id: messageId, input_message_content: content });
@@ -2723,7 +2734,7 @@ function create(cfg, dir) {
     async addPollOption(chatId, messageId, text) {
       countAction();
       text = String(text || '').trim();
-      if (!text || text.length > 100) throw new UserError('An option is 1 to 100 characters.');
+      if (!text || text.length > 100) throw new UserError(tr('An option is 1 to 100 characters.'));
       await client.invoke({ _: 'addPollOption', chat_id: chatId, message_id: messageId,
         option: { _: 'inputPollOption', text: { _: 'formattedText', text: text, entities: [] } } });
     },
@@ -2987,11 +2998,11 @@ function create(cfg, dir) {
       const m = await this.getMessage(chatId, messageId);
       const k = m && m.reply_markup;
       const b = k && k._ === 'replyMarkupInlineKeyboard' && k.rows[row] && k.rows[row][col];
-      if (!b) throw new Error('This button is gone.');
+      if (!b) throw new Error(tr('This button is gone.'));
       const type = b.type || {};
       if (type._ === 'inlineKeyboardButtonTypeUrl') return { url: type.url };
       if (type._ === 'inlineKeyboardButtonTypeCopyText') return { text: (type.text || '').slice(0, 500) };
-      if (type._ !== 'inlineKeyboardButtonTypeCallback') throw new Error('Retrogram can\u2019t do what this button does yet.');
+      if (type._ !== 'inlineKeyboardButtonTypeCallback') throw new Error(tr('Retrogram can\u2019t do what this button does yet.'));
       countAction();
       const a = await client.invoke({ _: 'getCallbackQueryAnswer', chat_id: chatId, message_id: messageId,
         payload: { _: 'callbackQueryPayloadData', data: type.data } });
@@ -3068,7 +3079,7 @@ function create(cfg, dir) {
         await client.invoke({ _: 'deleteChatHistory', chat_id: chatId, remove_from_chat_list: true, revoke: false });
         return;
       }
-      if (!(await this.membership(c)).canLeave) throw new UserError('You can\'t leave this chat here.');
+      if (!(await this.membership(c)).canLeave) throw new UserError(tr('You can\'t leave this chat here.'));
       countAction();
       await client.invoke({ _: 'leaveChat', chat_id: chatId });
       if (t === 'chatTypeBasicGroup') {
@@ -3147,14 +3158,14 @@ function create(cfg, dir) {
     // must hold exactly what's there now (a page can't add or drop any).
     async setPinOrder(key, ids) {
       const pins = pinnedIds(key);
-      if (!sameItems(pins, ids)) throw new UserError('The pinned chats changed meanwhile. Try again.');
+      if (!sameItems(pins, ids)) throw new UserError(tr('The pinned chats changed meanwhile. Try again.'));
       countAction();
       await client.invoke({ _: 'setPinnedChats', chat_list: chatListOf(key), chat_ids: ids });
       await this.refreshPins(key);
     },
 
     async setFolderOrder(ids) {
-      if (!sameItems(folders.map(function (f) { return f.id; }), ids)) throw new UserError('The folders changed meanwhile. Try again.');
+      if (!sameItems(folders.map(function (f) { return f.id; }), ids)) throw new UserError(tr('The folders changed meanwhile. Try again.'));
       countAction();
       await client.invoke({ _: 'reorderChatFolders', chat_folder_ids: ids, main_chat_list_position: mainListPosition });
     },
@@ -3162,7 +3173,7 @@ function create(cfg, dir) {
     async setStickerSetOrder(ids) {
       const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
       const have = r.sets.filter(function (set) { return !set.is_archived; }).map(function (set) { return String(set.id); });
-      if (!sameItems(have, ids)) throw new UserError('Your sticker packs changed meanwhile. Try again.');
+      if (!sameItems(have, ids)) throw new UserError(tr('Your sticker packs changed meanwhile. Try again.'));
       countAction();
       await client.invoke({ _: 'reorderInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' }, sticker_set_ids: ids });
     },
@@ -3217,18 +3228,18 @@ function create(cfg, dir) {
         if (this.isSavedMessages(chat)) return '';
         const u = users.get(t.user_id);
         if (!u || u.deleted) return '';
-        if (u.isBot) return u.username ? '@' + u.username + ', bot' : 'bot';
+        if (u.isBot) return u.username ? '@' + u.username + ', ' + tr('bot') : tr('bot');
         return statusText(u.status);
       }
       if (t._ === 'chatTypeSupergroup') {
         const sg = supergroups.get(t.supergroup_id);
         if (!sg) return '';
-        const count = sg.members ? plural(sg.members, t.is_channel ? 'subscriber' : 'member') : (t.is_channel ? 'channel' : 'group');
+        const count = sg.members ? members(sg.members, t.is_channel) : (t.is_channel ? tr('channel') : tr('group'));
         return sg.username ? '@' + sg.username + ', ' + count : count;
       }
       if (t._ === 'chatTypeBasicGroup') {
         const bg = basicGroups.get(t.basic_group_id);
-        return bg && bg.members ? plural(bg.members, 'member') : 'group';
+        return bg && bg.members ? members(bg.members) : tr('group');
       }
       return '';
     },
@@ -3245,27 +3256,27 @@ function create(cfg, dir) {
       const t = chat.type || {};
       if (active.length) {
         const what = actionLabel(active[0].action);
-        if (t._ === 'chatTypePrivate') return what + '...';
-        if (active.length > 1) return active.length + ' people are ' + (what === 'typing' ? 'typing' : what) + '...';
+        if (t._ === 'chatTypePrivate') return tr(what + '...');
+        if (active.length > 1 && what === 'typing') return tp(active.length, '%ld person is typing...', '%ld people are typing...');
         const s = active[0].sender;
         const u = s && s.user_id ? users.get(s.user_id) : null;
-        return (u ? u.name.split(' ')[0] : 'Someone') + ' is ' + what + '...';
+        return tr('%@ is ' + what + '...', u ? u.name.split(' ')[0] : tr('Someone'));
       }
       if (t._ === 'chatTypePrivate') {
         if (this.isSavedMessages(chat)) return '';
         const u = users.get(t.user_id);
         if (!u || u.deleted) return '';
-        if (u.isBot) return 'bot';
+        if (u.isBot) return tr('bot');
         return statusText(u.status);
       }
       if (t._ === 'chatTypeBasicGroup') {
         const bg = basicGroups.get(t.basic_group_id);
-        return bg && bg.members ? plural(bg.members, 'member') : '';
+        return bg && bg.members ? members(bg.members) : '';
       }
       if (t._ === 'chatTypeSupergroup') {
         const sg = supergroups.get(t.supergroup_id);
         if (!sg || !sg.members) return '';
-        return plural(sg.members, t.is_channel ? 'subscriber' : 'member');
+        return members(sg.members, t.is_channel);
       }
       return '';
     },

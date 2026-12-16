@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGForwardViewController.h"
 #import "RGTheme.h"
 #import "RGChatCell.h"
@@ -22,7 +23,7 @@
 
 - (id)init {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        self.title = @"Forward to...";
+        self.title = RGL(@"Forward to...");
         _rgChats = @[];
     }
     return self;
@@ -43,7 +44,7 @@
     // Search (1.6.1): the list filtered at once, then Telegram's search
     // (archived chats and ones not loaded too).
     UISearchBar *search = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
-    search.placeholder = @"Search";
+    search.placeholder = RGL(@"Search");
     search.delegate = self;
     search.autocorrectionType = UITextAutocorrectionTypeNo;
     RGStyleSearchBar(search);
@@ -63,8 +64,8 @@
         [me.rgSpinner stopAnimating];
         NSArray *chats = [json isKindOfClass:[NSDictionary class]] && [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : nil;
         if (!chats) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: @"Couldn't load your chats." delegate:nil
-                cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't load your chats.") delegate:nil
+                cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
             return;
         }
         me.rgLists[@0] = chats;
@@ -128,7 +129,7 @@
 - (void)showTabs {
     UIScrollView *tabs = self.rgTabs;
     for (UIView *v in [tabs.subviews copy]) [v removeFromSuperview];
-    NSMutableArray *all = [NSMutableArray arrayWithObject:@{ @"id": @0, @"name": @"All" }];
+    NSMutableArray *all = [NSMutableArray arrayWithObject:@{ @"id": @0, @"name": RGL(@"All") }];
     [all addObjectsFromArray:self.rgFolders ?: @[]];
     CGFloat x = 6;
     UIColor *blue = RGColor(0x2481cc, 0x6fb0f0);

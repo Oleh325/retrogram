@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGNowPlaying.h"
 #import "RGEmojiLabel.h"
 #import "RGMedia.h"
@@ -83,7 +84,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
         _rgSpeed = [UIButton buttonWithType:UIButtonTypeCustom];
         _rgSpeed.frame = CGRectMake(frame.size.width - 56 - 40, 0, 44, kStripHeight);
         _rgSpeed.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-        _rgSpeed.accessibilityLabel = @"Playback speed";
+        _rgSpeed.accessibilityLabel = RGL(@"Playback speed");
         [_rgSpeed addTarget:self action:@selector(speedTapped) forControlEvents:UIControlEventTouchUpInside];
         for (UIView *v in @[_rgToggle, _rgLabel, _rgSpeed, _rgClose]) [self addSubview:v];
         UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, kStripHeight - 1, frame.size.width, 1)];
@@ -359,8 +360,8 @@ static char kInsetKey;   // on a scroll view: the room it was given
 // "Alice  Voice message": the name bold, the kind gray.
 + (NSAttributedString *)lineFor:(NSDictionary *)media {
     NSString *kind = media[@"kind"];
-    NSString *what = [kind isEqual:@"note"] ? @"Video message" : [kind isEqual:@"voice"] ? @"Voice message"
-        : ([media[@"title"] isKindOfClass:[NSString class]] && [media[@"title"] length] ? media[@"title"] : @"Audio");
+    NSString *what = [kind isEqual:@"note"] ? RGL(@"Video message") : [kind isEqual:@"voice"] ? RGL(@"Voice message")
+        : ([media[@"title"] isKindOfClass:[NSString class]] && [media[@"title"] length] ? media[@"title"] : RGL(@"Audio"));
     NSString *who = [media[@"who"] isKindOfClass:[NSString class]] ? media[@"who"] : @"";
     NSMutableAttributedString *line = [[NSMutableAttributedString alloc] init];
     if (who.length) {

@@ -16,6 +16,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 
 const zone = new AsyncLocalStorage();
+const { t } = require('../lang');
 const YEAR = 31556952; // seconds in an average Gregorian year
 const WEEK = 604800;
 
@@ -112,8 +113,8 @@ function dayLabel(unix) {
   const d = local(unix * 1000);
   const today = local(Date.now());
   const yesterday = local(Date.now() - 24 * 3600 * 1000);
-  if (sameDay(d, today)) return 'Today';
-  if (sameDay(d, yesterday)) return 'Yesterday';
+  if (sameDay(d, today)) return t('Today');
+  if (sameDay(d, yesterday)) return t('Yesterday');
   return pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear();
 }
 
@@ -126,9 +127,9 @@ function dayKey(unix) {
 // "last seen ..." of a user who was online at `unix` (more than an hour ago).
 function lastSeenLabel(unix) {
   const d = local(unix * 1000);
-  if (sameDay(d, local(Date.now()))) return 'last seen today at ' + clock(d);
-  if (sameDay(d, local(Date.now() - 86400000))) return 'last seen yesterday at ' + clock(d);
-  return 'last seen ' + pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + String(d.getUTCFullYear()).slice(2);
+  if (sameDay(d, local(Date.now()))) return t('last seen today at %@', clock(d));
+  if (sameDay(d, local(Date.now() - 86400000))) return t('last seen yesterday at %@', clock(d));
+  return t('last seen %@', pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + String(d.getUTCFullYear()).slice(2));
 }
 
 module.exports = { shortLabel, timeOfDay, dayLabel, dayKey, lastSeenLabel, middleware, parseZone, offsetAt };

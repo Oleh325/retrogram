@@ -1,3 +1,4 @@
+#import "RGLang.h"
 #import "RGTheme.h"
 #import "RGTextView.h"
 
@@ -85,8 +86,8 @@ static void load(void) {
 }
 
 + (NSArray *)swipeActions {
-    return @[@[@"folders", @"Change Folders"], @[@"pin", @"Pin"], @[@"read", @"Read"], @[@"archive", @"Archive"],
-             @[@"mute", @"Mute"], @[@"delete", @"Delete"]];
+    return @[@[@"folders", RGL(@"Change Folders")], @[@"pin", RGL(@"Pin")], @[@"read", RGL(@"Read")], @[@"archive", RGL(@"Archive")],
+             @[@"mute", RGL(@"Mute")], @[@"delete", RGL(@"Delete")]];
 }
 
 + (NSString *)swipeAction {
@@ -107,6 +108,12 @@ static void load(void) {
 + (BOOL)snowSeason {
     NSInteger month = [[[NSCalendar currentCalendar] components:NSMonthCalendarUnit fromDate:[NSDate date]] month];
     return month == 12 || month == 1;
+}
+
++ (BOOL)unreadFirst { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGUnreadFirst"]; }
++ (void)setUnreadFirst:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"RGUnreadFirst"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 // (Kept as "no" keys, so a missing one means on.)
