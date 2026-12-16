@@ -851,7 +851,38 @@ function createMedia(cfg) {
     return ok ? { path: out, type: moving ? 'image/gif' : 'image/png' } : null;
   }
 
-  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat };
+  // 1.15.0: a location's map (Telegram's map thumbnail, getMapThumbnailFile)
+  // with a pin in the middle (our own shape), as PNG; live locations get a
+  // round blue dot instead. key: names the place (made safe here).
+  async function mapPicture(sessionDir, key, input, live) {
+    const format = stickerFormat(input);
+    if (format !== 'png' && format !== 'jpeg' && format !== 'webp') return null;
+    const safe = String(key).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 100);
+    const out = path.join(sessionDir, 'converted', safe + (live ? '.live' : '') + '.map.png');
+    const ok = await once(out, async function (tmp) {
+      const meta = await sharp(input).metadata();
+      const w = meta.width || 460, h = meta.height || 300;
+      const k = Math.max(1, Math.round(w / 230));
+      let svg, pw, ph;
+      if (live) {
+        pw = ph = 28 * k;
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + pw + '" height="' + ph + '" viewBox="0 0 28 28">' +
+          '<circle cx="14" cy="14" r="13" fill="#3a84cf" fill-opacity="0.25"/>' +
+          '<circle cx="14" cy="14" r="7.5" fill="#fff"/><circle cx="14" cy="14" r="5.5" fill="#3a84cf"/></svg>';
+      } else {
+        pw = 26 * k; ph = 36 * k;
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + pw + '" height="' + ph + '" viewBox="0 0 26 36">' +
+          '<path d="M13 35 C13 35 2 21 2 13 A11 11 0 0 1 24 13 C24 21 13 35 13 35 Z" fill="#e0453a" stroke="#a52a22" stroke-width="1.2"/>' +
+          '<circle cx="13" cy="13" r="4.2" fill="#fff"/></svg>';
+      }
+      // (A pin's point on the place; a dot's middle.)
+      const left = Math.round(w / 2 - pw / 2), top = Math.round(live ? h / 2 - ph / 2 : h / 2 - ph);
+      await sharp(input).composite([{ input: Buffer.from(svg), left: Math.max(0, left), top: Math.max(0, top) }]).png().toFile(tmp);
+    });
+    return ok ? out : null;
+  }
+
+  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat, mapPicture };
 }
 
 module.exports = { createMedia };

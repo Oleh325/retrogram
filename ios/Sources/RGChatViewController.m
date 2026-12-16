@@ -33,6 +33,7 @@
 #import "RGPhotoTile.h"
 #import "RGCompose.h"
 #import "RGPoll.h"
+#import "RGLocation.h"
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 
@@ -162,6 +163,8 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 // 0.4.1: the strip over the box (reply / edit / forward)
 @property (nonatomic, strong) UIView *rgStrip;
 @property (nonatomic, strong) UILabel *rgStripTitle, *rgStripText;
+@property (nonatomic, strong) UIImageView *rgStripThumb;   // 1.15.0: the replied photo
+@property (nonatomic, copy) NSString *rgStripThumbURL;
 @property (nonatomic, copy) NSString *rgMode;           // nil, @"reply", @"edit", @"forward"
 @property (nonatomic, assign) long long rgModeId;       // the replied / edited message
 @property (nonatomic, assign) long long rgFwdFrom;
@@ -186,9 +189,14 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgSelecting;
 @property (nonatomic, strong) NSMutableOrderedSet *rgSelected;
 @property (nonatomic, strong) UIView *rgSelectBar;
-@property (nonatomic, strong) UIButton *rgSelectSave;   // 1.10.6
-@property (nonatomic, strong) UILabel *rgSelectCount;
-@property (nonatomic, strong) UIButton *rgSelectDelete, *rgSelectForward;
+@property (nonatomic, strong) UIButton *rgSelectReply;  // 1.15.0: when one message is selected
+@property (nonatomic, assign) NSTimeInterval rgSelectEndedAt;   // 1.15.0: the tap that ended Select opens nothing
+@property (nonatomic, strong) UIView *rgSelectHead;     // 1.15.0: ✕ and "N Selected" (the header's left)
+@property (nonatomic, strong) UILabel *rgSelectTitle;
+@property (nonatomic, strong) UIView *rgSelectTools;    // Save and Delete (the header's right)
+@property (nonatomic, strong) UIButton *rgSelectSaveIcon, *rgSelectDeleteIcon;
+@property (nonatomic, assign) long long rgDragTile;     // 1.15.0: the album photo a hold began on
+@property (nonatomic, strong) UIButton *rgSelectForward;
 @property (nonatomic, strong) UITapGestureRecognizer *rgSelectTap;
 @property (nonatomic, assign) NSTimeInterval rgSelectTapAt;   // 1.10.7
 @property (nonatomic, strong) NSDictionary *rgQuote;
@@ -621,6 +629,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     stripText.textColor = RGColor(0x4d4d4d, 0xaab3bc);
     stripText.backgroundColor = [UIColor clearColor];
     [strip addSubview:stripText];
+    UIImageView *stripThumb = [[UIImageView alloc] initWithFrame:CGRectMake(18, 5, 30, 30)];
+    stripThumb.hidden = YES;
+    [strip addSubview:stripThumb];
+    self.rgStripThumb = stripThumb;
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
     close.frame = CGRectMake(b.size.width - 44, 0, 44, kStripHeight);
     close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
@@ -768,50 +780,56 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     selectBack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     selectBack.image = [self barImage];
     [selectBar addSubview:selectBack];
-    UIButton *selDelete = [UIButton buttonWithType:UIButtonTypeCustom];
-    selDelete.frame = CGRectMake(0, 0, 90, kBarHeight);
-    selDelete.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [selDelete setTitle:RGL(@"Delete") forState:UIControlStateNormal];
-    [selDelete setTitleColor:RGColor(0xd9383a, 0xf0686a) forState:UIControlStateNormal];
-    [selDelete setTitleColor:RGColor(0x9a2a2b, 0x9a4446) forState:UIControlStateHighlighted];
-    [selDelete setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
-    [selDelete addTarget:self action:@selector(selectDelete) forControlEvents:UIControlEventTouchUpInside];
-    [selectBar addSubview:selDelete];
-    UIButton *selForward = [UIButton buttonWithType:UIButtonTypeCustom];
-    selForward.frame = CGRectMake(b.size.width - 90, 0, 90, kBarHeight);
+    // (1.15.0) Reply on the left, Forward on the right, each with its
+    // arrow; ✕, the count, Save and Delete went up into the header.
+    UIButton *selReply = [self selectBarButton:RGL(@"Reply") icon:@"reply" right:NO];
+    selReply.frame = CGRectMake(0, 0, 130, kBarHeight);
+    [selReply addTarget:self action:@selector(selectReply) forControlEvents:UIControlEventTouchUpInside];
+    [selectBar addSubview:selReply];
+    self.rgSelectReply = selReply;
+    UIButton *selForward = [self selectBarButton:RGL(@"Forward") icon:@"forward" right:YES];
+    selForward.frame = CGRectMake(b.size.width - 130, 0, 130, kBarHeight);
     selForward.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    selForward.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [selForward setTitle:RGL(@"Forward") forState:UIControlStateNormal];
-    [selForward setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
-    [selForward setTitleColor:RGColor(0x1d5c99, 0x3a5878) forState:UIControlStateHighlighted];
-    [selForward setTitleColor:RGColor(0xb8bfc6, 0x4d5864) forState:UIControlStateDisabled];
     [selForward addTarget:self action:@selector(selectForward) forControlEvents:UIControlEventTouchUpInside];
     [selectBar addSubview:selForward];
-    UILabel *selCount = [[UILabel alloc] initWithFrame:CGRectMake(90, 0, b.size.width - 180, kBarHeight)];
-    selCount.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    selCount.backgroundColor = [UIColor clearColor];
-    selCount.textAlignment = NSTextAlignmentCenter;
-    selCount.font = [UIFont systemFontOfSize:15];
-    selCount.textColor = RGColor(0x595959, 0x8b96a2);
-    [selectBar addSubview:selCount];
-    // (1.10.6) Save, in the count's place, when only photos and videos
-    // are selected.
-    UIButton *selSave = [UIButton buttonWithType:UIButtonTypeCustom];
-    selSave.frame = selCount.frame;
-    selSave.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    selSave.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [selSave setTitleColor:RGColor(0x2a74c4, 0x8fc1f2) forState:UIControlStateNormal];
-    [selSave setTitleColor:RGColor(0x1d5c99, 0x3a5878) forState:UIControlStateHighlighted];
-    [selSave addTarget:self action:@selector(selectSave) forControlEvents:UIControlEventTouchUpInside];
-    selSave.hidden = YES;
-    [selectBar addSubview:selSave];
-    self.rgSelectSave = selSave;
+    self.rgSelectForward = selForward;
+
+    // The header while selecting: ✕ and the count, Save and Delete.
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 190, 44)];
+    UIButton *selClose = [UIButton buttonWithType:UIButtonTypeCustom];
+    selClose.frame = CGRectMake(0, 0, 36, 44);
+    selClose.accessibilityLabel = RGL(@"Cancel");
+    [selClose setImage:[self selectIcon:@"close" color:[UIColor whiteColor]] forState:UIControlStateNormal];
+    [selClose addTarget:self action:@selector(endSelecting) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:selClose];
+    UILabel *count = [self navLabel:[UIFont boldSystemFontOfSize:17] frame:CGRectMake(40, 11, 150, 22)];
+    count.autoresizingMask = UIViewAutoresizingNone;
+    count.textAlignment = NSTextAlignmentLeft;
+    count.adjustsFontSizeToFitWidth = YES;
+    count.minimumScaleFactor = 0.7;
+    [head addSubview:count];
+    self.rgSelectHead = head;
+    self.rgSelectTitle = count;
+    UIView *tools = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 80, 44)];
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeCustom];
+    save.frame = CGRectMake(0, 0, 40, 44);
+    save.accessibilityLabel = RGL(@"Save");
+    [save setImage:[self selectIcon:@"save" color:[UIColor whiteColor]] forState:UIControlStateNormal];
+    [save addTarget:self action:@selector(selectSave) forControlEvents:UIControlEventTouchUpInside];
+    [tools addSubview:save];
+    UIButton *trash = [UIButton buttonWithType:UIButtonTypeCustom];
+    trash.frame = CGRectMake(40, 0, 40, 44);
+    trash.accessibilityLabel = RGL(@"Delete");
+    [trash setImage:[self selectIcon:@"delete" color:[RGFormat hex:0xff5c5c]] forState:UIControlStateNormal];
+    [trash setImage:[self selectIcon:@"delete" color:[UIColor colorWithWhite:1 alpha:0.35]] forState:UIControlStateDisabled];
+    [trash addTarget:self action:@selector(selectDelete) forControlEvents:UIControlEventTouchUpInside];
+    [tools addSubview:trash];
+    self.rgSelectTools = tools;
+    self.rgSelectSaveIcon = save;
+    self.rgSelectDeleteIcon = trash;
     selectBar.hidden = YES;
     [view addSubview:selectBar];
     self.rgSelectBar = selectBar;
-    self.rgSelectCount = selCount;
-    self.rgSelectDelete = selDelete;
-    self.rgSelectForward = selForward;
 
     // The pinned banner (0.4.1): under the header, a tap shows the message.
     UIView *pinned = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kPinnedHeight)];
@@ -2445,6 +2463,11 @@ static UIImage *keyPressedImage(UIColor *color) {
             }
         }
         merged[@"ids"] = [items valueForKey:@"id"];
+        // (1.15.0) The album as a whole: its item with the caption, else
+        // the first. A reply to it is to the album (the whole row lights
+        // up); a reply to another item is to that photo.
+        merged[@"headId"] = items[0][@"id"];
+        for (NSDictionary *item in items) if ([item[@"text"] length]) { merged[@"headId"] = item[@"id"]; break; }
         [out addObject:merged];
         i = j;
     }
@@ -3145,6 +3168,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         if ([m[@"id"] longLongValue] != replyTo) continue;
         // The strip without the keyboard (startReply opens it).
         self.rgModeId = replyTo;
+        self.rgReplyMsg = m;
         self.rgReplyWho = [m[@"out"] boolValue] ? nil : [m[@"sender"] length] ? m[@"sender"] : @"";
         self.rgStripTitle.text = [self replyTitle:NO];
         self.rgStripText.text = [self lineOf:m];
@@ -3229,6 +3253,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (camera) [sheet addButtonWithTitle:RGL(@"Take Photo or Video")];
     [sheet addButtonWithTitle:RGL(@"Choose Photo or Video")];   // (1.11.0: was Choose Existing)
     if (self.rgPolls && !self.rgSwapTarget) [sheet addButtonWithTitle:RGL(@"Poll")];   // (1.9.0)
+    if (!self.rgSwapTarget && ![self.rgMode isEqualToString:@"edit"]) [sheet addButtonWithTitle:RGL(@"Location")];   // (1.15.0)
     sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kAttachSheet;
     [self.rgInput resignFirstResponder];
@@ -4177,6 +4202,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 }
 
 - (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
+    if ([photo[@"map"] isKindOfClass:[NSDictionary class]]) { [self openMap:photo[@"map"] message:[photo[@"msg"] longLongValue]]; return; }
     [self.rgInput resignFirstResponder];
     NSString *full = [photo[@"full"] length] ? photo[@"full"] : photo[@"src"];
     // Photos swipe through the chat's photos; a video's preview stands alone.
@@ -4373,9 +4399,45 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     [self showStrip];
 }
 
+// (1.15.0) The photo a reply is to: one of an album's (the one replied
+// to), or the message's own; nil without one.
+- (NSDictionary *)replyPhoto {
+    if (![self.rgMode isEqualToString:@"reply"] || self.rgReplyChat) return nil;
+    NSDictionary *m = self.rgReplyMsg;
+    for (NSDictionary *p in ([m[@"albumItems"] isKindOfClass:[NSArray class]] ? m[@"albumItems"] : @[]))
+        if ([p[@"msg"] longLongValue] == self.rgModeId) return p;
+    NSDictionary *p = [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"] : nil;
+    return [p[@"src"] length] || [p[@"mini"] length] ? p : nil;
+}
+
+- (void)showStripPhoto {
+    NSDictionary *p = [self replyPhoto];
+    self.rgStripThumb.hidden = !p;
+    self.rgStripThumbURL = nil;
+    CGFloat x = p ? 56 : 20, w = self.rgStrip.bounds.size.width - 50 - x;
+    self.rgStripTitle.frame = CGRectMake(x, 5, w, 17);
+    self.rgStripText.frame = CGRectMake(x, 21, w, 17);
+    if (!p) { self.rgStripThumb.image = nil; return; }
+    CGFloat r = [p[@"note"] boolValue] ? 15 : 3;
+    UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
+    CGSize size = CGSizeMake(30, 30);
+    NSString *src = [p[@"src"] isKindOfClass:[NSString class]] && ![p[@"spoiler"] boolValue] ? p[@"src"] : @"";
+    NSString *mini = [p[@"mini"] isKindOfClass:[NSString class]] ? p[@"mini"] : @"";
+    UIImage *pic = src.length ? [RGImages cachedPhoto:src size:size corners:corners] : nil;
+    self.rgStripThumb.image = pic ?: mini.length ? [RGImages mini:mini size:size corners:corners] : nil;
+    if (pic || !src.length) return;
+    self.rgStripThumbURL = src;
+    __weak RGChatViewController *weakSelf = self;
+    [RGImages photo:src size:size corners:corners done:^(UIImage *image) {
+        RGChatViewController *me = weakSelf;
+        if (image && me && [me.rgStripThumbURL isEqualToString:src]) me.rgStripThumb.image = image;
+    }];
+}
+
 - (void)showStrip {
     BOOL atBottom = [self isAtBottom];
     self.rgStrip.hidden = !self.rgMode;
+    [self showStripPhoto];
     [self layoutForKeyboard];
     if (atBottom) [self scrollToBottom:NO];
     self.rgInput.placeholder = [self.rgMode isEqualToString:@"forward"] ? RGL(@"Add a comment") : RGL(@"Message");
@@ -4528,7 +4590,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 
 - (void)startReply:(NSDictionary *)m {
     if ([self.rgMode isEqualToString:@"edit"]) [self setMode:nil];
-    self.rgModeId = [m[@"id"] longLongValue];
+    self.rgModeId = [m[@"headId"] longLongValue] ?: [m[@"id"] longLongValue];
     self.rgQuote = nil;
     self.rgReplyMsg = m;
     self.rgReplyChat = 0;
@@ -4855,6 +4917,97 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     [self.navigationController pushViewController:vc animated:YES];
 }
 
+// 1.15.0: the paperclip's Location: the map, then sent like a message (a
+// reply when one is set up); a live one goes on moving (RGLiveLocation).
+- (void)newLocation {
+    long long chatId = self.rgChatId;
+    RGLocationViewController *picker = [[RGLocationViewController alloc] initSharing:[[RGLiveLocation shared] isSharingIn:chatId]];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    __weak RGChatViewController *weakSelf = self;
+    __weak RGLocationViewController *weakPicker = picker;
+    picker.onSend = ^(double lat, double lon, double accuracy, NSInteger live) {
+        RGChatViewController *me = weakSelf;
+        if (!me) return;
+        NSMutableDictionary *fields = [@{ @"lat": [NSString stringWithFormat:@"%.6f", lat], @"lon": [NSString stringWithFormat:@"%.6f", lon],
+            @"accuracy": @(lround(MAX(0, accuracy))), @"client_id": [[NSUUID UUID] UUIDString] } mutableCopy];
+        if (live) fields[@"live"] = @(live);
+        if ([me.rgMode isEqualToString:@"reply"]) fields[@"reply_to"] = @(me.rgModeId);
+        weakPicker.view.userInteractionEnabled = NO;
+        [[RGAPI shared] post:[me path:@"/location"] fields:fields done:^(NSInteger status, id json, NSString *error) {
+            weakPicker.view.userInteractionEnabled = YES;
+            if (status >= 300 || status == 0 || ![json isKindOfClass:[NSDictionary class]]) {
+                [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't send the location.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+                return;
+            }
+            NSArray *sent = [json[@"sent"] isKindOfClass:[NSArray class]] ? json[@"sent"] : nil;
+            if (live && sent.count) [[RGLiveLocation shared] start:chatId message:[sent[0] longLongValue] until:[[NSDate date] timeIntervalSince1970] + live];
+            if ([me.rgMode isEqualToString:@"reply"]) [me cancelMode];
+            [me dismissViewControllerAnimated:YES completion:nil];
+            [me apply:json];
+            [me scrollToBottom:YES];
+        }];
+    };
+    picker.onStop = ^{
+        RGChatViewController *me = weakSelf;
+        [[RGLiveLocation shared] stopChat:chatId];
+        // (Ours that were running show as ended at once.)
+        for (NSDictionary *m in [me.rgMessages copy]) {
+            NSDictionary *map = [m isKindOfClass:[NSDictionary class]] && [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"][@"map"] : nil;
+            if ([map isKindOfClass:[NSDictionary class]] && [map[@"mine"] boolValue]) [me showLiveEnded:[m[@"id"] longLongValue]];
+        }
+        [me dismissViewControllerAnimated:YES completion:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [me load:YES]; });
+    };
+    [self.rgInput resignFirstResponder];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+// Our live location stopped (1.15.0): the message as Telegram will
+// have it, a plain place (the server's answer follows).
+- (void)showLiveEnded:(long long)messageId {
+    NSMutableArray *list = [self.rgMessages mutableCopy];
+    for (NSUInteger i = 0; i < list.count; i++) {
+        NSDictionary *m = list[i];
+        if (![m isKindOfClass:[NSDictionary class]] || [m[@"id"] longLongValue] != messageId) continue;
+        NSMutableDictionary *photo = [m[@"photo"] mutableCopy];
+        NSMutableDictionary *map = [photo[@"map"] mutableCopy];
+        if (!map) return;
+        for (NSString *k in @[@"live", @"mine", @"until", @"period", @"updated"]) [map removeObjectForKey:k];
+        photo[@"map"] = map;
+        photo[@"src"] = [photo[@"src"] stringByReplacingOccurrencesOfString:@"&live=1" withString:@""];
+        NSMutableDictionary *changed = [m mutableCopy];
+        changed[@"photo"] = photo;
+        changed[@"text"] = @"";
+        changed[@"entities"] = @[];
+        changed[@"emoji"] = @[];
+        list[i] = changed;
+        [self showMessages:list];
+        return;
+    }
+}
+
+// A tap on a location's map (1.15.0): the place on a map (Open in Maps;
+// our running live location can be stopped there).
+- (void)openMap:(NSDictionary *)map message:(long long)messageId {
+    [self.rgInput resignFirstResponder];
+    RGMapViewController *viewer = [[RGMapViewController alloc] initWithPlace:map];
+    if ([map[@"mine"] boolValue]) {
+        long long chatId = self.rgChatId;
+        __weak RGChatViewController *weakSelf = self;
+        viewer.onStop = ^{
+            [[RGLiveLocation shared] stop:chatId message:messageId];
+            // (Shown as ended at once: a place with its pin, no live line.)
+            [weakSelf showLiveEnded:messageId];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                RGChatViewController *me = weakSelf;
+                [me recheck:messageId];
+                [me load:YES];
+            });
+        };
+    }
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:viewer] animated:YES completion:nil];
+}
+
 // The paperclip's Poll: the form, then sent like a message (a reply when
 // one is set up).
 - (void)newPoll {
@@ -4887,6 +5040,9 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 
 - (void)openMenu:(NSDictionary *)m {
     if (self.rgSelecting) return;   // (1.10.7: taps only pick then)
+    // (1.15.0: the tap that unpicked the last one, ending Select, comes
+    // here too: no menu for it.)
+    if ([NSDate timeIntervalSinceReferenceDate] - self.rgSelectEndedAt < 0.8) return;
     if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
     if (!mid || self.rgMenuLoading) return;   // (still sending)
@@ -5103,6 +5259,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
         if ([title isEqualToString:RGL(@"Take Photo or Video")]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
         else if ([title isEqualToString:RGL(@"Choose Photo or Video")]) [self chooseExisting];
         else if ([title isEqualToString:RGL(@"Poll")]) [self newPoll];
+        else if ([title isEqualToString:RGL(@"Location")]) [self newLocation];
         else self.rgSwapTarget = 0;
         return;
     }
@@ -5194,6 +5351,72 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 // Select (the message menu): circles at the left, this message picked;
 // taps pick and unpick (an album's photos one by one too), the bar under
 // the list has Delete and Forward. Cancel (the header) ends it.
+// Select's buttons (1.15.0): a bottom-bar button with its arrow (Reply's
+// before the word, Forward's after it).
+- (UIButton *)selectBarButton:(NSString *)title icon:(NSString *)icon right:(BOOL)right {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.6;
+    [b setTitle:title forState:UIControlStateNormal];
+    UIColor *on = RGColor(0x2a74c4, 0x8fc1f2), *down = RGColor(0x1d5c99, 0x3a5878), *off = RGColor(0xb8bfc6, 0x4d5864);
+    [b setTitleColor:on forState:UIControlStateNormal];
+    [b setTitleColor:down forState:UIControlStateHighlighted];
+    [b setTitleColor:off forState:UIControlStateDisabled];
+    [b setImage:[self selectIcon:icon color:on] forState:UIControlStateNormal];
+    [b setImage:[self selectIcon:icon color:down] forState:UIControlStateHighlighted];
+    [b setImage:[self selectIcon:icon color:off] forState:UIControlStateDisabled];
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    if (right) {
+        // (The arrow after the word: picture and title change places.)
+        CGFloat tw = ceilf([title sizeWithFont:b.titleLabel.font].width), iw = 24, gap = 6;
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, -iw - gap, 0, iw + gap);
+        b.imageEdgeInsets = UIEdgeInsetsMake(0, tw, 0, -tw);
+    } else {
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, -6);
+    }
+    return b;
+}
+
+// Drawn icons (no artwork of others'): close ✕, save (a tray with an
+// arrow down), delete (a bin), reply / forward (curved arrows).
+- (UIImage *)selectIcon:(NSString *)kind color:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    if ([kind isEqual:@"close"]) {
+        [p moveToPoint:CGPointMake(6, 6)]; [p addLineToPoint:CGPointMake(18, 18)];
+        [p moveToPoint:CGPointMake(18, 6)]; [p addLineToPoint:CGPointMake(6, 18)];
+        p.lineWidth = 2.4;
+    } else if ([kind isEqual:@"save"]) {
+        [p moveToPoint:CGPointMake(12, 3)]; [p addLineToPoint:CGPointMake(12, 15)];
+        [p moveToPoint:CGPointMake(7, 10)]; [p addLineToPoint:CGPointMake(12, 15)]; [p addLineToPoint:CGPointMake(17, 10)];
+        [p moveToPoint:CGPointMake(4, 14)]; [p addLineToPoint:CGPointMake(4, 20)]; [p addLineToPoint:CGPointMake(20, 20)]; [p addLineToPoint:CGPointMake(20, 14)];
+    } else if ([kind isEqual:@"delete"]) {
+        [p moveToPoint:CGPointMake(4, 6.5)]; [p addLineToPoint:CGPointMake(20, 6.5)];
+        [p moveToPoint:CGPointMake(9.5, 6.5)]; [p addLineToPoint:CGPointMake(9.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 3.5)]; [p addLineToPoint:CGPointMake(14.5, 6.5)];
+        [p moveToPoint:CGPointMake(6, 6.5)]; [p addLineToPoint:CGPointMake(7, 20.5)]; [p addLineToPoint:CGPointMake(17, 20.5)]; [p addLineToPoint:CGPointMake(18, 6.5)];
+        [p moveToPoint:CGPointMake(10, 10)]; [p addLineToPoint:CGPointMake(10.3, 17)];
+        [p moveToPoint:CGPointMake(14, 10)]; [p addLineToPoint:CGPointMake(13.7, 17)];
+    } else {
+        // reply: ← curving down to the right; forward: its mirror
+        BOOL fwd = [kind isEqual:@"forward"];
+        CGFloat (^X)(CGFloat) = ^CGFloat(CGFloat x) { return fwd ? 24 - x : x; };
+        [p moveToPoint:CGPointMake(X(9), 5)]; [p addLineToPoint:CGPointMake(X(3), 11)]; [p addLineToPoint:CGPointMake(X(9), 17)];
+        [p moveToPoint:CGPointMake(X(3), 11)];
+        [p addCurveToPoint:CGPointMake(X(21), 19) controlPoint1:CGPointMake(X(14), 11) controlPoint2:CGPointMake(X(21), 12)];
+    }
+    [color setStroke];
+    [p stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 - (void)startSelecting:(NSDictionary *)m {
     if (self.rgSelecting) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(openWaitingMenu) object:nil];
@@ -5207,8 +5430,12 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     for (id n in ids) [self.rgSelected addObject:@([n longLongValue])];
     self.rgSelectTap.enabled = YES;
     self.rgHeaderItem = self.navigationItem.rightBarButtonItem;
-    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithTitle:RGL(@"Cancel") style:UIBarButtonItemStyleBordered
-        target:self action:@selector(endSelecting)] animated:YES];
+    // (1.15.0) The header: ✕ + "N Selected" on the left, Save / Delete
+    // on the right (the chat's title hidden meanwhile).
+    [self.navigationItem setHidesBackButton:YES animated:NO];
+    self.navigationItem.titleView.hidden = YES;
+    [self.navigationItem setLeftBarButtonItem:[[UIBarButtonItem alloc] initWithCustomView:self.rgSelectHead] animated:NO];
+    [self.navigationItem setRightBarButtonItem:[[UIBarButtonItem alloc] initWithCustomView:self.rgSelectTools] animated:NO];
     self.rgBar.hidden = YES;
     self.rgSelectBar.hidden = NO;
     [self updateSelection:YES];
@@ -5232,8 +5459,14 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
         }
         NSArray *ids = [RGMessageCell selectableIds:row];
         if (!ids.count) return;
+        // (1.15.0) Held on one photo of an album: that photo only (beside
+        // it or on the caption: the whole message).
+        long long tile = [held isKindOfClass:[RGMessageCell class]] ? [held tileMessageAt:[g locationInView:held]] : 0;
+        self.rgDragTile = tile;
+        if (tile) ids = @[@(tile)];
         if (!self.rgSelecting) {
             [self startSelecting:row[@"msg"]];
+            if (tile) [self.rgSelected removeAllObjects];
             self.rgDragSelects = YES;
         } else {
             BOOL all = YES;
@@ -5278,7 +5511,9 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     NSInteger from = MIN(self.rgDragAnchor, rowIndex), to = MAX(self.rgDragAnchor, rowIndex);
     NSMutableOrderedSet *next = [self.rgDragBase mutableCopy] ?: [NSMutableOrderedSet orderedSet];
     for (NSInteger i = from; i <= to && i < (NSInteger)self.rgRows.count; i++) {
-        for (id n in [RGMessageCell selectableIds:self.rgRows[i]]) {
+        // (1.15.0: the photo the hold began on, while the slide stays there.)
+        NSArray *ids = from == to && i == self.rgDragAnchor && self.rgDragTile ? @[@(self.rgDragTile)] : [RGMessageCell selectableIds:self.rgRows[i]];
+        for (id n in ids) {
             NSNumber *num = @([n longLongValue]);
             if (!self.rgDragSelects) { [next removeObject:num]; continue; }
             if ([next containsObject:num]) continue;
@@ -5309,14 +5544,18 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 
 - (void)endSelecting {
     if (!self.rgSelecting) return;
+    self.rgSelectEndedAt = [NSDate timeIntervalSinceReferenceDate];
     [self.rgDragTimer invalidate];
     self.rgDragTimer = nil;
     self.rgDragBase = nil;
     self.rgSelecting = NO;
     [self.rgSelected removeAllObjects];
     self.rgSelectTap.enabled = NO;
-    [self.navigationItem setRightBarButtonItem:self.rgHeaderItem animated:YES];
+    [self.navigationItem setRightBarButtonItem:self.rgHeaderItem animated:NO];
     self.rgHeaderItem = nil;
+    [self.navigationItem setLeftBarButtonItem:nil animated:NO];
+    [self.navigationItem setHidesBackButton:NO animated:NO];
+    self.navigationItem.titleView.hidden = NO;
     self.rgBar.hidden = NO;
     self.rgSelectBar.hidden = YES;
     [self updateSelection:YES];
@@ -5328,13 +5567,41 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     for (UITableViewCell *cell in self.rgTable.visibleCells) {
         if ([cell isKindOfClass:[RGMessageCell class]]) [(RGMessageCell *)cell showSelecting:self.rgSelecting selected:picked animated:animated];
     }
+    // (1.15.0) Each photo of an album counts: they're selected one by one.
     NSUInteger n = self.rgSelected.count;
-    self.rgSelectCount.text = !n ? RGL(@"Select messages") : RGPlural(n, @"%ld message", @"%ld messages");
-    self.rgSelectDelete.enabled = self.rgSelectForward.enabled = n > 0;
-    NSArray *save = [self selectedSaveItems];
-    self.rgSelectSave.hidden = !save.count;
-    self.rgSelectCount.hidden = save.count > 0;
-    if (save.count) [self.rgSelectSave setTitle:[RGSaver titleFor:save] forState:UIControlStateNormal];
+    self.rgSelectTitle.text = !n ? RGL(@"Select messages") : RGPlural(n, @"%ld Selected", @"%ld Selected");
+    self.rgSelectForward.enabled = self.rgSelectDeleteIcon.enabled = n > 0;
+    // Save only when everything selected has photos / videos.
+    BOOL save = [self selectedSaveItems].count > 0;
+    self.rgSelectSaveIcon.hidden = !save;
+    self.rgSelectReply.enabled = [self selectedReplyTarget] != nil;
+}
+
+// The message Reply would answer (1.15.0): what's selected is all of one
+// row (a message, or photos of one album: one photo is replied to by
+// itself, several by the album); nil otherwise, or where there's no box.
+- (NSDictionary *)selectedReplyTarget {
+    if (!self.rgSelecting || !self.rgSelected.count || self.rgInput.hidden) return nil;
+    NSInteger row = NSNotFound;
+    for (NSNumber *n in self.rgSelected) {
+        NSInteger r = [self rowOf:[n longLongValue]];
+        if (r == NSNotFound || (row != NSNotFound && r != row)) return nil;
+        row = r;
+    }
+    NSDictionary *m = self.rgRows[row][@"msg"];
+    if ([m[@"service"] isKindOfClass:[NSString class]] || [m[@"uid"] isKindOfClass:[NSString class]]) return nil;
+    if (self.rgSelected.count == 1 && [m[@"albumItems"] count] > 1) {
+        long long one = [self.rgSelected[0] longLongValue];
+        for (NSDictionary *item in self.rgMessages) if ([item[@"id"] longLongValue] == one) return item;
+    }
+    return m;
+}
+
+- (void)selectReply {
+    NSDictionary *m = [self selectedReplyTarget];
+    if (!m) return;
+    [self endSelecting];
+    [self startReply:m];
 }
 
 // What Save would keep: every selected message's photos / videos, or
@@ -5606,7 +5873,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
             NSDictionary *q = [self.rgJumpQuote[@"id"] longLongValue] == messageId ? self.rgJumpQuote : nil;
             if (q) self.rgJumpQuote = nil;
             if (![cell isKindOfClass:[RGMessageCell class]]) return;
-            if (!q) { [cell flash]; return; }
+            if (!q) { if (![cell flashTile:messageId]) [cell flash]; return; }
             CGRect box = [cell flashQuote:q[@"text"] at:[q[@"pos"] integerValue]];
             if (CGRectIsNull(box)) return;
             // (A message taller than the screen: on to the quoted words.)
@@ -5743,6 +6010,14 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     if (![row[@"kind"] isEqualToString:@"msg"] || ![m[@"id"] longLongValue]) return NO;
     self.rgSwipeCell = (RGMessageCell *)[self.rgTable cellForRowAtIndexPath:path];
     self.rgSwipeMsg = m;
+    // (1.15.0) Started on one photo of an album: a reply to that photo.
+    if ([m[@"albumItems"] count] > 1 && [self.rgSwipeCell isKindOfClass:[RGMessageCell class]]) {
+        CGPoint now = [self.rgPan locationInView:self.rgTable], moved = [self.rgPan translationInView:self.rgTable];
+        CGPoint start = CGPointMake(now.x - moved.x, now.y - moved.y);
+        long long tile = [self.rgSwipeCell tileMessageAt:[self.rgTable convertPoint:start toView:self.rgSwipeCell]];
+        if (tile && tile != [m[@"headId"] longLongValue])
+            for (NSDictionary *one in self.rgMessages) if ([one[@"id"] longLongValue] == tile) { self.rgSwipeMsg = one; break; }
+    }
     return self.rgSwipeCell != nil;
 }
 

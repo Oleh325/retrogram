@@ -943,14 +943,26 @@ function apiReply(tg, chat, m, replies) {
   if (target === undefined) return null;
   if (!target) return { id: r.message_id, name: '', text: tr('Deleted message'), deleted: true, color: -1 };
   const a = tg.senderAccent(target);
+  // (1.15.0) A photo / video's small picture in the quote, like
+  // Telegram's; one photo of an album is "Photo", not "Album" (a reply to
+  // it is to that photo: the app lights that one up).
+  const pv = mediaPreview(target);
+  const thumb = pv && (pv.mini || pv.file)
+    ? { mini: pv.mini && pv.mini.data ? pv.mini.data : '', src: apiFileUrl(pv.file), round: !!pv.round, spoiler: !!pv.spoiler }
+    : undefined;
+  const inAlbum = !!(target.media_album_id && target.media_album_id !== '0');
+  const c = target.content;
+  const caption = c && c.caption && c.caption.text ? c.caption.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  const itemLine = inAlbum && pv && !caption ? (c._ === 'messageVideo' ? tr('Video') : c._ === 'messagePhoto' ? tr('Photo') : '') : '';
   // (1.11.0: a reply quoting a piece shows the piece; 1.13.0: the whole
   // piece and where it starts, highlighted when the quote is tapped.)
   return {
+    thumb: thumb,
     quoteText: r.quote && r.quote.text ? r.quote.text.text.slice(0, 1024) : undefined,
     quotePos: r.quote ? r.quote.position || 0 : undefined,
     id: target.id,
     name: tg.senderName(target),
-    text: quoted ? '\u201c' + quoted + '\u201d' : quoteLine(target),
+    text: quoted ? '\u201c' + quoted + '\u201d' : itemLine || quoteLine(target),
     quote: !!quoted,
     color: Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1,
     senderId: target.sender_id ? (target.sender_id.user_id || target.sender_id.chat_id || 0) : 0
@@ -1150,6 +1162,61 @@ function serviceLinks(tg, m, text) {
   return out.length ? out : undefined;
 }
 
+// 1.15.0: a message's place: { lat, lon, live (a live location),
+// period, heading, title / address (a venue) }, or null.
+function locationOf(c) {
+  if (!c) return null;
+  if (c._ === 'messageLocation' && c.location) return { lat: c.location.latitude, lon: c.location.longitude };
+  if (c._ === 'messageLiveLocation' && c.location && c.location.location) {
+    return { lat: c.location.location.latitude, lon: c.location.location.longitude, live: true,
+      period: c.location.live_period || 0, heading: c.location.heading || 0, left: c.expires_in || 0 };
+  }
+  if (c._ === 'messageVenue' && c.venue && c.venue.location) {
+    return { lat: c.venue.location.latitude, lon: c.venue.location.longitude, title: c.venue.title || '', address: c.venue.address || '' };
+  }
+  return null;
+}
+
+const FOREVER = 0x7FFFFFFF;
+const MAP_W = 230, MAP_H = 150;   // (points; the picture is twice that)
+
+// The app's view of a location (1.15.0): a map tile (photo with `map`),
+// and the lines under it (venue: title + address; a running live
+// location: "Live location" + updated / until).
+function apiLocation(chat, m) {
+  const loc = locationOf(m.content);
+  if (!loc) return null;
+  const ll = loc.lat.toFixed(5) + ',' + loc.lon.toFixed(5);
+  const until = loc.live ? (loc.period >= FOREVER ? 0 : m.date + loc.period) : -1;
+  // (Stopped: Telegram says no time is left, expires_in 0.)
+  const running = loc.live && loc.left > 0 && (until === 0 || until > Date.now() / 1000);
+  const map = {
+    lat: loc.lat, lon: loc.lon, title: loc.title || '', address: loc.address || '',
+    live: running || undefined,
+    until: running ? until : undefined,   // (0: until it's stopped)
+    period: running ? loc.period : undefined,
+    updated: running ? m.edit_date || m.date : undefined,
+    // (ours and still running: the app can stop it)
+    mine: (running && m.is_outgoing) || undefined
+  };
+  const photo = {
+    w: MAP_W * 2, h: MAP_H * 2, mini: '',
+    src: '/map/' + chat.id + '/' + m.id + '?ll=' + ll + (running ? '&live=1' : ''),
+    full: '', cached: true, msg: m.id, map: map
+  };
+  let text = '', entities = [];
+  if (loc.title) {
+    text = loc.title + (loc.address ? '\n' + loc.address : '');
+    entities = [{ t: 'bold', o: 0, l: loc.title.length }];
+  } else if (running) {
+    // (The app draws "updated ..." under it and the time left: updated,
+    // until, period.)
+    text = tr('Live location');
+    entities = [{ t: 'bold', o: 0, l: text.length }];
+  }
+  return { photo: photo, text: text, entities: entities };
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   const text = contentText(m.content);
@@ -1182,7 +1249,8 @@ function apiMessage(tg, chat, m, replies) {
   } else if (info) {
     w = Math.round(1000 * info.ratio); h = 1000;
   }
-  const photo = info && w && h ? {
+  const place = apiLocation(chat, m);
+  const photo = place ? place.photo : info && w && h ? {
     w: w,
     h: h,
     mini: info.mini && info.mini.data ? info.mini.data : '',
@@ -1260,7 +1328,7 @@ function apiMessage(tg, chat, m, replies) {
     fwdId: m.forward_info ? fwdOrigin(m.forward_info.origin).id : undefined,
     fwdChat: m.forward_info ? fwdOrigin(m.forward_info.origin).chat : undefined,
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
-    text: sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
+    text: place ? place.text : sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     // 1.9.0: a poll or quiz (views/poll.js pollData)
     poll: m.content._ === 'messagePoll' && m.content.poll ? pollData(m) : undefined,
     // 1.12.0: a link preview { url, site, title, text, photo: { src, w, h,
@@ -1279,7 +1347,7 @@ function apiMessage(tg, chat, m, replies) {
     service: service,
     // 1.10.4: the people named in it, tappable in the app.
     serviceLinks: service ? serviceLinks(tg, m, service) : undefined,
-    edited: !!m.edit_date,
+    edited: !!m.edit_date && !place,   // (1.15.0: a live location's moves aren't edits)
     state: sending === 'messageSendingStatePending' ? 'sending' : sending === 'messageSendingStateFailed' ? 'failed' : 'sent',
     read: !!m.is_outgoing && chat.last_read_outbox_message_id >= m.id,
     reply: apiReply(tg, chat, m, replies),
@@ -1298,13 +1366,13 @@ function apiMessage(tg, chat, m, replies) {
     noFaces: isChannelChat(chat) || undefined,
     // 1.11.0: Telegram says who reacted (holding a pill lists them).
     whoReacted: !!(m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.can_get_added_reactions),
-    entities: apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
+    entities: place ? place.entities : apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
     // 1.10.5: the buttons under a bot's message: rows of { text, kind:
     // callback | url | copy | other }.
     buttons: inlineButtons(m),
     // 1.4.4: the text's emoji, [offset, length, picture, old] (UTF-16, like
     // entities); the app draws them as pictures (emojiRanges in emoji.js).
-    emoji: sticker ? [] : emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''))
+    emoji: sticker ? [] : place ? emojiRanges(place.text) : emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''))
   };
 }
 
@@ -5094,6 +5162,92 @@ app.get('/emoji/:file', async function (req, res) {
   if (!png) return res.status(404).end();
   res.set('Cache-Control', temporary ? 'no-store' : 'public, max-age=31536000, immutable');
   res.type('image/png').sendFile(png);
+});
+
+// 1.15.0: a location message's map (Telegram's map thumbnail, with our
+// pin), taken from the message itself, never from the link: ll only
+// tells whether the link is current (then the phone may keep it).
+app.get('/map/:chat/:msg', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const chatId = parseId(req.params.chat), msgId = parseId(req.params.msg);
+  if (!chatId || !msgId || !tg.getChat(chatId)) return res.status(404).end();
+  const m = await tg.getMessage(chatId, msgId).catch(function () { return null; });
+  const loc = m && locationOf(m.content);
+  if (!loc || !isFinite(loc.lat) || !isFinite(loc.lon)) return res.status(404).end();
+  const ll = loc.lat.toFixed(5) + ',' + loc.lon.toFixed(5);
+  const live = req.query.live === '1';
+  const file = await tg.mapFile(loc.lat, loc.lon, 15, MAP_W, MAP_H, 2, chatId);
+  if (!file) return res.status(404).end();
+  const input = path.resolve(file.local.path);
+  if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
+  const out = await media.mapPicture(req.rgSession.dir, 'map_' + ll, input, live).catch(function () { return null; });
+  if (!out) return res.status(404).end();
+  res.set('Cache-Control', req.query.ll === ll ? 'private, max-age=31536000' : 'no-store');
+  res.type('image/png').sendFile(out);
+});
+
+// 1.15.0: sending a location from the app: lat / lon (degrees), accuracy
+// (meters), live = 900 / 3600 / 28800 seconds for a live one (then the
+// app moves it: /location/live), reply_to, schedule (not live). Answered
+// like /send, with `sent` = [the message's id].
+const LIVE_PERIODS = [900, 3600, 28800];
+function readPlace(body) {
+  const lat = parseFloat(body.lat), lon = parseFloat(body.lon);
+  if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  const accuracy = Math.max(0, Math.min(1500, parseFloat(body.accuracy) || 0));
+  return { lat: lat, lon: lon, accuracy: accuracy };
+}
+
+app.post('/api/v1/chat/:id/location', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const loc = readPlace(req.body);
+  if (!loc) return res.status(400).json({ error: 'place', message: tr('Which place?') });
+  const live = parseInt(req.body.live, 10) || 0;
+  if (live && LIVE_PERIODS.indexOf(live) === -1) return res.status(400).json({ error: 'live', message: tr('Which place?') });
+  const heading = Math.max(0, Math.min(360, parseInt(req.body.heading, 10) || 0));
+  const sendAt = parseInt(req.body.schedule, 10) || 0;
+  if (sendAt && (live || sendAt < Date.now() / 1000 + 50 || sendAt > Date.now() / 1000 + 365 * 86400)) {
+    return res.status(400).json({ error: 'schedule', message: tr('Choose a time at least a minute from now (and within a year).') });
+  }
+  const thread = await threadOf(req.query, c.tg, c.chat);
+  const block = postBlockIn(c.tg, c.chat, thread);
+  if (block) return res.status(400).json({ error: 'blocked', message: block.text });
+  const replyTo = await replyOf(c.tg, c.chat, req.body);
+  let sent;
+  try {
+    sent = await sendOnce(req, function () { return c.tg.sendLocation(c.chat.id, loc, live, heading, replyTo, thread, sendAt); });
+  } catch (err) {
+    return res.status(400).json({ error: 'telegram', message: err instanceof UserError ? err.message : describeError(err) });
+  }
+  const since = req.body.since ? parseId(String(req.body.since)) : null;
+  await apiChatAnswer(res, c.tg, c.chat, since, '', 0, thread, { sent: [sent] });
+});
+
+// 1.15.0: our live location moved (msg, lat, lon, accuracy, heading), or
+// stopped (stop=1). { ok } / { error, done: true } when it can't be
+// moved any more (ended, deleted: the app stops sharing it).
+app.post('/api/v1/chat/:id/location/live', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const msgId = parseId(String(req.body.msg || ''));
+  if (!msgId) return res.status(400).json({ error: 'msg', message: tr('Which message?') });
+  const stop = req.body.stop === '1';
+  const loc = stop ? null : readPlace(req.body);
+  if (!stop && !loc) return res.status(400).json({ error: 'place', message: tr('Which place?') });
+  const heading = Math.max(0, Math.min(360, parseInt(req.body.heading, 10) || 0));
+  try {
+    await c.tg.moveLiveLocation(c.chat.id, msgId, loc, heading);
+    res.json({ ok: true });
+  } catch (err) {
+    // (Our own limit: tried again later.)
+    if (err instanceof UserError) return res.status(429).json({ error: 'rate', message: err.message });
+    const msg = String(err && err.message || '');
+    // (Ended, gone or not ours: nothing more to move.)
+    const done = /not found|can't be edited|MESSAGE_ID_INVALID|not modified|expired/i.test(msg);
+    res.status(400).json({ error: 'telegram', done: done || undefined, message: describeError(err) });
+  }
 });
 
 app.get('/file/:id', async function (req, res) {

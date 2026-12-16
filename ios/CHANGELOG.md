@@ -3,6 +3,36 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.15.0
+
+Locations and replies to one photo of an album. (Needs server 1.15.0.)
+
+- Locations: a shared place, a venue (name and address) or a live
+  location shows as a map with a pin. A live one says when it was
+  updated ("updated just now", "updated 5 minutes ago", Telegram's
+  words) and has a ring of the time left (14 = 14 minutes, 8h = up to 8
+  hours). A tap shows the place on a map, with Open in Maps (Apple Maps
+  or Google Maps, when its app is installed).
+- Send a location from the paperclip's Location: your current location,
+  a place picked by moving the map, or your live location for 15
+  minutes, 1 hour or 8 hours. A live location keeps moving with the
+  phone, also in the background, until it ends; stop it from the same
+  screen or from its map in the chat; it shows as ended at once.
+- Reply to one photo or video of an album: swipe on that photo (or hold
+  it in the viewer: Reply). Replying from the menu still replies to the
+  whole album.
+- Holding a photo of an album selects just that photo (holding beside
+  it or on the caption: the whole message).
+- Select looks new: ✕ and "N Selected" at the top left (each photo of
+  an album counts), Save (only when everything selected has photos or
+  videos) and a red Delete at the top right, Reply and Forward with
+  their arrows at the bottom. Reply works when what's selected is one
+  message or photos of one album.
+- A reply's quote shows the replied photo or video, and jumping to a
+  reply to one photo of an album lights up that photo.
+- The reply strip over the box shows the photo you're replying to.
+- iOS's location prompt is in your phone's language.
+
 ## 1.14.1
 
 Fixes. (Needs server 1.14.1.)

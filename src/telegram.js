@@ -2788,6 +2788,45 @@ function create(cfg, dir) {
       await waitForSent(pending.id);
     },
 
+    // 1.15.0: a location (loc = { lat, lon, accuracy }), or a live one
+    // for `live` seconds (60-86400, 0x7FFFFFFF = until stopped); heading
+    // 1-360 or 0. Resolves with the sent message's id.
+    async sendLocation(chatId, loc, live, heading, replyToId, thread, sendAt) {
+      countSend();
+      const location = { _: 'location', latitude: loc.lat, longitude: loc.lon, horizontal_accuracy: loc.accuracy || 0 };
+      const content = live
+        ? { _: 'inputMessageLiveLocation', location: { _: 'liveLocation', location: location, live_period: live, heading: heading || 0, proximity_alert_radius: 0 } }
+        : { _: 'inputMessageLocation', location: location };
+      const request = Object.assign({ _: 'sendMessage' }, sendTarget(chatId, replyToId, thread), { input_message_content: content });
+      if (sendAt && !live) request.options = { _: 'messageSendOptions', scheduling_state: { _: 'messageSchedulingStateSendAtDate', send_date: sendAt } };
+      const pending = await client.invoke(request);
+      return waitForSent(pending.id);
+    },
+
+    // 1.15.0: a live location moved (loc), or stopped (null). Only our
+    // own, still running ones can be edited (Telegram checks).
+    async moveLiveLocation(chatId, messageId, loc, heading) {
+      countAction();
+      await client.invoke({
+        _: 'editMessageLiveLocation', chat_id: chatId, message_id: messageId,
+        location: loc ? {
+          _: 'liveLocation',
+          location: { _: 'location', latitude: loc.lat, longitude: loc.lon, horizontal_accuracy: loc.accuracy || 0 },
+          live_period: 0, heading: heading || 0, proximity_alert_radius: 0
+        } : null
+      });
+    },
+
+    // 1.15.0: Telegram's map of a place (getMapThumbnailFile), downloaded:
+    // the TDLib file, or null.
+    async mapFile(lat, lon, zoom, width, height, scale, chatId) {
+      const file = await client.invoke({
+        _: 'getMapThumbnailFile', location: { _: 'location', latitude: lat, longitude: lon, horizontal_accuracy: 0 },
+        zoom: zoom, width: width, height: height, scale: scale, chat_id: chatId || 0
+      }).catch(function () { return null; });
+      return file ? this.downloadFile(file.id) : null;
+    },
+
     async setPinned(chatId, messageId, pinned) {
       countAction();
       if (pinned) {

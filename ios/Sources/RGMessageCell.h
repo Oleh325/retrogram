@@ -59,6 +59,7 @@
 - (void)showRow:(NSDictionary *)row;
 // Lights the row up and fades (it was jumped to).
 - (void)flash;
+- (BOOL)flashTile:(long long)messageId;   // 1.15.0: one photo of an album
 // 1.13.0: and the quoted piece of its text, if it's there.
 // Returns where the piece is (the cell's coordinates), or CGRectNull.
 - (CGRect)flashQuote:(NSString *)quote at:(NSInteger)position;

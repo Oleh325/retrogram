@@ -72,6 +72,8 @@ static UIFont *timeFont(void) { static UIFont *f; static dispatch_once_t once; d
 static UIFont *quoteFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
 static UIFont *quoteNameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 static const CGFloat kQuoteH = 34, kQuoteGap = 4;   // a reply's quote (0.4.1)
+static const CGFloat kQuoteThumb = 34;
+static const CGFloat kLiveRing = 30;   // a live location's ring of the time left (1.15.0)   // its photo's picture and the gap after it (1.15.0)
 static const CGFloat kCommentsH = 36, kCommentsMinW = 180;   // "N comments" (0.7.5)
 static const CGFloat kDividerH = 26;                 // "Unread messages" (0.7.5)
 // A channel post's comment count, or -1 (no comments there).
@@ -199,6 +201,48 @@ static UIColor *rgb(unsigned c) {
 
 UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the website's chat page
 
+// A live location's time left (1.15.0): a ring that empties, the minutes
+// (or hours, rounded up) in the middle.
+@interface RGLiveRing : UIView
+@property (nonatomic, assign) double left, period;
+@property (nonatomic, strong) UIColor *color;
+@end
+
+@implementation RGLiveRing
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) { self.opaque = NO; self.backgroundColor = [UIColor clearColor]; self.userInteractionEnabled = NO; }
+    return self;
+}
+- (void)drawRect:(CGRect)rect {
+    CGRect b = CGRectInset(self.bounds, 2, 2);
+    CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    CGFloat r = b.size.width / 2;
+    UIColor *color = self.color ?: [UIColor grayColor];
+    [[color colorWithAlphaComponent:0.25] setStroke];
+    UIBezierPath *track = [UIBezierPath bezierPathWithArcCenter:c radius:r startAngle:0 endAngle:2 * M_PI clockwise:YES];
+    track.lineWidth = 2;
+    [track stroke];
+    double k = self.period > 0 ? MAX(0, MIN(1, self.left / self.period)) : 1;
+    if (k > 0) {
+        [color setStroke];
+        // (What's left runs from the top the other way round, so it empties
+        // clockwise, like a clock.)
+        UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:c radius:r startAngle:-M_PI_2 endAngle:-M_PI_2 - 2 * M_PI * k clockwise:NO];
+        arc.lineWidth = 2;
+        arc.lineCapStyle = kCGLineCapRound;
+        [arc stroke];
+    }
+    // (14 for 14 minutes; 8h for 7:01-8:00; ∞ when it never ends.)
+    long minutes = (long)ceil(self.left / 60);
+    NSString *text = self.period <= 0 ? @"\u221e" : minutes < 60 ? [NSString stringWithFormat:@"%ld", MAX(minutes, 1L)]
+        : [NSString stringWithFormat:RGL(@"%ldh"), (long)ceil(self.left / 3600)];
+    UIFont *font = [UIFont boldSystemFontOfSize:text.length > 2 ? 9 : 11];
+    CGSize size = [text sizeWithFont:font];
+    [color set];
+    [text drawAtPoint:CGPointMake(roundf(c.x - size.width / 2), roundf(c.y - size.height / 2)) withFont:font];
+}
+@end
+
 @interface RGMessageCell ()
 @property (nonatomic, strong) UIImageView *rgBubble;
 @property (nonatomic, strong) UIImageView *rgTail;    // on the last bubble of a group
@@ -211,6 +255,11 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) UIView *rgQuote;        // a reply's quote: bar, name, a line of the original
 @property (nonatomic, strong) UIView *rgQuoteBar;
 @property (nonatomic, strong) UILabel *rgQuoteName, *rgQuoteText;
+@property (nonatomic, strong) UIImageView *rgQuoteThumb;   // 1.15.0: the replied photo
+@property (nonatomic, strong) UILabel *rgLiveLine;         // 1.15.0: a live location's "updated ..."
+@property (nonatomic, strong) RGLiveRing *rgLiveRing;
+@property (nonatomic, strong) NSTimer *rgLiveTimer;
+@property (nonatomic, copy) NSString *rgQuoteThumbURL;
 @property (nonatomic, assign) long long rgQuoteId;
 @property (nonatomic, strong) UIView *rgFlash;        // the highlight after a jump
 @property (nonatomic, strong) RGTextView *rgText;
@@ -284,6 +333,8 @@ static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
     NSString *name = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
     NSString *text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
     CGFloat w = MAX(widthOf(name, quoteNameFont()), widthOf(text, quoteFont()));
+    // (1.15.0: a photo's picture before the lines.)
+    if ([reply[@"thumb"] isKindOfClass:[NSDictionary class]]) w += kQuoteThumb;
     return MIN(inner, ceilf(w) + 10);
 }
 
@@ -527,9 +578,13 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     // A video message with nothing on it but reactions (1.1.18): no bubble,
     // the pills under the circle like a sticker's.
     BOOL bareNote = note && !head && !reply && !hasCaption && !hasComments;
+    // (1.15.0) A running live location: under its title a smaller
+    // "updated ..." line, and the ring of the time left on the right.
+    NSDictionary *mapInfo = items.count == 1 && [photo[@"map"] isKindOfClass:[NSDictionary class]] ? photo[@"map"] : nil;
+    BOOL live = [mapInfo[@"live"] boolValue] && hasCaption;
     if (hasCaption) {
         CGFloat inner = bw - 2 * kPadX;
-        NSDictionary *layout = textLayout(row, caption, m, inner);
+        NSDictionary *layout = textLayout(row, caption, m, live ? inner - kLiveRing - 8 : inner);
         CGSize textSize = [layout[@"size"] CGSizeValue];
         CGFloat lineW = [layout[@"single"] floatValue];
         CGSize oneLine = CGSizeMake(lineW, 0);
@@ -538,6 +593,13 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, ceilf(textSize.width), textH)];
         CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
         BOOL beside = (single && oneLine.width + 8 + timeW <= inner) || (lastW >= 0 && lastW + 8 + timeW <= inner);
+        if (live) {
+            row[@"liveFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY + textH, inner - kLiveRing - 8, 16)];
+            CGFloat blockH = textH + 16;
+            row[@"ringFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - kLiveRing, y + kPadY + roundf((blockH - kLiveRing) / 2), kLiveRing, kLiveRing)];
+            textH = blockH;
+            beside = NO;
+        }
         if (reacts) {
             y += kPadY + textH;   // (the time goes with the pills)
         } else {
@@ -939,7 +1001,15 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         _rgQuoteName.frame = CGRectMake(8, 0, 100, 17);
         _rgQuoteText.frame = CGRectMake(8, 17, 100, 17);
         _rgQuoteText.textColor = RGColor(0x262626, 0xaab3bc);
-        for (UIView *v in @[_rgQuoteBar, _rgQuoteName, _rgQuoteText]) [_rgQuote addSubview:v];
+        _rgLiveLine = [self label:[UIFont systemFontOfSize:12]];
+        _rgLiveLine.hidden = YES;
+
+        _rgLiveRing = [[RGLiveRing alloc] initWithFrame:CGRectMake(0, 0, kLiveRing, kLiveRing)];
+        _rgLiveRing.hidden = YES;
+
+        _rgQuoteThumb = [[UIImageView alloc] initWithFrame:CGRectMake(7, 2, 30, 30)];
+        _rgQuoteThumb.hidden = YES;
+        for (UIView *v in @[_rgQuoteBar, _rgQuoteThumb, _rgQuoteName, _rgQuoteText]) [_rgQuote addSubview:v];
         [_rgQuote addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(quoteTapped)]];
         _rgFlash = [[UIView alloc] init];
         _rgFlash.backgroundColor = [UIColor colorWithRed:58 / 255.0 green:132 / 255.0 blue:207 / 255.0 alpha:0.25];
@@ -994,6 +1064,9 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
         _rgDivider.backgroundColor = RGColor(0xeef2f5, 0x1b2128);
         for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgFwd, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
+        // (1.15.0: over the bubble picture, which would hide them.)
+        [self.contentView addSubview:_rgLiveLine];
+        [self.contentView addSubview:_rgLiveRing];
         // Over the bubble (added before it, the bubble hid it: 0.8.1's first build).
         [self.contentView insertSubview:_rgMediaRow aboveSubview:_rgText];
         _rgPoll = [[RGPollView alloc] initWithFrame:CGRectZero];
@@ -1334,8 +1407,12 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : RGColor(0x262626, 0xaab3bc);
         BOOL twoLines = self.rgQuoteName.text.length > 0;
         self.rgQuoteName.hidden = !twoLines;
-        self.rgQuoteName.frame = CGRectMake(8, 0, qf.size.width - 8, 17);
-        self.rgQuoteText.frame = CGRectMake(8, twoLines ? 17 : 8, qf.size.width - 8, 17);
+        // (1.15.0) The replied photo / video's picture.
+        NSDictionary *thumb = [reply[@"thumb"] isKindOfClass:[NSDictionary class]] ? reply[@"thumb"] : nil;
+        CGFloat tx = thumb ? 8 + kQuoteThumb : 8;
+        [self showQuoteThumb:thumb];
+        self.rgQuoteName.frame = CGRectMake(tx, 0, qf.size.width - tx, 17);
+        self.rgQuoteText.frame = CGRectMake(tx, twoLines ? 17 : 8, qf.size.width - tx, 17);
         self.rgQuoteId = deleted ? 0 : [reply[@"id"] longLongValue];
     }
     self.rgText.hidden = !row[@"textFrame"];
@@ -1352,6 +1429,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgText.quoteColor = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
+    [self showLive:row];
     BOOL onPhoto = row[@"pillFrame"] != nil;
     UIColor *timeColor = onPhoto ? [UIColor whiteColor] : out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x95a3b0, 0x8b96a2);
     if (onPhoto) {
@@ -1894,6 +1972,93 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
         [self.rgDelegate messageCell:self openReply:reply];
 }
 
+// A live location's line and ring (1.15.0), kept current while shown.
+- (void)showLive:(NSDictionary *)row {
+    BOOL live = row[@"liveFrame"] != nil;
+    self.rgLiveLine.hidden = self.rgLiveRing.hidden = !live;
+    if (!live) { [self.rgLiveTimer invalidate]; self.rgLiveTimer = nil; return; }
+    BOOL out = [row[@"msg"][@"out"] boolValue];
+    self.rgLiveLine.frame = [row[@"liveFrame"] CGRectValue];
+    self.rgLiveLine.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x8a96a3, 0x8b96a2);
+    self.rgLiveLine.backgroundColor = out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
+    self.rgLiveRing.frame = [row[@"ringFrame"] CGRectValue];
+    self.rgLiveRing.color = out ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x3a84cf, 0x6fb0f0);
+    [self tickLive];
+    if (!self.rgLiveTimer && self.window) [self startLiveTimer];
+}
+
+- (void)startLiveTimer {
+    [self.rgLiveTimer invalidate];
+    self.rgLiveTimer = [NSTimer timerWithTimeInterval:10 target:self selector:@selector(tickLive) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.rgLiveTimer forMode:NSRunLoopCommonModes];
+}
+
+// (The timer holds the cell: only while it's on screen.)
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) { [self.rgLiveTimer invalidate]; self.rgLiveTimer = nil; }
+    else if (!self.rgLiveRing.hidden && !self.rgLiveTimer) [self startLiveTimer];
+}
+
+- (void)tickLive {
+    NSDictionary *map = nil;
+    for (NSDictionary *t in ([self.rgRowShown[@"tiles"] isKindOfClass:[NSArray class]] ? self.rgRowShown[@"tiles"] : @[]))
+        if ([t[@"photo"][@"map"] isKindOfClass:[NSDictionary class]]) map = t[@"photo"][@"map"];
+    if (!map || self.rgLiveRing.hidden) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval updated = [map[@"updated"] doubleValue], until = [map[@"until"] doubleValue];
+    // Telegram's words: just now, N minutes ago, then the time (and day).
+    NSTimeInterval ago = MAX(0, now - updated);
+    NSString *line;
+    if (ago < 60) line = RGL(@"updated just now");
+    else if (ago < 3600) line = RGPlural((long)(ago / 60), @"updated %ld minute ago", @"updated %ld minutes ago");
+    else {
+        static NSDateFormatter *today, *other;
+        if (!today) {
+            today = [[NSDateFormatter alloc] init];
+            other = [[NSDateFormatter alloc] init];
+        }
+        today.locale = other.locale = [RGLang locale];
+        today.timeStyle = NSDateFormatterShortStyle; today.dateStyle = NSDateFormatterNoStyle;
+        other.timeStyle = NSDateFormatterShortStyle; other.dateStyle = NSDateFormatterShortStyle;
+        NSDate *d = [NSDate dateWithTimeIntervalSince1970:updated];
+        NSCalendar *cal = [NSCalendar currentCalendar];
+        NSUInteger units = NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit;
+        BOOL sameDay = [[cal components:units fromDate:d] isEqual:[cal components:units fromDate:[NSDate date]]];
+        line = [NSString stringWithFormat:RGL(@"updated at %@"), [(sameDay ? today : other) stringFromDate:d]];
+    }
+    self.rgLiveLine.text = line;
+    double left = until > 0 ? MAX(0, until - now) : 0, period = until > 0 ? [map[@"period"] doubleValue] : 0;
+    self.rgLiveRing.hidden = until > 0 && left <= 0;   // (ended: the next answer shows it as a place)
+    if (self.rgLiveRing.left != left || self.rgLiveRing.period != period) {
+        self.rgLiveRing.left = left;
+        self.rgLiveRing.period = period;
+        [self.rgLiveRing setNeedsDisplay];
+    }
+}
+
+// A reply's photo in its quote (1.15.0): the minithumbnail, then the
+// smallest size.
+- (void)showQuoteThumb:(NSDictionary *)thumb {
+    self.rgQuoteThumb.hidden = !thumb;
+    self.rgQuoteThumbURL = nil;
+    if (!thumb) { self.rgQuoteThumb.image = nil; return; }
+    CGFloat r = [thumb[@"round"] boolValue] ? 15 : 3;
+    UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
+    CGSize size = CGSizeMake(30, 30);
+    NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] && ![thumb[@"spoiler"] boolValue] ? thumb[@"src"] : @"";
+    UIImage *pic = src.length ? [RGImages cachedPhoto:src size:size corners:corners] : nil;
+    NSString *mini = [thumb[@"mini"] isKindOfClass:[NSString class]] ? thumb[@"mini"] : @"";
+    self.rgQuoteThumb.image = pic ?: mini.length ? [RGImages mini:mini size:size corners:corners] : nil;
+    if (pic || !src.length) return;
+    self.rgQuoteThumbURL = src;
+    __weak RGMessageCell *weakSelf = self;
+    [RGImages photo:src size:size corners:corners done:^(UIImage *image) {
+        RGMessageCell *me = weakSelf;
+        if (image && me && [me.rgQuoteThumbURL isEqualToString:src]) me.rgQuoteThumb.image = image;
+    }];
+}
+
 // The row lights up blue and fades (after jumping to it), like the website.
 - (void)flash {
     self.rgFlash.frame = self.contentView.bounds;
@@ -1903,6 +2068,26 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     [UIView animateWithDuration:1.4 delay:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
         self.rgFlash.alpha = 0;
     } completion:nil];
+}
+
+// (1.15.0) One photo of an album lights up (a reply to it was jumped
+// from); NO: not one of this row's tiles (the whole row flashes then).
+- (BOOL)flashTile:(long long)messageId {
+    NSDictionary *row = self.rgRowShown;
+    if (![row[@"tiles"] isKindOfClass:[NSArray class]] || [row[@"tiles"] count] < 2) return NO;
+    if ([self.rgMessage[@"headId"] longLongValue] == messageId) return NO;   // (the album itself)
+    for (NSDictionary *t in row[@"tiles"]) {
+        if (![t[@"photo"] isKindOfClass:[NSDictionary class]] || [t[@"photo"][@"msg"] longLongValue] != messageId) continue;
+        UIView *light = [[UIView alloc] initWithFrame:[t[@"frame"] CGRectValue]];
+        light.backgroundColor = [UIColor colorWithRed:58 / 255.0 green:132 / 255.0 blue:207 / 255.0 alpha:0.45];
+        light.userInteractionEnabled = NO;
+        [self.contentView addSubview:light];
+        [UIView animateWithDuration:1.4 delay:0.6 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            light.alpha = 0;
+        } completion:^(BOOL done) { [light removeFromSuperview]; }];
+        return YES;
+    }
+    return NO;
 }
 
 - (CGRect)flashQuote:(NSString *)quote at:(NSInteger)position {

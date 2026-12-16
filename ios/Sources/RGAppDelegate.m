@@ -16,6 +16,7 @@
 #import "RGMedia.h"
 #import "RGStickers.h"
 #import "RGAccounts.h"
+#import "RGLocation.h"
 
 @interface RGAppDelegate () <UIAlertViewDelegate>
 @end
@@ -130,6 +131,7 @@ static BOOL keepOutbox;
     [RGCrash install];
     [RGMedia quietSession];   // (1.6.3: GIFs don't stop the phone's music)
     [RGOutbox shared];   // (1.3.0: what's waiting to be sent goes on)
+    [[RGLiveLocation shared] resume];   // (1.15.0: live locations go on)
     // 1.14.0: the cache limits, now and whenever the app comes back.
     [RGStorageViewController applyLimits];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
@@ -282,6 +284,7 @@ static BOOL keepOutbox;
     [RGStickerPanel accountChanged];
     [RGSettingsViewController setLastSettings:nil];
     [[RGOutbox shared] accountChanged];
+    [[RGLiveLocation shared] resume];   // (1.15.0: that account's)
     if ([RGCache chatList]) {
         [self showChats];
         [self checkStateQuietly];

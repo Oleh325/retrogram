@@ -1338,6 +1338,60 @@ their own session.
   `singleLineOffset` (it pushed g / y out of the 18 pt frame; now 22).
   Any position in translated text comes from the translated string's
   length (`Draft: `, `Forwarded from `), never a fixed number.
+- **1.15.0 (locations, album photo replies; app):** `locationOf`
+  (messageLocation / messageLiveLocation / messageVenue) and
+  `apiLocation` in server.js: a location is a `photo` with `map` ({ lat,
+  lon, title, address, live, until, mine }), `cached` so it always
+  loads, and lines as its text (venue: bold title + address; a running
+  live one: the bold "Live location" only, and `updated` / `until` /
+  `period` on `map`: RGMessageCell draws the "updated ..." line
+  (`rgLiveLine`, Telegram's LiveLocationUpdated words, `tickLive` every
+  10 s while on screen) and `RGLiveRing` (minutes, or hours rounded up
+  as "%ldh") beside it (`liveFrame` / `ringFrame`); moves aren't
+  `edited`). `/map/:chat/:msg?ll=` takes the place from the
+  message (`tg.mapFile`: `getMapThumbnailFile` 230 x 150 at scale 2,
+  zoom 15) and `media.mapPicture` draws our pin (or a blue dot for a
+  live one) with sharp; kept a year only when `ll` is current. POST
+  `/api/v1/chat/:id/location` (lat, lon, accuracy, live 900 / 3600 /
+  28800, reply_to, schedule: `tg.sendLocation`, a send, answers `sent`)
+  and `/location/live` (msg + place, or stop=1: `tg.moveLiveLocation` =
+  `editMessageLiveLocation`, an action; `done` when it can't move any
+  more; our own limit -> 429). App: `RGLocation.m`
+  (`RGLocationViewController`: MKMapView, a drawn pin once the user
+  moves the map, `MKUserTrackingBarButtonItem`; `RGLiveLocation`:
+  NSUserDefaults `RGLiveLocations` per account, CLLocationManager while
+  any runs, a post per message at most every 30 s, in the background
+  through `UIBackgroundModes` location; `resume` at launch and on an
+  account switch; `RGOpenInMaps` = maps.apple.com); the paperclip's
+  Location (`newLocation`), a map tap (`openMap:message:` ->
+  `RGMapViewController`: the place's pin, rows Open in Maps (a sheet of
+  Open in Maps / Open in Google Maps when `comgooglemaps://` opens,
+  0.5 s after the tap; Apple's through `MKMapItem
+  openInMapsWithLaunchOptions:`, then maps.apple.com, then `maps://`;
+  `RGOpenChecked` counts an open as done only when the app resigns
+  active within 1.5 s, else tries the next; all refused: `RGOpenFailed`'s
+  alert with the link; when every open "succeeded" and nothing switched,
+  it was the BrowserChooser jailbreak tweak, not Retrogram) and Stop Sharing Location for our running one;
+  `showLiveEnded:` shows it ended at once). A live location is running
+  only while `expires_in` > 0 (0 after a stop). The live line and ring
+  are added to the cell after the bubble picture (else it hides them). `NSLocationUsageDescription`
+  is localized in `Resources/<lang>.lproj/InfoPlist.strings` (UTF-16,
+  Telegram's words). Albums: `mergeAlbums` sets `headId` (the caption's
+  item, else the first) = the album itself: Reply from the menu goes to
+  it, a swipe starting on another tile (`tileMessageAt:`) replies to
+  that photo; `apiReply` gives `thumb` ({ mini, src, round, spoiler },
+  from `mediaPreview`) and "Photo" / "Video" for an album item without
+  a caption; RGMessageCell's quote shows it (`showQuoteThumb:`,
+  `kQuoteThumb`), the strip too (`replyPhoto` / `showStripPhoto`), and
+  `jumpTo:` lights one tile (`flashTile:`) unless it's the head.
+  Holding a tile starts Select with that photo only (`rgDragTile`, kept
+  while the slide stays on its row); Select's Reply (`rgSelectReply`,
+  `selectedReplyTarget`: everything selected in one row; one photo of
+  an album = that photo). Select's header: `rgSelectHead` (✕ +
+  "%ld Selected", the left item; back button and title view hidden) and
+  `rgSelectTools` (Save if `selectedSaveItems`, red Delete), the bottom
+  bar Reply / Forward (`selectBarButton:icon:right:`, drawn
+  `selectIcon:color:`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
