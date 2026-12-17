@@ -418,7 +418,7 @@ function bubble(unit, chat, peers, pos) {
     text = unit.msgs.map(function (x) { return contentText(x.content); }).join('\n');
   }
   // A photo bubble is as wide as the photo, so captions wrap under it.
-  const comments = pos.comments ? commentsBar(chat, unit) : '';
+  const comments = pos.comments ? commentsBar(chat, unit) : pos.viewReply ? viewReplyBar(chat, unit) : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
   const metaW = metaWidth(edited, m, noTicks, chat);
   // Reactions: a row of pills at the bottom of the bubble, leaving room on
@@ -502,6 +502,14 @@ function commentsBar(chat, unit) {
   return html`<a class="comments-bar" href="/chat/${chat.id}/comments/${m.id}">${icons.comment}<span>${n ? n + (n === 1 ? ' comment' : ' comments') : 'Leave a comment'}</span><span class="chevron-right"></span></a>`;
 }
 
+// (1.17.0) A reply in the Replies chat: "View in chat" opens its comments
+// at it (/chat/:id/view/:mid), in the comments bar's place.
+function viewReplyBar(chat, unit) {
+  const m = unit.msgs[0];
+  if (!m.forward_info || !m.forward_info.source || !m.forward_info.source.message_id) return '';
+  return html`<a class="comments-bar" href="/chat/${chat.id}/view/${m.id}">${icons.comment}<span>View in chat</span><span class="chevron-right"></span></a>`;
+}
+
 // Just the message list markup: used in the page and by the poller.
 // peers: the session's Telegram client (senderName, senderAccent, forwardedFrom).
 // opts.next: the message right after the last one, if it's already on the
@@ -561,6 +569,7 @@ function messageItems(chat, messages, peers, opts) {
       replies: opts.replies,
       highlight: opts.highlight,
       comments: isChannel && !opts.noComments,
+      viewReply: !!(peers && peers.isRepliesChat && peers.isRepliesChat(chat)),
       channel: isChannel || !!opts.asChannel,
       hideReplyTo: opts.hideReplyTo,
       back: opts.back || '/chat/' + chat.id

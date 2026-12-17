@@ -30,7 +30,7 @@ const download = svg('0 0 24 24', '<path fill="none" stroke="currentColor" strok
 const sticker = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M21 12.5A8.5 8.5 0 1 1 11.5 3.5c.4 0 .5 0 .5.5 0 4.5 3.5 8 8 8 .5 0 1 0 1 .5z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M8.3 14.6c1.8 1.9 5.2 1.9 7 0"/><circle fill="currentColor" cx="9" cy="10.3" r="1.2"/>', 'icon-sticker');
 
 // Bookmark, the avatar of Saved Messages.
-const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M6 3h12v18l-6-4.5L6 21z"/>', 'icon-bookmark');
+const bookmark = svg('0 0 24 24', '<path fill="currentColor" d="M4 21.5V4.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v17l-8-6z"/>', 'icon-bookmark');
 
 // Speech bubble, for a channel post's comments.
 const comment = svg('0 0 16 16', '<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>', 'icon-comment');

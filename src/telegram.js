@@ -113,6 +113,10 @@ function create(cfg, dir) {
   // Messages that others reply to, for the quotes in bubbles: "chat:id" ->
   // message, or null if it's gone. Kept current by edits and deletions.
   const replyCache = new Map();
+  // (1.17.0) The Replies chat's id (Telegram's @replies, unless TDLib
+  // says otherwise) and its replies' comments: 'chat:msg' -> message.
+  let repliesId = 1271266957;
+  const sourceCache = new Map();
   // Chat id -> its pinned messages, newest first (1.2.0), until a pin
   // changes (updateMessageIsPinned) or messages are deleted.
   const pinnedLists = new Map();
@@ -448,6 +452,8 @@ function create(cfg, dir) {
 
       case 'updateOption':
         if (u.name === 'my_id' && u.value && u.value.value !== undefined) myId = Number(u.value.value);
+        // (1.17.0) The Replies chat: replies to our comments, forwarded.
+        if (u.name === 'replies_bot_chat_id' && u.value && u.value.value !== undefined) repliesId = Number(u.value.value) || repliesId;
         // How long our bio may be: 70, more with Telegram Premium.
         if (u.name === 'bio_length_max' && u.value && u.value.value !== undefined) bioMax = Number(u.value.value) || bioMax;
         break;
@@ -532,6 +538,13 @@ function create(cfg, dir) {
       // Reactions, views, comment counts changed: the chat refreshes.
       case 'updateMessageInteractionInfo':
         bumpMessages(u.chat_id);
+        // (1.17.0) A comment shown in the Replies chat: its reactions are
+        // shown there, so the Replies chat changes too.
+        if (sourceCache.has(u.chat_id + ':' + u.message_id)) {
+          const src = sourceCache.get(u.chat_id + ':' + u.message_id);
+          if (src) src.interaction_info = u.interaction_info;
+          bumpMessages(repliesId);
+        }
         bumpTopicOf(u.chat_id, u.message_id);
         break;
 
@@ -1629,6 +1642,8 @@ function create(cfg, dir) {
     postBlock(chat) {
       const t = chat.type || {};
       if (t._ === 'chatTypePrivate') {
+        // (1.17.0) The Replies chat can't be written to: Mute / Unmute, like a channel.
+        if (chat.id === repliesId) return { text: tr('You can\'t send messages here.'), join: false, mute: true };
         const u = users.get(t.user_id);
         return u && u.deleted ? { text: tr('This account is deleted.'), join: false } : null;
       }
@@ -2599,8 +2614,55 @@ function create(cfg, dir) {
     // The messages replied to by `messages` (same chat only), as a Map
     // id -> message (or null if deleted). Uses the messages themselves and
     // the cache first; the rest is fetched in one request.
+    // (1.17.0) Is this the Replies chat?
+    isRepliesChat(chat) {
+      return !!chat && chat.id === repliesId;
+    },
+
+    // (1.17.0) The comment a message of the Replies chat is a copy of:
+    // { chatId, msgId }, or null.
+    replySource(m) {
+      const s = m && m.forward_info && m.forward_info.source;
+      return s && s.chat_id && s.message_id ? { chatId: s.chat_id, msgId: s.message_id } : null;
+    },
+
+    // (1.17.0) The comments of a reply in the Replies chat, opened at it:
+    // { chatId, at, query } (query: the thread, as the comments' pages
+    // name it), or null.
+    async replyPlace(m) {
+      const src = this.replySource(m);
+      if (!src) return null;
+      if (!chats.has(src.chatId)) await client.invoke({ _: 'getChat', chat_id: src.chatId }).catch(function () {});
+      if (!chats.has(src.chatId)) return null;
+      let info = null;
+      try {
+        info = await client.invoke({ _: 'getMessageThread', chat_id: src.chatId, message_id: src.msgId });
+      } catch (err) { /* not in a thread: the group itself */ }
+      if (!info || !info.message_thread_id) return { chatId: src.chatId, at: src.msgId, query: '' };
+      // The post, as the channel has it (the group's copy names it).
+      const first = (info.messages || []).slice().sort(function (a, b) { return a.id - b.id; })[0];
+      const origin = first && first.forward_info && first.forward_info.origin;
+      const from = origin && origin._ === 'messageOriginChannel' ? origin.chat_id : 0;
+      const post = origin && origin._ === 'messageOriginChannel' ? origin.message_id : 0;
+      return { chatId: info.chat_id || src.chatId, at: src.msgId,
+        query: 'thread=' + info.message_thread_id + (from && post ? '&from=' + from + '&post=' + post : '') };
+    },
+
+    // (1.17.0) Where a reaction on this message goes: a reply in the
+    // Replies chat reacts on the comment itself. { chatId, msgId }.
+    async reactTarget(chatId, msgId) {
+      if (chatId !== repliesId) return { chatId: chatId, msgId: msgId };
+      const m = await this.getMessage(chatId, msgId);
+      const src = this.replySource(m);
+      if (src && !chats.has(src.chatId)) await client.invoke({ _: 'getChat', chat_id: src.chatId }).catch(function () {});
+      return src && chats.has(src.chatId) ? src : { chatId: chatId, msgId: msgId };
+    },
+
     async replyTargets(chatId, messages) {
       const out = new Map();
+      // (1.17.0) In the Replies chat, each reply's comment too ('src:<id>'),
+      // whose reactions show there.
+      if (chatId === repliesId) await this.addSources(messages, out);
       const onPage = new Map(messages.map(function (m) { return [m.id, m]; }));
       const missing = [];
       messages.forEach(function (m) {
@@ -2622,6 +2684,34 @@ function create(cfg, dir) {
         });
       }
       return out;
+    },
+
+    // (1.17.0) The comments the Replies chat's messages copy, kept (their
+    // reactions change: updateMessageInteractionInfo), into `out` as
+    // 'src:<id>' -> { chatId, message }.
+    async addSources(messages, out) {
+      const want = new Map();   // chat -> [msg ids]
+      messages.forEach(function (m) {
+        const s = m.forward_info && m.forward_info.source;
+        if (!s || !s.chat_id || !s.message_id || sourceCache.has(s.chat_id + ':' + s.message_id)) return;
+        if (!want.has(s.chat_id)) want.set(s.chat_id, []);
+        if (want.get(s.chat_id).indexOf(s.message_id) === -1) want.get(s.chat_id).push(s.message_id);
+      });
+      for (const [chatId, ids] of want) {
+        if (!chats.has(chatId)) await client.invoke({ _: 'getChat', chat_id: chatId }).catch(function () {});
+        for (let i = 0; i < ids.length; i += 100) {
+          const part = ids.slice(i, i + 100);
+          const r = await client.invoke({ _: 'getMessages', chat_id: chatId, message_ids: part }).catch(function () { return null; });
+          if (!r) continue;   // (asked again next time)
+          part.forEach(function (id, k) { sourceCache.set(chatId + ':' + id, (r.messages || [])[k] || null); });
+        }
+      }
+      if (sourceCache.size > 3000) sourceCache.clear();   // (refetched as needed)
+      messages.forEach(function (m) {
+        const s = m.forward_info && m.forward_info.source;
+        const src = s && s.chat_id && s.message_id ? sourceCache.get(s.chat_id + ':' + s.message_id) : null;
+        if (src) out.set('src:' + m.id, { chatId: s.chat_id, message: src });
+      });
     },
 
     // What may be done with a message (TDLib messageProperties), or null.
@@ -3273,7 +3363,7 @@ function create(cfg, dir) {
     searchSubtitle(chat) {
       const t = chat.type || {};
       if (t._ === 'chatTypePrivate') {
-        if (this.isSavedMessages(chat)) return '';
+        if (this.isSavedMessages(chat) || this.isRepliesChat(chat)) return '';   // (1.17.0: not "bot")
         const u = users.get(t.user_id);
         if (!u || u.deleted) return '';
         if (u.isBot) return u.username ? '@' + u.username + ', ' + tr('bot') : tr('bot');
@@ -3311,7 +3401,7 @@ function create(cfg, dir) {
         return tr('%@ is ' + what + '...', u ? u.name.split(' ')[0] : tr('Someone'));
       }
       if (t._ === 'chatTypePrivate') {
-        if (this.isSavedMessages(chat)) return '';
+        if (this.isSavedMessages(chat) || this.isRepliesChat(chat)) return '';   // (1.17.0: not "bot")
         const u = users.get(t.user_id);
         if (!u || u.deleted) return '';
         if (u.isBot) return tr('bot');

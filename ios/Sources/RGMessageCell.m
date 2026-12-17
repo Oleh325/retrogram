@@ -77,7 +77,9 @@ static const CGFloat kLiveRing = 30;   // a live location's ring of the time lef
 static const CGFloat kCommentsH = 36, kCommentsMinW = 180;   // "N comments" (0.7.5)
 static const CGFloat kDividerH = 26;                 // "Unread messages" (0.7.5)
 // A channel post's comment count, or -1 (no comments there).
+// (1.17.0: a reply in the Replies chat has the bar too: View in Chat.)
 static NSInteger commentsOf(NSDictionary *m) {
+    if ([m[@"viewReply"] boolValue]) return 0;
     return [m[@"comments"] isKindOfClass:[NSNumber class]] ? [m[@"comments"] integerValue] : -1;
 }
 static NSString *commentsText(NSInteger n) {
@@ -1461,7 +1463,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         CGRect cf = [row[@"commentsFrame"] CGRectValue];
         self.rgComments.frame = cf;
         self.rgComments.hidden = NO;
-        [self.rgComments setTitle:commentsText(commentsOf(m)) forState:UIControlStateNormal];
+        [self.rgComments setTitle:[m[@"viewReply"] boolValue] ? RGL(@"View in Chat") : commentsText(commentsOf(m)) forState:UIControlStateNormal];
         UIView *chevron = [self.rgComments viewWithTag:5];
         chevron.frame = CGRectMake(cf.size.width - 13 - chevron.bounds.size.width, roundf((kCommentsH - chevron.bounds.size.height) / 2), chevron.bounds.size.width, chevron.bounds.size.height);
         self.rgCommentsLine.frame = CGRectMake(kPadX, 0, cf.size.width - 2 * kPadX, 1);

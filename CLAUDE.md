@@ -1465,6 +1465,27 @@ their own session.
   pages (`fitToView`: the scroll view's width + gap, labels, `fit` per
   page; `rgRotating` keeps `scrollViewDidScroll` from changing the
   photo; also from `viewDidLayoutSubviews` when opened sideways).
+- **1.17.0 (the Replies chat):** `tg.isRepliesChat` (option
+  `replies_bot_chat_id`, else 1271266957). Its messages are forwards
+  whose `forward_info.source` is the comment (`tg.replySource`).
+  `replyTargets` adds `'src:<id>'` -> { chatId, message } there
+  (`addSources`, cached in `sourceCache`; `updateMessageInteractionInfo`
+  on a cached comment updates it and bumps the Replies chat), and
+  `apiMessage` takes reactions / `whoReacted` / `noFaces` from the
+  comment and sets `viewReply`. `/react`, `/msg/:mid/reactions` and
+  `/reactors` go through `tg.reactTarget` (the comment). `GET
+  /api/v1/chat/:id/view/:mid` (`tg.replyPlace`: `getMessageThread` on
+  the comment; the post from the thread's first message's
+  `messageOriginChannel`) = { chat, thread, at }; the website's
+  `/chat/:id/view/:mid` redirects there (`viewReplyBar`). `postBlock`
+  gives it Mute / Unmute, `chatSubtitle` / `searchSubtitle` nothing
+  ("bot" before); rows, the chat answer and the info carry `replies`
+  and no photo. App: `[RGFormat avatarForTitle:...]` draws the
+  `replies` icon (a stroked reply arrow on the Saved blue) for
+  `sRepliesId` (@replies' id, or what `noteRepliesChat:` got from a
+  row); the bookmark is wider with rounded top corners (also icons.js).
+  `viewReply` shows the comments bar as "View in Chat"
+  (`commentsOf` = 0), `viewReply:` pushes the thread with `openAt:`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -3,6 +3,17 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.17.0
+
+- The Replies chat (replies to your comments): each reply has "View in
+  Chat", which opens the comments at it; reactions on a reply go to the
+  comment itself (and show its reactions); the bar is Mute / Unmute
+  instead of the message box, the header no longer says "bot", and its
+  picture is Telegram's: a white reply arrow on blue.
+- Saved Messages' bookmark is wider, with rounded top corners.
+- Select's Reply and Forward (in chats and Shared media) use the same
+  arrow (Forward mirrored).
+
 ## 1.16.2
 
 - Photos, GIFs and videos can be watched sideways: the photo viewer

@@ -234,6 +234,7 @@ static NSArray *rangesFor(id given, NSString *text) {
     UIImage *pic = [RGImages cachedCircle:url side:54];
     // (0.7.5: a row may bring its own picture: Archived Chats, topics.)
     UIImage *icon = [chat[@"icon"] isKindOfClass:[UIImage class]] ? chat[@"icon"] : nil;
+    if ([chat[@"replies"] boolValue]) [RGFormat noteRepliesChat:chatId];
     self.rgAvatar.image = icon ?: pic ?: [RGFormat avatarForTitle:title colorId:colorId chatId:chatId saved:[chat[@"saved"] boolValue] side:54];
     if (url.length && !pic) {
         __weak RGChatCell *weakSelf = self;

@@ -6273,6 +6273,12 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 
 // "N comments" (0.7.5): the discussion group's thread for the post.
 - (void)messageCell:(RGMessageCell *)cell openComments:(long long)postId {
+    // (1.17.0) A reply in the Replies chat: its comments, at it.
+    for (NSDictionary *m in self.rgMessages) {
+        if (![m isKindOfClass:[NSDictionary class]] || [m[@"id"] longLongValue] != postId || ![m[@"viewReply"] boolValue]) continue;
+        [self viewReply:postId];
+        return;
+    }
     [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/comments/%lld", self.rgChatId, postId] done:^(NSInteger status, id json, NSString *error) {
         NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
         if (![chat isKindOfClass:[NSDictionary class]] || ![json[@"thread"] isKindOfClass:[NSString class]]) {
@@ -6281,6 +6287,23 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
         }
         RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:json[@"thread"]];
         self.rgCommentsPost = postId;
+        [self.navigationController pushViewController:vc animated:YES];
+    }];
+}
+
+// (1.17.0) View in Chat: the comments (or the group) the reply was made
+// in, opened at it.
+- (void)viewReply:(long long)messageId {
+    [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/view/%lld", self.rgChatId, messageId] done:^(NSInteger status, id json, NSString *error) {
+        NSDictionary *chat = [json isKindOfClass:[NSDictionary class]] ? json[@"chat"] : nil;
+        long long at = [json isKindOfClass:[NSDictionary class]] ? [json[@"at"] longLongValue] : 0;
+        if (![chat isKindOfClass:[NSDictionary class]]) {
+            [self tell:error ?: RGL(@"Couldn't open it.")];
+            return;
+        }
+        NSString *thread = [json[@"thread"] isKindOfClass:[NSString class]] && [json[@"thread"] length] ? json[@"thread"] : nil;
+        RGChatViewController *vc = thread ? [[RGChatViewController alloc] initWithChat:chat thread:thread] : [[RGChatViewController alloc] initWithChat:chat];
+        if (at) [vc openAt:at];
         [self.navigationController pushViewController:vc animated:YES];
     }];
 }

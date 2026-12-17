@@ -1220,6 +1220,11 @@ function apiLocation(chat, m) {
 
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
+  // (1.17.0) A reply in the Replies chat: the comment it copies, whose
+  // reactions show here (and a reaction here goes there: /react).
+  const source = replies && tg.isRepliesChat(chat) ? replies.get('src:' + m.id) : null;
+  const reactFrom = source ? source.message : m;
+  const reactChat = source ? tg.getChat(source.chatId) || chat : chat;
   const text = contentText(m.content);
   const sending = m.sending_state ? m.sending_state._ : '';
   // Photos (app 0.3.0): their size, Telegram's tiny inline preview (base64
@@ -1365,12 +1370,15 @@ function apiMessage(tg, chat, m, replies) {
     unseenReaction: hasUnreadReactions(m) || undefined,
     // app 0.9.8: reaction pills { emoji, pic (/emoji link), count, chosen },
     // or { other: ⭐ / ◆, count } for paid and custom-emoji ones
-    reactions: apiReactions(m, tg, chat),
+    reactions: apiReactions(reactFrom, tg, reactChat),
     // 1.14.1: pills never show faces here (a channel): the app's instant
     // change doesn't put ours on them either.
-    noFaces: isChannelChat(chat) || undefined,
+    noFaces: isChannelChat(reactChat) || undefined,
     // 1.11.0: Telegram says who reacted (holding a pill lists them).
-    whoReacted: !!(m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.can_get_added_reactions),
+    whoReacted: !!(reactFrom.interaction_info && reactFrom.interaction_info.reactions && reactFrom.interaction_info.reactions.can_get_added_reactions),
+    // 1.17.0: a reply in the Replies chat: "View in Chat" under it opens
+    // the comments there (/api/v1/chat/:id/view/:mid).
+    viewReply: tg && tg.isRepliesChat(chat) && tg.replySource(m) ? true : undefined,
     entities: place ? place.entities : apiEntities(m.content._ === 'messageText' ? m.content.text : m.content.caption),
     // 1.10.5: the buttons under a bot's message: rows of { text, kind:
     // callback | url | copy | other }.
@@ -1477,8 +1485,9 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     pins: pins.map(function (m) { return { id: m.id, text: quoteLine(m) }; }),
     title: title || (tg.isSavedMessages(chat) ? tr('Saved Messages') : (chat.title || tr('Deleted account'))),
     saved: tg.isSavedMessages(chat),
+    replies: tg.isRepliesChat(chat) || undefined,   // (1.17.0: its own drawn picture)
     color: chat.accent_color_id,
-    photo: tg.isSavedMessages(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
+    photo: tg.isSavedMessages(chat) || tg.isRepliesChat(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
     status: status !== null ? status : tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,
@@ -1940,7 +1949,8 @@ app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {
   if (!c) return;
   const mid = parseId(req.params.mid);
   if (!mid) return res.status(404).json({ error: 'missing', message: tr('No such message.') });
-  const list = await c.tg.availableReactions(c.chat.id, mid).catch(function () { return []; });
+  const to = await c.tg.reactTarget(c.chat.id, mid);   // (1.17.0)
+  const list = await c.tg.availableReactions(to.chatId, to.msgId).catch(function () { return []; });
   res.json({ reactions: list.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }) });
 });
 
@@ -2007,8 +2017,9 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
     title: saved ? tr('Saved Messages') : (chat.title || tr('Deleted account')),
     color: chat.accent_color_id,
     saved: saved,
-    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
-    full: saved ? '' : apiFileUrl(chat.photo ? chat.photo.big : null),
+    replies: tg.isRepliesChat(chat) || undefined,   // (1.17.0)
+    photo: saved || tg.isRepliesChat(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
+    full: saved || tg.isRepliesChat(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.big : null),
     status: tg.chatSubtitle(chat) || '',
     muted: !!tg.isMuted(chat)
   };
@@ -2250,6 +2261,19 @@ async function apiTopics(tg, chat, version) {
 
 // A channel post's comments: the discussion group and the thread to open
 // there ({ chat, thread: the query for its requests }).
+// 1.17.0: a reply in the Replies chat, in its comments: { chat (a list
+// row), thread (the comments' query, '' when not in a thread), at }.
+app.get('/api/v1/chat/:id/view/:mid', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  const mid = parseId(req.params.mid);
+  const m = mid ? await c.tg.getMessage(c.chat.id, mid) : null;
+  const place = m ? await c.tg.replyPlace(m) : null;
+  const chat = place ? c.tg.getChat(place.chatId) : null;
+  if (!chat) return res.status(404).json({ error: 'gone', message: tr('This message isn\u2019t available.') });
+  res.json({ chat: apiChat(c.tg, chat), thread: place.query, at: place.at });
+});
+
 app.get('/api/v1/chat/:id/comments/:post', async function (req, res) {
   const c = await apiChatFor(req, res);
   if (!c) return;
@@ -2381,6 +2405,7 @@ function apiChat(tg, chat, key) {
     id: chat.id,
     title: title,
     saved: saved,
+    replies: tg.isRepliesChat(chat) || undefined,
     group: isGroupChat(chat),
     who: who,
     preview: preview,
@@ -2406,7 +2431,7 @@ function apiChat(tg, chat, key) {
     forum: !!tg.isForum(chat),
     online: !saved && !!tg.isOnline(chat),
     color: chat.accent_color_id,
-    photo: saved ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
+    photo: saved || tg.isRepliesChat(chat) ? '' : apiFileUrl(chat.photo ? chat.photo.small : null),
     // app 0.5.6: the chat opens with the right bar (Mute / Join / why not)
     // before its first answer, and knows if its kept messages are current.
     block: block ? block.text : null,
@@ -2638,7 +2663,8 @@ app.get('/chat/:id/msg/:mid/reactions', async function (req, res) {
   const id = parseId(req.params.id);
   const mid = parseId(req.params.mid);
   if (id === null || !mid || !tg.getChat(id)) return res.status(404).end();
-  const list = await tg.availableReactions(id, mid);
+  const to = await tg.reactTarget(id, mid);   // (1.17.0)
+  const list = await tg.availableReactions(to.chatId, to.msgId);
   res.set('Cache-Control', 'no-store');
   res.json({ reactions: list.map(function (e) { return { emoji: e, html: emojiImage(e) }; }) });
 });
@@ -2654,7 +2680,9 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
   // the answer goes without it: a later failure only shows in the next
   // poll, which has the message as Telegram has it.)
   let failure = null;
-  const op = c.tg.setReaction(c.chat.id, mid, emoji, req.body.on === '1');
+  // (1.17.0: a reply in the Replies chat reacts on the comment itself.)
+  const to = await c.tg.reactTarget(c.chat.id, mid);
+  const op = c.tg.setReaction(to.chatId, to.msgId, emoji, req.body.on === '1');
   const outcome = await Promise.race([
     op.then(function () { return 'ok'; }, function (err) { failure = err; return 'failed'; }),
     new Promise(function (resolve) { setTimeout(resolve, 500, 'slow'); })
@@ -2664,10 +2692,10 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
   if (req.path.indexOf('/api/v1/') !== 0) return res.status(204).end();
   // The app: the message's reactions now (with Premium, several of ours).
   const m = await Promise.race([
-    c.tg.getMessage(c.chat.id, mid).catch(function () { return null; }),
+    c.tg.getMessage(to.chatId, to.msgId).catch(function () { return null; }),
     new Promise(function (resolve) { setTimeout(resolve, 1000, null); })
   ]);
-  res.json(m ? { ok: true, reactions: apiReactions(m, c.tg, c.chat) } : { ok: true });
+  res.json(m ? { ok: true, reactions: apiReactions(m, c.tg, c.tg.getChat(to.chatId) || c.chat) } : { ok: true });
 });
 
 // Moves a pinned chat one place up or down (dir=up|down) among the pins of a
@@ -3352,6 +3380,20 @@ app.get('/chat/:id/topics', async function (req, res) {
 
 // "N comments" under a channel post: opens the post's thread in the
 // channel's discussion group.
+// 1.17.0: the website's View in chat (the Replies chat): the comments at
+// the reply.
+app.get('/chat/:id/view/:mid', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.redirect(303, '/tg');
+  const id = parseId(req.params.id);
+  const mid = parseId(req.params.mid);
+  const chat = id === null ? null : tg.getChat(id);
+  const m = chat && mid ? await tg.getMessage(chat.id, mid) : null;
+  const place = m ? await tg.replyPlace(m) : null;
+  if (!place || !tg.getChat(place.chatId)) return chatNotFound(res);
+  res.redirect(303, '/chat/' + place.chatId + '?' + (place.query ? place.query + '&' : '') + 'at=' + place.at);
+});
+
 app.get('/chat/:id/comments/:post', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.redirect(303, '/tg');
@@ -4443,7 +4485,8 @@ app.get('/api/v1/chat/:id/msg/:mid/reactors', async function (req, res) {
   const mid = parseId(req.params.mid);
   if (!mid) return res.status(404).json({ error: 'message', message: tr('This message isn\u2019t available.') });
   try {
-    const got = await c.tg.addedReactions(c.chat.id, mid, String(req.query.offset || '').slice(0, 200));
+    const to = await c.tg.reactTarget(c.chat.id, mid);   // (1.17.0)
+    const got = await c.tg.addedReactions(to.chatId, to.msgId, String(req.query.offset || '').slice(0, 200));
     res.json({
       people: got.items.map(function (r) {
         const s = r.sender.sender_id || {};
