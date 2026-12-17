@@ -208,6 +208,7 @@ app.use(function (req, res, next) {
   // Uploads (multipart) aren't parsed here; their route checks the token
   // itself, from the form's first field, before accepting the file.
   if ((req.path === '/settings/photo' || req.path === '/api/v1/settings/photo') && req.is('multipart/form-data')) return next();
+  if (/^\/api\/v1\/chat\/-?\d+\/manage\/photo$/.test(req.path) && req.is('multipart/form-data')) return next();   // (1.18.0)
   // Sending photos and videos: these check the token themselves (it's the
   // form's first field, before any file).
   if (/^(\/api\/v1)?\/chat\/-?\d+\/(upload|attach)$/.test(req.path) && req.is('multipart/form-data')) return next();
@@ -314,7 +315,16 @@ const FRIENDLY_ERRORS = {
   CHANNELS_TOO_MUCH: 'You\'re in too many channels and groups to create a new one. Leave some first.',
   USER_RESTRICTED: 'Telegram doesn\'t let this account create groups or channels right now.',
   'maximum number of pinned chats': 'You can\'t pin more chats here. Unpin one first (Telegram allows 5 in All, more with Premium).',
-  PINNED_DIALOGS_TOO_MUCH: 'You can\'t pin more chats here. Unpin one first.'
+  PINNED_DIALOGS_TOO_MUCH: 'You can\'t pin more chats here. Unpin one first.',
+  // 1.18.0: managing groups and channels
+  CHAT_ADMIN_REQUIRED: 'You need admin rights for this.',
+  RIGHT_FORBIDDEN: 'You can\'t give rights you don\'t have yourself.',
+  ADMINS_TOO_MUCH: 'This group has too many admins.',
+  USER_NOT_MUTUAL_CONTACT: 'Only mutual contacts can be made admins of a basic group.',
+  ADMIN_RANK_INVALID: 'The title can be at most 16 characters, without emoji.',
+  CHAT_NOT_MODIFIED: 'Nothing changed.',
+  CHAT_ABOUT_NOT_MODIFIED: 'Nothing changed.',
+  USER_CHANNELS_TOO_MUCH: 'This person is in too many groups and channels.'
 };
 
 function describeError(err) {
@@ -686,6 +696,16 @@ app.post('/api/v1/settings/profile', async function (req, res) {
 app.post('/api/v1/settings/photo', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  receiveSquarePhoto(req, res, async function (square) {
+    await tg.setProfilePhoto(square);
+    return apiSettings(tg);
+  });
+});
+
+// One uploaded photo (multipart: _csrf first, then `photo`), made upright
+// and a 640 px square JPEG, then given to apply(path), whose result is the
+// JSON answer (1.18.0: shared by profile and group pictures).
+function receiveSquarePhoto(req, res, apply) {
   const dir = path.join(req.rgSession.dir, 'uploads');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.readdirSync(dir).forEach(function (name) {
@@ -732,18 +752,19 @@ app.post('/api/v1/settings/photo', async function (req, res) {
     } finally {
       fs.unlink(target, function () {});
     }
+    let answer;
     try {
-      await tg.setProfilePhoto(square);
+      answer = await apply(square);
     } catch (err) {
       return res.status(400).json({ error: 'telegram', message: describeError(err) });
     }
-    res.json(await apiSettings(tg));
+    res.json(answer);
   });
   bb.on('error', function () {
     if (!res.headersSent) res.status(400).json({ error: 'upload', message: tr('The upload failed. Try again.') });
   });
   req.pipe(bb);
-});
+}
 
 app.post('/api/v1/settings/photo/delete', async function (req, res) {
   const tg = await readyClient(req);
@@ -1218,6 +1239,25 @@ function apiLocation(chat, m) {
   return { photo: photo, text: text, entities: entities };
 }
 
+// 1.18.0: what goes beside a sender's name in a group (see apiMessage).
+function senderTag(tg, chat, m, isChannel) {
+  const user = !isChannel && m.sender_id && m.sender_id.user_id;
+  if (!user) return undefined;
+  const titles = tg.adminTitles(chat);
+  const kept = titles && titles.get(user);
+  const tag = kept === undefined ? m.sender_tag || '' : kept.title || (kept.owner ? tr('owner') : tr('admin'));
+  return tag || undefined;
+}
+
+// 1.18.0: a "changed the group photo" line's picture.
+function servicePhoto(m) {
+  const p = m.content && m.content._ === 'messageChatChangePhoto' ? m.content.photo : null;
+  const sizes = p && p.sizes ? p.sizes.slice().sort(function (a, b) { return a.width - b.width; }) : [];
+  if (!sizes.length) return undefined;
+  const size = sizes.filter(function (z) { return z.width >= 160; })[0] || sizes[sizes.length - 1];
+  return { src: apiFileUrl(size.photo), mini: p.minithumbnail ? p.minithumbnail.data : undefined };
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   // (1.17.0) A reply in the Replies chat: the comment it copies, whose
@@ -1338,6 +1378,9 @@ function apiMessage(tg, chat, m, replies) {
     fwdId: m.forward_info ? fwdOrigin(m.forward_info.origin).id : undefined,
     fwdChat: m.forward_info ? fwdOrigin(m.forward_info.origin).chat : undefined,
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
+    // 1.18.0: beside the name in groups: an admin's custom title (or
+    // "owner" / "admin"), else the member's tag.
+    senderTag: senderTag(tg, chat, m, isChannel),
     text: place ? place.text : sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     // 1.9.0: a poll or quiz (views/poll.js pollData)
     poll: m.content._ === 'messagePoll' && m.content.poll ? pollData(m) : undefined,
@@ -1355,6 +1398,9 @@ function apiMessage(tg, chat, m, replies) {
     // text is the emoji).
     animoji: animatedEmoji(m.content) || undefined,
     service: service,
+    // 1.18.0: a new group / channel photo, as a circle under the line
+    // ({ src, mini }; a tap opens the chat's photos).
+    servicePhoto: servicePhoto(m),
     // 1.10.4: the people named in it, tappable in the app.
     serviceLinks: service ? serviceLinks(tg, m, service) : undefined,
     edited: !!m.edit_date && !place,   // (1.15.0: a live location's moves aren't edits)
@@ -2035,6 +2081,7 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
       description: info.description, username: info.username, link: info.username ? 'https://t.me/' + info.username : info.inviteLink,
       members: info.members,
       canAdd: c.tg.canAddMembers(c.chat),   // 1.10.7
+      canManage: c.tg.manageRights(c.chat).admin || undefined,   // 1.18.0
       // app 0.9.8: Join / Leave in the info's menu
       canJoin: member.canJoin,
       canLeave: member.canLeave,
@@ -2261,6 +2308,161 @@ async function apiTopics(tg, chat, version) {
 
 // A channel post's comments: the discussion group and the thread to open
 // there ({ chat, thread: the query for its requests }).
+// ---- 1.18.0: managing groups and channels ----
+
+// The Manage screen: the chat's settings and what we may change
+// (tg.manageInfo), with its picture.
+async function apiManage(tg, chat) {
+  const info = await tg.manageInfo(chat);
+  // (1.18.0: the reactions that can be picked, with their pictures.)
+  info.reactionChoices = info.reactionChoices.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; });
+  return Object.assign(info, {
+    id: chat.id,
+    color: chat.accent_color_id,
+    photo: apiFileUrl(chat.photo ? chat.photo.small : null)
+  });
+}
+
+function apiMember(m) {
+  return { id: m.id, name: m.name, color: Number.isInteger(m.accent) ? m.accent : -1, photo: apiFileUrl(m.photo), status: m.status,
+    role: m.role, title: m.title || undefined, rights: m.rights || undefined, canEdit: m.canEdit || undefined, view: m.view || undefined,
+    canRemove: m.canRemove || undefined, date: m.date || undefined, bio: m.bio || undefined };
+}
+
+// A group or channel where we're the owner or an admin, else an error
+// answer and null.
+async function manageChatFor(req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return null;
+  const t = c.chat.type || {};
+  if ((t._ !== 'chatTypeSupergroup' && t._ !== 'chatTypeBasicGroup') || !c.tg.manageRights(c.chat).admin) {
+    res.status(403).json({ error: 'rights', message: tr('You can\'t change this.') });
+    return null;
+  }
+  return c;
+}
+
+// A change, then the Manage screen as it is now.
+function manageAction(run) {
+  return async function (req, res) {
+    const c = await manageChatFor(req, res);
+    if (!c) return;
+    try {
+      const extra = await run(c, req.body || {});
+      res.json(Object.assign(await apiManage(c.tg, c.chat), extra || {}));
+    } catch (err) {
+      return failAction(req, res, describeError(err));
+    }
+  };
+}
+
+function jsonField(value) {
+  try { const v = JSON.parse(String(value || '')); return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
+}
+
+app.get('/api/v1/chat/:id/manage', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json(await apiManage(c.tg, c.chat));
+});
+
+app.post('/api/v1/chat/:id/manage/info', manageAction(function (c, b) {
+  return c.tg.saveChatInfo(c.chat, String(b.title || ''), String(b.description || '').trim());
+}));
+app.post('/api/v1/chat/:id/manage/photo', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  receiveSquarePhoto(req, res, async function (square) {
+    await c.tg.setChatPicture(c.chat, square);
+    return apiManage(c.tg, c.chat);
+  });
+});
+app.post('/api/v1/chat/:id/manage/photo/delete', manageAction(function (c) { return c.tg.setChatPicture(c.chat, null); }));
+app.post('/api/v1/chat/:id/manage/toggle', manageAction(function (c, b) {
+  return c.tg.manageToggle(c.chat, String(b.what || ''), b.on === '1');
+}));
+app.post('/api/v1/chat/:id/manage/reactions', manageAction(function (c, b) {
+  const mode = ['all', 'some', 'none'].indexOf(b.mode) !== -1 ? b.mode : 'all';
+  const chosen = jsonField(b.chosen);
+  return c.tg.setReactionsAllowed(c.chat, mode, Array.isArray(chosen) ? chosen : null);
+}));
+app.post('/api/v1/chat/:id/manage/autodelete', manageAction(function (c, b) {
+  return c.tg.setAutoDelete(c.chat, parseInt(b.seconds, 10) || 0);
+}));
+app.post('/api/v1/chat/:id/manage/slowmode', manageAction(function (c, b) {
+  return c.tg.setSlowMode(c.chat, parseInt(b.seconds, 10) || 0);
+}));
+app.post('/api/v1/chat/:id/manage/permissions', manageAction(function (c, b) {
+  return c.tg.setPermissions(c.chat, jsonField(b.permissions) || {});
+}));
+app.post('/api/v1/chat/:id/manage/username', manageAction(function (c, b) {
+  return c.tg.setPublicName(c.chat, String(b.name || '').slice(0, 64));
+}));
+app.post('/api/v1/chat/:id/manage/revoke', manageAction(async function (c) {
+  return { newLink: await c.tg.revokeInviteLink(c.chat) };
+}));
+app.post('/api/v1/chat/:id/manage/delete', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  try {
+    await c.tg.deleteForAll(c.chat);
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
+// Members for the Manage screens: ?filter=admins|banned|recent, &q=,
+// &offset=. { members, next }.
+app.get('/api/v1/chat/:id/manage/members', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  try {
+    const got = await c.tg.manageMembers(c.chat, String(req.query.filter || 'recent'), String(req.query.q || '').slice(0, 64),
+      Math.max(0, parseInt(req.query.offset, 10) || 0));
+    res.json({ members: got.members.map(apiMember), next: got.next });
+  } catch (err) {
+    res.status(502).json({ error: 'telegram', message: describeError(err) });
+  }
+});
+
+// user, action = remove | unban | admin (rights: JSON, title) | dismiss.
+app.post('/api/v1/chat/:id/manage/member', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  const user = parseId(String(req.body.user || ''));
+  if (!user || user < 0) return failAction(req, res, tr('You can\'t change this.'));
+  try {
+    // (1.18.0: { chat } = a basic group made a supergroup on the way.)
+    const done = await c.tg.manageMember(c.chat, user, String(req.body.action || ''), jsonField(req.body.rights), String(req.body.title || ''),
+      { upgrade: req.body.upgrade === '1' });
+    res.json(Object.assign({ ok: true }, done && done.chat && done.chat !== c.chat.id ? { chat: done.chat } : {}));
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+});
+
+app.get('/api/v1/chat/:id/manage/requests', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ requests: (await c.tg.joinRequests(c.chat)).map(apiMember) });
+});
+app.post('/api/v1/chat/:id/manage/request', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  const user = parseId(String(req.body.user || ''));
+  if (!user || user < 0) return failAction(req, res, tr('You can\'t change this.'));
+  try {
+    await c.tg.answerJoinRequest(c.chat, user, req.body.approve === '1');
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
 // 1.17.0: a reply in the Replies chat, in its comments: { chat (a list
 // row), thread (the comments' query, '' when not in a thread), at }.
 app.get('/api/v1/chat/:id/view/:mid', async function (req, res) {

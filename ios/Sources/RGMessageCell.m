@@ -253,6 +253,9 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 @property (nonatomic, strong) NSMutableArray *rgTiles;       // RGPhotoTile, reused
 @property (nonatomic, strong) UIImageView *rgPhotoPill;   // behind the time on a photo
 @property (nonatomic, strong) UILabel *rgName;
+@property (nonatomic, strong) UILabel *rgTag;               // (1.18.0)
+@property (nonatomic, strong) UIImageView *rgServicePhoto;  // (1.18.0)
+@property (nonatomic, copy) NSString *rgServicePhotoURL;
 @property (nonatomic, strong) UILabel *rgFwd;          // "Forwarded from X" (1.6.2)
 @property (nonatomic, strong) UIView *rgQuote;        // a reply's quote: bar, name, a line of the original
 @property (nonatomic, strong) UIView *rgQuoteBar;
@@ -349,6 +352,15 @@ static NSString *fwdOf(NSDictionary *m) {
     return [m[@"fwd"] isKindOfClass:[NSString class]] && [m[@"fwd"] length] ? m[@"fwd"] : nil;
 }
 
+// 1.18.0: an admin's title (or a member's tag) at the end of the name line.
+static const CGFloat kServicePhoto = 64;
+
+static UIFont *tagFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:12]; }); return f; }
+static NSString *tagOf(NSDictionary *m) {
+    return [m[@"senderTag"] isKindOfClass:[NSString class]] && [m[@"senderTag"] length] ? m[@"senderTag"] : nil;
+}
+static const CGFloat kTagGap = 10;
+
 static UIFont *fwdFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13]; }); return f; }
 
 // The header's lines over the content: the sender's name (row's `name`)
@@ -373,6 +385,7 @@ static CGFloat headLines(NSMutableDictionary *row, NSDictionary *m, CGFloat x, C
 static CGFloat headWidth(NSDictionary *row, NSDictionary *m, CGFloat inner) {
     CGFloat w = 0;
     if ([row[@"name"] boolValue]) w = ceilf(widthOf(m[@"sender"], nameFont()));
+    if ([row[@"name"] boolValue] && tagOf(m)) w += kTagGap + ceilf(widthOf(tagOf(m), tagFont()));
     NSString *fwd = fwdOf(m);
     if (fwd) w = MAX(w, ceilf(widthOf(RGL(@"Forwarded from "), fwdFont()) + widthOf(fwd, nameFont())));
     return MIN(inner, w);
@@ -816,6 +829,11 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         CGFloat w = ceilf(s.width) + 16, h = ceilf(s.height) + 6;
         row[@"pill"] = [NSValue valueWithCGRect:CGRectMake(floorf((width - w) / 2), 6, w, h)];
         height = h + 12;
+        // 1.18.0: a new group photo, a circle under the line.
+        if ([row[@"photo"] isKindOfClass:[NSDictionary class]]) {
+            row[@"photoFrame"] = [NSValue valueWithCGRect:CGRectMake(floorf((width - kServicePhoto) / 2), height, kServicePhoto, kServicePhoto)];
+            height += kServicePhoto + 8;
+        }
     } else {
         NSDictionary *m = row[@"msg"];
         if ([m[@"sticker"] isKindOfClass:[NSDictionary class]]) {
@@ -1022,6 +1040,14 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         _rgPillBack = [[UIImageView alloc] initWithImage:[RGFormat badgeImageWithColor:[RGTheme dark] ? [UIColor colorWithRed:60 / 255.0 green:76 / 255.0 blue:92 / 255.0 alpha:0.75]
             : [UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
+        _rgTag = [self label:tagFont()];
+        _rgTag.textAlignment = NSTextAlignmentRight;
+        _rgTag.textColor = RGColor(0x8e9aa6, 0x7d8994);
+        _rgTag.hidden = YES;
+        _rgServicePhoto = [[UIImageView alloc] init];
+        _rgServicePhoto.hidden = YES;
+        [self.contentView addSubview:_rgTag];
+        [self.contentView addSubview:_rgServicePhoto];
         _rgFwd = [self label:fwdFont()];
         _rgText = [[RGTextView alloc] initWithFrame:CGRectZero];
         _rgText.delegate = self;
@@ -1311,7 +1337,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgDivider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         pill = NO;
         for (UIView *v in @[self.rgPill, self.rgPillBack, self.rgBubble, self.rgText, self.rgTime, self.rgName, self.rgFwd, self.rgTicks,
-                            self.rgTail, self.rgAvatar, self.rgPhotoPill, self.rgQuote]) v.hidden = YES;
+                            self.rgTail, self.rgAvatar, self.rgPhotoPill, self.rgQuote, self.rgTag, self.rgServicePhoto]) v.hidden = YES;
         for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
         return;
     }
@@ -1327,11 +1353,29 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     [self.rgFlash.layer removeAllAnimations];
     self.rgFlash.alpha = 0;
     for (RGPhotoTile *t in self.rgTiles) t.hidden = YES;
+    self.rgTag.hidden = YES;
+    self.rgServicePhoto.hidden = YES;
     if (pill) {
         CGRect r = [row[@"pill"] CGRectValue];
         self.rgPillBack.frame = r;
         self.rgPill.frame = CGRectInset(r, 8, 3);
         self.rgPill.text = row[@"text"];
+        NSDictionary *photo = [row[@"photo"] isKindOfClass:[NSDictionary class]] ? row[@"photo"] : nil;
+        NSString *url = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : nil;
+        if (url.length && row[@"photoFrame"]) {
+            self.rgServicePhoto.hidden = NO;
+            self.rgServicePhoto.frame = [row[@"photoFrame"] CGRectValue];
+            self.rgServicePhotoURL = url;
+            UIImage *pic = [RGImages cachedCircle:url side:kServicePhoto];
+            self.rgServicePhoto.image = pic ?: [RGFormat avatarForTitle:@"" colorId:-1 chatId:0 saved:NO side:kServicePhoto];
+            if (!pic) {
+                __weak RGMessageCell *weakSelf = self;
+                [RGImages circle:url side:kServicePhoto done:^(UIImage *image) {
+                    RGMessageCell *me = weakSelf;
+                    if (image && [me.rgServicePhotoURL isEqualToString:url]) me.rgServicePhoto.image = image;
+                }];
+            }
+        }
         return;
     }
     NSDictionary *m = row[@"msg"];
@@ -1475,6 +1519,17 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgName.text = m[@"sender"];
         self.rgName.textColor = [RGFormat accentColor:(m[@"senderColor"] ? [m[@"senderColor"] integerValue] : -1) chatId:[m[@"senderId"] longLongValue]];
         self.rgName.frame = [row[@"nameFrame"] CGRectValue];
+        NSString *tag = tagOf(m);
+        if (tag) {
+            // (At the line's end; the name gets the rest.)
+            CGRect line = self.rgName.frame;
+            CGFloat tw = MIN(ceilf(widthOf(tag, tagFont())), line.size.width / 2);
+            self.rgTag.text = tag;
+            self.rgTag.frame = CGRectMake(CGRectGetMaxX(line) - tw, line.origin.y + 1, tw, line.size.height);
+            self.rgTag.hidden = NO;
+            line.size.width -= tw + kTagGap;
+            self.rgName.frame = line;
+        }
         // Tappable as wide as the name is (the rest of the line opens the menu).
         CGRect nf = self.rgName.frame;
         nf.size.width = MIN(nf.size.width, ceilf(widthOf(self.rgName.text, nameFont())) + 6);

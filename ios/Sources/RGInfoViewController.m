@@ -12,6 +12,7 @@
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGTheme.h"
+#import "RGManage.h"
 
 static UIColor *buttonBlue(void) { return RGColor(0x385487, 0x6fb0f0); }
 static UIColor *buttonRed(void) { return RGColor(0xd9383a, 0xff6b6b); }
@@ -348,7 +349,12 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         UIImageView *icon = [[UIImageView alloc] initWithImage:[RGInfoViewController addPersonImage:buttonBlue()]];
         UILabel *label = [[UILabel alloc] init];
         label.text = r[@"text"];
-        label.font = cell.textLabel.font;   // (the other buttons' font)
+        // (The other buttons' font, from a cell of its own: touching this
+        // cell's textLabel makes one, which iOS 6 lays out over the words,
+        // opaque white in the light theme: only the icon showed.)
+        static UIFont *font;
+        if (!font) font = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil].textLabel.font;
+        label.font = font;
         label.textColor = buttonBlue();
         label.backgroundColor = [UIColor clearColor];
         [label sizeToFit];
@@ -487,6 +493,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     // (1.6.3: a channel is viewed, not written to.)
     [a addObject:@{ @"title": [i[@"kind"] isEqual:@"channel"] ? RGL(@"View Channel") : RGL(@"Send Message"), @"act": @"message" }];
     [a addObject:search];
+    // 1.18.0: owners and admins manage it.
+    if ([i[@"canManage"] boolValue]) [a addObject:@{ @"title": channel ? RGL(@"Manage Channel") : RGL(@"Manage Group"), @"act": @"manage" }];
     if ([i[@"canShare"] boolValue]) [a addObject:@{ @"title": RGL(@"Share Link"), @"act": @"share" }];
     if ([i[@"canJoin"] boolValue]) [a addObject:@{ @"title": channel ? RGL(@"Join Channel") : RGL(@"Join Group"), @"act": @"join" }];
     if ([i[@"canLeave"] boolValue]) [a addObject:@{ @"title": channel ? RGL(@"Leave Channel") : RGL(@"Leave Group"), @"act": @"leave", @"red": @YES }];
@@ -508,6 +516,10 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     if ([act isEqual:@"message"]) openChatAt(self, self.rgChat, 0);
     else if ([act isEqual:@"search"]) [self.navigationController pushViewController:[[RGChatSearchViewController alloc] initWithChat:self.rgChat] animated:YES];
     else if ([act isEqual:@"contact"]) [self editContact];
+    else if ([act isEqual:@"manage"]) {
+        __weak RGInfoViewController *weakSelf = self;
+        [self.navigationController pushViewController:[[RGManageViewController alloc] initWithChat:self.rgChat onChanged:^{ [weakSelf load]; }] animated:YES];
+    }
     else if ([act isEqual:@"share"]) [self share];
     else if ([act isEqual:@"delete"]) [self confirm:RGL(@"Delete Contact") title:nil tag:kSheetDelete];
     else if ([act isEqual:@"block"]) {

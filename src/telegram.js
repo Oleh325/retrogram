@@ -21,6 +21,10 @@ const { t: tr, tp } = require('./lang');
 // Telegram's own list is slow to come (1.10.4).
 const USUAL_REACTIONS = ['👍', '👎', '❤', '🔥', '🥰', '👏', '😁', '🤔', '🤯', '😱', '🤬', '😢', '🎉', '🤩', '🤮', '💩', '🙏', '👌', '🕊', '🤡',
   '🥱', '🥴', '😍', '🐳', '❤\u200d🔥', '🌚', '🌭', '💯', '🤣', '⚡', '🍌', '🏆', '💔', '🤨', '😐', '🍓', '🍾', '💋', '😈', '😴'];
+// 1.18.0: the admin rights the Manage screens set (chatAdministratorRights).
+const RIGHT_KEYS = ['can_manage_chat', 'can_change_info', 'can_post_messages', 'can_edit_messages', 'can_delete_messages',
+  'can_invite_users', 'can_restrict_members', 'can_pin_messages', 'can_manage_topics', 'can_promote_members',
+  'can_manage_video_chats', 'can_manage_tags', 'is_anonymous'];
 const { getTdjson } = require('prebuilt-tdlib');
 const { VERSION } = require('./version');
 
@@ -81,6 +85,12 @@ function create(cfg, dir) {
   const users = new Map(); // id -> { name, accent }, for message senders
   const scopeMuteFor = new Map(); // notification scope type -> mute_for (seconds)
   const supergroups = new Map();  // id -> { status, isChannel } (our membership)
+  // 1.18.0: Telegram's reactions that can be allowed in a chat
+  // (updateActiveEmojiReactions), until it says: USUAL_REACTIONS.
+  let activeEmojis = null;
+  // 1.18.0: chat id -> { at, map: user id -> 'owner' | 'admin' | custom
+  // title } (getChatAdministrators), for the tags beside senders' names.
+  const adminTitles = new Map();
   const basicGroups = new Map();  // id -> status
   let myId = 0; // the logged-in user's id (for Saved Messages)
   let bioMax = 70; // bio length limit for this account (option bio_length_max)
@@ -411,6 +421,20 @@ function create(cfg, dir) {
         });
         break;
       }
+
+      case 'updateChatMember': {
+        // (1.18.0: someone made admin / dismissed / retitled: ask again.)
+        const was = u.old_chat_member || {}, now = u.new_chat_member || {};
+        if ((was.status && was.status._) !== (now.status && now.status._) || (was.tag || '') !== (now.tag || '')) {
+          const kept = adminTitles.get(u.chat_id);
+          if (kept && !kept.asking) kept.at = 0;
+        }
+        break;
+      }
+
+      case 'updateActiveEmojiReactions':
+        activeEmojis = (u.emojis || []).slice();
+        break;
 
       case 'updateSupergroup':
         supergroups.set(u.supergroup.id, {
@@ -1854,6 +1878,331 @@ function create(cfg, dir) {
             role: st === 'chatMemberStatusCreator' ? 'owner' : st === 'chatMemberStatusAdministrator' ? 'admin' : '' };
         });
       return out;
+    },
+
+    // ---- 1.18.0: managing groups and channels (owners and admins) ----
+
+    // What we may do here: the rights of our admin status (an owner has
+    // them all), plus deleting (chat.can_be_deleted_for_all_users).
+    manageRights(chat) {
+      const status = memberStatus(chat);
+      const owner = !!status && status._ === 'chatMemberStatusCreator';
+      const r = owner ? null : status && status._ === 'chatMemberStatusAdministrator' ? status.rights || {} : {};
+      const has = function (k) { return owner || !!r[k]; };
+      return { owner: owner, admin: owner || (!!status && status._ === 'chatMemberStatusAdministrator'),
+        info: has('can_change_info'), invite: has('can_invite_users'), restrict: has('can_restrict_members'),
+        promote: has('can_promote_members'), topics: has('can_manage_topics'), anonymous: !owner && !!r.is_anonymous };
+    },
+
+    // The Manage screen's settings, read fresh from TDLib.
+    async manageInfo(chat) {
+      const t = chat.type || {};
+      const fresh = await client.invoke({ _: 'getChat', chat_id: chat.id }).catch(function () { return chat; });
+      const rights = this.manageRights(chat);
+      const kind = t._ === 'chatTypeSupergroup' && t.is_channel ? 'channel' : 'group';
+      const reactions = fresh.available_reactions || {};
+      const out = {
+        kind: kind, basic: t._ === 'chatTypeBasicGroup', title: fresh.title || '', description: '', username: '', link: '',
+        rights: Object.assign({ delete: !!fresh.can_be_deleted_for_all_users }, rights),
+        protect: !!fresh.has_protected_content, autoDelete: fresh.message_auto_delete_time || 0,
+        reactions: reactions._ === 'chatAvailableReactionsAll' ? 'all' : (reactions.reactions || []).length ? 'some' : 'none',
+        reactionList: (reactions.reactions || []).filter(function (r) { return r.type ? r.type._ === 'reactionTypeEmoji' : r._ === 'reactionTypeEmoji'; })
+          .map(function (r) { return (r.type || r).emoji; }),
+        reactionChoices: this.reactionChoices(),
+        permissions: Object.assign({}, fresh.permissions || {}),
+        history: false, slowMode: 0, signatures: false, forum: false, joinRequests: false,
+        counts: { admins: 0, banned: 0, requests: fresh.pending_join_requests ? fresh.pending_join_requests.total_count || 0 : 0, members: 0 }
+      };
+      delete out.permissions._;
+      if (t._ === 'chatTypeSupergroup') {
+        const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: t.supergroup_id }).catch(function () { return {}; });
+        const full = await client.invoke({ _: 'getSupergroupFullInfo', supergroup_id: t.supergroup_id }).catch(function () { return {}; });
+        out.username = sg.usernames && sg.usernames.editable_username ? sg.usernames.editable_username : '';
+        out.description = full.description || '';
+        out.link = full.invite_link ? full.invite_link.invite_link : '';
+        out.history = !!full.is_all_history_available;
+        out.slowMode = full.slow_mode_delay || 0;
+        out.signatures = !!sg.sign_messages;
+        out.forum = !!sg.is_forum;
+        out.joinRequests = !!sg.join_by_request;
+        out.counts.admins = full.administrator_count || 0;
+        out.counts.banned = full.banned_count || 0;
+        out.counts.members = full.member_count || sg.member_count || 0;
+      } else if (t._ === 'chatTypeBasicGroup') {
+        const full = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: t.basic_group_id }).catch(function () { return {}; });
+        out.description = full.description || '';
+        out.link = full.invite_link ? full.invite_link.invite_link : '';
+        out.counts.admins = (full.members || []).filter(function (m) {
+          return m.status && (m.status._ === 'chatMemberStatusCreator' || m.status._ === 'chatMemberStatusAdministrator');
+        }).length;
+        out.counts.members = (full.members || []).length;
+      }
+      return out;
+    },
+
+    // Name and description (only what changed).
+    async saveChatInfo(chat, title, description) {
+      const now = await this.manageInfo(chat);
+      if (!now.rights.info) throw new UserError(tr('You can\'t change this.'));
+      title = String(title || '').trim();
+      if (!title) throw new UserError(tr('Type a name first.'));
+      if (title.length > 128) throw new UserError(tr('A name can be at most %ld characters.', 128));
+      if (description.length > 255) throw new UserError(tr('A description can be at most %ld characters.', 255));
+      if (title !== now.title) { countAction(); await client.invoke({ _: 'setChatTitle', chat_id: chat.id, title: title }); }
+      if (description !== now.description) { countAction(); await client.invoke({ _: 'setChatDescription', chat_id: chat.id, description: description }); }
+    },
+
+    // A new picture (an uploaded square JPEG), or none (path null).
+    async setChatPicture(chat, path) {
+      if (!this.manageRights(chat).info) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'setChatPhoto', chat_id: chat.id,
+        photo: path ? { _: 'inputChatPhotoStatic', photo: { _: 'inputFileLocal', path: path } } : null });
+    },
+
+    // One of the switches: history (new members see older messages),
+    // protect (no saving or forwarding), signatures (channels), forum
+    // (topics), joinRequests (new members need approval: public groups).
+    async manageToggle(chat, what, on) {
+      const t = chat.type || {};
+      const rights = this.manageRights(chat);
+      const sg = t._ === 'chatTypeSupergroup' ? t.supergroup_id : 0;
+      countAction();
+      if (what === 'protect' && rights.info) return client.invoke({ _: 'toggleChatHasProtectedContent', chat_id: chat.id, has_protected_content: on });
+      if (what === 'history' && sg && rights.info) return client.invoke({ _: 'toggleSupergroupIsAllHistoryAvailable', supergroup_id: sg, is_all_history_available: on });
+      if (what === 'signatures' && sg && rights.info) return client.invoke({ _: 'toggleSupergroupSignMessages', supergroup_id: sg, sign_messages: on, show_message_sender: false });
+      if (what === 'forum' && sg && rights.info) return client.invoke({ _: 'toggleSupergroupIsForum', supergroup_id: sg, is_forum: on, has_forum_tabs: false });
+      if (what === 'joinRequests' && sg && rights.invite) return client.invoke({ _: 'toggleSupergroupJoinByRequest', supergroup_id: sg, join_by_request: on });
+      throw new UserError(tr('You can\'t change this.'));
+    },
+
+    // Emoji that may be allowed as reactions, in Telegram's order.
+    reactionChoices() {
+      return activeEmojis && activeEmojis.length ? activeEmojis.slice() : USUAL_REACTIONS.slice();
+    },
+
+    // Reactions: 'all', 'none', or 'some' (chosen: emoji out of
+    // reactionChoices; none chosen = the usual ones).
+    async setReactionsAllowed(chat, mode, chosen) {
+      if (!this.manageRights(chat).info) throw new UserError(tr('You can\'t change this.'));
+      const allowed = this.reactionChoices();
+      const pick = (chosen || []).filter(function (e, i, a) { return typeof e === 'string' && allowed.indexOf(e) !== -1 && a.indexOf(e) === i; });
+      countAction();
+      const list = mode === 'all' ? { _: 'chatAvailableReactionsAll', max_reaction_count: 11 }
+        : { _: 'chatAvailableReactionsSome', max_reaction_count: 11,
+          reactions: mode === 'some' ? (pick.length ? pick : USUAL_REACTIONS).map(function (e) { return { _: 'reactionTypeEmoji', emoji: e }; }) : [] };
+      await client.invoke({ _: 'setChatAvailableReactions', chat_id: chat.id, available_reactions: list });
+      reactionLists.delete(chat.id);
+    },
+
+    async setAutoDelete(chat, seconds) {
+      if (!this.manageRights(chat).info) throw new UserError(tr('You can\'t change this.'));
+      if ([0, 86400, 604800, 2678400].indexOf(seconds) === -1) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'setChatMessageAutoDeleteTime', chat_id: chat.id, message_auto_delete_time: seconds });
+    },
+
+    async setSlowMode(chat, seconds) {
+      if (!this.manageRights(chat).restrict) throw new UserError(tr('You can\'t change this.'));
+      if ([0, 10, 30, 60, 300, 900, 3600].indexOf(seconds) === -1) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'setChatSlowModeDelay', chat_id: chat.id, slow_mode_delay: seconds });
+    },
+
+    // What members may do: only TDLib's chatPermissions keys, the rest as
+    // they are.
+    async setPermissions(chat, wanted) {
+      if (!this.manageRights(chat).restrict) throw new UserError(tr('You can\'t change this.'));
+      const fresh = await client.invoke({ _: 'getChat', chat_id: chat.id });
+      const p = Object.assign({}, fresh.permissions || {});
+      Object.keys(p).forEach(function (k) { if (k !== '_' && typeof wanted[k] === 'boolean') p[k] = wanted[k]; });
+      p._ = 'chatPermissions';
+      countAction();
+      await client.invoke({ _: 'setChatPermissions', chat_id: chat.id, permissions: p });
+    },
+
+    // The public link's name ('' = private). Checked first, so the answer
+    // says why a name can't be had.
+    async setPublicName(chat, name) {
+      const t = chat.type || {};
+      if (t._ !== 'chatTypeSupergroup' || !this.manageRights(chat).info) throw new UserError(tr('You can\'t change this.'));
+      name = String(name || '').trim().replace(/^@/, '').replace(/^(https?:\/\/)?t\.me\//, '');
+      if (name) {
+        const r = await client.invoke({ _: 'checkChatUsername', chat_id: chat.id, username: name });
+        const why = {
+          checkChatUsernameResultUsernameInvalid: tr('This link name isn\'t valid: 5-32 letters, numbers and underscores.'),
+          checkChatUsernameResultUsernameOccupied: tr('This link name is taken.'),
+          checkChatUsernameResultUsernamePurchasable: tr('This link name is taken.'),
+          checkChatUsernameResultPublicChatsTooMany: tr('You have too many public groups and channels. Make one of them private first.'),
+          checkChatUsernameResultPublicGroupsUnavailable: tr('You can\'t make groups public.')
+        }[r._];
+        if (why) throw new UserError(why);
+      }
+      countAction();
+      await client.invoke({ _: 'setSupergroupUsername', supergroup_id: t.supergroup_id, username: name });
+    },
+
+    // A new primary invite link (the old one stops working).
+    async revokeInviteLink(chat) {
+      if (!this.manageRights(chat).invite) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      const r = await client.invoke({ _: 'replacePrimaryChatInviteLink', chat_id: chat.id });
+      return r.invite_link || '';
+    },
+
+    // People of a group / channel for the Manage screens: filter 'admins',
+    // 'banned' (removed), 'recent' or 'search' (query). 50 at a time from
+    // offset. { members: [{ id, name, accent, photo, status, role, title,
+    // rights, canEdit, canRemove }], next }.
+    async manageMembers(chat, filter, query, offset) {
+      const t = chat.type || {};
+      const mine = this.manageRights(chat);
+      let list = [], total = 0;
+      if (t._ === 'chatTypeSupergroup') {
+        const f = filter === 'admins' ? { _: 'supergroupMembersFilterAdministrators' }
+          : filter === 'banned' ? { _: 'supergroupMembersFilterBanned', query: query || '' }
+          : query ? { _: 'supergroupMembersFilterSearch', query: query } : { _: 'supergroupMembersFilterRecent' };
+        const r = await client.invoke({ _: 'getSupergroupMembers', supergroup_id: t.supergroup_id, filter: f, offset: offset || 0, limit: 50 });
+        list = r.members || [];
+        total = r.total_count || 0;
+      } else if (t._ === 'chatTypeBasicGroup') {
+        const full = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: t.basic_group_id });
+        list = (full.members || []).filter(function (m) {
+          const st = m.status ? m.status._ : '';
+          if (filter === 'admins') return st === 'chatMemberStatusCreator' || st === 'chatMemberStatusAdministrator';
+          if (filter === 'banned') return false;
+          if (!query) return true;
+          const u = m.member_id && users.get(m.member_id.user_id) || {};
+          return (u.name || '').toLowerCase().indexOf(query.toLowerCase()) !== -1 || (u.username || '').toLowerCase().indexOf(query.toLowerCase()) === 0;
+        });
+        total = list.length;
+        list = list.slice(offset || 0, (offset || 0) + 50);
+      }
+      const members = list.filter(function (m) { return m.member_id && m.member_id._ === 'messageSenderUser'; }).map(function (m) {
+        const id = m.member_id.user_id;
+        const u = users.get(id) || {};
+        const st = m.status || {};
+        const role = st._ === 'chatMemberStatusCreator' ? 'owner' : st._ === 'chatMemberStatusAdministrator' ? 'admin' : st._ === 'chatMemberStatusBanned' ? 'banned' : '';
+        const rights = st._ === 'chatMemberStatusAdministrator' && st.rights ? Object.assign({}, st.rights) : null;
+        if (rights) delete rights._;
+        const self = id === myId;
+        return { id: id, name: u.name || tr('Unknown'), accent: u.accent, photo: u.photo || null,
+          status: self ? tr('you') : statusText(u.status), role: role, title: m.tag || '', rights: rights,
+          // Admins we promoted (or any, as owner); members we may remove.
+          // (1.18.0: admins' rights can be looked at by any admin: view.)
+          canEdit: !self && role !== 'owner' && mine.promote && (role !== 'admin' || !!st.can_be_edited || mine.owner),
+          view: role === 'admin' || role === 'owner',
+          canRemove: !self && role !== 'owner' && role !== 'banned' && mine.restrict && (role !== 'admin' || !!st.can_be_edited || mine.owner) };
+      });
+      const next = (offset || 0) + list.length;
+      return { members: members, next: list.length && next < total ? next : 0 };
+    },
+
+    // remove (out of the group, onto the removed list in supergroups),
+    // unban (off that list), admin (rights { can_...: bool }, title),
+    // dismiss (an admin back to a member).
+    async manageMember(chat, userId, action, rights, title, options) {
+      const t = chat.type || {};
+      options = options || {};
+      const mine = this.manageRights(chat);
+      const who = { _: 'messageSenderUser', user_id: userId };
+      if (userId === myId) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      if (action === 'remove' && mine.restrict) {
+        return client.invoke({ _: 'banChatMember', chat_id: chat.id, member_id: who, banned_until_date: 0, revoke_messages: false });
+      }
+      if (action === 'unban' && mine.restrict) {
+        return client.invoke({ _: 'setChatMemberStatus', chat_id: chat.id, member_id: who, status: { _: 'chatMemberStatusLeft' } });
+      }
+      if (action === 'dismiss' && mine.promote) {
+        adminTitles.delete(chat.id);
+        return client.invoke({ _: 'setChatMemberStatus', chat_id: chat.id, member_id: who, status: { _: 'chatMemberStatusMember', member_until_date: 0 } });
+      }
+      if (action === 'admin' && mine.promote) {
+        const r = { _: 'chatAdministratorRights' };
+        RIGHT_KEYS.forEach(function (k) { r[k] = !!(rights && rights[k]); });
+        r.can_manage_chat = true;   // (every admin has it)
+        // Stories go with posting (channels) / changing the info (groups),
+        // as in Telegram's apps.
+        const stories = t.is_channel ? r.can_post_messages : r.can_change_info;
+        r.can_post_stories = r.can_edit_stories = r.can_delete_stories = !!stories;
+        if (t.is_channel) r.can_manage_direct_messages = r.can_post_messages;
+        let target = chat;
+        // A basic group gives every admin all rights (1.18.0): fewer need a
+        // supergroup, made first when asked (upgrade).
+        if (t._ === 'chatTypeBasicGroup' && options.upgrade) {
+          if (!mine.owner) throw new UserError(tr('You can\'t change this.'));
+          target = await client.invoke({ _: 'upgradeBasicGroupChatToSupergroupChat', chat_id: chat.id });
+        }
+        await client.invoke({ _: 'setChatMemberStatus', chat_id: target.id, member_id: who,
+          status: { _: 'chatMemberStatusAdministrator', can_be_edited: true, rights: r } });
+        await this.setMemberTag(target, userId, title);
+        adminTitles.delete(chat.id);
+        adminTitles.delete(target.id);
+        return { chat: target.id };
+      }
+      throw new UserError(tr('You can\'t change this.'));
+    },
+
+    // A member's tag (an admin's custom title), only when it changed.
+    async setMemberTag(chat, userId, tag) {
+      tag = String(tag || '').trim().slice(0, 16);
+      const now = await client.invoke({ _: 'getChatMember', chat_id: chat.id, member_id: { _: 'messageSenderUser', user_id: userId } })
+        .catch(function () { return null; });
+      if (now && (now.tag || '') === tag) return;
+      await client.invoke({ _: 'setChatMemberTag', chat_id: chat.id, user_id: userId, tag: tag });
+    },
+
+    // user id -> { title (custom), owner } of a group's admins, for what
+    // goes beside their names.
+    // Kept 10 minutes; fetched in the background (empty meanwhile).
+    adminTitles(chat) {
+      const t = chat && chat.type || {};
+      if (!(t._ === 'chatTypeBasicGroup' || (t._ === 'chatTypeSupergroup' && !t.is_channel))) return null;
+      const kept = adminTitles.get(chat.id);
+      if (kept && Date.now() - kept.at < 10 * 60 * 1000) return kept.map;
+      if (!kept || !kept.asking) {
+        const entry = { at: kept ? kept.at : 0, map: kept ? kept.map : new Map(), asking: true };
+        adminTitles.set(chat.id, entry);
+        client.invoke({ _: 'getChatAdministrators', chat_id: chat.id }).then(function (r) {
+          const map = new Map();
+          (r.administrators || []).forEach(function (a) { map.set(a.user_id, { title: a.custom_title || '', owner: !!a.is_owner }); });
+          const same = map.size === entry.map.size && Array.from(map).every(function (kv) {
+            const was = entry.map.get(kv[0]);
+            return was && was.title === kv[1].title && was.owner === kv[1].owner;
+          });
+          adminTitles.set(chat.id, { at: Date.now(), map: map });
+          if (!same) bumpMessages(chat.id);
+        }).catch(function () { adminTitles.set(chat.id, { at: Date.now(), map: entry.map }); });
+      }
+      return kept ? kept.map : null;
+    },
+
+    // People asking to join: [{ id, name, accent, photo, date, bio }].
+    async joinRequests(chat) {
+      if (!this.manageRights(chat).invite) return [];
+      const r = await client.invoke({ _: 'getChatJoinRequests', chat_id: chat.id, invite_link: '', query: '', offset_request: null, limit: 100 })
+        .catch(function () { return { requests: [] }; });
+      const missing = (r.requests || []).filter(function (q) { return !users.has(q.user_id); });
+      for (const q of missing) await client.invoke({ _: 'getUser', user_id: q.user_id }).catch(function () {});
+      return (r.requests || []).map(function (q) {
+        const u = users.get(q.user_id) || {};
+        return { id: q.user_id, name: u.name || tr('Unknown'), accent: u.accent, photo: u.photo || null, date: q.date || 0, bio: q.bio || '' };
+      });
+    },
+
+    async answerJoinRequest(chat, userId, approve) {
+      if (!this.manageRights(chat).invite) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'processChatJoinRequest', chat_id: chat.id, user_id: userId, approve: !!approve });
+    },
+
+    // Deletes the group / channel for everyone (owners).
+    async deleteForAll(chat) {
+      const fresh = await client.invoke({ _: 'getChat', chat_id: chat.id });
+      if (!fresh.can_be_deleted_for_all_users) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'deleteChat', chat_id: chat.id });
     },
 
     // A chat's shared media for its info page, newest first: type 'photos'

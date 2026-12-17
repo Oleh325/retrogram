@@ -3,6 +3,33 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.18.0
+
+- Managing groups and channels (part 1): owners and admins get Manage
+  Group / Manage Channel in the info's "..." menu, showing only what
+  their rights allow: the picture (new, delete), name and description;
+  the public link (t.me/name, empty = private) or the invite link (copy,
+  revoke); members' permissions and slow mode; administrators (add,
+  edit rights and custom title, dismiss); members and subscribers
+  (remove); removed users (unban); join requests (add, dismiss); chat
+  history for new members, topics, approving new members, signatures,
+  restricting saving content, reactions (all / some / none) and
+  auto-delete; and deleting the group or channel.
+- The chat header's status line no longer ends in "..." while there's
+  room: the title takes all the space between Back and the picture.
+- Admins' rights: setting fewer rights in a basic group (Telegram gives
+  every admin there all of them) offers to convert it to a supergroup
+  first; any admin can open another admin's rights to look at them.
+- Custom titles are read and saved again (Telegram made them member
+  tags), and chats show them beside senders' names in groups ("owner" /
+  "admin" when there's none, like Telegram).
+- Some Reactions lets you choose which ones.
+- After dismissing an admin (a bot is removed with it) the lists update.
+- "Changed the group photo" lines show the new photo in a circle; a tap
+  opens the group's photos.
+- Add Members on a group's info shows its words again (only the icon
+  showed in the light theme).
+
 ## 1.17.0
 
 - The Replies chat (replies to your comments): each reply has "View in

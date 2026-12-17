@@ -391,6 +391,35 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @interface RGTitleBox : UIView
 @end
 @implementation RGTitleBox
+// (1.18.0) iOS 6's bar shrinks a title view to what was free at some
+// moment (a longer Back title, Select's items) and never widens it again,
+// so "last seen 11 minutes ago" ended in "..." with room on both sides:
+// the box takes all the room between the bar's left and right items,
+// centered.
+- (void)setFrame:(CGRect)frame {
+    UIView *bar = self.superview;
+    CGFloat W = [bar isKindOfClass:[UINavigationBar class]] ? bar.bounds.size.width : 0;
+    if (W > 0) {
+        CGFloat left = 0, right = 0;
+        for (UIView *v in bar.subviews) {
+            if (v == self || v.hidden || v.alpha < 0.05 || v.frame.size.width >= W - 1 || v.frame.size.height < 10) continue;
+            if (CGRectGetMidX(v.frame) < W / 2) left = MAX(left, CGRectGetMaxX(v.frame));
+            else right = MAX(right, W - v.frame.origin.x);
+        }
+        CGFloat inset = MAX(left, right) + 6;
+        if (W - 2 * inset > frame.size.width) {
+            frame.origin.x = inset;
+            frame.size.width = W - 2 * inset;
+        }
+    }
+    [super setFrame:frame];
+}
+
+- (void)didMoveToSuperview {
+    [super didMoveToSuperview];
+    self.frame = self.frame;   // (once in the bar: the room there)
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     for (UIView *v in self.subviews) {
@@ -2620,6 +2649,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             // as the newest stayed unread in the list.)
             NSMutableDictionary *srow = [@{ @"kind": @"service", @"text": m[@"service"], @"readId": m[@"id"] ?: @0 } mutableCopy];
             if ([m[@"serviceLinks"] isKindOfClass:[NSArray class]]) srow[@"links"] = m[@"serviceLinks"];   // (1.10.4)
+            if ([m[@"servicePhoto"] isKindOfClass:[NSDictionary class]]) srow[@"photo"] = m[@"servicePhoto"];   // (1.18.0)
             [rows addObject:srow];
             if (prevRow) prevRow[@"last"] = @YES;
             prev = nil;
@@ -2661,6 +2691,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             if (o[@"msg"] != r[@"msg"] && ![o[@"msg"] isEqual:r[@"msg"]]) continue;
         } else if (o[@"links"] != r[@"links"] && ![o[@"links"] isEqual:r[@"links"]]) {
             continue;   // (1.10.4: a service line's names came: a row kept from before had none)
+        } else if (o[@"photo"] != r[@"photo"] && ![o[@"photo"] isEqual:r[@"photo"]]) {
+            continue;   // (1.18.0: two "changed the group photo" lines with different photos)
         }
         rows[i] = o;
     }
@@ -3839,8 +3871,16 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:p];
     if (!path || path.row >= (NSInteger)self.rgRows.count) return;
     NSDictionary *row = self.rgRows[path.row];
-    if (![row[@"kind"] isEqual:@"service"] || !row[@"links"]) return;
+    if (![row[@"kind"] isEqual:@"service"]) return;
     CGRect cell = [self.rgTable rectForRowAtIndexPath:path];
+    // 1.18.0: the new group photo's circle opens the chat's photos.
+    if (row[@"photoFrame"] && CGRectContainsPoint(CGRectInset([row[@"photoFrame"] CGRectValue], -6, -6), CGPointMake(p.x - cell.origin.x, p.y - cell.origin.y))) {
+        [self.rgInput resignFirstResponder];
+        NSString *src = [row[@"photo"][@"src"] isKindOfClass:[NSString class]] ? row[@"photo"][@"src"] : @"";
+        [RGPhotoViewer showPhotosOfChat:self.rgChatId fallback:src.length ? @{ @"full": src, @"src": src } : nil from:self];
+        return;
+    }
+    if (!row[@"links"]) return;
     NSDictionary *link = [RGMessageCell serviceLinkIn:row at:CGPointMake(p.x - cell.origin.x, p.y - cell.origin.y)];
     if (!link) return;
     [self.rgInput resignFirstResponder];

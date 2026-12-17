@@ -1486,6 +1486,43 @@ their own session.
   row); the bookmark is wider with rounded top corners (also icons.js).
   `viewReply` shows the comments bar as "View in Chat"
   (`commentsOf` = 0), `viewReply:` pushes the thread with `openAt:`.
+- **1.18.0 (managing groups and channels, part 1; app):** telegram.js
+  `manageRights(chat)` (our admin status' rights; an owner has all;
+  `delete` = `can_be_deleted_for_all_users`), `manageInfo` (fresh
+  `getChat` / `getSupergroup(FullInfo)` / `getBasicGroupFullInfo`), and
+  `saveChatInfo`, `setChatPicture`, `manageToggle` (history / protect /
+  signatures / forum / joinRequests), `setReactionsAllowed` (all, some =
+  `USUAL_REACTIONS`, none), `setAutoDelete` / `setSlowMode` (only
+  Telegram's steps), `setPermissions` (only `chatPermissions` keys),
+  `setPublicName` (`checkChatUsername` first), `revokeInviteLink`,
+  `manageMembers` (admins / banned / recent / search; `canEdit`,
+  `canRemove`), `manageMember` (remove = `banChatMember`, unban, admin,
+  dismiss), `joinRequests` / `answerJoinRequest`, `deleteForAll`; each
+  checks our rights and counts as an action. Routes
+  `/api/v1/chat/:id/manage[/...]` (`manageChatFor`: groups and channels
+  where we're an admin; `manageAction` answers the screen anew,
+  `apiManage`); the picture's upload shares `receiveSquarePhoto` with the
+  profile photo (CSRF checked in the form). The info has `canManage`.
+  App: `RGManage.m` (`RGManageViewController` from the info's "...",
+  `RGPermissionsViewController`, `RGManageMembersViewController` (admins,
+  members with search, removed; Add Admin picks from members),
+  `RGAdminRightsViewController`, `RGJoinRequestsViewController`,
+  `RGManageTextViewController`, `RGReactionChoiceViewController`). The
+  chat's `RGTitleBox` widens itself in `setFrame:` to the room between
+  the bar's left and right items. This TDLib has no `custom_title` on
+  admin statuses: titles are the member's `tag` (`setChatMemberTag`,
+  `setMemberTag`), messages carry `sender_tag`; apiMessage's `senderTag`
+  (`senderTag()`: an admin's title from `tg.adminTitles(chat)`
+  (`getChatAdministrators`, kept 10 min, `updateChatMember` asks again),
+  else "owner" / "admin", else `sender_tag`; RGMessageCell's `rgTag`).
+  Basic groups give every admin all rights: `manageMember` with
+  `upgrade` makes the supergroup first (`upgradeBasicGroupChatToSupergroupChat`,
+  answers `{ chat }`; the app's `movedTo` opens it). Members carry
+  `view` (admins: anyone may look, `rgReadOnly`). Some Reactions takes
+  `chosen` out of `tg.reactionChoices()` (`updateActiveEmojiReactions`,
+  else `USUAL_REACTIONS`). `servicePhoto` ({ src, mini }) on "changed the
+  group photo" lines -> the service row's `photo` / `photoFrame`, a tap
+  (`serviceTapped:`) opens `showPhotosOfChat:`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
