@@ -1,5 +1,8 @@
 #import "RGLang.h"
 #import "RGAppDelegate.h"
+#import <MediaPlayer/MediaPlayer.h>
+#import "RGGifViewer.h"
+#import "RGPhotoViewer.h"
 #import "RGStorageViewController.h"
 #import "RGNowPlaying.h"
 #import "RGChatViewController.h"
@@ -406,6 +409,17 @@ static BOOL chatsShown, preparingShown;
 // (the end of the responder chain): what plays takes them.
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {
     [[RGMedia shared] remoteEvent:event];
+}
+
+// (1.16.2) Only the photo / GIF viewers and the video player turn
+// sideways; every other screen stays upright (Info.plist allows
+// landscape, this narrows it down for the rest).
+- (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    UIViewController *top = window.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
+    if ([top isKindOfClass:[RGPhotoViewer class]] || [top isKindOfClass:[RGGifViewer class]] || [top isKindOfClass:[MPMoviePlayerViewController class]])
+        return UIInterfaceOrientationMaskAllButUpsideDown;
+    return UIInterfaceOrientationMaskPortrait;
 }
 
 @end

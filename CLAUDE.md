@@ -1457,6 +1457,14 @@ their own session.
   The player opens at the top (no scrolling to the song) and draws two
   beamed notes when there's no cover. No title
   while selecting (an empty titleView); unselecting the last ends it.
+- **1.16.2 (landscape, app):** Info.plist allows landscape; the app
+  delegate's `application:supportedInterfaceOrientationsForWindow:`
+  gives portrait unless the topmost presented screen (not being
+  dismissed) is `RGPhotoViewer`, `RGGifViewer` or an
+  `MPMoviePlayerViewController`. The photo viewer re-lays its strip and
+  pages (`fitToView`: the scroll view's width + gap, labels, `fit` per
+  page; `rgRotating` keeps `scrollViewDidScroll` from changing the
+  photo; also from `viewDidLayoutSubviews` when opened sideways).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

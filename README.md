@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.16.1**
+**Current version: 1.16.2**
 
 ## Features
 
@@ -377,6 +377,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.16.2 | App: photos, GIFs and videos turn sideways with the phone (the viewers and the video player; the rest stays upright) |
 | 1.16.1 | App: video messages in the info's Voice Messages, played there one after another; Select in Shared media like the chat's (Save, Delete, Show in Chat, Forward); saving voice, music and files to a folder (Settings > Media > Save Files To); music with a cover inside plays; voice / video messages go on and show on the lock screen in the background |
 | 1.16.0 | App: music as a playlist with a bigger player (cover, slider, previous / next, the chat's songs); music, voice and video messages play on in the background and when locked; lock screen and headphone controls |
 | 1.15.0 | App: locations (maps of places, venues and live locations; send your location, a picked place, or a live location for 15 min / 1 h / 8 h); replies to one photo of an album, with the photo in the quote and lit up when jumped to; photos in reply quotes; holding an album's photo selects just that photo; Reply in Select |

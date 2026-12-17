@@ -158,6 +158,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 @property (nonatomic, strong) UIImage *rgPlaceholder;
 @property (nonatomic, assign) long long rgFirstId;
 @property (nonatomic, assign) NSInteger rgIndex;
+@property (nonatomic, assign) BOOL rgRotating;   // (1.16.2)
 @property (nonatomic, assign) NSInteger rgTotal;
 @property (nonatomic, assign) BOOL rgFetching, rgOlderDone, rgNewerDone;
 @property (nonatomic, strong) UIScrollView *rgScroll;
@@ -245,6 +246,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
     scroll.showsHorizontalScrollIndicator = scroll.showsVerticalScrollIndicator = NO;
     scroll.backgroundColor = [UIColor blackColor];
     scroll.alwaysBounceHorizontal = YES;
+    scroll.autoresizingMask = UIViewAutoresizingNone;   // (sized by fitToView)
     [view addSubview:scroll];
     self.rgScroll = scroll;
 
@@ -426,7 +428,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    if (scrollView != self.rgScroll) return;
+    if (scrollView != self.rgScroll || self.rgRotating) return;   // (turning: the strip changes size, the photo stays)
     CGFloat w = [self pageWidth];
     NSInteger i = (NSInteger)floorf((scrollView.contentOffset.x + w / 2) / w);
     i = MAX(0, MIN(i, (NSInteger)self.rgItems.count - 1));
@@ -466,7 +468,43 @@ static const CGFloat kGap = 20;   // between pages while swiping
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (BOOL)shouldAutorotate { return NO; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
+// 1.16.2: the viewer turns with the phone (the rest of the app stays
+// upright: RGAppDelegate's window mask). Pages take the new size, fitted
+// again; the shown photo stays.
+- (BOOL)shouldAutorotate { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
+
+- (void)willRotateToInterfaceOrientation:(UIInterfaceOrientation)to duration:(NSTimeInterval)duration {
+    [super willRotateToInterfaceOrientation:to duration:duration];
+    self.rgRotating = YES;
+}
+
+- (void)willAnimateRotationToInterfaceOrientation:(UIInterfaceOrientation)to duration:(NSTimeInterval)duration {
+    [super willAnimateRotationToInterfaceOrientation:to duration:duration];
+    [self fitToView];
+}
+
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)from {
+    [super didRotateFromInterfaceOrientation:from];
+    self.rgRotating = NO;
+}
+
+// (Opened with the phone already sideways: the view comes at that size.)
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (!self.rgRotating && fabs(self.rgScroll.frame.size.width - (self.view.bounds.size.width + kGap)) > 0.5) [self fitToView];
+}
+
+- (void)fitToView {
+    CGSize b = self.view.bounds.size;
+    self.rgScroll.frame = CGRectMake(0, 0, b.width + kGap, b.height);
+    for (UILabel *l in @[self.rgCounter, self.rgInfo]) {
+        CGRect f = l.frame;
+        f.size.width = b.width - 20;
+        l.frame = f;
+    }
+    [self layoutPages];
+    for (RGZoomPage *page in [self.rgPages allValues]) [page fit];
+}
 
 @end

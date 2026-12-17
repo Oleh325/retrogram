@@ -3,6 +3,12 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.16.2
+
+- Photos, GIFs and videos can be watched sideways: the photo viewer
+  (also zoomed and swiped), the GIF viewer and the video player turn
+  with the phone. The rest of the app stays upright.
+
 ## 1.16.1
 
 Shared media and fixes. (Needs server 1.16.1.)
