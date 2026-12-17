@@ -14,6 +14,31 @@
 #import "RGTheme.h"
 #import "RGManage.h"
 
+// 1.18.1: Add Members' row: the icon and the label centered together.
+@interface RGAddCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *icon;
+@end
+
+@implementation RGAddCell
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        _icon = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 30, 24)];
+        [self.contentView addSubview:_icon];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UILabel *l = self.textLabel;
+    CGFloat W = self.contentView.bounds.size.width, H = self.contentView.bounds.size.height, gap = 8;
+    CGFloat w = MIN(ceilf([l.text sizeWithFont:l.font].width), W - 30 - gap - 20);
+    CGFloat x = roundf((W - (30 + gap + w)) / 2);
+    self.icon.frame = CGRectMake(x, roundf((H - 24) / 2), 30, 24);
+    l.textAlignment = NSTextAlignmentLeft;
+    l.frame = CGRectMake(x + 30 + gap, l.frame.origin.y, w, l.frame.size.height);
+}
+@end
+
 static UIColor *buttonBlue(void) { return RGColor(0x385487, 0x6fb0f0); }
 static UIColor *buttonRed(void) { return RGColor(0xd9383a, 0xff6b6b); }
 
@@ -324,7 +349,9 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         NSDictionary *m = r[@"member"];
         NSString *name = str(m[@"name"]);
         cell.textLabel.text = name;
-        NSString *role = [str(m[@"role"]) isEqualToString:@"owner"] ? RGL(@"owner") : [str(m[@"role"]) isEqualToString:@"admin"] ? RGL(@"admin") : @"";
+        // (1.18.1: a custom title / tag as it is, else the role in words.)
+        NSString *role = str(m[@"title"]).length ? m[@"title"]
+            : [str(m[@"role"]) isEqualToString:@"owner"] ? RGL(@"owner") : [str(m[@"role"]) isEqualToString:@"admin"] ? RGL(@"admin") : @"";
         NSString *status = str(m[@"status"]);
         cell.detailTextLabel.text = role.length ? [NSString stringWithFormat:@"%@ · %@", status, role] : status;
         cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
@@ -343,31 +370,14 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     }
     if ([kind isEqual:@"add"]) {
         // 1.10.7: the icon (a plus, then a person) and the words, centered
-        // together like the other buttons.
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        UIView *box = [[UIView alloc] init];
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[RGInfoViewController addPersonImage:buttonBlue()]];
-        UILabel *label = [[UILabel alloc] init];
-        label.text = r[@"text"];
-        // (The other buttons' font, from a cell of its own: touching this
-        // cell's textLabel makes one, which iOS 6 lays out over the words,
-        // opaque white in the light theme: only the icon showed.)
-        static UIFont *font;
-        if (!font) font = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil].textLabel.font;
-        label.font = font;
-        label.textColor = buttonBlue();
-        label.backgroundColor = [UIColor clearColor];
-        [label sizeToFit];
-        CGFloat h = 44, gap = 8;
-        icon.frame = CGRectMake(0, roundf((h - 24) / 2), 30, 24);
-        label.frame = CGRectMake(30 + gap, roundf((h - label.bounds.size.height) / 2), label.bounds.size.width, label.bounds.size.height);
-        box.frame = CGRectMake(0, 0, CGRectGetMaxX(label.frame), h);
-        [box addSubview:icon];
-        [box addSubview:label];
-        box.center = CGPointMake(roundf(CGRectGetMidX(cell.contentView.bounds)), roundf(h / 2));
-        box.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-        box.userInteractionEnabled = NO;
-        [cell.contentView addSubview:box];
+        // together like the other buttons. (1.18.1: the words are the
+        // cell's own label, placed with the icon in RGAddCell's layout:
+        // a label of our own, sized before the cell had its font, showed
+        // nothing on the 4S.)
+        RGAddCell *cell = [[RGAddCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.textLabel.text = r[@"text"];
+        cell.textLabel.textColor = buttonBlue();
+        cell.icon.image = [RGInfoViewController addPersonImage:buttonBlue()];
         return cell;
     }
     if ([kind isEqual:@"common"]) {

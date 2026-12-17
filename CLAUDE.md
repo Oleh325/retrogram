@@ -1523,6 +1523,47 @@ their own session.
   else `USUAL_REACTIONS`). `servicePhoto` ({ src, mini }) on "changed the
   group photo" lines -> the service row's `photo` / `photoFrame`, a tap
   (`serviceTapped:`) opens `showPhotosOfChat:`.
+- **1.18.1 (managing, part 2; app):** telegram.js `inviteLinks` /
+  `saveInviteLink` / `inviteLinkAction` (revoke / delete / deleteAll) /
+  `inviteLinkMembers`, `restrictMember` (`chatMemberStatusRestricted`,
+  only keys of the group's permissions), `canTransfer` (ok / set / wait
+  + retry) / `transferOwnership` (2-step password), `discussionChoices`
+  / `setDiscussion` (a group unlinks through its channel),
+  `upgradeGroup`, `adminLog` (`getChatEventLog`, 50 a page, `next` =
+  the last event id; `eventLine` words every `chatEvent*` kind with
+  Telegram's English Channel.AdminLog strings, so the tables take
+  Telegram's translations). Routes `/api/v1/chat/:id/manage/links|link|
+  link/action|link/members|restrict|transfer|discussion|upgrade|log`.
+  `manageInfo` has `linked` and `log`; members carry `canRestrict`,
+  `permissions` / `until` (role `restricted`) and `canTransfer`.
+  A converted group's history: `upgradedFrom` (the supergroup's
+  `upgraded_from_basic_group_id` -> the old chat) and `getHistory` /
+  `getHistorySince` add the old chat's messages under the new one's
+  (`isOldMessage`); apiMessage's `fromChat` marks them. Actions on them
+  work: `chatForAction` swaps to the old chat when the route's message
+  (`:mid`, `msg`, `ids`) is old (`tg.chatOfMessage`), `reactTarget` too,
+  `replyOf` replies to the old chat's message (external reply),
+  `replyTargets` / `apiReply` count the old chat as this one
+  (`oldChatOf`), and `bumpMessages` on the old chat bumps the
+  supergroup (`upgradedTo`). Tags on bubbles: `senderAdmin` -> a pill
+  (`kTagPad`) in the name's color, others gray. `tg.sendLimits(chat)`
+  (the group's permissions AND ours when restricted; none for admins)
+  -> `limits` on chat answers and rows -> the app's `may:` (attach
+  sheet, Send as Files, smiley, mic / camcorder: `recordsVideo`,
+  `mayRecord`; `notAllowed:` = Telegram's Chat.SendNotAllowed*).
+  The admin log route answers `messages` (oldest first: a service line
+  with `serviceLinks` per event, then `apiMessage` of the event's message,
+  an edit's `reply` = "Original message", or `detail` as a bubble from
+  the actor); `RGAdminLogViewController` draws them with RGMessageCell. `senderTag` copes with titles not
+  fetched yet (it threw, and the supergroup showed nothing). App
+  (RGManage.m): `RGInviteLinksViewController`,
+  `RGInviteLinkEditViewController`, `RGLinkMembersViewController`,
+  `RGAdminLogViewController`, `RGRestrictViewController`,
+  `RGDiscussionViewController`, `permissionKeys()`, `whenText()`;
+  Transfer in `RGAdminRightsViewController` (a secure alert);
+  RGInfoViewController's `RGAddCell` lays out the Add Members icon with
+  the real text label (the font is nil before layout); the service
+  photo is 128 pt.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

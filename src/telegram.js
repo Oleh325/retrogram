@@ -15,7 +15,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
-const { lastSeenLabel } = require('./views/time');
+const { lastSeenLabel, dayLabel, timeOfDay } = require('./views/time');
 const { t: tr, tp } = require('./lang');
 // Telegram's usual free reactions, for a chat allowing all of them while
 // Telegram's own list is slow to come (1.10.4).
@@ -241,7 +241,12 @@ function create(cfg, dir) {
 
   function bumpMessages(chatId) {
     messageVersions.set(chatId, nextVersion());
+    // (1.18.1) A converted group's old messages show in the supergroup:
+    // a change there is the supergroup's too.
+    const newer = upgradedTo.get(chatId);
+    if (newer) messageVersions.set(newer, nextVersion());
   }
+  const upgradedTo = new Map();   // old basic group chat id -> supergroup chat id (1.18.1)
 
   // A forum's unread count, unread mentions and unread reactions, summed
   // from its topics. Telegram doesn't lower a forum's own counts when its
@@ -978,6 +983,154 @@ function create(cfg, dir) {
     return r;
   }
 
+
+  // 1.18.1: an admin log event as words ({ text, detail }), in Telegram's
+  // words (Channel.AdminLog.* of its language packs).
+  function nameOf(id) { return id ? (users.get(id) || {}).name || tr('Unknown') : ''; }
+  function msgText(m) {
+    const c = m && m.content || {};
+    return (c.text && c.text.text) || (c.caption && c.caption.text) || '';
+  }
+  function durationWords(sec) {
+    if (sec % 2592000 === 0 && sec) return tp(sec / 2592000, '%ld month', '%ld months');
+    if (sec % 604800 === 0 && sec) return tp(sec / 604800, '%ld week', '%ld weeks');
+    if (sec % 86400 === 0 && sec) return tp(sec / 86400, '%ld day', '%ld days');
+    if (sec % 3600 === 0 && sec) return tp(sec / 3600, '%ld hour', '%ld hours');
+    if (sec % 60 === 0 && sec) return tp(sec / 60, '%ld minute', '%ld minutes');
+    return tp(sec, '%ld second', '%ld seconds');
+  }
+  function eventLine(a, who, channel, tg) {
+    const st = function (s) { return s && s._ || ''; };
+    const link = function (l) { return l && l.invite_link ? l.invite_link.replace(/^https:\/\//, '') : ''; };
+    const lead = function (text) { return who ? who + ' ' + text : text; };
+    switch (a._) {
+      case 'chatEventMessageEdited': return { text: tr('%@ edited message:', who), detail: msgText(a.new_message) };
+      case 'chatEventMessageDeleted': return { text: tr('%@ deleted message:', who), detail: msgText(a.message) };
+      case 'chatEventMessagePinned': return { text: tr('%@ pinned message:', who), detail: msgText(a.message) };
+      case 'chatEventMessageUnpinned': return { text: tr('%@ unpinned message', who) };
+      case 'chatEventPollStopped': return { text: tr('%@ stopped poll', who) };
+      case 'chatEventMemberJoined': return { text: tr('%@ joined the group', who) };
+      case 'chatEventMemberJoinedByInviteLink': return { text: tr('%1$@ joined via invite link %2$@', who, link(a.invite_link)) };
+      case 'chatEventMemberJoinedByRequest':
+        return { text: a.invite_link ? tr('%1$@ joined via invite link %2$@, approved by %3$@', who, link(a.invite_link), nameOf(a.approver_user_id))
+          : tr('%1$@ joined via public request, approved by %2$@', who, nameOf(a.approver_user_id)) };
+      case 'chatEventMemberInvited': return { text: lead(tr('invited %1$@', nameOf(a.user_id))) };
+      case 'chatEventMemberLeft': return { text: tr('%@ left the group', who) };
+      case 'chatEventMemberPromoted': {
+        const was = st(a.old_status), now = st(a.new_status), name = nameOf(a.user_id);
+        if (now === 'chatMemberStatusCreator') return { text: lead(tr('transferred ownership to %1$@', name)) };
+        if (now === 'chatMemberStatusAdministrator' && was !== 'chatMemberStatusAdministrator') return { text: lead(tr('promoted %1$@', name)) };
+        if (was === 'chatMemberStatusAdministrator' && now !== 'chatMemberStatusAdministrator') return { text: lead(tr('demoted %1$@', name)) };
+        return { text: lead(tr('changed privileges for %1$@', name)) };
+      }
+      case 'chatEventMemberRestricted': {
+        const was = st(a.old_status), now = st(a.new_status);
+        const name = a.member_id && a.member_id.user_id ? nameOf(a.member_id.user_id) : a.member_id ? (chats.get(a.member_id.chat_id) || {}).title || '' : '';
+        if (now === 'chatMemberStatusBanned') return { text: lead(tr('banned %1$@', name)) };
+        if (was === 'chatMemberStatusBanned') return { text: lead(tr('unbanned %1$@', name)) };
+        const until = now === 'chatMemberStatusRestricted' && a.new_status.restricted_until_date ? a.new_status.restricted_until_date : 0;
+        return { text: lead(tr('changed restrictions for %1$@', name)),
+          detail: now === 'chatMemberStatusRestricted' ? (until ? tr('until %@', dayLabel(until) + ' ' + timeOfDay(until)) : tr('indefinitely')) : '' };
+      }
+      case 'chatEventMemberTagChanged': return { text: lead(tr('changed member tag for %1$@: %2$@', nameOf(a.user_id), a.new_tag || '')) };
+      case 'chatEventAvailableReactionsChanged': {
+        const now = a.new_available_reactions || {};
+        if (now._ === 'chatAvailableReactionsAll') return { text: tr('%1$@ enabled all reactions', who) };
+        const list = (now.reactions || []).map(function (r) { return r.emoji || (r.type && r.type.emoji) || ''; }).filter(Boolean);
+        return list.length ? { text: tr('%1$@ updated the list of allowed reactions to: %2$@', who, list.join(' ')) } : { text: tr('%1$@ disabled reactions', who) };
+      }
+      case 'chatEventDescriptionChanged':
+        return { text: channel ? tr('%@ edited channel description', who) : tr('%@ edited the group description:', who), detail: a.new_description || '' };
+      case 'chatEventLinkedChatChanged': {
+        const other = (chats.get(a.new_linked_chat_id || a.old_linked_chat_id) || {}).title || '';
+        if (channel) return { text: a.new_linked_chat_id ? tr('%1$@ made %2$@ the discussion group for this channel', who, other) : tr('%1$@ removed the discussion group %2$@', who, other) };
+        return { text: a.new_linked_chat_id ? tr('%1$@ linked this group to %2$@', who, other) : tr('%1$@ unlinked this group from %2$@', who, other) };
+      }
+      case 'chatEventMessageAutoDeleteTimeChanged':
+        return { text: a.new_message_auto_delete_time ? tr('%1$@ set auto-delete timer to %2$@', who, durationWords(a.new_message_auto_delete_time)) : tr('%1$@ disabled auto-delete timer', who) };
+      case 'chatEventPhotoChanged':
+        return { text: channel ? lead(a.new_photo ? tr('Channel photo updated') : tr('Channel photo removed'))
+          : a.new_photo ? tr('%@ changed the group photo', who) : tr('%@ removed the group photo', who) };
+      case 'chatEventSlowModeDelayChanged':
+        return { text: a.new_slow_mode_delay ? tr('%1$@ set the slow mode timer to %2$@', who, durationWords(a.new_slow_mode_delay)) : tr('%@ disabled the slow mode', who) };
+      case 'chatEventTitleChanged':
+        return { text: channel ? lead(tr('Channel name changed to "%@"', a.new_title)) : tr('%@ changed the group name to "%@"', who, a.new_title) };
+      case 'chatEventUsernameChanged':
+        if (!a.new_username) return { text: channel ? tr('%@ removed channel link', who) : tr('%@ removed group link', who) };
+        return { text: channel ? tr('%@ changed channel link:', who) : tr('%@ changed group link:', who), detail: 't.me/' + a.new_username };
+      case 'chatEventHasProtectedContentToggled':
+        return { text: a.has_protected_content ? tr('%@ restricted message forwarding', who) : tr('%@ allowed message forwarding', who) };
+      case 'chatEventInvitesToggled': return { text: a.can_invite_users ? tr('%@ enabled group invites', who) : tr('%@ disabled group invites', who) };
+      case 'chatEventIsAllHistoryAvailableToggled':
+        return { text: a.is_all_history_available ? tr('%@ made the group history visible for new members', who) : tr('%@ made the group history hidden for new members', who) };
+      case 'chatEventSignMessagesToggled': return { text: a.sign_messages ? tr('%@ enabled signatures', who) : tr('%@ disabled signatures', who) };
+      case 'chatEventInviteLinkEdited': return { text: tr('%1$@ edited invite link %2$@', who, link(a.new_invite_link)) };
+      case 'chatEventInviteLinkRevoked': return { text: tr('%1$@ revoked invite link %2$@', who, link(a.invite_link)) };
+      case 'chatEventInviteLinkDeleted': return { text: tr('%1$@ deleted the invite link %2$@', who, link(a.invite_link)) };
+      case 'chatEventVideoChatCreated': return { text: channel ? tr('%1$@ started a live stream', who) : tr('%1$@ started a video chat', who) };
+      case 'chatEventVideoChatEnded': return { text: channel ? tr('%1$@ ended the live stream', who) : tr('%1$@ ended the video chat', who) };
+      case 'chatEventIsForumToggled': return { text: a.is_forum ? tr('%1$@ enabled topics', who) : tr('%1$@ disabled topics', who) };
+      case 'chatEventForumTopicCreated': return { text: tr('%1$@ created topic %2$@', who, a.topic_info ? a.topic_info.name : '') };
+      case 'chatEventForumTopicDeleted': return { text: tr('%1$@ deleted topic %2$@', who, a.topic_info ? a.topic_info.name : '') };
+      case 'chatEventForumTopicEdited':
+        return { text: tr('%1$@ renamed topic %2$@ to %3$@', who, a.old_topic_info ? a.old_topic_info.name : '', a.new_topic_info ? a.new_topic_info.name : '') };
+      case 'chatEventForumTopicToggleIsClosed': {
+        const ti = a.topic_info || {};
+        return { text: ti.is_closed ? tr('%1$@ closed topic %2$@', who, ti.name || '') : tr('%1$@ reopened topic %2$@', who, ti.name || '') };
+      }
+      case 'chatEventForumTopicToggleIsHidden': {
+        const ti = a.topic_info || {};
+        return { text: ti.is_hidden ? tr('%1$@ hid topic %2$@', who, ti.name || '') : tr('%1$@ unhid topic %2$@', who, ti.name || '') };
+      }
+      case 'chatEventForumTopicPinned': {
+        const ti = a.new_topic_info || a.old_topic_info || {};
+        return { text: a.new_topic_info ? tr('%1$@ pinned topic %2$@', who, ti.name || '') : tr('%1$@ unpinned topic %2$@', who, ti.name || '') };
+      }
+      default: return { text: tr('%@ changed the settings', who) };
+    }
+  }
+
+  // 1.18.1: supergroups made from basic groups: chat id -> the basic
+  // group's chat id (0: none), and the old messages handed out.
+  const upgradedChats = new Map();
+  const oldMessages = new Map();   // supergroup chat id -> Set of ids
+
+  async function upgradedFrom(chatId) {
+    if (upgradedChats.has(chatId)) return upgradedChats.get(chatId);
+    const c = chats.get(chatId);
+    const t = c && c.type;
+    let old = 0;
+    if (t && t._ === 'chatTypeSupergroup' && !t.is_channel) {
+      const full = await client.invoke({ _: 'getSupergroupFullInfo', supergroup_id: t.supergroup_id }).catch(function () { return null; });
+      if (!full) return 0;   // (asked again next time)
+      if (full.upgraded_from_basic_group_id) {
+        const chat = await client.invoke({ _: 'createBasicGroupChat', basic_group_id: full.upgraded_from_basic_group_id, force: false })
+          .catch(function () { return null; });
+        old = chat ? chat.id : 0;
+      }
+    }
+    upgradedChats.set(chatId, old);
+    if (old) upgradedTo.set(old, chatId);
+    return old;
+  }
+
+  function noteOld(chatId, messages) {
+    if (!messages.length) return;
+    if (!oldMessages.has(chatId)) oldMessages.set(chatId, new Set());
+    const set = oldMessages.get(chatId);
+    messages.forEach(function (m) { set.add(m.id); });
+  }
+
+  // Whether an id is the old group's: handed out before, or not a message
+  // of the supergroup but one of the old group (after a restart).
+  async function isOldMessage(chatId, old, id) {
+    if (oldMessages.has(chatId) && oldMessages.get(chatId).has(id)) return true;
+    const here = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: id }).catch(function () { return null; });
+    if (here) return false;
+    const there = await client.invoke({ _: 'getMessage', chat_id: old, message_id: id }).catch(function () { return null; });
+    return !!there;
+  }
+
   function historyRequest(chatId, thread, from, offset, limit) {
     if (thread && thread.topic) {
       return { _: 'getForumTopicHistory', chat_id: chatId, forum_topic_id: thread.topic, from_message_id: from, offset: offset, limit: limit };
@@ -1701,6 +1854,33 @@ function create(cfg, dir) {
       }
     },
 
+    // 1.18.1: a supergroup's old basic group (0: none or not known yet),
+    // and which of them holds message `id` (for actions on old messages).
+    oldChatOf(chatId) { return upgradedChats.get(chatId) || 0; },
+    async chatOfMessage(chatId, id) {
+      const old = await upgradedFrom(chatId);
+      return old && id && await isOldMessage(chatId, old, id) ? old : chatId;
+    },
+
+    // 1.18.1: what we may not send in a group (the group's permissions, and
+    // ours when restricted): ['photos', 'videos', 'music', 'files', 'voice',
+    // 'notes', 'stickers', 'polls', 'links'], or undefined (all allowed:
+    // private chats, owners, admins, channels).
+    sendLimits(chat) {
+      const t = chat.type || {};
+      if (t._ !== 'chatTypeBasicGroup' && !(t._ === 'chatTypeSupergroup' && !t.is_channel)) return undefined;
+      const status = memberStatus(chat);
+      if (!status || status._ === 'chatMemberStatusCreator' || status._ === 'chatMemberStatusAdministrator') return undefined;
+      const group = chat.permissions || {};
+      const own = status._ === 'chatMemberStatusRestricted' ? status.permissions || {} : null;
+      const may = function (k) { return !!group[k] && (!own || !!own[k]); };
+      const keys = { photos: 'can_send_photos', videos: 'can_send_videos', music: 'can_send_audios', files: 'can_send_documents',
+        voice: 'can_send_voice_notes', notes: 'can_send_video_notes', stickers: 'can_send_other_messages', polls: 'can_send_polls',
+        links: 'can_add_link_previews' };
+      const out = Object.keys(keys).filter(function (k) { return !may(keys[k]); });
+      return out.length ? out : undefined;
+    },
+
     // Is the other person of a private chat online now? (The chat list's
     // blue dot; not for ourselves, bots or deleted accounts.)
     isOnline(chat) {
@@ -1875,7 +2055,8 @@ function create(cfg, dir) {
           const st = m.status ? m.status._ : '';
           return { id: id, name: u.name || tr('Unknown'), accent: u.accent, photo: u.photo || null,
             status: id === myId ? 'you' : statusText(u.status),
-            role: st === 'chatMemberStatusCreator' ? 'owner' : st === 'chatMemberStatusAdministrator' ? 'admin' : '' };
+            role: st === 'chatMemberStatusCreator' ? 'owner' : st === 'chatMemberStatusAdministrator' ? 'admin' : '',
+            title: m.tag || '' };   // (1.18.1: a custom title / member tag)
         });
       return out;
     },
@@ -1928,6 +2109,12 @@ function create(cfg, dir) {
         out.counts.admins = full.administrator_count || 0;
         out.counts.banned = full.banned_count || 0;
         out.counts.members = full.member_count || sg.member_count || 0;
+        // 1.18.1: a channel's discussion group / a group's channel
+        if (full.linked_chat_id) {
+          const linked = chats.get(full.linked_chat_id) || await client.invoke({ _: 'getChat', chat_id: full.linked_chat_id }).catch(function () { return null; });
+          out.linked = { id: full.linked_chat_id, title: linked ? linked.title || '' : '' };
+        }
+        out.log = true;   // (the admin log: supergroups and channels)
       } else if (t._ === 'chatTypeBasicGroup') {
         const full = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: t.basic_group_id }).catch(function () { return {}; });
         out.description = full.description || '';
@@ -2082,7 +2269,10 @@ function create(cfg, dir) {
         const id = m.member_id.user_id;
         const u = users.get(id) || {};
         const st = m.status || {};
-        const role = st._ === 'chatMemberStatusCreator' ? 'owner' : st._ === 'chatMemberStatusAdministrator' ? 'admin' : st._ === 'chatMemberStatusBanned' ? 'banned' : '';
+        const role = st._ === 'chatMemberStatusCreator' ? 'owner' : st._ === 'chatMemberStatusAdministrator' ? 'admin' : st._ === 'chatMemberStatusBanned' ? 'banned'
+          : st._ === 'chatMemberStatusRestricted' ? 'restricted' : '';
+        const limits = st._ === 'chatMemberStatusRestricted' && st.permissions ? Object.assign({}, st.permissions) : null;
+        if (limits) delete limits._;
         const rights = st._ === 'chatMemberStatusAdministrator' && st.rights ? Object.assign({}, st.rights) : null;
         if (rights) delete rights._;
         const self = id === myId;
@@ -2092,6 +2282,11 @@ function create(cfg, dir) {
           // (1.18.0: admins' rights can be looked at by any admin: view.)
           canEdit: !self && role !== 'owner' && mine.promote && (role !== 'admin' || !!st.can_be_edited || mine.owner),
           view: role === 'admin' || role === 'owner',
+          // 1.18.1: one member's restrictions (supergroups), and handing
+          // the group over (owners, to an admin).
+          canRestrict: !self && (role === '' || role === 'restricted') && mine.restrict && t._ === 'chatTypeSupergroup' && !t.is_channel,
+          permissions: limits, until: st._ === 'chatMemberStatusRestricted' ? st.restricted_until_date || 0 : undefined,
+          canTransfer: !self && role === 'admin' && mine.owner && t._ === 'chatTypeSupergroup',
           canRemove: !self && role !== 'owner' && role !== 'banned' && mine.restrict && (role !== 'admin' || !!st.can_be_edited || mine.owner) };
       });
       const next = (offset || 0) + list.length;
@@ -2176,6 +2371,155 @@ function create(cfg, dir) {
         }).catch(function () { adminTitles.set(chat.id, { at: Date.now(), map: entry.map }); });
       }
       return kept ? kept.map : null;
+    },
+
+    // ---- 1.18.1: managing, part 2 ----
+
+    // Our invite links (revoked: the revoked ones). [{ link, name, primary,
+    // revoked, date, expires, limit, count, requests, approve }].
+    async inviteLinks(chat, revoked) {
+      if (!this.manageRights(chat).invite) return [];
+      const r = await client.invoke({ _: 'getChatInviteLinks', chat_id: chat.id, creator_user_id: myId, is_revoked: !!revoked,
+        offset_date: 0, offset_invite_link: '', limit: 100 }).catch(function () { return { invite_links: [] }; });
+      return (r.invite_links || []).map(function (l) {
+        return { link: l.invite_link, name: l.name || '', primary: !!l.is_primary, revoked: !!l.is_revoked, date: l.date || 0,
+          expires: l.expiration_date || 0, limit: l.member_limit || 0, count: l.member_count || 0,
+          requests: l.pending_join_request_count || 0, approve: !!l.creates_join_request };
+      });
+    },
+
+    // A new link, or (link) changes to one of ours: name (32 at most),
+    // expires (unix, 0 = never), limit (members, 0 = none; not with
+    // approve), approve (join requests).
+    async saveInviteLink(chat, link, o) {
+      if (!this.manageRights(chat).invite) throw new UserError(tr('You can\'t change this.'));
+      const fields = { chat_id: chat.id, name: String(o.name || '').trim().slice(0, 32),
+        expiration_date: o.expires > Date.now() / 1000 ? Math.floor(o.expires) : 0,
+        member_limit: o.approve ? 0 : Math.max(0, Math.min(99999, Math.floor(o.limit) || 0)), creates_join_request: !!o.approve };
+      countAction();
+      if (link) await client.invoke(Object.assign({ _: 'editChatInviteLink', invite_link: link }, fields));
+      else await client.invoke(Object.assign({ _: 'createChatInviteLink' }, fields));
+    },
+
+    // revoke / delete (a revoked one) / deleteAll (every revoked one).
+    async inviteLinkAction(chat, link, action) {
+      if (!this.manageRights(chat).invite) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      if (action === 'revoke') return client.invoke({ _: 'revokeChatInviteLink', chat_id: chat.id, invite_link: link });
+      if (action === 'delete') return client.invoke({ _: 'deleteRevokedChatInviteLink', chat_id: chat.id, invite_link: link });
+      if (action === 'deleteAll') return client.invoke({ _: 'deleteAllRevokedChatInviteLinks', chat_id: chat.id, creator_user_id: myId });
+      throw new UserError(tr('You can\'t change this.'));
+    },
+
+    // Who joined by a link: [{ id, name, accent, photo, date }].
+    async inviteLinkMembers(chat, link) {
+      if (!this.manageRights(chat).invite) return [];
+      const r = await client.invoke({ _: 'getChatInviteLinkMembers', chat_id: chat.id, invite_link: link,
+        only_with_expired_subscription: false, offset_member: null, limit: 100 }).catch(function () { return { members: [] }; });
+      const missing = (r.members || []).filter(function (m) { return !users.has(m.user_id); });
+      for (const m of missing) await client.invoke({ _: 'getUser', user_id: m.user_id }).catch(function () {});
+      return (r.members || []).map(function (m) {
+        const u = users.get(m.user_id) || {};
+        return { id: m.user_id, name: u.name || tr('Unknown'), accent: u.accent, photo: u.photo || null, date: m.joined_chat_date || 0 };
+      });
+    },
+
+    // One member's restrictions (supergroups): permissions as
+    // chatPermissions keys (the rest stay as the group's), until (unix, 0
+    // = for good).
+    async restrictMember(chat, userId, wanted, until) {
+      const t = chat.type || {};
+      if (t._ !== 'chatTypeSupergroup' || t.is_channel || !this.manageRights(chat).restrict || userId === myId) throw new UserError(tr('You can\'t change this.'));
+      const fresh = await client.invoke({ _: 'getChat', chat_id: chat.id });
+      const p = Object.assign({}, fresh.permissions || {});
+      Object.keys(p).forEach(function (k) { if (k !== '_' && wanted && typeof wanted[k] === 'boolean') p[k] = wanted[k]; });
+      p._ = 'chatPermissions';
+      countAction();
+      await client.invoke({ _: 'setChatMemberStatus', chat_id: chat.id, member_id: { _: 'messageSenderUser', user_id: userId },
+        status: { _: 'chatMemberStatusRestricted', is_member: true, restricted_until_date: until > Date.now() / 1000 ? Math.floor(until) : 0, permissions: p } });
+    },
+
+    // Whether ownership can be handed over now: 'ok', 'password' (needs
+    // the 2-step password, then asked), 'set' (no password set), or
+    // 'wait' with retry (seconds).
+    async canTransfer() {
+      const r = await client.invoke({ _: 'canTransferOwnership' }).catch(function (e) { return { _: 'error', message: e.message }; });
+      if (r._ === 'canTransferOwnershipResultOk') return { state: 'ok' };
+      if (r._ === 'canTransferOwnershipResultPasswordNeeded') return { state: 'set' };
+      if (r._ === 'canTransferOwnershipResultPasswordTooFresh' || r._ === 'canTransferOwnershipResultSessionTooFresh') return { state: 'wait', retry: r.retry_after || 0 };
+      return { state: 'error' };
+    },
+
+    async transferOwnership(chat, userId, password) {
+      if (!this.manageRights(chat).owner || userId === myId) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      await client.invoke({ _: 'transferChatOwnership', chat_id: chat.id, user_id: userId, password: String(password || '') });
+    },
+
+    // Groups that can be a channel's discussion group: [{ id, title }].
+    async discussionChoices(chat) {
+      if (!this.manageRights(chat).info) return [];
+      const r = await client.invoke({ _: 'getSuitableDiscussionChats' }).catch(function () { return { chat_ids: [] }; });
+      const out = [];
+      for (const id of r.chat_ids || []) {
+        const c = chats.get(id) || await client.invoke({ _: 'getChat', chat_id: id }).catch(function () { return null; });
+        if (c) out.push({ id: c.id, title: c.title || '', photo: c.photo ? c.photo.small : null, accent: c.accent_color_id });
+      }
+      return out;
+    },
+
+    // A channel's discussion group (0: none); a group unlinks itself with
+    // its channel (channel id given, group 0).
+    async setDiscussion(chat, groupId) {
+      if (!this.manageRights(chat).info) throw new UserError(tr('You can\'t change this.'));
+      const t = chat.type || {};
+      countAction();
+      if (t.is_channel) return client.invoke({ _: 'setChatDiscussionGroup', chat_id: chat.id, discussion_chat_id: groupId || 0 });
+      const full = await client.invoke({ _: 'getSupergroupFullInfo', supergroup_id: t.supergroup_id });
+      if (!full.linked_chat_id) return null;
+      return client.invoke({ _: 'setChatDiscussionGroup', chat_id: full.linked_chat_id, discussion_chat_id: 0 });
+    },
+
+    // A basic group made a supergroup (owners): the new chat's id.
+    async upgradeGroup(chat) {
+      if ((chat.type || {})._ !== 'chatTypeBasicGroup' || !this.manageRights(chat).owner) throw new UserError(tr('You can\'t change this.'));
+      countAction();
+      const c = await client.invoke({ _: 'upgradeBasicGroupChatToSupergroupChat', chat_id: chat.id });
+      return c.id;
+    },
+
+    // Recent actions (the admin log, supergroups and channels), newest
+    // first, 50 at a time from event id `from`: { events: [{ id, date,
+    // who, whoId, text, detail }], next }.
+    async adminLog(chat, from) {
+      const t = chat.type || {};
+      if (t._ !== 'chatTypeSupergroup' || !this.manageRights(chat).admin) return { events: [], next: '' };
+      const r = await client.invoke({ _: 'getChatEventLog', chat_id: chat.id, query: '', from_event_id: from || 0, limit: 50,
+        filters: null, user_ids: [] }).catch(function () { return { events: [] }; });
+      const list = r.events || [];
+      const ids = new Set();
+      list.forEach(function (e) {
+        if (e.member_id && e.member_id.user_id) ids.add(e.member_id.user_id);
+        const a = e.action || {};
+        [a.user_id, a.approver_user_id, a.member_id && a.member_id.user_id].forEach(function (id) { if (id) ids.add(id); });
+      });
+      for (const id of ids) if (!users.has(id)) await client.invoke({ _: 'getUser', user_id: id }).catch(function () {});
+      const self = this;
+      const events = list.map(function (e) {
+        const actor = e.member_id && e.member_id.user_id ? (users.get(e.member_id.user_id) || {}).name || tr('Unknown')
+          : e.member_id && e.member_id.chat_id ? (chats.get(e.member_id.chat_id) || {}).title || '' : '';
+        const a = e.action || {};
+        const line = eventLine(a, actor, !!t.is_channel, self);
+        // (1.18.1: the app shows the log as a chat: the message the event is
+        // about as its bubble, the names in the line tappable.)
+        const message = a.new_message || a.message || null;
+        const people = [a.user_id, a.approver_user_id, a.member_id && a.member_id.user_id].filter(Boolean);
+        return { id: String(e.id), date: e.date, who: actor, whoId: e.member_id ? (e.member_id.user_id || e.member_id.chat_id || 0) : 0,
+          whoChat: !!(e.member_id && e.member_id.chat_id), text: line.text, detail: line.detail || '',
+          message: message, original: a._ === 'chatEventMessageEdited' && a.old_message ? msgText(a.old_message) : '',
+          people: people.map(function (id) { return { id: id, name: (users.get(id) || {}).name || '' }; }) };
+      });
+      return { events: events, next: list.length >= 50 ? String(list[list.length - 1].id) : '' };
     },
 
     // People asking to join: [{ id, name, accent, photo, date, bio }].
@@ -2525,6 +2869,14 @@ function create(cfg, dir) {
     // thread: null for the whole chat, or { topic } / { root } (see
     // historyRequest); the same for the other history calls.
     async getHistory(chatId, beforeId, limit, thread) {
+      // 1.18.1: a supergroup made from a basic group goes on with the
+      // basic group's messages (Telegram keeps them there).
+      const old = thread ? 0 : await upgradedFrom(chatId);
+      if (old && beforeId && await isOldMessage(chatId, old, beforeId)) {
+        const before = await this.getHistory(old, beforeId, limit, null);
+        noteOld(chatId, before);
+        return before;
+      }
       const out = [];
       const seen = new Set();
       let from = beforeId || 0;
@@ -2544,6 +2896,11 @@ function create(cfg, dir) {
       }
       const page = out.slice(0, limit);
       await completeAlbum(chatId, page, thread);
+      if (old && page.length < limit) {
+        const more = await this.getHistory(old, 0, limit - page.length, null).catch(function () { return []; });
+        noteOld(chatId, more);
+        return more.concat(page.reverse());
+      }
       return page.reverse();
     },
 
@@ -2551,6 +2908,15 @@ function create(cfg, dir) {
     // most `cap`. Used by the live chat page once older messages were loaded
     // into it, so a refresh keeps them.
     async getHistorySince(chatId, sinceId, cap, thread) {
+      // 1.18.1: from a message of the group this supergroup was before:
+      // all of the supergroup's, then the old group's from there.
+      const old = thread ? 0 : await upgradedFrom(chatId);
+      if (old && sinceId > 0 && await isOldMessage(chatId, old, sinceId)) {
+        const mine = await this.getHistorySince(chatId, -1, cap, null);
+        const before = mine.length < cap ? await this.getHistorySince(old, sinceId, cap - mine.length, null) : [];
+        noteOld(chatId, before);
+        return before.concat(mine);
+      }
       const out = [];
       const seen = new Set();
       let from = 0;
@@ -3000,6 +3366,8 @@ function create(cfg, dir) {
     // (1.17.0) Where a reaction on this message goes: a reply in the
     // Replies chat reacts on the comment itself. { chatId, msgId }.
     async reactTarget(chatId, msgId) {
+      // (1.18.1: a converted group's old message is in the old group.)
+      if (upgradedChats.get(chatId)) return { chatId: await this.chatOfMessage(chatId, msgId), msgId: msgId };
       if (chatId !== repliesId) return { chatId: chatId, msgId: msgId };
       const m = await this.getMessage(chatId, msgId);
       const src = this.replySource(m);
@@ -3012,23 +3380,32 @@ function create(cfg, dir) {
       // (1.17.0) In the Replies chat, each reply's comment too ('src:<id>'),
       // whose reactions show there.
       if (chatId === repliesId) await this.addSources(messages, out);
+      // (1.18.1) A supergroup made from a basic group: replies between the
+      // old group's messages, and to them from the new ones, are this
+      // chat's too (each looked up where it is).
+      const old = upgradedChats.get(chatId) || 0;
       const onPage = new Map(messages.map(function (m) { return [m.id, m]; }));
-      const missing = [];
+      const missing = new Map();   // chat -> [ids]
       messages.forEach(function (m) {
         const r = m.reply_to;
-        if (!r || r._ !== 'messageReplyToMessage' || !r.message_id || (r.chat_id && r.chat_id !== chatId)) return;
+        if (!r || r._ !== 'messageReplyToMessage' || !r.message_id) return;
+        const where = r.chat_id || m.chat_id || chatId;
+        if (where !== chatId && (!old || where !== old)) return;
         const id = r.message_id;
-        if (out.has(id) || missing.indexOf(id) !== -1) return;
+        if (out.has(id) || (missing.get(where) || []).indexOf(id) !== -1) return;
         if (onPage.has(id)) out.set(id, onPage.get(id));
-        else if (replyCache.has(chatId + ':' + id)) out.set(id, replyCache.get(chatId + ':' + id));
-        else missing.push(id);
+        else if (replyCache.has(where + ':' + id)) out.set(id, replyCache.get(where + ':' + id));
+        else {
+          if (!missing.has(where)) missing.set(where, []);
+          missing.get(where).push(id);
+        }
       });
-      if (missing.length) {
-        const r = await client.invoke({ _: 'getMessages', chat_id: chatId, message_ids: missing })
+      for (const [where, ids] of missing) {
+        const r = await client.invoke({ _: 'getMessages', chat_id: where, message_ids: ids })
           .catch(function () { return { messages: [] }; });
-        missing.forEach(function (id, i) {
+        ids.forEach(function (id, i) {
           const m = r.messages[i] || null;
-          cacheReply(chatId, id, m);
+          cacheReply(where, id, m);
           out.set(id, m);
         });
       }

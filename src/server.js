@@ -911,7 +911,12 @@ function codeVia(type) {
 async function replyOf(tg, chat, body) {
   const id = parseId(String(body.reply_to || '')) || 0;
   const quote = String(body.quote || '').slice(0, 1024);
-  const other = parseId(String(body.reply_chat || '')) || 0;
+  let other = parseId(String(body.reply_chat || '')) || 0;
+  // (1.18.1) A converted group's old message: a reply to the old group's.
+  if (!other && id && tg.oldChatOf(chat.id)) {
+    const where = await tg.chatOfMessage(chat.id, id);
+    if (where !== chat.id) other = where;
+  }
   const from = other && other !== chat.id && tg.getChat(other) ? other : 0;
   if (!id || (!quote.trim() && !from)) return id;
   if (!quote.trim()) return { id: id, chat: from };
@@ -942,8 +947,11 @@ function apiReply(tg, chat, m, replies) {
   const quoted = r.quote && r.quote.text && r.quote.text.text ? r.quote.text.text.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
   // Another chat's message (or one Telegram gives no place for: chat and
   // message 0), unless it's one of this chat's we have.
-  const here = r.message_id && (!r.chat_id || r.chat_id === chat.id) && replies && replies.get(r.message_id);
-  if (!here && ((r.chat_id && r.chat_id !== chat.id) || (!r.message_id && (r.origin || r.content || quoted)))) {
+  // (1.18.1: the old basic group of a converted one counts as this chat.)
+  const old = tg.oldChatOf(chat.id);
+  const same = !r.chat_id || r.chat_id === chat.id || (old && r.chat_id === old);
+  const here = r.message_id && same && replies && replies.get(r.message_id);
+  if (!here && ((!same) || (!r.message_id && (r.origin || r.content || quoted)))) {
     // (1.13.0) Another chat's message: who wrote it (its origin) or the
     // chat, and the quote or a line of it; no jumping there. (Telegram may
     // not give its id: it was dropped before.)
@@ -1244,9 +1252,15 @@ function senderTag(tg, chat, m, isChannel) {
   const user = !isChannel && m.sender_id && m.sender_id.user_id;
   if (!user) return undefined;
   const titles = tg.adminTitles(chat);
-  const kept = titles && titles.get(user);
-  const tag = kept === undefined ? m.sender_tag || '' : kept.title || (kept.owner ? tr('owner') : tr('admin'));
+  const kept = titles ? titles.get(user) : null;   // (null until Telegram answered)
+  const tag = !kept ? m.sender_tag || '' : kept.title || (kept.owner ? tr('owner') : tr('admin'));
   return tag || undefined;
+}
+// 1.18.1: an admin's tag is drawn in their name's color (Telegram's rule).
+function senderIsAdmin(tg, chat, m, isChannel) {
+  const user = !isChannel && m.sender_id && m.sender_id.user_id;
+  const titles = user ? tg.adminTitles(chat) : null;
+  return titles && titles.get(user) ? true : undefined;
 }
 
 // 1.18.0: a "changed the group photo" line's picture.
@@ -1380,7 +1394,10 @@ function apiMessage(tg, chat, m, replies) {
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
     // 1.18.0: beside the name in groups: an admin's custom title (or
     // "owner" / "admin"), else the member's tag.
-    senderTag: senderTag(tg, chat, m, isChannel),
+    senderTag: senderTag(tg, chat, m, isChannel), senderAdmin: senderIsAdmin(tg, chat, m, isChannel),
+    // 1.18.1: a message of the basic group this supergroup was before
+    // (merged into its history; read only).
+    fromChat: m.chat_id && m.chat_id !== chat.id && !isChannel ? m.chat_id : undefined,
     text: place ? place.text : sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     // 1.9.0: a poll or quiz (views/poll.js pollData)
     poll: m.content._ === 'messagePoll' && m.content.poll ? pollData(m) : undefined,
@@ -1537,6 +1554,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     status: status !== null ? status : tg.chatSubtitle(chat) || '',
     group: !!(chat.type && (chat.type._ === 'chatTypeBasicGroup' || (chat.type._ === 'chatTypeSupergroup' && !chat.type.is_channel))),
     block: block ? block.text : null,
+    limits: tg.sendLimits(chat),   // (1.18.1: what we may not send: the app leaves those out)
     // app 0.5.5: a Join button, or Mute / Unmute in a channel you only read.
     join: !!(block && block.join),
     mute: !!(block && block.mute),
@@ -2087,7 +2105,8 @@ app.get('/api/v1/chat/:id/info', async function (req, res) {
       canLeave: member.canLeave,
       owner: member.owner,
       memberList: info.memberList.map(function (m) {
-        return { id: m.id, name: m.name, color: Number.isInteger(m.accent) ? m.accent : -1, photo: apiFileUrl(m.photo), status: m.status, role: m.role };
+        return { id: m.id, name: m.name, color: Number.isInteger(m.accent) ? m.accent : -1, photo: apiFileUrl(m.photo), status: m.status, role: m.role,
+          title: m.title || undefined };
       }),
       canShare: !!(info.username || info.inviteLink)
     });
@@ -2326,7 +2345,9 @@ async function apiManage(tg, chat) {
 function apiMember(m) {
   return { id: m.id, name: m.name, color: Number.isInteger(m.accent) ? m.accent : -1, photo: apiFileUrl(m.photo), status: m.status,
     role: m.role, title: m.title || undefined, rights: m.rights || undefined, canEdit: m.canEdit || undefined, view: m.view || undefined,
-    canRemove: m.canRemove || undefined, date: m.date || undefined, bio: m.bio || undefined };
+    canRemove: m.canRemove || undefined, date: m.date || undefined, bio: m.bio || undefined,
+    canRestrict: m.canRestrict || undefined, permissions: m.permissions || undefined, until: m.until,
+    canTransfer: m.canTransfer || undefined };
 }
 
 // A group or channel where we're the owner or an admin, else an error
@@ -2442,6 +2463,145 @@ app.post('/api/v1/chat/:id/manage/member', async function (req, res) {
   } catch (err) {
     return failAction(req, res, describeError(err));
   }
+});
+
+// ---- 1.18.1: managing, part 2 ----
+
+// Our invite links (?revoked=1: the revoked ones).
+app.get('/api/v1/chat/:id/manage/links', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ links: await c.tg.inviteLinks(c.chat, req.query.revoked === '1') });
+});
+// A new link, or link= changes to one: name, expires (unix), limit, approve.
+app.post('/api/v1/chat/:id/manage/link', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  const b = req.body;
+  try {
+    await c.tg.saveInviteLink(c.chat, String(b.link || ''), { name: String(b.name || ''), expires: parseInt(b.expires, 10) || 0,
+      limit: parseInt(b.limit, 10) || 0, approve: b.approve === '1' });
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+// action: revoke / delete / deleteAll.
+app.post('/api/v1/chat/:id/manage/link/action', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  try {
+    await c.tg.inviteLinkAction(c.chat, String(req.body.link || ''), String(req.body.action || ''));
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+app.get('/api/v1/chat/:id/manage/link/members', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ members: (await c.tg.inviteLinkMembers(c.chat, String(req.query.link || ''))).map(apiMember) });
+});
+
+// One member's restrictions: user, permissions (JSON), until (unix).
+app.post('/api/v1/chat/:id/manage/restrict', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  const user = parseId(String(req.body.user || ''));
+  if (!user || user < 0) return failAction(req, res, tr('You can\'t change this.'));
+  try {
+    await c.tg.restrictMember(c.chat, user, jsonField(req.body.permissions), parseInt(req.body.until, 10) || 0);
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
+// Handing the chat over: GET says whether it can be done now; POST with
+// user + password does it.
+app.get('/api/v1/chat/:id/manage/transfer', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json(await c.tg.canTransfer());
+});
+app.post('/api/v1/chat/:id/manage/transfer', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  const user = parseId(String(req.body.user || ''));
+  if (!user || user < 0) return failAction(req, res, tr('You can\'t change this.'));
+  try {
+    await c.tg.transferOwnership(c.chat, user, String(req.body.password || ''));
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+  res.json({ ok: true });
+});
+
+// A channel's discussion group: GET the groups that can be; POST group=
+// (0 = none; from a group: unlinks it).
+app.get('/api/v1/chat/:id/manage/discussion', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ chats: (await c.tg.discussionChoices(c.chat)).map(function (g) {
+    return { id: g.id, title: g.title, photo: apiFileUrl(g.photo), color: Number.isInteger(g.accent) ? g.accent : -1 };
+  }) });
+});
+app.post('/api/v1/chat/:id/manage/discussion', manageAction(function (c, b) {
+  return c.tg.setDiscussion(c.chat, parseId(String(b.group || '')) || 0);
+}));
+
+// A basic group made a supergroup: { chat } = the new chat.
+app.post('/api/v1/chat/:id/manage/upgrade', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  try {
+    res.json({ chat: await c.tg.upgradeGroup(c.chat) });
+  } catch (err) {
+    return failAction(req, res, describeError(err));
+  }
+});
+
+// Recent actions, ?from= the next page's event id.
+app.get('/api/v1/chat/:id/manage/log', async function (req, res) {
+  const c = await manageChatFor(req, res);
+  if (!c) return;
+  res.set('Cache-Control', 'no-store');
+  const log = await c.tg.adminLog(c.chat, /^\d+$/.test(String(req.query.from || '')) ? String(req.query.from) : 0);
+  // (1.18.1) As a chat, oldest first: each event's line (names tappable),
+  // then the message it's about, or its details as a bubble from whoever
+  // did it.
+  const isChannel = !!(c.chat.type && c.chat.type.is_channel);
+  const out = [];
+  log.events.slice().reverse().forEach(function (e) {
+    const links = [];
+    let from = 0;
+    [{ id: e.whoId, name: e.who, chat: e.whoChat }].concat(e.people).forEach(function (p) {
+      if (!p.id || !p.name) return;
+      const at = e.text.indexOf(p.name, from);
+      if (at < 0) return;
+      links.push(p.chat ? { o: at, l: p.name.length, id: p.id, chat: true } : { o: at, l: p.name.length, id: p.id });
+      from = at + p.name.length;
+    });
+    out.push({ id: 0, date: e.date, service: e.text, serviceLinks: links.length ? links : undefined, event: e.id });
+    if (e.message) {
+      const m = apiMessage(c.tg, c.chat, e.message, null);
+      m.out = false;   // (on the left, like everyone's in the log)
+      if (e.original) m.reply = { id: 0, name: tr('Original message'), text: e.original.replace(/\s+/g, ' ').slice(0, 100), color: -1 };
+      m.event = e.id;
+      out.push(m);
+    } else if (e.detail) {
+      const sender = { sender_id: e.whoChat ? { _: 'messageSenderChat', chat_id: e.whoId } : { _: 'messageSenderUser', user_id: e.whoId } };
+      const accent = c.tg.senderAccent(sender);
+      out.push({ id: 0, date: e.date, out: false, text: e.detail, sender: e.who, senderId: e.whoId, senderChat: e.whoChat || undefined,
+        senderColor: Number.isInteger(accent) && accent >= 0 && accent <= 6 ? accent : -1, senderPhoto: apiFileUrl(c.tg.senderPhoto(sender)),
+        event: e.id });
+    }
+  });
+  res.json({ messages: out, next: log.next, channel: isChannel || undefined });
 });
 
 app.get('/api/v1/chat/:id/manage/requests', async function (req, res) {
@@ -2637,6 +2797,7 @@ function apiChat(tg, chat, key) {
     // app 0.5.6: the chat opens with the right bar (Mute / Join / why not)
     // before its first answer, and knows if its kept messages are current.
     block: block ? block.text : null,
+    limits: tg.sendLimits(chat),
     join: !!(block && block.join),
     mute: !!(block && block.mute),
     lastId: msg ? msg.id : 0,
@@ -4603,6 +4764,14 @@ async function chatForAction(req, res) {
     res.status(404).end();
     return null;
   }
+  // (1.18.1) An action on a converted group's old message (shown in the
+  // supergroup) goes to the old group, where the message is.
+  const body = req.body || {};
+  const mid = parseId(String(req.params.mid || body.msg || '')) || idList(body.ids)[0] || idList(req.query.ids)[0];
+  if (mid && tg.oldChatOf(chat.id)) {
+    const where = await tg.chatOfMessage(chat.id, mid);
+    if (where !== chat.id && tg.getChat(where)) return { tg: tg, chat: tg.getChat(where), newChat: chat };
+  }
   return { tg: tg, chat: chat };
 }
 
@@ -4644,7 +4813,7 @@ app.get(['/chat/:id/msg/:mid', '/api/v1/chat/:id/msg/:mid'], async function (req
     }
   }
   res.json({
-    reply: !!p.can_be_replied,
+    reply: !!p.can_be_replied || !!(c.newChat && p.can_be_replied_in_another_chat),   // (1.18.1: an old message, answered from the supergroup)
     // 1.13.0: the reply strip's Reply in Another Chat.
     replyElsewhere: !!p.can_be_replied_in_another_chat,
     forward: !!p.can_be_forwarded,

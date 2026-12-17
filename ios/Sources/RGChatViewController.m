@@ -137,6 +137,7 @@ static BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) RGComposeBox *rgInput;     // (1.6.0: several lines, formatting)
 @property (nonatomic, strong) UIButton *rgSend;
 @property (nonatomic, strong) UILabel *rgBlock;          // why you can't post here
+@property (nonatomic, strong) NSArray *rgLimits;         // 1.18.1: kinds we may not send here (the API's `limits`)
 @property (nonatomic, strong) UILabel *rgTitleLabel;
 @property (nonatomic, strong) UILabel *rgStatusLabel;
 // (1.9.1) The header's second line says "Updating..." while a load runs on
@@ -1815,8 +1816,39 @@ static UIImage *keyPressedImage(UIColor *color) {
     self.rgBlock.hidden = !block || button;
     self.rgBarButton.hidden = !button;
     if (button) [self.rgBarButton setTitle:self.rgJoin ? RGL(@"Join") : (self.rgMuted ? RGL(@"Unmute") : RGL(@"Mute")) forState:UIControlStateNormal];
-    self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = self.rgSmiley.hidden = !!block;
+    self.rgLimits = [json[@"limits"] isKindOfClass:[NSArray class]] ? json[@"limits"] : @[];
+    self.rgInput.hidden = self.rgSend.hidden = self.rgAttachButton.hidden = !!block;
+    // (1.18.1: no stickers or GIFs where they can't be sent.)
+    self.rgSmiley.hidden = block || ![self may:@"stickers"];
+    if (self.rgSmiley.hidden && self.rgStickersOpen) [self closeStickers:YES];
+    // (The box takes the smiley's room when it's gone.)
+    if (!block) {
+        CGRect f = self.rgInput.frame;
+        CGFloat right = CGRectGetMinX(self.rgSmiley.hidden ? self.rgSend.frame : self.rgSmiley.frame) - 4;
+        if (right - f.origin.x > 40) f.size.width = right - f.origin.x;
+        self.rgInput.frame = f;
+    }
     if (block) [self.rgInput resignFirstResponder];
+    self.rgSendLook = nil;
+    [self updateSendLook];
+}
+
+// 1.18.1: what a restricted member (or the group's rules) allows: the
+// options for the rest are left out, as in Telegram.
+- (BOOL)may:(NSString *)kind { return ![self.rgLimits containsObject:kind]; }
+- (BOOL)mayRecord { return [self may:@"voice"] || [self may:@"notes"]; }
+- (BOOL)recordsVideo {
+    if (![self may:@"notes"]) return NO;
+    if (![self may:@"voice"]) return YES;
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+}
+// Telegram's sentence for what can't go, or nil.
+- (NSString *)notAllowed:(NSString *)kind {
+    if ([self may:kind]) return nil;
+    NSDictionary *words = @{ @"photos": RGL(@"Sending photos is not allowed in this group"), @"videos": RGL(@"Sending videos is not allowed in this group"),
+        @"files": RGL(@"Sending files is not allowed in this group"), @"voice": RGL(@"Sending voice messages is not allowed in this group"),
+        @"notes": RGL(@"Sending video messages is not allowed in this group") };
+    return words[kind];
 }
 
 // An answer's messages over what's loaded: from the answer's oldest message
@@ -2821,7 +2853,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)sendTapped {
     if (self.rgHeldSend) { self.rgHeldSend = NO; return; }   // (the end of a hold)
     if ([self micMode]) {
-        // (1.12.0) A tap switches between voice and video, like Telegram.
+        // (1.12.0) A tap switches between voice and video, like Telegram
+        // (1.18.1: when both may be sent).
+        if (![self may:@"voice"] || ![self may:@"notes"]) { [self tell:[self notAllowed:@"voice"] ?: [self notAllowed:@"notes"]]; return; }
         BOOL video = ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
         [[NSUserDefaults standardUserDefaults] setBool:video forKey:@"RGRecordVideo"];
         [self updateSendLook];
@@ -2875,6 +2909,13 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *editMedia = edit ? self.rgEditMedia : nil;
     NSArray *attachments = edit && !editMedia ? @[] : [self.rgAttachments copy];
     if ((!text.length && !forward && !attachments.count && !editMedia) || self.rgSending) return;
+    // 1.18.1: the group's rules, before anything goes (else Telegram's error
+    // after the upload).
+    for (NSDictionary *a in attachments) {
+        NSString *kind = self.rgAsFiles ? @"files" : [a[@"kind"] isEqualToString:@"video"] ? @"videos" : @"photos";
+        NSString *why = [self notAllowed:kind];
+        if (why) { [self tell:why]; return; }
+    }
     // 1.3.0: new messages go through the outbox (kept while offline, sent
     // in order); edits, forwards and scheduled ones straight to the
     // server, as before.
@@ -3284,9 +3325,12 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (![self canAttach]) return;
     BOOL camera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    if (camera) [sheet addButtonWithTitle:RGL(@"Take Photo or Video")];
-    [sheet addButtonWithTitle:RGL(@"Choose Photo or Video")];   // (1.11.0: was Choose Existing)
-    if (self.rgPolls && !self.rgSwapTarget) [sheet addButtonWithTitle:RGL(@"Poll")];   // (1.9.0)
+    // (1.18.1: photos and videos only where some kind of them may go;
+    // files go as files.)
+    BOOL media = [self may:@"photos"] || [self may:@"videos"] || [self may:@"files"];
+    if (camera && media) [sheet addButtonWithTitle:RGL(@"Take Photo or Video")];
+    if (media) [sheet addButtonWithTitle:RGL(@"Choose Photo or Video")];   // (1.11.0: was Choose Existing)
+    if (self.rgPolls && !self.rgSwapTarget && [self may:@"polls"]) [sheet addButtonWithTitle:RGL(@"Poll")];   // (1.9.0)
     if (!self.rgSwapTarget && ![self.rgMode isEqualToString:@"edit"]) [sheet addButtonWithTitle:RGL(@"Location")];   // (1.15.0)
     sheet.cancelButtonIndex = [sheet addButtonWithTitle:RGL(@"Cancel")];
     sheet.tag = kAttachSheet;
@@ -3743,7 +3787,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (void)attachMoreTapped {
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    [sheet addButtonWithTitle:self.rgAsFiles ? RGL(@"Send as Photos and Videos") : RGL(@"Send as Files")];
+    // (1.18.1: only to a kind that may be sent.)
+    BOOL asMedia = [self may:@"photos"] || [self may:@"videos"];
+    if (self.rgAsFiles ? asMedia : [self may:@"files"])
+        [sheet addButtonWithTitle:self.rgAsFiles ? RGL(@"Send as Photos and Videos") : RGL(@"Send as Files")];
     // (1.12.0) Files: a group (one message, like Telegram's), or one by one.
     if (self.rgAsFiles && self.rgAttachments.count > 1) [sheet addButtonWithTitle:self.rgFilesApart ? RGL(@"Send as a Group") : RGL(@"Send Separately")];
     if (!self.rgAsFiles) {
@@ -4498,13 +4545,14 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 // send button records instead.
 - (BOOL)micMode {
     if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) return NO;
+    if (![self mayRecord]) return NO;   // (1.18.1)
     return ![self typedText].length && !self.rgAttachments.count;
 }
 
 - (void)updateSendLook {
     // (1.10.7: a checkmark while editing; 1.12.0: a mic or camera.)
     BOOL edit = [self.rgMode isEqualToString:@"edit"];
-    BOOL mic = [self micMode], video = [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+    BOOL mic = [self micMode], video = [self recordsVideo];
     NSString *look = edit ? @"check" : mic ? (video ? @"camcorder" : @"mic") : @"send";
     if (![look isEqualToString:self.rgSendLook]) {   // (drawn only when it changes: this runs on every key)
         self.rgSendLook = look;
@@ -4517,7 +4565,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     CGPoint p = [g locationInView:self.view];
     if (g.state == UIGestureRecognizerStateBegan) {
         if (self.rgRecorder) return;
-        BOOL video = [[NSUserDefaults standardUserDefaults] boolForKey:@"RGRecordVideo"];
+        BOOL video = [self recordsVideo];
         // (1.12.1) The keyboard closes: the 4S's screen is too small for
         // both. (The bar moves down at once; measured after.)
         if ([self.rgInput isFirstResponder]) {
@@ -5096,6 +5144,8 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
     if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
     if (!mid || self.rgMenuLoading) return;   // (still sending)
+    // 1.18.1: a message of the group before it became a supergroup: read
+    // only (it's in another chat), like Telegram.
     self.rgMenuLoading = YES;
     // What Telegram allows with it, and (0.9.8) the reactions it may get,
     // asked together; the menu opens when both have answered.

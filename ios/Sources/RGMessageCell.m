@@ -353,9 +353,10 @@ static NSString *fwdOf(NSDictionary *m) {
 }
 
 // 1.18.0: an admin's title (or a member's tag) at the end of the name line.
-static const CGFloat kServicePhoto = 64;
+static const CGFloat kServicePhoto = 128;   // (1.18.1: was 64)
 
-static UIFont *tagFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:12]; }); return f; }
+static UIFont *tagFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:11]; }); return f; }
+static const CGFloat kTagPad = 6;   // (1.18.1: a pill, Telegram's look: room on each side of the words)
 static NSString *tagOf(NSDictionary *m) {
     return [m[@"senderTag"] isKindOfClass:[NSString class]] && [m[@"senderTag"] length] ? m[@"senderTag"] : nil;
 }
@@ -385,7 +386,7 @@ static CGFloat headLines(NSMutableDictionary *row, NSDictionary *m, CGFloat x, C
 static CGFloat headWidth(NSDictionary *row, NSDictionary *m, CGFloat inner) {
     CGFloat w = 0;
     if ([row[@"name"] boolValue]) w = ceilf(widthOf(m[@"sender"], nameFont()));
-    if ([row[@"name"] boolValue] && tagOf(m)) w += kTagGap + ceilf(widthOf(tagOf(m), tagFont()));
+    if ([row[@"name"] boolValue] && tagOf(m)) w += kTagGap + ceilf(widthOf(tagOf(m), tagFont())) + 2 * kTagPad;
     NSString *fwd = fwdOf(m);
     if (fwd) w = MAX(w, ceilf(widthOf(RGL(@"Forwarded from "), fwdFont()) + widthOf(fwd, nameFont())));
     return MIN(inner, w);
@@ -1041,12 +1042,11 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             : [UIColor colorWithRed:0.45 green:0.55 blue:0.64 alpha:0.55]]];
         _rgName = [self label:nameFont()];
         _rgTag = [self label:tagFont()];
-        _rgTag.textAlignment = NSTextAlignmentRight;
-        _rgTag.textColor = RGColor(0x8e9aa6, 0x7d8994);
+        _rgTag.textAlignment = NSTextAlignmentCenter;
+        _rgTag.layer.cornerRadius = 8;
         _rgTag.hidden = YES;
         _rgServicePhoto = [[UIImageView alloc] init];
         _rgServicePhoto.hidden = YES;
-        [self.contentView addSubview:_rgTag];
         [self.contentView addSubview:_rgServicePhoto];
         _rgFwd = [self label:fwdFont()];
         _rgText = [[RGTextView alloc] initWithFrame:CGRectZero];
@@ -1092,6 +1092,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         _rgDivider.textColor = RGColor(0x5f7a92, 0x9fb0c0);
         _rgDivider.backgroundColor = RGColor(0xeef2f5, 0x1b2128);
         for (UIView *v in @[_rgFlash, _rgAvatar, _rgBubble, _rgTail, _rgQuote, _rgName, _rgFwd, _rgText, _rgPhotoPill, _rgTime, _rgTicks, _rgPillBack, _rgPill, _rgComments, _rgDivider]) [self.contentView addSubview:v];
+        [self.contentView insertSubview:_rgTag aboveSubview:_rgName];   // (1.18.1: added before the bubble, the bubble hid it)
         // (1.15.0: over the bubble picture, which would hide them.)
         [self.contentView addSubview:_rgLiveLine];
         [self.contentView addSubview:_rgLiveRing];
@@ -1523,9 +1524,13 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         if (tag) {
             // (At the line's end; the name gets the rest.)
             CGRect line = self.rgName.frame;
-            CGFloat tw = MIN(ceilf(widthOf(tag, tagFont())), line.size.width / 2);
+            CGFloat tw = MIN(ceilf(widthOf(tag, tagFont())) + 2 * kTagPad, line.size.width / 2);
             self.rgTag.text = tag;
-            self.rgTag.frame = CGRectMake(CGRectGetMaxX(line) - tw, line.origin.y + 1, tw, line.size.height);
+            // (An admin's in their name's color on a tint of it; others gray.)
+            UIColor *c = [m[@"senderAdmin"] boolValue] ? self.rgName.textColor : RGColor(0x8e9aa6, 0x8b96a2);
+            self.rgTag.textColor = c;
+            self.rgTag.backgroundColor = [c colorWithAlphaComponent:0.14];
+            self.rgTag.frame = CGRectMake(CGRectGetMaxX(line) - tw, roundf(line.origin.y + (line.size.height - 16) / 2), tw, 16);
             self.rgTag.hidden = NO;
             line.size.width -= tw + kTagGap;
             self.rgName.frame = line;

@@ -3,6 +3,32 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.18.1
+
+- Managing groups and channels (part 2): Invite Links (new links with a
+  name, a time limit, a number of uses or admin approval; copy, edit,
+  revoke, see who joined by each; revoked links, delete one or all);
+  Recent Actions (the admin log as a chat, like Telegram's: a line for
+  each action with tappable names, then the message it's about, edits
+  with the original text, or the new details as a bubble); restricting one
+  member (what they may send, and for how long) from the members list;
+  Transfer Ownership on an admin's rights (asks the 2-step password);
+  a channel's discussion group (link, change, unlink) and a group's
+  linked channel (unlink); Convert to Supergroup for basic groups.
+- A group made a supergroup shows its old messages again (they come
+  from the old group, before the new one's), and they can be replied
+  to, reacted to, forwarded and so on like any other.
+- Admins' titles and member tags on bubbles are a small pill by the
+  name: an admin's in their name's color, like Telegram's.
+- Where the group (or an admin, for you) doesn't allow photos, videos,
+  files, voice or video messages, stickers and GIFs or polls, their
+  buttons and options aren't offered (without the smiley, the message
+  box takes its room).
+- The circle under "changed the group photo" is twice as big.
+- Add Members on a group's info shows its words (really, this time).
+- Admins' titles show in member lists; restricted members say so.
+- Fixed a server error right after a group became a supergroup.
+
 ## 1.18.0
 
 - Managing groups and channels (part 1): owners and admins get Manage

@@ -6,6 +6,12 @@
 #import "RGImages.h"
 #import "RGInfoViewController.h"
 #import "RGChatViewController.h"
+#import "RGMessageCell.h"
+#import "RGPhotoViewer.h"
+#import "RGMedia.h"
+#import <MediaPlayer/MediaPlayer.h>
+
+extern UIColor *RGChatBackground(void);
 
 // (1.18.0) The screens of Manage Group / Manage Channel. Each is a grouped
 // table of sections { title, footer, rows }, rows { kind, text, value, act,
@@ -26,6 +32,33 @@ static NSString *chatPath(NSDictionary *chat, NSString *sub) {
 static NSString *jsonString(id object) {
     NSData *d = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
     return d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"{}";
+}
+
+// [key, words] of the permissions a group's members (or one member) can
+// have (chatPermissions keys).
+static NSArray *permissionKeys(NSDictionary *manage) {
+    NSMutableArray *keys = [@[
+        @[@"can_send_basic_messages", RGL(@"Send Messages")], @[@"can_send_photos", RGL(@"Send Photos")],
+        @[@"can_send_videos", RGL(@"Send Videos")], @[@"can_send_other_messages", RGL(@"Send Stickers & GIFs")],
+        @[@"can_send_audios", RGL(@"Send Music")], @[@"can_send_documents", RGL(@"Send Files")],
+        @[@"can_send_voice_notes", RGL(@"Send Voice Messages")], @[@"can_send_video_notes", RGL(@"Send Video Messages")],
+        @[@"can_add_link_previews", RGL(@"Embed Links")], @[@"can_send_polls", RGL(@"Send Polls")],
+        @[@"can_invite_users", RGL(@"Add Members")], @[@"can_pin_messages", RGL(@"Pin Messages")],
+        @[@"can_change_info", RGL(@"Change Group Info")] ] mutableCopy];
+    if ([manage[@"forum"] boolValue]) [keys addObject:@[@"can_create_topics", RGL(@"Create Topics")]];
+    return keys;
+}
+
+// 1.18.1: a time as a short date and time ("12.05.26 14:30" style).
+static NSString *whenText(double unix) {
+    static NSDateFormatter *f;
+    if (!f || ![f.locale.localeIdentifier isEqual:[RGLang locale].localeIdentifier]) {   // (a language change)
+        f = [[NSDateFormatter alloc] init];
+        f.locale = [RGLang locale];
+        f.dateStyle = NSDateFormatterShortStyle;
+        f.timeStyle = NSDateFormatterShortStyle;
+    }
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
 }
 
 // 1.18.0: a basic group became a supergroup (a new chat): back to the
@@ -276,7 +309,7 @@ static NSString *durationText(long seconds) {
 - (id)initWithChat:(NSDictionary *)chat manage:(NSDictionary *)manage member:(NSDictionary *)member done:(void (^)(NSDictionary *answer))done;
 @end
 
-@interface RGAdminRightsViewController ()
+@interface RGAdminRightsViewController () <UIAlertViewDelegate>
 @property (nonatomic, strong) NSDictionary *rgManage;
 @property (nonatomic, strong) NSDictionary *rgMember;
 @property (nonatomic, strong) NSMutableDictionary *rgRights;
@@ -352,6 +385,9 @@ static NSString *durationText(long seconds) {
     if (![self channel] && (!self.rgReadOnly || str(self.rgMember[@"title"]).length))
         [sections addObject:@{ @"title": RGL(@"Custom Title"), @"rows": @[@{ @"kind": @"title" }],
         @"footer": RGL(@"A title shown instead of \"admin\" next to their name, up to 16 characters.") }];
+    // 1.18.1: the owner can hand the chat over to an admin.
+    if (!self.rgReadOnly && [self.rgMember[@"canTransfer"] boolValue])
+        [sections addObject:@{ @"rows": @[@{ @"kind": @"button", @"text": [self channel] ? RGL(@"Transfer Channel Ownership") : RGL(@"Transfer Group Ownership"), @"act": @"transfer" }] }];
     if (!self.rgReadOnly && [self.rgMember[@"role"] isEqual:@"admin"]) [sections addObject:@{ @"rows": @[@{ @"kind": @"button", @"text": RGL(@"Dismiss Admin"), @"red": @YES, @"act": @"dismiss" }] }];
     self.rgSections = sections;
     [self.tableView reloadData];
@@ -384,8 +420,48 @@ static NSString *durationText(long seconds) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ([[self rowAt:indexPath][@"act"] isEqual:@"transfer"]) { [self transfer]; return; }
     if (![[self rowAt:indexPath][@"act"] isEqual:@"dismiss"]) return;
     [self sheet:nil buttons:@[] red:RGL(@"Dismiss Admin") done:^(NSString *title) { [self send:@"dismiss"]; }];
+}
+
+// 1.18.1: handing the chat over: Telegram asks for the 2-step password
+// (and says when it can't be done yet).
+- (void)transfer {
+    __weak RGAdminRightsViewController *weakSelf = self;
+    [[RGAPI shared] get:chatPath(self.rgChat, @"/transfer") done:^(NSInteger status, id json, NSString *error) {
+        RGAdminRightsViewController *me = weakSelf;
+        if (!me) return;
+        NSString *state = [json isKindOfClass:[NSDictionary class]] ? str(json[@"state"]) : @"";
+        if ([state isEqual:@"set"]) { tell(nil, RGL(@"Turn on Two-Step Verification first: you'll need its password to transfer ownership.")); return; }
+        if ([state isEqual:@"wait"]) {
+            long days = MAX(1L, ([json[@"retry"] longValue] + 86399) / 86400);
+            tell(nil, [NSString stringWithFormat:RGL(@"For your security, you can transfer ownership in %@."), RGPlural(days, @"%ld day", @"%ld days")]);
+            return;
+        }
+        if (![state isEqual:@"ok"]) { tell(nil, error ?: RGL(@"Try again.")); return; }
+        UIAlertView *a = [[UIAlertView alloc] initWithTitle:RGL(@"Enter Password") message:RGL(@"Please enter your Two-Step Verification password to confirm this action.")
+            delegate:me cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Confirm"), nil];
+        a.alertViewStyle = UIAlertViewStyleSecureTextInput;
+        [a show];
+    }];
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)index {
+    if (index == alertView.cancelButtonIndex) return;
+    NSString *password = [alertView textFieldAtIndex:0].text ?: @"";
+    __weak RGAdminRightsViewController *weakSelf = self;
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/transfer") fields:@{ @"user": self.rgMember[@"id"] ?: @0, @"password": password }
+        done:^(NSInteger status, id json, NSString *error) {
+        RGAdminRightsViewController *me = weakSelf;
+        if (error || status >= 300) { tell(nil, error); return; }
+        // (We're no longer the owner: back to the chat's info.)
+        if (me.rgDone) me.rgDone(@{});
+        UINavigationController *nav = me.navigationController;
+        for (UIViewController *vc in nav.viewControllers)
+            if ([vc isKindOfClass:[RGInfoViewController class]]) { [nav popToViewController:vc animated:YES]; return; }
+        [nav popToRootViewControllerAnimated:YES];
+    }];
 }
 
 // A basic group gives its admins every right (Telegram ignores the
@@ -430,6 +506,10 @@ static NSString *durationText(long seconds) {
 @end
 
 #pragma mark - members, admins, removed users
+
+@interface RGRestrictViewController : RGManageTable
+- (id)initWithChat:(NSDictionary *)chat manage:(NSDictionary *)manage member:(NSDictionary *)member done:(void (^)(void))done;
+@end
 
 @interface RGManageMembersViewController : RGManageTable <UISearchBarDelegate>
 // filter: admins, banned or recent. pick: a tap picks the person (Add
@@ -508,7 +588,8 @@ static NSString *durationText(long seconds) {
 }
 
 - (NSString *)detailOf:(NSDictionary *)m {
-    NSString *role = [m[@"role"] isEqual:@"owner"] ? RGL(@"owner") : [m[@"role"] isEqual:@"admin"] ? (str(m[@"title"]).length ? m[@"title"] : RGL(@"admin")) : @"";
+    NSString *role = str(m[@"title"]).length ? m[@"title"] : [m[@"role"] isEqual:@"owner"] ? RGL(@"owner") : [m[@"role"] isEqual:@"admin"] ? RGL(@"admin")
+        : [m[@"role"] isEqual:@"restricted"] ? RGL(@"restricted") : @"";
     if ([self.rgFilter isEqual:@"admins"] && role.length) return role;
     return role.length ? [NSString stringWithFormat:@"%@ · %@", str(m[@"status"]), role] : str(m[@"status"]);
 }
@@ -588,6 +669,7 @@ static NSString *durationText(long seconds) {
     if ([m[@"canEdit"] boolValue] && [m[@"role"] isEqual:@"admin"]) [buttons addObject:RGL(@"Dismiss Admin")];
     // (1.18.0: any admin can look at another's rights.)
     if (![m[@"canEdit"] boolValue] && [m[@"view"] boolValue]) [buttons addObject:RGL(@"Admin Rights")];
+    if ([m[@"canRestrict"] boolValue]) [buttons addObject:RGL(@"Restrict")];   // (1.18.1)
     if ([m[@"canRemove"] boolValue]) red = [self channel] ? RGL(@"Remove from Channel") : RGL(@"Remove from Group");
     __weak RGManageMembersViewController *weakSelf = self;
     [self sheet:str(m[@"name"]) buttons:buttons red:red done:^(NSString *title) {
@@ -599,6 +681,9 @@ static NSString *durationText(long seconds) {
                 done:^(NSDictionary *answer) { [weakSelf changed]; }];
             [me.navigationController pushViewController:vc animated:YES];
         }
+        else if ([title isEqual:RGL(@"Restrict")])
+            [me.navigationController pushViewController:[[RGRestrictViewController alloc] initWithChat:me.rgChat manage:me.rgManage member:m
+                done:^{ [weakSelf changed]; }] animated:YES];
         else if ([title isEqual:RGL(@"Dismiss Admin")]) [me act:@"dismiss" on:m];
         else if ([title isEqual:RGL(@"Unban")]) [me act:@"unban" on:m];
         else [me act:@"remove" on:m];
@@ -715,15 +800,7 @@ static NSString *durationText(long seconds) {
 
 - (void)build {
     NSDictionary *p = dict(self.rgManage[@"permissions"]) ?: @{};
-    NSMutableArray *keys = [@[
-        @[@"can_send_basic_messages", RGL(@"Send Messages")], @[@"can_send_photos", RGL(@"Send Photos")],
-        @[@"can_send_videos", RGL(@"Send Videos")], @[@"can_send_other_messages", RGL(@"Send Stickers & GIFs")],
-        @[@"can_send_audios", RGL(@"Send Music")], @[@"can_send_documents", RGL(@"Send Files")],
-        @[@"can_send_voice_notes", RGL(@"Send Voice Messages")], @[@"can_send_video_notes", RGL(@"Send Video Messages")],
-        @[@"can_add_link_previews", RGL(@"Embed Links")], @[@"can_send_polls", RGL(@"Send Polls")],
-        @[@"can_invite_users", RGL(@"Add Members")], @[@"can_pin_messages", RGL(@"Pin Messages")],
-        @[@"can_change_info", RGL(@"Change Group Info")] ] mutableCopy];
-    if ([self.rgManage[@"forum"] boolValue]) [keys addObject:@[@"can_create_topics", RGL(@"Create Topics")]];
+    NSArray *keys = permissionKeys(self.rgManage);
     NSMutableArray *rows = [NSMutableArray array];
     for (NSArray *k in keys) if (p[k[0]]) [rows addObject:@{ @"kind": @"switch", @"text": k[1], @"key": k[0], @"on": p[k[0]] }];
     NSMutableArray *sections = [NSMutableArray arrayWithObject:@{ @"title": RGL(@"What can members of this group do?"), @"rows": rows }];
@@ -762,6 +839,661 @@ static NSString *durationText(long seconds) {
         NSUInteger i = [titles indexOfObject:title];
         if (i != NSNotFound) [weakSelf post:@"/slowmode" fields:@{ @"seconds": steps[i] }];
     }];
+}
+
+@end
+
+#pragma mark - 1.18.1: one member's restrictions
+
+
+@interface RGRestrictViewController ()
+@property (nonatomic, strong) NSDictionary *rgManage;
+@property (nonatomic, strong) NSDictionary *rgMember;
+@property (nonatomic, strong) NSMutableDictionary *rgPermissions;
+@property (nonatomic, assign) long long rgUntil;   // (0: for good)
+@property (nonatomic, copy) void (^rgDone)(void);
+@end
+
+@implementation RGRestrictViewController
+
+- (id)initWithChat:(NSDictionary *)chat manage:(NSDictionary *)manage member:(NSDictionary *)member done:(void (^)(void))done {
+    if ((self = [super init])) {
+        self.rgChat = chat;
+        _rgManage = manage;
+        _rgMember = member;
+        _rgDone = [done copy];
+        // (What they may do now: their own limits, else the group's.)
+        _rgPermissions = [(dict(member[@"permissions"]) ?: dict(manage[@"permissions"]) ?: @{}) mutableCopy];
+        _rgUntil = [member[@"until"] longLongValue];
+        self.title = RGL(@"User Restrictions");
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save") style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    [self build];
+}
+
+- (void)build {
+    NSDictionary *group = dict(self.rgManage[@"permissions"]) ?: @{};
+    NSMutableArray *rows = [NSMutableArray array];
+    // (Only what the group allows can be allowed to one member.)
+    for (NSArray *k in permissionKeys(self.rgManage))
+        if ([group[k[0]] boolValue]) [rows addObject:@{ @"kind": @"switch", @"text": k[1], @"key": k[0], @"on": self.rgPermissions[k[0]] ?: @YES }];
+    NSString *until = self.rgUntil ? whenText(self.rgUntil) : RGL(@"Forever");
+    self.rgSections = @[
+        @{ @"rows": @[@{ @"kind": @"member", @"member": self.rgMember, @"value": str(self.rgMember[@"status"]) }] },
+        @{ @"title": RGL(@"What can this member do?"), @"rows": rows },
+        @{ @"rows": @[@{ @"kind": @"value", @"text": RGL(@"Duration"), @"value": until, @"act": @"until" }] } ];
+    [self.tableView reloadData];
+}
+
+- (void)row:(NSDictionary *)row switchedTo:(BOOL)on { self.rgPermissions[row[@"key"]] = @(on); }
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (![[self rowAt:indexPath][@"act"] isEqual:@"until"]) return;
+    NSArray *steps = @[@0, @86400, @604800, @2592000];
+    NSMutableArray *titles = [NSMutableArray array];
+    for (NSNumber *n in steps) [titles addObject:[n longValue] ? durationText([n longValue]) : RGL(@"Forever")];
+    __weak RGRestrictViewController *weakSelf = self;
+    [self sheet:RGL(@"Duration") buttons:titles red:nil done:^(NSString *title) {
+        NSUInteger i = [titles indexOfObject:title];
+        if (i == NSNotFound) return;
+        long n = [steps[i] longValue];
+        weakSelf.rgUntil = n ? (long long)[[NSDate date] timeIntervalSince1970] + n : 0;
+        [weakSelf build];
+    }];
+}
+
+- (void)save {
+    if (self.rgBusy) return;
+    self.rgBusy = YES;
+    __weak RGRestrictViewController *weakSelf = self;
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/restrict") fields:@{ @"user": self.rgMember[@"id"] ?: @0,
+        @"permissions": jsonString(self.rgPermissions), @"until": @(self.rgUntil) } done:^(NSInteger status, id json, NSString *error) {
+        RGRestrictViewController *me = weakSelf;
+        if (!me) return;
+        me.rgBusy = NO;
+        if (error || status >= 300) { tell(nil, error); return; }
+        if (me.rgDone) me.rgDone();
+        [me.navigationController popViewControllerAnimated:YES];
+    }];
+}
+
+@end
+
+#pragma mark - 1.18.1: people who joined by a link
+
+@interface RGLinkMembersViewController : RGManageTable
+- (id)initWithChat:(NSDictionary *)chat link:(NSString *)link;
+@end
+
+@interface RGLinkMembersViewController ()
+@property (nonatomic, copy) NSString *rgLink;
+@end
+
+@implementation RGLinkMembersViewController
+
+- (id)initWithChat:(NSDictionary *)chat link:(NSString *)link {
+    if ((self = [super init])) {
+        self.rgChat = chat;
+        _rgLink = [link copy];
+        self.title = RGL(@"People Joined");
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    __weak RGLinkMembersViewController *weakSelf = self;
+    NSString *path = [chatPath(self.rgChat, @"/link/members?link=") stringByAppendingString:
+        (__bridge_transfer NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (__bridge CFStringRef)self.rgLink, NULL, CFSTR(":/?#[]@!$&'()*+,;="), kCFStringEncodingUTF8)];
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGLinkMembersViewController *me = weakSelf;
+        if (!me) return;
+        if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *m in [json[@"members"] isKindOfClass:[NSArray class]] ? json[@"members"] : @[])
+            if ([m isKindOfClass:[NSDictionary class]]) [rows addObject:@{ @"kind": @"member", @"member": m, @"value": whenText([m[@"date"] doubleValue]) }];
+        me.rgSections = @[@{ @"rows": rows, @"footer": rows.count ? [NSNull null] : RGL(@"No one joined yet.") }];
+        [me.tableView reloadData];
+    }];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *m = [self rowAt:indexPath][@"member"];
+    if (m) [RGInfoViewController openSender:@{ @"senderId": m[@"id"] ?: @0 } from:self];
+}
+
+@end
+
+#pragma mark - 1.18.1: an invite link, new or changed
+
+@interface RGInviteLinkEditViewController : RGManageTable
+- (id)initWithChat:(NSDictionary *)chat link:(NSDictionary *)link done:(void (^)(void))done;
+@end
+
+@interface RGInviteLinkEditViewController ()
+@property (nonatomic, strong) NSDictionary *rgLink;   // (nil: a new one)
+@property (nonatomic, strong) UITextField *rgName;
+@property (nonatomic, assign) BOOL rgApprove;
+@property (nonatomic, assign) long long rgExpires;
+@property (nonatomic, assign) long rgLimit;
+@property (nonatomic, copy) void (^rgDone)(void);
+@end
+
+@implementation RGInviteLinkEditViewController
+
+- (id)initWithChat:(NSDictionary *)chat link:(NSDictionary *)link done:(void (^)(void))done {
+    if ((self = [super init])) {
+        self.rgChat = chat;
+        _rgLink = link;
+        _rgDone = [done copy];
+        _rgApprove = [link[@"approve"] boolValue];
+        _rgExpires = [link[@"expires"] longLongValue];
+        _rgLimit = [link[@"limit"] longValue];
+        self.title = link ? RGL(@"Edit Link") : RGL(@"New Link");
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:RGL(@"Save") style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    [self build];
+}
+
+- (void)build {
+    NSMutableArray *sections = [NSMutableArray array];
+    [sections addObject:@{ @"title": RGL(@"Link Name"), @"rows": @[@{ @"kind": @"name" }],
+        @"footer": RGL(@"Only admins will see this name.") }];
+    [sections addObject:@{ @"rows": @[@{ @"kind": @"switch", @"text": RGL(@"Request Admin Approval"), @"key": @"approve", @"on": @(self.rgApprove) }],
+        @"footer": RGL(@"Request admin approval for people joining through this link.") }];
+    [sections addObject:@{ @"rows": @[
+        @{ @"kind": @"value", @"text": RGL(@"Limit By Time Period"), @"value": self.rgExpires ? whenText(self.rgExpires) : RGL(@"No Limit"), @"act": @"expires" } ] }];
+    if (!self.rgApprove)
+        [sections addObject:@{ @"rows": @[
+            @{ @"kind": @"value", @"text": RGL(@"Limit By Number Of Users"), @"value": self.rgLimit ? [NSString stringWithFormat:@"%ld", self.rgLimit] : RGL(@"No Limit"), @"act": @"limit" } ] }];
+    self.rgSections = sections;
+    [self.tableView reloadData];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *r = [self rowAt:indexPath];
+    if (![r[@"kind"] isEqual:@"name"]) return [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (!self.rgName) {
+        self.rgName = [[UITextField alloc] init];
+        self.rgName.text = str(self.rgLink[@"name"]);
+        self.rgName.placeholder = RGL(@"Link Name (Optional)");
+        self.rgName.font = [UIFont systemFontOfSize:17];
+        self.rgName.clearButtonMode = UITextFieldViewModeWhileEditing;
+        self.rgName.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+        RGStyleField(self.rgName);
+    }
+    self.rgName.frame = CGRectInset(cell.contentView.bounds, 10, 0);
+    self.rgName.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [cell.contentView addSubview:self.rgName];
+    return cell;
+}
+
+- (void)row:(NSDictionary *)row switchedTo:(BOOL)on {
+    self.rgApprove = on;
+    [self build];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *act = [self rowAt:indexPath][@"act"];
+    __weak RGInviteLinkEditViewController *weakSelf = self;
+    if ([act isEqual:@"expires"]) {
+        NSArray *steps = @[@0, @3600, @86400, @604800];
+        NSMutableArray *titles = [NSMutableArray array];
+        for (NSNumber *n in steps) [titles addObject:[n longValue] ? durationText([n longValue]) : RGL(@"No Limit")];
+        [self sheet:RGL(@"Limit By Time Period") buttons:titles red:nil done:^(NSString *title) {
+            NSUInteger i = [titles indexOfObject:title];
+            if (i == NSNotFound) return;
+            long n = [steps[i] longValue];
+            weakSelf.rgExpires = n ? (long long)[[NSDate date] timeIntervalSince1970] + n : 0;
+            [weakSelf build];
+        }];
+    } else if ([act isEqual:@"limit"]) {
+        NSArray *steps = @[@0, @1, @10, @50, @100];
+        NSMutableArray *titles = [NSMutableArray array];
+        for (NSNumber *n in steps) [titles addObject:[n longValue] ? [n stringValue] : RGL(@"No Limit")];
+        [self sheet:RGL(@"Limit By Number Of Users") buttons:titles red:nil done:^(NSString *title) {
+            NSUInteger i = [titles indexOfObject:title];
+            if (i == NSNotFound) return;
+            weakSelf.rgLimit = [steps[i] longValue];
+            [weakSelf build];
+        }];
+    }
+}
+
+- (void)save {
+    if (self.rgBusy) return;
+    self.rgBusy = YES;
+    [self.rgName resignFirstResponder];
+    __weak RGInviteLinkEditViewController *weakSelf = self;
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/link") fields:@{ @"link": str(self.rgLink[@"link"]), @"name": self.rgName.text ?: @"",
+        @"approve": self.rgApprove ? @"1" : @"0", @"expires": @(self.rgExpires), @"limit": @(self.rgLimit) }
+        done:^(NSInteger status, id json, NSString *error) {
+        RGInviteLinkEditViewController *me = weakSelf;
+        if (!me) return;
+        me.rgBusy = NO;
+        if (error || status >= 300) { tell(nil, error); return; }
+        if (me.rgDone) me.rgDone();
+        [me.navigationController popViewControllerAnimated:YES];
+    }];
+}
+
+@end
+
+#pragma mark - 1.18.1: invite links
+
+@interface RGInviteLinksViewController : RGManageTable
+- (id)initWithChat:(NSDictionary *)chat changed:(void (^)(void))changed;
+@end
+
+@interface RGInviteLinksViewController ()
+@property (nonatomic, strong) NSArray *rgLinks;
+@property (nonatomic, strong) NSArray *rgRevoked;
+@property (nonatomic, copy) void (^rgChanged)(void);
+@end
+
+@implementation RGInviteLinksViewController
+
+- (id)initWithChat:(NSDictionary *)chat changed:(void (^)(void))changed {
+    if ((self = [super init])) {
+        self.rgChat = chat;
+        _rgChanged = [changed copy];
+        _rgLinks = @[];
+        _rgRevoked = @[];
+        self.title = RGL(@"Invite Links");
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [self load];
+}
+
+- (void)load {
+    __weak RGInviteLinksViewController *weakSelf = self;
+    for (NSString *which in @[@"0", @"1"]) {
+        [[RGAPI shared] get:[chatPath(self.rgChat, @"/links?revoked=") stringByAppendingString:which] done:^(NSInteger status, id json, NSString *error) {
+            RGInviteLinksViewController *me = weakSelf;
+            if (!me) return;
+            if (![json isKindOfClass:[NSDictionary class]]) { if ([which isEqual:@"0"]) tell(nil, error); return; }
+            NSArray *links = [json[@"links"] isKindOfClass:[NSArray class]] ? json[@"links"] : @[];
+            if ([which isEqual:@"0"]) me.rgLinks = links; else me.rgRevoked = links;
+            [me build];
+        }];
+    }
+}
+
+// "3 joined · expires 12.05.26", "revoked" and the like.
+- (NSString *)detailOf:(NSDictionary *)l {
+    NSMutableArray *parts = [NSMutableArray array];
+    long count = [l[@"count"] longValue];
+    [parts addObject:count ? RGPlural(count, @"%ld joined", @"%ld joined") : RGL(@"no one joined")];
+    if ([l[@"limit"] longValue]) [parts addObject:RGPlural(MAX(0L, [l[@"limit"] longValue] - count), @"%ld remaining", @"%ld remaining")];
+    if ([l[@"requests"] longValue]) [parts addObject:RGPlural([l[@"requests"] longValue], @"%ld request", @"%ld requests")];
+    double expires = [l[@"expires"] doubleValue];
+    if (expires && ![l[@"revoked"] boolValue])
+        [parts addObject:expires < [[NSDate date] timeIntervalSince1970] ? RGL(@"expired") : [NSString stringWithFormat:RGL(@"until %@"), whenText(expires)]];
+    return [parts componentsJoinedByString:@" · "];
+}
+
+- (NSDictionary *)rowFor:(NSDictionary *)l {
+    NSString *shown = str(l[@"name"]).length ? l[@"name"] : [str(l[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""];
+    return @{ @"kind": @"link", @"text": shown, @"value": [self detailOf:l], @"link": l };
+}
+
+- (void)build {
+    NSMutableArray *sections = [NSMutableArray array];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *l in self.rgLinks) if ([l isKindOfClass:[NSDictionary class]]) [rows addObject:[self rowFor:l]];
+    [rows addObject:@{ @"kind": @"button", @"text": RGL(@"Create a New Link"), @"act": @"new" }];
+    [sections addObject:@{ @"title": RGL(@"Invite Links"), @"rows": rows,
+        @"footer": RGL(@"You can create additional invite links that have limited time or number of users.") }];
+    if (self.rgRevoked.count) {
+        NSMutableArray *old = [NSMutableArray array];
+        for (NSDictionary *l in self.rgRevoked) if ([l isKindOfClass:[NSDictionary class]]) [old addObject:[self rowFor:l]];
+        [old addObject:@{ @"kind": @"button", @"text": RGL(@"Delete All Revoked Links"), @"red": @YES, @"act": @"deleteAll" }];
+        [sections addObject:@{ @"title": RGL(@"Revoked Links"), @"rows": old }];
+    }
+    self.rgSections = sections;
+    [self.tableView reloadData];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *r = [self rowAt:indexPath];
+    if (![r[@"kind"] isEqual:@"link"]) return [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = r[@"text"];
+    cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
+    cell.detailTextLabel.text = r[@"value"];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+    cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+
+- (void)changed {
+    if (self.rgChanged) self.rgChanged();
+    [self load];
+}
+
+- (void)post:(NSDictionary *)fields {
+    __weak RGInviteLinksViewController *weakSelf = self;
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/link/action") fields:fields done:^(NSInteger status, id json, NSString *error) {
+        if (error || status >= 300) { tell(nil, error); return; }
+        [weakSelf changed];
+    }];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *r = [self rowAt:indexPath];
+    __weak RGInviteLinksViewController *weakSelf = self;
+    void (^done)(void) = ^{ [weakSelf changed]; };
+    if ([r[@"act"] isEqual:@"new"]) {
+        [self.navigationController pushViewController:[[RGInviteLinkEditViewController alloc] initWithChat:self.rgChat link:nil done:done] animated:YES];
+        return;
+    }
+    if ([r[@"act"] isEqual:@"deleteAll"]) {
+        [self sheet:nil buttons:@[] red:RGL(@"Delete All Revoked Links") done:^(NSString *title) { [weakSelf post:@{ @"action": @"deleteAll" }]; }];
+        return;
+    }
+    NSDictionary *l = r[@"link"];
+    if (!l) return;
+    NSString *link = str(l[@"link"]);
+    BOOL revoked = [l[@"revoked"] boolValue], primary = [l[@"primary"] boolValue];
+    NSMutableArray *buttons = [NSMutableArray array];
+    if (!revoked) [buttons addObject:RGL(@"Copy Link")];
+    if (!revoked && !primary) [buttons addObject:RGL(@"Edit Link")];
+    [buttons addObject:RGL(@"People Joined")];
+    NSString *red = revoked ? RGL(@"Delete Link") : primary ? nil : RGL(@"Revoke Link");
+    [self sheet:[link stringByReplacingOccurrencesOfString:@"https://" withString:@""] buttons:buttons red:red done:^(NSString *title) {
+        RGInviteLinksViewController *me = weakSelf;
+        if ([title isEqual:RGL(@"Copy Link")]) [UIPasteboard generalPasteboard].string = link;
+        else if ([title isEqual:RGL(@"Edit Link")])
+            [me.navigationController pushViewController:[[RGInviteLinkEditViewController alloc] initWithChat:me.rgChat link:l done:done] animated:YES];
+        else if ([title isEqual:RGL(@"People Joined")])
+            [me.navigationController pushViewController:[[RGLinkMembersViewController alloc] initWithChat:me.rgChat link:link] animated:YES];
+        else if ([title isEqual:RGL(@"Delete Link")]) [me post:@{ @"action": @"delete", @"link": link }];
+        else if ([title isEqual:RGL(@"Revoke Link")])
+            [me sheet:RGL(@"The old link will stop working.") buttons:@[] red:RGL(@"Revoke Link") done:^(NSString *t) {
+                [weakSelf post:@{ @"action": @"revoke", @"link": link }];
+            }];
+    }];
+}
+
+@end
+
+#pragma mark - 1.18.1: recent actions (the admin log), as a chat
+
+// Like Telegram's: each event a service line (names tappable), the
+// message it's about (edits with their original) or its details as a
+// bubble from whoever did it; oldest at the top, newest at the bottom,
+// older ones loading near the top.
+@interface RGAdminLogViewController : UITableViewController <RGMessageCellDelegate>
+- (id)initWithChat:(NSDictionary *)chat;
+@end
+
+@interface RGAdminLogViewController ()
+@property (nonatomic, strong) NSDictionary *rgChat;
+@property (nonatomic, strong) NSArray *rgMessages;   // oldest first
+@property (nonatomic, strong) NSArray *rgRows;
+@property (nonatomic, copy) NSString *rgNext;
+@property (nonatomic, assign) BOOL rgLoading, rgLoaded, rgChannel;
+@end
+
+@implementation RGAdminLogViewController
+
+- (id)initWithChat:(NSDictionary *)chat {
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        _rgChat = chat;
+        _rgMessages = @[];
+        _rgRows = @[];
+        _rgNext = @"";
+        self.title = RGL(@"Recent Actions");
+    }
+    return self;
+}
+
+- (void)dealloc {
+    self.tableView.delegate = nil;
+    self.tableView.dataSource = nil;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = RGChatBackground();
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.contentInset = UIEdgeInsetsMake(4, 0, 8, 0);
+    self.tableView.tableFooterView = [[UIView alloc] init];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(serviceTapped:)];
+    tap.cancelsTouchesInView = NO;
+    [self.tableView addGestureRecognizer:tap];
+    [self loadMore];
+}
+
+- (void)loadMore {
+    if (self.rgLoading || (self.rgLoaded && !self.rgNext.length)) return;
+    self.rgLoading = YES;
+    NSString *path = self.rgNext.length ? [chatPath(self.rgChat, @"/log?from=") stringByAppendingString:self.rgNext] : chatPath(self.rgChat, @"/log");
+    __weak RGAdminLogViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGAdminLogViewController *me = weakSelf;
+        if (!me) return;
+        me.rgLoading = NO;
+        if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
+        BOOL first = !me.rgLoaded;
+        me.rgLoaded = YES;
+        me.rgNext = str(json[@"next"]);
+        me.rgChannel = [json[@"channel"] boolValue];
+        NSMutableArray *older = [NSMutableArray array];
+        for (NSDictionary *m in [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[])
+            if ([m isKindOfClass:[NSDictionary class]]) [older addObject:m];
+        // (Older ones go on top: the rows on screen stay where they are.)
+        CGFloat before = me.tableView.contentSize.height;
+        me.rgMessages = [older arrayByAddingObjectsFromArray:me.rgMessages];
+        [me build];
+        if (first) {
+            [me.tableView layoutIfNeeded];
+            CGFloat bottom = me.tableView.contentSize.height + me.tableView.contentInset.bottom - me.tableView.bounds.size.height;
+            if (bottom > 0) me.tableView.contentOffset = CGPointMake(0, bottom);
+        } else {
+            CGPoint o = me.tableView.contentOffset;
+            o.y += me.tableView.contentSize.height - before;
+            me.tableView.contentOffset = o;
+        }
+        if (!me.rgMessages.count) {
+            UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, me.view.bounds.size.width, 80)];
+            empty.text = RGL(@"No recent actions.");
+            empty.textAlignment = NSTextAlignmentCenter;
+            empty.textColor = RGColor(0x6d7884, 0x8b96a2);
+            empty.backgroundColor = [UIColor clearColor];
+            me.tableView.tableHeaderView = empty;
+        }
+    }];
+}
+
+// Day lines, service lines and bubbles (each event's bubble on its own,
+// with the name, like Telegram's log).
+- (void)build {
+    NSMutableArray *rows = [NSMutableArray array];
+    NSInteger lastDay = NSIntegerMin;
+    CGFloat width = self.tableView.bounds.size.width;
+    for (NSDictionary *m in [RGChatViewController mergeAlbums:self.rgMessages]) {
+        NSTimeInterval at = [m[@"date"] doubleValue];
+        NSInteger day = [RGFormat dayNumber:at];
+        if (day != lastDay) {
+            lastDay = day;
+            [rows addObject:[@{ @"kind": @"day", @"text": [RGFormat dayLabel:at] } mutableCopy]];
+        }
+        if ([m[@"service"] isKindOfClass:[NSString class]]) {
+            NSMutableDictionary *r = [@{ @"kind": @"service", @"text": m[@"service"] } mutableCopy];
+            if ([m[@"serviceLinks"] isKindOfClass:[NSArray class]]) r[@"links"] = m[@"serviceLinks"];
+            [rows addObject:r];
+            continue;
+        }
+        NSMutableDictionary *r = [@{ @"kind": @"msg", @"msg": m, @"first": @YES, @"last": @YES,
+            @"name": @(!self.rgChannel), @"avatar": @(!self.rgChannel) } mutableCopy];
+        [rows addObject:r];
+    }
+    for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
+    self.rgRows = rows;
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.rgRows.count; }
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [RGMessageCell prepare:self.rgRows[indexPath.row] width:tableView.bounds.size.width];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"m"];
+    if (!cell) {
+        cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"m"];
+        cell.rgDelegate = self;
+    }
+    [cell showRow:self.rgRows[indexPath.row]];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (self.rgLoaded && scrollView.contentOffset.y < 400) [self loadMore];
+}
+
+// A name in a service line opens that person (or chat).
+- (void)serviceTapped:(UITapGestureRecognizer *)tap {
+    CGPoint p = [tap locationInView:self.tableView];
+    NSIndexPath *path = [self.tableView indexPathForRowAtPoint:p];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSDictionary *row = self.rgRows[path.row];
+    if (![row[@"kind"] isEqual:@"service"] || !row[@"links"]) return;
+    CGRect cell = [self.tableView rectForRowAtIndexPath:path];
+    NSDictionary *link = [RGMessageCell serviceLinkIn:row at:CGPointMake(p.x - cell.origin.x, p.y - cell.origin.y)];
+    if (link) [RGInfoViewController openSender:@{ @"senderId": link[@"id"] ?: @0, @"senderChat": @([link[@"chat"] boolValue]) } from:self];
+}
+
+#pragma mark - the bubbles' taps
+
+- (void)messageCell:(RGMessageCell *)cell openSender:(NSDictionary *)message {
+    if ([message[@"senderId"] longLongValue]) [RGInfoViewController openSender:message from:self];
+}
+
+- (void)messageCell:(RGMessageCell *)cell openPhoto:(NSDictionary *)photo image:(UIImage *)image {
+    NSString *full = [photo[@"full"] length] ? photo[@"full"] : photo[@"src"];
+    [self presentViewController:[[RGPhotoViewer alloc] initWithChat:[self.rgChat[@"id"] longLongValue] msg:0 full:full placeholder:image] animated:YES completion:nil];
+}
+
+- (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value {
+    if ([kind isEqualToString:@"user"] && [value longLongValue]) {
+        [RGInfoViewController openSender:@{ @"senderId": @([value longLongValue]) } from:self];
+        return;
+    }
+    if (![kind isEqualToString:@"url"]) return;
+    NSString *u = [value rangeOfString:@"://"].location == NSNotFound ? [@"http://" stringByAppendingString:value] : value;
+    NSURL *url = [NSURL URLWithString:u];
+    NSString *scheme = url.scheme.lowercaseString;
+    if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) [[UIApplication sharedApplication] openURL:url];
+}
+
+- (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file {
+    NSString *kind = media[@"kind"];
+    if (!file || !([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) return;
+    if (![kind isEqual:@"gif"]) [[RGMedia shared] activate];
+    [self presentMoviePlayerViewControllerAnimated:[[MPMoviePlayerViewController alloc] initWithContentURL:[NSURL fileURLWithPath:file]]];
+}
+
+- (void)messageCell:(RGMessageCell *)cell jumpTo:(long long)messageId {}
+- (void)messageCell:(RGMessageCell *)cell openComments:(long long)postId {}
+- (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on {}
+
+@end
+
+#pragma mark - 1.18.1: a channel's discussion group
+
+@interface RGDiscussionViewController : RGManageTable
+- (id)initWithChat:(NSDictionary *)chat linked:(NSDictionary *)linked changed:(void (^)(NSDictionary *manage))changed;
+@end
+
+@interface RGDiscussionViewController ()
+@property (nonatomic, strong) NSDictionary *rgLinked;
+@property (nonatomic, copy) void (^rgChanged)(NSDictionary *);
+@end
+
+@implementation RGDiscussionViewController
+
+- (id)initWithChat:(NSDictionary *)chat linked:(NSDictionary *)linked changed:(void (^)(NSDictionary *))changed {
+    if ((self = [super init])) {
+        self.rgChat = chat;
+        _rgLinked = linked;
+        _rgChanged = [changed copy];
+        self.title = RGL(@"Discussion");
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    __weak RGDiscussionViewController *weakSelf = self;
+    [[RGAPI shared] get:chatPath(self.rgChat, @"/discussion") done:^(NSInteger status, id json, NSString *error) {
+        RGDiscussionViewController *me = weakSelf;
+        if (!me) return;
+        if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *c in [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[]) {
+            if (![c isKindOfClass:[NSDictionary class]]) continue;
+            BOOL on = [c[@"id"] longLongValue] == [me.rgLinked[@"id"] longLongValue];
+            NSDictionary *m = @{ @"id": c[@"id"] ?: @0, @"name": str(c[@"title"]), @"photo": str(c[@"photo"]), @"color": c[@"color"] ?: @-1 };
+            [rows addObject:@{ @"kind": @"member", @"member": m, @"value": on ? RGL(@"Linked") : @"", @"group": c[@"id"] ?: @0 }];
+        }
+        NSMutableArray *sections = [NSMutableArray arrayWithObject:@{ @"title": RGL(@"Choose a Group"), @"rows": rows,
+            @"footer": RGL(@"Everything you post in the channel will be forwarded to this group.") }];
+        if ([me.rgLinked[@"id"] longLongValue])
+            [sections insertObject:@{ @"rows": @[@{ @"kind": @"button", @"text": RGL(@"Unlink Group"), @"red": @YES, @"act": @"unlink" }] } atIndex:0];
+        me.rgSections = sections;
+        [me.tableView reloadData];
+    }];
+}
+
+- (void)pick:(long long)group {
+    __weak RGDiscussionViewController *weakSelf = self;
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/discussion") fields:@{ @"group": @(group) } done:^(NSInteger status, id json, NSString *error) {
+        RGDiscussionViewController *me = weakSelf;
+        if (error || status >= 300 || ![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
+        if (me.rgChanged) me.rgChanged(json);
+        [me.navigationController popViewControllerAnimated:YES];
+    }];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *r = [self rowAt:indexPath];
+    __weak RGDiscussionViewController *weakSelf = self;
+    if ([r[@"act"] isEqual:@"unlink"]) {
+        [self sheet:nil buttons:@[] red:RGL(@"Unlink Group") done:^(NSString *t) { [weakSelf pick:0]; }];
+        return;
+    }
+    long long group = [r[@"group"] longLongValue];
+    if (!group || group == [self.rgLinked[@"id"] longLongValue]) return;
+    [self sheet:str(r[@"member"][@"name"]) buttons:@[RGL(@"Link Group")] red:nil done:^(NSString *t) { [weakSelf pick:group]; }];
 }
 
 @end
@@ -972,6 +1704,13 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         [links addObject:@{ @"kind": @"value", @"text": RGL(@"Public Link"), @"value": str(d[@"username"]).length ? [@"t.me/" stringByAppendingString:d[@"username"]] : RGL(@"Off"), @"act": @"username" }];
     if ([r[@"invite"] boolValue] && !str(d[@"username"]).length)
         [links addObject:@{ @"kind": @"value", @"text": RGL(@"Invite Link"), @"value": str(d[@"link"]).length ? [str(d[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""] : RGL(@"None"), @"act": @"invite" }];
+    // 1.18.1: more links, and a channel's discussion group / a group's channel.
+    if ([r[@"invite"] boolValue]) [links addObject:@{ @"kind": @"value", @"text": RGL(@"Invite Links"), @"act": @"links" }];
+    NSDictionary *linked = dict(d[@"linked"]);
+    if (channel && [r[@"info"] boolValue])
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Discussion"), @"value": linked ? str(linked[@"title"]) : RGL(@"Add"), @"act": @"discussion" }];
+    else if (!channel && linked && [r[@"info"] boolValue])
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Linked Channel"), @"value": str(linked[@"title"]), @"act": @"unlinkChannel" }];
     if (links.count) [sections addObject:@{ @"rows": links,
         @"footer": channel ? RGL(@"With a public link, anyone can find and join the channel.") : RGL(@"With a public link, anyone can find and join the group.") }];
 
@@ -985,6 +1724,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         [people addObject:@{ @"kind": @"value", @"text": RGL(@"Removed Users"), @"value": [NSString stringWithFormat:@"%ld", [counts[@"banned"] longValue]], @"act": @"banned" }];
     if ([r[@"invite"] boolValue] && ([counts[@"requests"] longValue] > 0 || [d[@"joinRequests"] boolValue]))
         [people addObject:@{ @"kind": @"value", @"text": RGL(@"Join Requests"), @"value": [NSString stringWithFormat:@"%ld", [counts[@"requests"] longValue]], @"act": @"requests" }];
+    if ([d[@"log"] boolValue]) [people addObject:@{ @"kind": @"value", @"text": RGL(@"Recent Actions"), @"act": @"log" }];   // (1.18.1)
     [sections addObject:@{ @"rows": people }];
 
     NSMutableArray *settings = [NSMutableArray array];
@@ -1006,6 +1746,10 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
     if (settings.count) [sections addObject:@{ @"rows": settings,
         @"footer": RGL(@"Restrict Saving Content: members can't forward, save or copy messages from here.") }];
 
+    // 1.18.1: a basic group made a supergroup, by itself.
+    if (basic && [r[@"owner"] boolValue])
+        [sections addObject:@{ @"rows": @[@{ @"kind": @"button", @"text": RGL(@"Convert to Supergroup"), @"act": @"upgrade", @"blue": @YES }],
+            @"footer": RGL(@"Supergroups can have more members, settings for each admin, and more.") }];
     if ([r[@"delete"] boolValue])
         [sections addObject:@{ @"rows": @[@{ @"kind": @"button", @"text": channel ? RGL(@"Delete Channel") : RGL(@"Delete Group"), @"red": @YES, @"act": @"delete" }] }];
     self.rgSections = sections;
@@ -1066,7 +1810,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.textLabel.text = r[@"text"];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        cell.textLabel.textColor = RGColor(0xd9383a, 0xff6b6b);
+        cell.textLabel.textColor = [r[@"blue"] boolValue] ? RGColor(0x385487, 0x6fb0f0) : RGColor(0xd9383a, 0xff6b6b);
         return cell;
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
@@ -1164,6 +1908,29 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         [self sheet:RGL(@"Auto-Delete Messages") buttons:titles red:nil done:^(NSString *title) {
             NSUInteger i = [titles indexOfObject:title];
             if (i != NSNotFound) [weakSelf post:@"/autodelete" fields:@{ @"seconds": steps[i] }];
+        }];
+    } else if ([act isEqual:@"links"]) {
+        [self.navigationController pushViewController:[[RGInviteLinksViewController alloc] initWithChat:self.rgChat changed:changed] animated:YES];
+    } else if ([act isEqual:@"log"]) {
+        [self.navigationController pushViewController:[[RGAdminLogViewController alloc] initWithChat:self.rgChat] animated:YES];
+    } else if ([act isEqual:@"discussion"]) {
+        [self.navigationController pushViewController:[[RGDiscussionViewController alloc] initWithChat:self.rgChat linked:dict(d[@"linked"]) changed:^(NSDictionary *m) {
+            [weakSelf show:m];
+            if (weakSelf.rgOnChanged) weakSelf.rgOnChanged();
+        }] animated:YES];
+    } else if ([act isEqual:@"unlinkChannel"]) {
+        [self sheet:str(dict(d[@"linked"])[@"title"]) buttons:@[] red:RGL(@"Unlink Channel") done:^(NSString *title) {
+            [weakSelf post:@"/discussion" fields:@{ @"group": @0 }];
+        }];
+    } else if ([act isEqual:@"upgrade"]) {
+        [self sheet:RGL(@"Warning: this action is irreversible. It is not possible to downgrade a supergroup to a regular group.") buttons:@[]
+            red:RGL(@"Convert to Supergroup") done:^(NSString *title) {
+            RGManageViewController *me = weakSelf;
+            [[RGAPI shared] post:chatPath(me.rgChat, @"/upgrade") fields:@{} done:^(NSInteger status, id json, NSString *error) {
+                RGManageViewController *again = weakSelf;
+                if (error || status >= 300 || ![json isKindOfClass:[NSDictionary class]] || ![json[@"chat"] longLongValue]) { tell(nil, error); return; }
+                movedTo(again, json[@"chat"], again.rgChat);
+            }];
         }];
     } else if ([act isEqual:@"delete"]) {
         NSString *button = channel ? RGL(@"Delete Channel") : RGL(@"Delete Group");
