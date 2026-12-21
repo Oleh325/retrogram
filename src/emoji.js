@@ -21,7 +21,6 @@ const byEmoji = require('unicode-emoji-json/data-by-emoji.json');
 const SVG_DIR = path.join(path.dirname(require.resolve('@twemoji/svg/package.json')));
 const VS16 = 0xfe0f;
 const ZWJ = 0x200d;
-const KEYCAP = 0x20e3;
 const PNG_SIZE = 44; // shown at about 20 px, sharp on a Retina screen
 
 // The Unicode 6.1 faces iOS 6 has, though the emoji data counts them as

@@ -1,4 +1,5 @@
 #import "RGPlayer.h"
+#import "RGJSON.h"
 #import "RGMedia.h"
 #import "RGLang.h"
 #import "RGTheme.h"
@@ -207,7 +208,7 @@ static const CGFloat kHeadH = 350;
         self.rgTitle.text = [RGPlayerViewController songOf:m];
         self.rgArtist.text = [RGPlayerViewController artistOf:m];
         self.rgCover.image = [RGPlayerViewController placeholder];
-        NSString *cover = [m[@"cover"] isKindOfClass:[NSString class]] ? m[@"cover"] : nil;
+        NSString *cover = RGStrOrNil(m[@"cover"]);
         if (cover) {
             __weak RGPlayerViewController *weakSelf = self;
             [RGImages full:cover done:^(UIImage *image) {

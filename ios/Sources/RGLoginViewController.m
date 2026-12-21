@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGLoginViewController.h"
 #import "RGAccounts.h"
 #import "RGAPI.h"
@@ -305,7 +307,7 @@
 + (NSArray *)keptCountries {
     NSData *d = [NSData dataWithContentsOfFile:[self countriesFile]];
     id json = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-    return [json isKindOfClass:[NSArray class]] ? json : nil;
+    return RGArrOrNil(json);
 }
 
 - (void)fetchCountries {
@@ -483,7 +485,7 @@
 // (1.7.2) The code as black squares on white, a quiet zone of 4 around,
 // each square a whole number of pixels (sharp for the camera).
 - (void)showQr {
-    NSArray *rows = [self.rgState[@"qr"] isKindOfClass:[NSArray class]] ? self.rgState[@"qr"] : nil;
+    NSArray *rows = RGArrOrNil(self.rgState[@"qr"]);
     if (!rows.count || [rows isEqual:self.rgQrRows]) return;
     self.rgQrRows = rows;
     NSUInteger n = rows.count;
@@ -602,7 +604,7 @@
             [self recheck:5];
         }
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error);
         }
     }];
 }
@@ -664,7 +666,7 @@
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         self.rgBusy = NO;
         if ([json isKindOfClass:[NSDictionary class]] && json[@"state"]) [self showState:json];
-        else if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        else if (error) RGAlert(nil, error);
     }];
 }
 

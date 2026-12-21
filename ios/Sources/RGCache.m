@@ -1,4 +1,5 @@
 #import "RGCache.h"
+#import "RGJSON.h"
 #import "RGAccounts.h"
 
 static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
@@ -23,7 +24,7 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
     NSData *data = [NSData dataWithContentsOfFile:[[self folder] stringByAppendingPathComponent:name]];
     if (!data) return nil;
     id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    return [json isKindOfClass:[NSDictionary class]] ? json : nil;
+    return RGDict(json);
 }
 
 + (void)write:(NSDictionary *)json name:(NSString *)name prune:(BOOL)prune {
@@ -80,7 +81,7 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
     NSString *key = [self chatKey:chatId thread:thread];
     if (!key) return;
     [self write:json name:[NSString stringWithFormat:@"chat-%@.json", key] prune:YES];
-    NSArray *ms = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
+    NSArray *ms = RGArrOrNil(json[@"messages"]);
     NSNumber *newest = [ms.lastObject isKindOfClass:[NSDictionary class]] ? ms.lastObject[@"id"] : nil;
     if ([newest isKindOfClass:[NSNumber class]]) {
         [self index][key] = newest;
@@ -148,7 +149,7 @@ static NSMutableDictionary *keptIndex;
     if (!list.length) return [self chatList];
     NSData *data = [NSData dataWithContentsOfFile:[self listFile:list]];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-    return [json isKindOfClass:[NSDictionary class]] ? json : nil;
+    return RGDict(json);
 }
 
 + (void)saveList:(NSString *)list answer:(NSDictionary *)json {

@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGProfileViewController.h"
 #import "RGSettingsViewController.h"
 #import "RGPhotoViewer.h"
@@ -162,13 +164,13 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 - (void)fill {
     NSDictionary *s = self.rgSettings;
     if (!self.rgEdited) {
-        self.rgFirst.text = [s[@"first"] isKindOfClass:[NSString class]] ? s[@"first"] : @"";
-        self.rgLast.text = [s[@"last"] isKindOfClass:[NSString class]] ? s[@"last"] : @"";
-        self.rgUsername.text = [s[@"username"] isKindOfClass:[NSString class]] ? s[@"username"] : @"";
-        self.rgBio.text = [s[@"bio"] isKindOfClass:[NSString class]] ? s[@"bio"] : @"";
+        self.rgFirst.text = RGStr(s[@"first"]);
+        self.rgLast.text = RGStr(s[@"last"]);
+        self.rgUsername.text = RGStr(s[@"username"]);
+        self.rgBio.text = RGStr(s[@"bio"]);
     }
-    NSString *name = [s[@"name"] isKindOfClass:[NSString class]] ? s[@"name"] : @"";
-    NSString *url = [s[@"photo"] isKindOfClass:[NSString class]] ? s[@"photo"] : nil;
+    NSString *name = RGStr(s[@"name"]);
+    NSString *url = RGStrOrNil(s[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:kPhotoSide];
     if (pic) self.rgPhoto.image = pic;
     else if (![self.rgPhotoURL isEqualToString:url] || !self.rgPhoto.image)
@@ -281,7 +283,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 - (void)save {
     NSString *first = [self.rgFirst.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!first.length) {
-        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Enter a first name.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, RGL(@"Enter a first name."));
         return;
     }
     [self.view endEditing:YES];
@@ -386,7 +388,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
 #pragma mark - the gallery
 
 - (void)openPhotos {
-    NSArray *photos = [self.rgSettings[@"photos"] isKindOfClass:[NSArray class]] ? self.rgSettings[@"photos"] : @[];
+    NSArray *photos = RGArr(self.rgSettings[@"photos"]);
     NSMutableArray *items = [NSMutableArray array];
     for (NSDictionary *p in photos) {
         if (![p isKindOfClass:[NSDictionary class]] || ![p[@"full"] isKindOfClass:[NSString class]]) continue;

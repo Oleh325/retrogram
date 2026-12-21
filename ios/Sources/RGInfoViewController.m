@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGInfoViewController.h"
 #import "RGMedia.h"
 #import "RGMessageCell.h"
@@ -43,10 +45,9 @@ static UIColor *buttonBlue(void) { return RGColor(0x385487, 0x6fb0f0); }
 static UIColor *buttonRed(void) { return RGColor(0xd9383a, 0xff6b6b); }
 
 static void showError(NSString *title, NSString *message) {
-    [[[UIAlertView alloc] initWithTitle:title message:message ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+    RGAlert(title, message ?: RGL(@"Try again."));
 }
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
 
 // Opens a chat row's chat at a message: back to that chat's screen when it's
 // right behind (an info opened from it), else a new one.
@@ -109,7 +110,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
             showError(nil, error ?: RGL(@"Couldn't open it."));
             return;
         }
-        NSMutableDictionary *chat = [@{ @"id": json[@"id"], @"title": str(json[@"title"]) } mutableCopy];
+        NSMutableDictionary *chat = [@{ @"id": json[@"id"], @"title": RGStr(json[@"title"]) } mutableCopy];
         if (json[@"color"]) chat[@"color"] = json[@"color"];
         if ([json[@"photo"] isKindOfClass:[NSString class]]) chat[@"photo"] = json[@"photo"];
         [f.navigationController pushViewController:[[RGInfoViewController alloc] initWithChat:chat] animated:YES];
@@ -179,10 +180,10 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
 - (void)showHead {
     NSDictionary *i = self.rgInfo;
-    NSString *title = str(i[@"title"]).length ? i[@"title"] : str(self.rgChat[@"title"]);
+    NSString *title = RGStr(i[@"title"]).length ? i[@"title"] : RGStr(self.rgChat[@"title"]);
     self.rgName.text = title;
-    self.rgStatus.text = str(i[@"status"]);
-    NSString *url = i ? str(i[@"photo"]) : str(self.rgChat[@"photo"]);
+    self.rgStatus.text = RGStr(i[@"status"]);
+    NSString *url = i ? RGStr(i[@"photo"]) : RGStr(self.rgChat[@"photo"]);
     NSInteger color = [(i ?: self.rgChat)[@"color"] isKindOfClass:[NSNumber class]] ? [(i ?: self.rgChat)[@"color"] integerValue] : -1;
     BOOL saved = [(i ?: self.rgChat)[@"saved"] boolValue];
     UIImage *pic = [RGImages cachedCircle:url side:64];
@@ -195,8 +196,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
 - (void)photoTapped {
     // 1.6.2: all their pictures, newest first, to swipe through.
-    NSString *full = str(self.rgInfo[@"full"]);
-    NSString *small = str(self.rgInfo[@"photo"]).length ? str(self.rgInfo[@"photo"]) : str(self.rgChat[@"photo"]);
+    NSString *full = RGStr(self.rgInfo[@"full"]);
+    NSString *small = RGStr(self.rgInfo[@"photo"]).length ? RGStr(self.rgInfo[@"photo"]) : RGStr(self.rgChat[@"photo"]);
     if (!full.length && !small.length) return;
     [RGPhotoViewer showPhotosOfChat:[self chatId] fallback:full.length ? @{ @"full": full, @"src": small } : nil from:self];
 }
@@ -210,12 +211,12 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     NSMutableArray *sections = [NSMutableArray array];
     NSMutableArray *details = [NSMutableArray array];
     if (user) {
-        if (str(i[@"phone"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"phone"), @"value": [@"+" stringByAppendingString:i[@"phone"]], @"act": @"phone" }];
-        if (str(i[@"username"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"username"), @"value": [@"@" stringByAppendingString:i[@"username"]], @"act": @"copy" }];
-        if (str(i[@"bio"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"bio"), @"value": i[@"bio"] }];
+        if (RGStr(i[@"phone"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"phone"), @"value": [@"+" stringByAppendingString:i[@"phone"]], @"act": @"phone" }];
+        if (RGStr(i[@"username"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"username"), @"value": [@"@" stringByAppendingString:i[@"username"]], @"act": @"copy" }];
+        if (RGStr(i[@"bio"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"bio"), @"value": i[@"bio"] }];
     } else {
-        if (str(i[@"description"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"description"), @"value": i[@"description"] }];
-        if (str(i[@"link"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"link"), @"value": i[@"link"], @"act": @"link" }];
+        if (RGStr(i[@"description"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"description"), @"value": i[@"description"] }];
+        if (RGStr(i[@"link"]).length) [details addObject:@{ @"kind": @"field", @"label": RGL(@"link"), @"value": i[@"link"], @"act": @"link" }];
     }
     if (details.count) [sections addObject:@{ @"rows": details }];
 
@@ -248,7 +249,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         [sections replaceObjectAtIndex:sections.count - 1 withObject:@{ @"title": RGL(@"Shared"), @"rows": rows }];
     }
 
-    NSArray *members = [i[@"memberList"] isKindOfClass:[NSArray class]] ? i[@"memberList"] : @[];
+    NSArray *members = RGArr(i[@"memberList"]);
     // 1.10.7: Add Members (where we may), atop the members.
     if ([i[@"canAdd"] boolValue]) [sections addObject:@{ @"rows": @[ @{ @"kind": @"add", @"text": RGL(@"Add Members") } ] }];
     if (members.count) {
@@ -298,7 +299,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
 
 - (NSString *)titleOf:(NSInteger)section {
     id t = self.rgSections[section][@"title"];
-    return [t isKindOfClass:[NSString class]] ? t : nil;
+    return RGStrOrNil(t);
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     return RGGroupTitleView([self titleOf:section], YES, NULL);
@@ -347,15 +348,15 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
         NSDictionary *m = r[@"member"];
-        NSString *name = str(m[@"name"]);
+        NSString *name = RGStr(m[@"name"]);
         cell.textLabel.text = name;
         // (1.18.1: a custom title / tag as it is, else the role in words.)
-        NSString *role = str(m[@"title"]).length ? m[@"title"]
-            : [str(m[@"role"]) isEqualToString:@"owner"] ? RGL(@"owner") : [str(m[@"role"]) isEqualToString:@"admin"] ? RGL(@"admin") : @"";
-        NSString *status = str(m[@"status"]);
+        NSString *role = RGStr(m[@"title"]).length ? m[@"title"]
+            : [RGStr(m[@"role"]) isEqualToString:@"owner"] ? RGL(@"owner") : [RGStr(m[@"role"]) isEqualToString:@"admin"] ? RGL(@"admin") : @"";
+        NSString *status = RGStr(m[@"status"]);
         cell.detailTextLabel.text = role.length ? [NSString stringWithFormat:@"%@ · %@", status, role] : status;
         cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
-        NSString *url = str(m[@"photo"]);
+        NSString *url = RGStr(m[@"photo"]);
         long long mid = [m[@"id"] longLongValue];
         UIImage *pic = [RGImages cachedCircle:url side:36];
         cell.imageView.image = pic ?: [RGFormat avatarForTitle:name colorId:[m[@"color"] integerValue] chatId:mid saved:NO side:36];
@@ -411,7 +412,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         [self.navigationController pushViewController:[[RGCommonChatsViewController alloc] initWithChat:self.rgChat] animated:YES];
     } else if ([kind isEqual:@"add"]) {
         NSMutableSet *inIt = [NSMutableSet set];
-        for (NSDictionary *m in [self.rgInfo[@"memberList"] isKindOfClass:[NSArray class]] ? self.rgInfo[@"memberList"] : @[])
+        for (NSDictionary *m in RGArr(self.rgInfo[@"memberList"]))
             if ([m isKindOfClass:[NSDictionary class]]) [inIt addObject:@([m[@"id"] longLongValue])];
         RGCreateViewController *vc = [[RGCreateViewController alloc] initAddingTo:[self.rgChat[@"id"] longLongValue] except:inIt];
         __weak RGInfoViewController *weakSelf = self;
@@ -443,7 +444,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
         return;
     }
     if (sheet.tag == kSheetPhone) {
-        NSString *phone = [@"+" stringByAppendingString:str(self.rgInfo[@"phone"])];
+        NSString *phone = [@"+" stringByAppendingString:RGStr(self.rgInfo[@"phone"])];
         if (index == sheet.firstOtherButtonIndex) {
             NSURL *url = [NSURL URLWithString:[@"tel:" stringByAppendingString:phone]];
             if (url) [[UIApplication sharedApplication] openURL:url];
@@ -456,7 +457,7 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     if (sheet.tag == kSheetBlock) [self setBlocked:YES];
     else if (sheet.tag == kSheetDelete) [self post:@"/contact/delete" fields:@{}];
     else if (sheet.tag == kSheetLink) {
-        if (index == sheet.firstOtherButtonIndex) [UIPasteboard generalPasteboard].string = str(self.rgInfo[@"link"]);
+        if (index == sheet.firstOtherButtonIndex) [UIPasteboard generalPasteboard].string = RGStr(self.rgInfo[@"link"]);
         else [self share];
     }
 }
@@ -605,8 +606,8 @@ enum { kAlertContact = 1, kSheetBlock = 2, kSheetLink = 3, kSheetDelete = 4, kSh
     last.placeholder = RGL(@"Last name");
     last.secureTextEntry = NO;
     first.autocapitalizationType = last.autocapitalizationType = UITextAutocapitalizationTypeWords;
-    first.text = str(self.rgInfo[@"first"]);
-    last.text = str(self.rgInfo[@"last"]);
+    first.text = RGStr(self.rgInfo[@"first"]);
+    last.text = RGStr(self.rgInfo[@"last"]);
     [alert show];
 }
 
@@ -726,10 +727,10 @@ static const NSInteger kGridColumns = 4;
         cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
     }
     NSDictionary *c = self.rgChats[indexPath.row];
-    NSString *title = str(c[@"title"]);
+    NSString *title = RGStr(c[@"title"]);
     cell.textLabel.text = title;
-    cell.detailTextLabel.text = str(c[@"status"]);
-    NSString *url = str(c[@"photo"]);
+    cell.detailTextLabel.text = RGStr(c[@"status"]);
+    NSString *url = RGStr(c[@"photo"]);
     long long cid = [c[@"id"] longLongValue];
     UIImage *pic = [RGImages cachedCircle:url side:40];
     cell.imageView.image = pic ?: [RGFormat avatarForTitle:title colorId:[c[@"color"] integerValue] chatId:cid saved:NO side:40];
@@ -841,7 +842,7 @@ static const NSInteger kGridColumns = 4;
         me.rgNext = [json[@"next"] longLongValue];
         for (NSDictionary *m in items) {
             if ([me.rgType isEqualToString:@"links"]) {
-                for (NSDictionary *l in ([m[@"links"] isKindOfClass:[NSArray class]] ? m[@"links"] : @[]))
+                for (NSDictionary *l in (RGArr(m[@"links"])))
                     [me.rgItems addObject:@{ @"msg": m, @"link": l }];
             } else if (![me grid] || [m[@"photo"] isKindOfClass:[NSDictionary class]]) {
                 [me.rgItems addObject:@{ @"msg": m }];
@@ -880,7 +881,7 @@ static const NSInteger kGridColumns = 4;
 }
 
 - (NSString *)byLine:(NSDictionary *)m {
-    NSString *who = str(m[@"sender"]);
+    NSString *who = RGStr(m[@"sender"]);
     NSString *when = [RGFormat listTime:[m[@"date"] doubleValue]];
     return who.length ? [NSString stringWithFormat:@"%@ · %@", who, when] : when;
 }
@@ -898,14 +899,14 @@ static const NSInteger kGridColumns = 4;
     cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
     NSDictionary *item = self.rgItems[indexPath.row];
     NSDictionary *m = item[@"msg"];
-    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSDictionary *media = RGDict(m[@"media"]);
     if (item[@"link"]) {
-        cell.textLabel.text = str(item[@"link"][@"label"]);
+        cell.textLabel.text = RGStr(item[@"link"][@"label"]);
         cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
     } else if ([self.rgType isEqualToString:@"music"]) {
         // (1.16.0) The song and artist; a tap plays it (the one playing in blue).
-        NSString *song = str(media[@"song"]).length ? media[@"song"] : (str(media[@"title"]).length ? media[@"title"] : RGL(@"Unknown Track"));
-        NSString *artist = str(media[@"artist"]);
+        NSString *song = RGStr(media[@"song"]).length ? media[@"song"] : (RGStr(media[@"title"]).length ? media[@"title"] : RGL(@"Unknown Track"));
+        NSString *artist = RGStr(media[@"artist"]);
         cell.textLabel.text = artist.length ? [NSString stringWithFormat:@"%@ – %@", artist, song] : song;
         if (media && [[RGMedia shared] isCurrent:media]) cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
     } else if ([self.rgType isEqualToString:@"voice"]) {
@@ -913,8 +914,8 @@ static const NSInteger kGridColumns = 4;
         cell.textLabel.text = [NSString stringWithFormat:[media[@"kind"] isEqual:@"note"] ? RGL(@"Video message · %ld:%02ld") : RGL(@"Voice message · %ld:%02ld"), d / 60, d % 60];
         if (media && [[RGMedia shared] isCurrent:media]) cell.textLabel.textColor = RGColor(0x2a74c4, 0x8fc1f2);
     } else {
-        NSString *name = str(media[@"name"]);
-        cell.textLabel.text = name.length ? name : (str(m[@"text"]).length ? m[@"text"] : RGL(@"File"));
+        NSString *name = RGStr(media[@"name"]);
+        cell.textLabel.text = name.length ? name : (RGStr(m[@"text"]).length ? m[@"text"] : RGL(@"File"));
     }
     cell.detailTextLabel.text = [self byLine:m];
     return cell;
@@ -955,10 +956,10 @@ static const NSInteger kGridColumns = 4;
         tile.accessibilityValue = [m[@"id"] description];
         UILabel *badge = (UILabel *)[tile viewWithTag:5];
         badge.text = [p[@"label"] isKindOfClass:[NSString class]] ? p[@"label"] : ([p[@"video"] boolValue] ? RGL(@"Video") : @"");
-        NSString *src = str(p[@"src"]);
+        NSString *src = RGStr(p[@"src"]);
         CGSize size = CGSizeMake(side, side);
         UIImage *have = [RGImages cachedPhoto:src size:size corners:UIEdgeInsetsZero];
-        tile.image = have ?: [RGImages mini:str(p[@"mini"]) size:size corners:UIEdgeInsetsZero];
+        tile.image = have ?: [RGImages mini:RGStr(p[@"mini"]) size:size corners:UIEdgeInsetsZero];
         if (!have && src.length) {
             __weak UIImageView *weakTile = tile;
             NSString *mid = tile.accessibilityValue;
@@ -988,7 +989,7 @@ static const NSInteger kGridColumns = 4;
         openChatAt(self, self.rgChat, [m[@"id"] longLongValue]);
         return;
     }
-    NSString *full = str(p[@"full"]).length ? p[@"full"] : str(p[@"src"]);
+    NSString *full = RGStr(p[@"full"]).length ? p[@"full"] : RGStr(p[@"src"]);
     RGPhotoViewer *viewer = [[RGPhotoViewer alloc] initWithChat:[self.rgChat[@"id"] longLongValue] msg:[m[@"id"] longLongValue]
         full:full placeholder:tile.image];
     __weak RGSharedViewController *weakSelf = self;
@@ -1015,7 +1016,7 @@ static const NSInteger kGridColumns = 4;
     NSDictionary *item = self.rgItems[indexPath.row];
     if (self.rgSelecting) { [self toggle:[item[@"msg"][@"id"] longLongValue]]; return; }
     if (item[@"link"]) {
-        NSURL *url = [NSURL URLWithString:str(item[@"link"][@"url"])];
+        NSURL *url = [NSURL URLWithString:RGStr(item[@"link"][@"url"])];
         NSString *scheme = url.scheme.lowercaseString;
         if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) [[UIApplication sharedApplication] openURL:url];
         return;
@@ -1108,7 +1109,7 @@ static const NSInteger kGridColumns = 4;
 // (The bottom bar: the chat's select bar's look while selecting.)
 - (void)styleToolbar:(BOOL)selecting {
     UIToolbar *bar = self.navigationController.toolbar;
-    [bar setBackgroundImage:selecting ? [RGFormat composeBarImage:44] : nil forToolbarPosition:UIToolbarPositionAny barMetrics:UIBarMetricsDefault];
+    [bar setBackgroundImage:selecting ? [RGFormat composeBarImage:44] : nil forToolbarPosition:0 barMetrics:UIBarMetricsDefault];   // (0 = Any: the SDK names it after iOS 7)
 }
 
 - (void)startSelecting {
@@ -1292,7 +1293,7 @@ static const NSInteger kGridColumns = 4;
         RGPhotoViewer *v = self.rgHeldViewer;
         NSDictionary *item = self.rgHeldItem;
         if ([title isEqualToString:RGL(@"Save Image")]) {
-            NSString *full = str(item[@"full"]);
+            NSString *full = RGStr(item[@"full"]);
             [RGSaver save:@[full.length ? @{ @"full": full } : self.rgHeldImage ? @{ @"image": self.rgHeldImage } : @{}]];
         } else {
             long long at = [item[@"id"] longLongValue];
@@ -1501,8 +1502,8 @@ static const NSInteger kGridColumns = 4;
     }
     NSDictionary *r = self.rgResults[indexPath.row];
     cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
-    cell.textLabel.text = str(r[@"who"]);
-    cell.detailTextLabel.attributedText = [self snippet:str(r[@"text"])];
+    cell.textLabel.text = RGStr(r[@"who"]);
+    cell.detailTextLabel.attributedText = [self snippet:RGStr(r[@"text"])];
     UILabel *when = (UILabel *)cell.accessoryView;
     when.textColor = RGColor(0x6d7884, 0x8b96a2);
     when.text = [RGFormat listTime:[r[@"date"] doubleValue]];

@@ -1,4 +1,5 @@
 #import "RGManage.h"
+#import "RGJSON.h"
 #import "RGLang.h"
 #import "RGAPI.h"
 #import "RGTheme.h"
@@ -17,8 +18,7 @@ extern UIColor *RGChatBackground(void);
 // table of sections { title, footer, rows }, rows { kind, text, value, act,
 // key, on, red, member }, like the info screen's.
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
-static NSDictionary *dict(id v) { return [v isKindOfClass:[NSDictionary class]] ? v : nil; }
+static NSDictionary *dict(id v) { return RGDict(v); }
 
 static void tell(NSString *title, NSString *message) {
     [[[UIAlertView alloc] initWithTitle:title message:message ?: RGL(@"Try again.") delegate:nil
@@ -111,7 +111,7 @@ static NSString *durationText(long seconds) {
 - (NSString *)titleOf:(NSInteger)section key:(NSString *)key {
     if (section >= (NSInteger)self.rgSections.count) return nil;
     id t = self.rgSections[section][key];
-    return [t isKindOfClass:[NSString class]] ? t : nil;
+    return RGStrOrNil(t);
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     return RGGroupTitleView([self titleOf:section key:@"title"], YES, NULL);
@@ -173,11 +173,11 @@ static NSString *durationText(long seconds) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
-    NSString *name = str(m[@"name"]);
+    NSString *name = RGStr(m[@"name"]);
     cell.textLabel.text = name;
     cell.detailTextLabel.text = detail;
     cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
-    NSString *url = str(m[@"photo"]);
+    NSString *url = RGStr(m[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:36];
     cell.imageView.image = pic ?: [RGFormat avatarForTitle:name colorId:[m[@"color"] integerValue] chatId:[m[@"id"] longLongValue] saved:NO side:36];
     if (url.length && !pic) {
@@ -375,14 +375,14 @@ static NSString *durationText(long seconds) {
 
 - (void)build {
     NSMutableArray *sections = [NSMutableArray array];
-    [sections addObject:@{ @"rows": @[@{ @"kind": @"member", @"member": self.rgMember, @"value": str(self.rgMember[@"status"]) }] }];
+    [sections addObject:@{ @"rows": @[@{ @"kind": @"member", @"member": self.rgMember, @"value": RGStr(self.rgMember[@"status"]) }] }];
     NSMutableArray *rows = [NSMutableArray array];
     for (NSArray *k in [self rightRows])
         [rows addObject:@{ @"kind": @"switch", @"text": k[1], @"key": k[0], @"on": self.rgRights[k[0]] ?: @NO, @"off": @(self.rgReadOnly) }];
     [sections addObject:@{ @"title": RGL(@"What can this admin do?"), @"rows": rows }];
     // (Titles are member tags now: basic groups have them too; a channel
     // has none.)
-    if (![self channel] && (!self.rgReadOnly || str(self.rgMember[@"title"]).length))
+    if (![self channel] && (!self.rgReadOnly || RGStr(self.rgMember[@"title"]).length))
         [sections addObject:@{ @"title": RGL(@"Custom Title"), @"rows": @[@{ @"kind": @"title" }],
         @"footer": RGL(@"A title shown instead of \"admin\" next to their name, up to 16 characters.") }];
     // 1.18.1: the owner can hand the chat over to an admin.
@@ -400,7 +400,7 @@ static NSString *durationText(long seconds) {
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (!self.rgTitleField) {
         self.rgTitleField = [[UITextField alloc] init];
-        self.rgTitleField.text = str(self.rgMember[@"title"]);
+        self.rgTitleField.text = RGStr(self.rgMember[@"title"]);
         self.rgTitleField.placeholder = RGL(@"admin");
         self.rgTitleField.font = [UIFont systemFontOfSize:17];
         self.rgTitleField.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -432,7 +432,7 @@ static NSString *durationText(long seconds) {
     [[RGAPI shared] get:chatPath(self.rgChat, @"/transfer") done:^(NSInteger status, id json, NSString *error) {
         RGAdminRightsViewController *me = weakSelf;
         if (!me) return;
-        NSString *state = [json isKindOfClass:[NSDictionary class]] ? str(json[@"state"]) : @"";
+        NSString *state = [json isKindOfClass:[NSDictionary class]] ? RGStr(json[@"state"]) : @"";
         if ([state isEqual:@"set"]) { tell(nil, RGL(@"Turn on Two-Step Verification first: you'll need its password to transfer ownership.")); return; }
         if ([state isEqual:@"wait"]) {
             long days = MAX(1L, ([json[@"retry"] longValue] + 86399) / 86400);
@@ -580,7 +580,7 @@ static NSString *durationText(long seconds) {
         if (!me || seq != me.rgSeq) return;
         me.rgLoading = NO;
         if (![json isKindOfClass:[NSDictionary class]]) { if (error) tell(nil, error); return; }
-        for (NSDictionary *m in [json[@"members"] isKindOfClass:[NSArray class]] ? json[@"members"] : @[])
+        for (NSDictionary *m in RGArr(json[@"members"]))
             if ([m isKindOfClass:[NSDictionary class]]) [me.rgMembers addObject:m];
         me.rgNext = [json[@"next"] integerValue];
         [me build];
@@ -588,10 +588,10 @@ static NSString *durationText(long seconds) {
 }
 
 - (NSString *)detailOf:(NSDictionary *)m {
-    NSString *role = str(m[@"title"]).length ? m[@"title"] : [m[@"role"] isEqual:@"owner"] ? RGL(@"owner") : [m[@"role"] isEqual:@"admin"] ? RGL(@"admin")
+    NSString *role = RGStr(m[@"title"]).length ? m[@"title"] : [m[@"role"] isEqual:@"owner"] ? RGL(@"owner") : [m[@"role"] isEqual:@"admin"] ? RGL(@"admin")
         : [m[@"role"] isEqual:@"restricted"] ? RGL(@"restricted") : @"";
     if ([self.rgFilter isEqual:@"admins"] && role.length) return role;
-    return role.length ? [NSString stringWithFormat:@"%@ · %@", str(m[@"status"]), role] : str(m[@"status"]);
+    return role.length ? [NSString stringWithFormat:@"%@ · %@", RGStr(m[@"status"]), role] : RGStr(m[@"status"]);
 }
 
 - (void)build {
@@ -672,7 +672,7 @@ static NSString *durationText(long seconds) {
     if ([m[@"canRestrict"] boolValue]) [buttons addObject:RGL(@"Restrict")];   // (1.18.1)
     if ([m[@"canRemove"] boolValue]) red = [self channel] ? RGL(@"Remove from Channel") : RGL(@"Remove from Group");
     __weak RGManageMembersViewController *weakSelf = self;
-    [self sheet:str(m[@"name"]) buttons:buttons red:red done:^(NSString *title) {
+    [self sheet:RGStr(m[@"name"]) buttons:buttons red:red done:^(NSString *title) {
         RGManageMembersViewController *me = weakSelf;
         if (!me) return;
         if ([title isEqual:RGL(@"View Profile")]) [RGInfoViewController openSender:@{ @"senderId": m[@"id"] ?: @0 } from:me];
@@ -735,12 +735,12 @@ static NSString *durationText(long seconds) {
         RGJoinRequestsViewController *me = weakSelf;
         if (!me) return;
         if (![json isKindOfClass:[NSDictionary class]]) { if (error) tell(nil, error); return; }
-        me.rgRequests = [json[@"requests"] isKindOfClass:[NSArray class]] ? json[@"requests"] : @[];
+        me.rgRequests = RGArr(json[@"requests"]);
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *q in me.rgRequests) {
             if (![q isKindOfClass:[NSDictionary class]]) continue;
             NSString *when = [RGFormat listTime:[q[@"date"] doubleValue]];
-            NSString *detail = str(q[@"bio"]).length ? [NSString stringWithFormat:@"%@ · %@", when, q[@"bio"]] : when;
+            NSString *detail = RGStr(q[@"bio"]).length ? [NSString stringWithFormat:@"%@ · %@", when, q[@"bio"]] : when;
             [rows addObject:@{ @"kind": @"member", @"member": q, @"value": detail }];
         }
         me.rgSections = @[@{ @"rows": rows, @"footer": rows.count ? [NSNull null] : RGL(@"No one is asking to join.") }];
@@ -754,7 +754,7 @@ static NSString *durationText(long seconds) {
     BOOL channel = [self.rgManage[@"kind"] isEqual:@"channel"];
     NSString *add = channel ? RGL(@"Add to Channel") : RGL(@"Add to Group");
     __weak RGJoinRequestsViewController *weakSelf = self;
-    [self sheet:str(q[@"name"]) buttons:@[add, RGL(@"View Profile")] red:RGL(@"Dismiss") done:^(NSString *title) {
+    [self sheet:RGStr(q[@"name"]) buttons:@[add, RGL(@"View Profile")] red:RGL(@"Dismiss") done:^(NSString *title) {
         RGJoinRequestsViewController *me = weakSelf;
         if (!me) return;
         if ([title isEqual:RGL(@"View Profile")]) { [RGInfoViewController openSender:@{ @"senderId": q[@"id"] ?: @0 } from:me]; return; }
@@ -884,7 +884,7 @@ static NSString *durationText(long seconds) {
         if ([group[k[0]] boolValue]) [rows addObject:@{ @"kind": @"switch", @"text": k[1], @"key": k[0], @"on": self.rgPermissions[k[0]] ?: @YES }];
     NSString *until = self.rgUntil ? whenText(self.rgUntil) : RGL(@"Forever");
     self.rgSections = @[
-        @{ @"rows": @[@{ @"kind": @"member", @"member": self.rgMember, @"value": str(self.rgMember[@"status"]) }] },
+        @{ @"rows": @[@{ @"kind": @"member", @"member": self.rgMember, @"value": RGStr(self.rgMember[@"status"]) }] },
         @{ @"title": RGL(@"What can this member do?"), @"rows": rows },
         @{ @"rows": @[@{ @"kind": @"value", @"text": RGL(@"Duration"), @"value": until, @"act": @"until" }] } ];
     [self.tableView reloadData];
@@ -956,7 +956,7 @@ static NSString *durationText(long seconds) {
         if (!me) return;
         if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
         NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *m in [json[@"members"] isKindOfClass:[NSArray class]] ? json[@"members"] : @[])
+        for (NSDictionary *m in RGArr(json[@"members"]))
             if ([m isKindOfClass:[NSDictionary class]]) [rows addObject:@{ @"kind": @"member", @"member": m, @"value": whenText([m[@"date"] doubleValue]) }];
         me.rgSections = @[@{ @"rows": rows, @"footer": rows.count ? [NSNull null] : RGL(@"No one joined yet.") }];
         [me.tableView reloadData];
@@ -1029,7 +1029,7 @@ static NSString *durationText(long seconds) {
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (!self.rgName) {
         self.rgName = [[UITextField alloc] init];
-        self.rgName.text = str(self.rgLink[@"name"]);
+        self.rgName.text = RGStr(self.rgLink[@"name"]);
         self.rgName.placeholder = RGL(@"Link Name (Optional)");
         self.rgName.font = [UIFont systemFontOfSize:17];
         self.rgName.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -1080,7 +1080,7 @@ static NSString *durationText(long seconds) {
     self.rgBusy = YES;
     [self.rgName resignFirstResponder];
     __weak RGInviteLinkEditViewController *weakSelf = self;
-    [[RGAPI shared] post:chatPath(self.rgChat, @"/link") fields:@{ @"link": str(self.rgLink[@"link"]), @"name": self.rgName.text ?: @"",
+    [[RGAPI shared] post:chatPath(self.rgChat, @"/link") fields:@{ @"link": RGStr(self.rgLink[@"link"]), @"name": self.rgName.text ?: @"",
         @"approve": self.rgApprove ? @"1" : @"0", @"expires": @(self.rgExpires), @"limit": @(self.rgLimit) }
         done:^(NSInteger status, id json, NSString *error) {
         RGInviteLinkEditViewController *me = weakSelf;
@@ -1131,7 +1131,7 @@ static NSString *durationText(long seconds) {
             RGInviteLinksViewController *me = weakSelf;
             if (!me) return;
             if (![json isKindOfClass:[NSDictionary class]]) { if ([which isEqual:@"0"]) tell(nil, error); return; }
-            NSArray *links = [json[@"links"] isKindOfClass:[NSArray class]] ? json[@"links"] : @[];
+            NSArray *links = RGArr(json[@"links"]);
             if ([which isEqual:@"0"]) me.rgLinks = links; else me.rgRevoked = links;
             [me build];
         }];
@@ -1152,7 +1152,7 @@ static NSString *durationText(long seconds) {
 }
 
 - (NSDictionary *)rowFor:(NSDictionary *)l {
-    NSString *shown = str(l[@"name"]).length ? l[@"name"] : [str(l[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""];
+    NSString *shown = RGStr(l[@"name"]).length ? l[@"name"] : [RGStr(l[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""];
     return @{ @"kind": @"link", @"text": shown, @"value": [self detailOf:l], @"link": l };
 }
 
@@ -1214,7 +1214,7 @@ static NSString *durationText(long seconds) {
     }
     NSDictionary *l = r[@"link"];
     if (!l) return;
-    NSString *link = str(l[@"link"]);
+    NSString *link = RGStr(l[@"link"]);
     BOOL revoked = [l[@"revoked"] boolValue], primary = [l[@"primary"] boolValue];
     NSMutableArray *buttons = [NSMutableArray array];
     if (!revoked) [buttons addObject:RGL(@"Copy Link")];
@@ -1298,10 +1298,10 @@ static NSString *durationText(long seconds) {
         if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
         BOOL first = !me.rgLoaded;
         me.rgLoaded = YES;
-        me.rgNext = str(json[@"next"]);
+        me.rgNext = RGStr(json[@"next"]);
         me.rgChannel = [json[@"channel"] boolValue];
         NSMutableArray *older = [NSMutableArray array];
-        for (NSDictionary *m in [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[])
+        for (NSDictionary *m in RGArr(json[@"messages"]))
             if ([m isKindOfClass:[NSDictionary class]]) [older addObject:m];
         // (Older ones go on top: the rows on screen stay where they are.)
         CGFloat before = me.tableView.contentSize.height;
@@ -1458,10 +1458,10 @@ static NSString *durationText(long seconds) {
         if (!me) return;
         if (![json isKindOfClass:[NSDictionary class]]) { tell(nil, error); return; }
         NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *c in [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[]) {
+        for (NSDictionary *c in RGArr(json[@"chats"])) {
             if (![c isKindOfClass:[NSDictionary class]]) continue;
             BOOL on = [c[@"id"] longLongValue] == [me.rgLinked[@"id"] longLongValue];
-            NSDictionary *m = @{ @"id": c[@"id"] ?: @0, @"name": str(c[@"title"]), @"photo": str(c[@"photo"]), @"color": c[@"color"] ?: @-1 };
+            NSDictionary *m = @{ @"id": c[@"id"] ?: @0, @"name": RGStr(c[@"title"]), @"photo": RGStr(c[@"photo"]), @"color": c[@"color"] ?: @-1 };
             [rows addObject:@{ @"kind": @"member", @"member": m, @"value": on ? RGL(@"Linked") : @"", @"group": c[@"id"] ?: @0 }];
         }
         NSMutableArray *sections = [NSMutableArray arrayWithObject:@{ @"title": RGL(@"Choose a Group"), @"rows": rows,
@@ -1493,7 +1493,7 @@ static NSString *durationText(long seconds) {
     }
     long long group = [r[@"group"] longLongValue];
     if (!group || group == [self.rgLinked[@"id"] longLongValue]) return;
-    [self sheet:str(r[@"member"][@"name"]) buttons:@[RGL(@"Link Group")] red:nil done:^(NSString *t) { [weakSelf pick:group]; }];
+    [self sheet:RGStr(r[@"member"][@"name"]) buttons:@[RGL(@"Link Group")] red:nil done:^(NSString *t) { [weakSelf pick:group]; }];
 }
 
 @end
@@ -1521,8 +1521,8 @@ static NSString *durationText(long seconds) {
         _rgChat = chat;
         _rgChanged = [changed copy];
         NSMutableArray *choices = [NSMutableArray array];
-        for (NSDictionary *c in [manage[@"reactionChoices"] isKindOfClass:[NSArray class]] ? manage[@"reactionChoices"] : @[])
-            if ([c isKindOfClass:[NSDictionary class]] && str(c[@"emoji"]).length) [choices addObject:c];
+        for (NSDictionary *c in RGArr(manage[@"reactionChoices"]))
+            if ([c isKindOfClass:[NSDictionary class]] && RGStr(c[@"emoji"]).length) [choices addObject:c];
         _rgChoices = choices;
         _rgChosen = [NSMutableOrderedSet orderedSet];
         // (Now allowed; none yet: all of them ticked, to untick some.)
@@ -1556,7 +1556,7 @@ static NSString *durationText(long seconds) {
         NSString *emoji = c[@"emoji"];
         __weak UIImageView *weakPic = pic;
         __weak UIButton *weakButton = b;
-        [RGImages full:str(c[@"pic"]) done:^(UIImage *image) {
+        [RGImages full:RGStr(c[@"pic"]) done:^(UIImage *image) {
             if (image) { weakPic.image = image; return; }
             [weakButton setTitle:emoji forState:UIControlStateNormal];
             weakButton.titleLabel.font = [UIFont systemFontOfSize:24];
@@ -1696,21 +1696,21 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
     if ([r[@"info"] boolValue]) {
         [sections addObject:@{ @"rows": @[
             @{ @"kind": @"photo", @"act": @"photo" },
-            @{ @"kind": @"value", @"text": RGL(@"Name"), @"value": str(d[@"title"]), @"act": @"name" },
-            @{ @"kind": @"value", @"text": RGL(@"Description"), @"value": str(d[@"description"]).length ? d[@"description"] : RGL(@"None"), @"act": @"description" } ] }];
+            @{ @"kind": @"value", @"text": RGL(@"Name"), @"value": RGStr(d[@"title"]), @"act": @"name" },
+            @{ @"kind": @"value", @"text": RGL(@"Description"), @"value": RGStr(d[@"description"]).length ? d[@"description"] : RGL(@"None"), @"act": @"description" } ] }];
     }
     NSMutableArray *links = [NSMutableArray array];
     if (!basic && [r[@"info"] boolValue])
-        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Public Link"), @"value": str(d[@"username"]).length ? [@"t.me/" stringByAppendingString:d[@"username"]] : RGL(@"Off"), @"act": @"username" }];
-    if ([r[@"invite"] boolValue] && !str(d[@"username"]).length)
-        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Invite Link"), @"value": str(d[@"link"]).length ? [str(d[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""] : RGL(@"None"), @"act": @"invite" }];
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Public Link"), @"value": RGStr(d[@"username"]).length ? [@"t.me/" stringByAppendingString:d[@"username"]] : RGL(@"Off"), @"act": @"username" }];
+    if ([r[@"invite"] boolValue] && !RGStr(d[@"username"]).length)
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Invite Link"), @"value": RGStr(d[@"link"]).length ? [RGStr(d[@"link"]) stringByReplacingOccurrencesOfString:@"https://" withString:@""] : RGL(@"None"), @"act": @"invite" }];
     // 1.18.1: more links, and a channel's discussion group / a group's channel.
     if ([r[@"invite"] boolValue]) [links addObject:@{ @"kind": @"value", @"text": RGL(@"Invite Links"), @"act": @"links" }];
     NSDictionary *linked = dict(d[@"linked"]);
     if (channel && [r[@"info"] boolValue])
-        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Discussion"), @"value": linked ? str(linked[@"title"]) : RGL(@"Add"), @"act": @"discussion" }];
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Discussion"), @"value": linked ? RGStr(linked[@"title"]) : RGL(@"Add"), @"act": @"discussion" }];
     else if (!channel && linked && [r[@"info"] boolValue])
-        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Linked Channel"), @"value": str(linked[@"title"]), @"act": @"unlinkChannel" }];
+        [links addObject:@{ @"kind": @"value", @"text": RGL(@"Linked Channel"), @"value": RGStr(linked[@"title"]), @"act": @"unlinkChannel" }];
     if (links.count) [sections addObject:@{ @"rows": links,
         @"footer": channel ? RGL(@"With a public link, anyone can find and join the channel.") : RGL(@"With a public link, anyone can find and join the group.") }];
 
@@ -1732,13 +1732,13 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         [settings addObject:@{ @"kind": @"switch", @"text": RGL(@"Chat History for New Members"), @"key": @"history", @"on": d[@"history"] ?: @NO }];
         [settings addObject:@{ @"kind": @"switch", @"text": RGL(@"Topics"), @"key": @"forum", @"on": d[@"forum"] ?: @NO }];
     }
-    if (!basic && !channel && [r[@"invite"] boolValue] && str(d[@"username"]).length)
+    if (!basic && !channel && [r[@"invite"] boolValue] && RGStr(d[@"username"]).length)
         [settings addObject:@{ @"kind": @"switch", @"text": RGL(@"Approve New Members"), @"key": @"joinRequests", @"on": d[@"joinRequests"] ?: @NO }];
     if (channel && [r[@"info"] boolValue])
         [settings addObject:@{ @"kind": @"switch", @"text": RGL(@"Sign Messages"), @"key": @"signatures", @"on": d[@"signatures"] ?: @NO }];
     if ([r[@"info"] boolValue]) {
         [settings addObject:@{ @"kind": @"switch", @"text": RGL(@"Restrict Saving Content"), @"key": @"protect", @"on": d[@"protect"] ?: @NO }];
-        NSString *mode = str(d[@"reactions"]);
+        NSString *mode = RGStr(d[@"reactions"]);
         [settings addObject:@{ @"kind": @"value", @"text": RGL(@"Reactions"), @"act": @"reactions",
             @"value": [mode isEqual:@"all"] ? RGL(@"All") : [mode isEqual:@"some"] ? RGL(@"Some") : RGL(@"None") }];
         [settings addObject:@{ @"kind": @"value", @"text": RGL(@"Auto-Delete Messages"), @"act": @"autodelete", @"value": durationText([d[@"autoDelete"] longValue]) }];
@@ -1763,7 +1763,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return [self.rgSections[section][@"rows"] count]; }
 - (NSString *)footerOf:(NSInteger)section {
     id t = self.rgSections[section][@"footer"];
-    return [t isKindOfClass:[NSString class]] ? t : nil;
+    return RGStrOrNil(t);
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section { return RGGroupTitleView(nil, YES, NULL); }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return RGGroupTitleHeight(nil, YES); }
@@ -1783,8 +1783,8 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.textLabel.text = RGL(@"Set New Photo");
         cell.textLabel.textColor = RGColor(0x385487, 0x6fb0f0);
-        NSString *url = str(self.rgData[@"photo"]);
-        NSString *title = str(self.rgData[@"title"]);
+        NSString *url = RGStr(self.rgData[@"photo"]);
+        NSString *title = RGStr(self.rgData[@"title"]);
         long long chatId = [self.rgChat[@"id"] longLongValue];
         UIImage *pic = self.rgNewPhoto ?: [RGImages cachedCircle:url side:60];
         cell.imageView.image = pic ?: [RGFormat avatarForTitle:title colorId:[self.rgData[@"color"] integerValue] chatId:chatId saved:NO side:60];
@@ -1837,14 +1837,14 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
         UIAlertView *a = [[UIAlertView alloc] initWithTitle:channel ? RGL(@"Channel Name") : RGL(@"Group Name") message:nil delegate:self
             cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Save"), nil];
         a.alertViewStyle = UIAlertViewStylePlainTextInput;
-        [a textFieldAtIndex:0].text = str(d[@"title"]);
+        [a textFieldAtIndex:0].text = RGStr(d[@"title"]);
         a.tag = kNameAlert;
         [a show];
     } else if ([act isEqual:@"description"]) {
-        RGManageTextViewController *vc = [[RGManageTextViewController alloc] initWithTitle:RGL(@"Description") text:str(d[@"description"]) max:255
+        RGManageTextViewController *vc = [[RGManageTextViewController alloc] initWithTitle:RGL(@"Description") text:RGStr(d[@"description"]) max:255
             save:^(NSString *text, void (^finished)(NSString *)) {
                 RGManageViewController *me = weakSelf;
-                [[RGAPI shared] post:chatPath(me.rgChat, @"/info") fields:@{ @"title": str(me.rgData[@"title"]), @"description": text }
+                [[RGAPI shared] post:chatPath(me.rgChat, @"/info") fields:@{ @"title": RGStr(me.rgData[@"title"]), @"description": text }
                     done:^(NSInteger status, id json, NSString *error) {
                     if (error || status >= 300 || ![json isKindOfClass:[NSDictionary class]]) { finished(error ?: RGL(@"Try again.")); return; }
                     [weakSelf changedTo:json error:nil status:status];
@@ -1857,14 +1857,14 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
             cancelButtonTitle:RGL(@"Cancel") otherButtonTitles:RGL(@"Save"), nil];
         a.alertViewStyle = UIAlertViewStylePlainTextInput;
         UITextField *f = [a textFieldAtIndex:0];
-        f.text = str(d[@"username"]);
+        f.text = RGStr(d[@"username"]);
         f.placeholder = RGL(@"Empty = private");
         f.autocapitalizationType = UITextAutocapitalizationTypeNone;
         f.autocorrectionType = UITextAutocorrectionTypeNo;
         a.tag = kLinkAlert;
         [a show];
     } else if ([act isEqual:@"invite"]) {
-        NSString *link = str(d[@"link"]);
+        NSString *link = RGStr(d[@"link"]);
         NSMutableArray *buttons = [NSMutableArray array];
         if (link.length) [buttons addObject:RGL(@"Copy Link")];
         [self sheet:link buttons:buttons red:link.length ? RGL(@"Revoke Link") : RGL(@"Make a Link") done:^(NSString *title) {
@@ -1919,7 +1919,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
             if (weakSelf.rgOnChanged) weakSelf.rgOnChanged();
         }] animated:YES];
     } else if ([act isEqual:@"unlinkChannel"]) {
-        [self sheet:str(dict(d[@"linked"])[@"title"]) buttons:@[] red:RGL(@"Unlink Channel") done:^(NSString *title) {
+        [self sheet:RGStr(dict(d[@"linked"])[@"title"]) buttons:@[] red:RGL(@"Unlink Channel") done:^(NSString *title) {
             [weakSelf post:@"/discussion" fields:@{ @"group": @0 }];
         }];
     } else if ([act isEqual:@"upgrade"]) {
@@ -1950,7 +1950,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)index {
     if (index == alertView.cancelButtonIndex) return;
     NSString *text = [[alertView textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
-    if (alertView.tag == kNameAlert) [self post:@"/info" fields:@{ @"title": text, @"description": str(self.rgData[@"description"]) }];
+    if (alertView.tag == kNameAlert) [self post:@"/info" fields:@{ @"title": text, @"description": RGStr(self.rgData[@"description"]) }];
     else if (alertView.tag == kLinkAlert) [self post:@"/username" fields:@{ @"name": text }];
 }
 
@@ -1977,7 +1977,7 @@ static const NSInteger kNameAlert = 61, kLinkAlert = 62;
     if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) [buttons addObject:RGL(@"Take Photo")];
     [buttons addObject:RGL(@"Choose Photo")];
     __weak RGManageViewController *weakSelf = self;
-    [self sheet:nil buttons:buttons red:str(self.rgData[@"photo"]).length ? RGL(@"Delete Photo") : nil done:^(NSString *title) {
+    [self sheet:nil buttons:buttons red:RGStr(self.rgData[@"photo"]).length ? RGL(@"Delete Photo") : nil done:^(NSString *title) {
         if ([title isEqual:RGL(@"Delete Photo")]) { [weakSelf post:@"/photo/delete" fields:@{}]; return; }
         UIImagePickerController *picker = [[UIImagePickerController alloc] init];
         picker.sourceType = [title isEqual:RGL(@"Take Photo")] ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary;

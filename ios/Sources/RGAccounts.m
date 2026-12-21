@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGAccounts.h"
 #import "RGAPI.h"
 
@@ -29,7 +30,7 @@ static NSMutableURLRequest *requestAs(NSString *server, NSArray *cookies, NSStri
 
 static NSArray *cookiesOf(NSDictionary *entry) {
     NSMutableArray *out = [NSMutableArray array];
-    for (NSDictionary *props in ([entry[@"cookies"] isKindOfClass:[NSArray class]] ? entry[@"cookies"] : @[])) {
+    for (NSDictionary *props in (RGArr(entry[@"cookies"]))) {
         NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:props];
         if (c) [out addObject:c];
     }
@@ -118,7 +119,7 @@ static NSMutableDictionary *unreadCounts, *unreadAskedAt;
 
 + (NSDictionary *)currentMe {
     NSDictionary *me = [self entry:[self current] in:[self list]][@"me"];
-    return [me isKindOfClass:[NSDictionary class]] ? me : nil;
+    return RGDict(me);
 }
 
 + (NSInteger)unreadOf:(NSString *)key {
@@ -204,7 +205,7 @@ static NSMutableDictionary *unreadCounts, *unreadAskedAt;
     NSURL *url = [self serverURL];
     if (url) for (NSHTTPCookie *c in [[jar cookiesForURL:url] copy]) [jar deleteCookie:c];
     NSMutableDictionary *e = [self entry:key in:list];
-    for (NSDictionary *props in ([e[@"cookies"] isKindOfClass:[NSArray class]] ? e[@"cookies"] : @[])) {
+    for (NSDictionary *props in (RGArr(e[@"cookies"]))) {
         NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:props];
         if (c) [jar setCookie:c];
     }

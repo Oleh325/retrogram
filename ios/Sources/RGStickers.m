@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGStickers.h"
 #import "RGAccounts.h"
 #import "RGAPI.h"
@@ -89,7 +91,6 @@ static CGSize fitIn(NSDictionary *item, CGFloat box) {
     return CGSizeMake(MAX(1, roundf(w * k)), MAX(1, roundf(h * k)));
 }
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
 
 // A grid cell: a sticker picture, or a GIF's preview with "GIF".
 static UIButton *itemButton(NSDictionary *item, CGRect frame) {
@@ -104,10 +105,10 @@ static UIButton *itemButton(NSDictionary *item, CGRect frame) {
         CGRect r = CGRectInset(b.bounds, 1, 1);
         pic.frame = r;
         UIEdgeInsets k = UIEdgeInsetsMake(4, 4, 4, 4);
-        NSString *mini = str(item[@"mini"]);
+        NSString *mini = RGStr(item[@"mini"]);
         if (mini.length) pic.image = [RGImages mini:mini size:r.size corners:k];
         else pic.backgroundColor = RGColor(0xdfe4e8, 0x2a323c);
-        NSString *url = str(item[@"preview"]);
+        NSString *url = RGStr(item[@"preview"]);
         UIImage *have = [RGImages cachedPhoto:url size:r.size corners:k];
         if (have) pic.image = have;
         else if (url.length) {
@@ -127,7 +128,7 @@ static UIButton *itemButton(NSDictionary *item, CGRect frame) {
     }
     CGSize s = fitIn(item, kPicture);
     pic.frame = CGRectMake(roundf((frame.size.width - s.width) / 2), roundf((frame.size.height - s.height) / 2), s.width, s.height);
-    NSString *url = str(item[@"src"]);
+    NSString *url = RGStr(item[@"src"]);
     UIImage *have = [RGImages cachedSticker:url size:s];
     if (have) pic.image = have;
     else if (url.length) {
@@ -135,7 +136,7 @@ static UIButton *itemButton(NSDictionary *item, CGRect frame) {
         [RGImages sticker:url size:s done:^(UIImage *image) { if (image) weakPic.image = image; }];
     }
     if (!url.length) {
-        [b setTitle:str(item[@"emoji"]).length ? item[@"emoji"] : @"?" forState:UIControlStateNormal];
+        [b setTitle:RGStr(item[@"emoji"]).length ? item[@"emoji"] : @"?" forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:32];
     }
     return b;
@@ -154,11 +155,11 @@ static UIView *showPeek(NSDictionary *item, UIView *host) {
     big.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin |
         UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
     // The small picture at once, then the big one, then its animation.
-    big.image = [RGImages cachedSticker:str(item[@"src"]) size:fitIn(item, kPicture)];
+    big.image = [RGImages cachedSticker:RGStr(item[@"src"]) size:fitIn(item, kPicture)];
     [peek addSubview:big];
     __weak UIImageView *weakBig = big;
-    NSString *anim = str(item[@"bigAnim"]);
-    [RGImages sticker:str(item[@"big"]) size:s done:^(UIImage *image) {
+    NSString *anim = RGStr(item[@"bigAnim"]);
+    [RGImages sticker:RGStr(item[@"big"]) size:s done:^(UIImage *image) {
         if (image) weakBig.image = image;
         if (anim.length) [RGImages animation:anim size:s done:^(UIImage *a) { if (a) weakBig.image = a; }];
     }];
@@ -167,7 +168,7 @@ static UIView *showPeek(NSDictionary *item, UIView *host) {
     emoji.backgroundColor = [UIColor clearColor];
     emoji.textAlignment = NSTextAlignmentCenter;
     emoji.font = [UIFont systemFontOfSize:30];
-    emoji.text = str(item[@"emoji"]);
+    emoji.text = RGStr(item[@"emoji"]);
     [peek addSubview:emoji];
     peek.alpha = 0;
     [host addSubview:peek];
@@ -188,7 +189,7 @@ static UIView *hostOf(UIView *v) {
 }
 
 static void say(NSString *message) {
-    [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+    RGAlert(nil, message);
 }
 
 // Lays items out in rows (stickers: as many 64 pt cells as fit; GIFs: 3
@@ -426,10 +427,10 @@ static int sharedTheme = -1;
 - (void)loadFirst {
     NSMutableArray *urls = [NSMutableArray array];
     for (NSDictionary *item in self.rgItems) {
-        NSString *u = [item[@"kind"] isEqual:@"gif"] ? str(item[@"preview"]) : str(item[@"src"]);
+        NSString *u = [item[@"kind"] isEqual:@"gif"] ? RGStr(item[@"preview"]) : RGStr(item[@"src"]);
         if (u.length) [urls addObject:u];
     }
-    for (NSDictionary *set in self.rgSets) if (str(set[@"cover"]).length) [urls addObject:set[@"cover"]];
+    for (NSDictionary *set in self.rgSets) if (RGStr(set[@"cover"]).length) [urls addObject:set[@"cover"]];
     [RGImages prioritize:urls];
 }
 
@@ -437,7 +438,7 @@ static int sharedTheme = -1;
     if (self.rgTabOrder) return;   // (not while a pack's tab is dragged)
     for (UIView *v in self.rgTabs.subviews) if (v.tag >= 100) [v removeFromSuperview];
     NSMutableArray *keys = [NSMutableArray arrayWithObjects:@"recent", @"gifs", nil];
-    for (NSDictionary *set in self.rgSets) [keys addObject:str(set[@"id"])];
+    for (NSDictionary *set in self.rgSets) [keys addObject:RGStr(set[@"id"])];
     CGFloat x = 4, cw = 44;
     UIButton *shown = nil;
     for (NSUInteger i = 0; i < keys.count; i++) {
@@ -460,7 +461,7 @@ static int sharedTheme = -1;
             UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(packTabHeld:)];
             hold.minimumPressDuration = 0.35;
             [t addGestureRecognizer:hold];
-            NSString *cover = str(set[@"cover"]);
+            NSString *cover = RGStr(set[@"cover"]);
             if (cover.length) {
                 UIImageView *pic = [[UIImageView alloc] initWithFrame:CGRectMake(8, 4, 28, 28)];
                 pic.userInteractionEnabled = NO;
@@ -471,7 +472,7 @@ static int sharedTheme = -1;
                 }
                 [t addSubview:pic];
             } else {
-                NSString *title = str(set[@"title"]);
+                NSString *title = RGStr(set[@"title"]);
                 [t setTitle:title.length ? [title substringToIndex:1] : @"?" forState:UIControlStateNormal];
                 [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
             }
@@ -584,10 +585,10 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     self.rgSets = sets;
     [self showTabs];
     NSMutableArray *ids = [NSMutableArray array];
-    for (NSDictionary *set in sets) [ids addObject:str(set[@"id"])];
+    for (NSDictionary *set in sets) [ids addObject:RGStr(set[@"id"])];
     [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Couldn't move it."));
         // (Both ways: the server's order, here and on Sticker Packs.)
         [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
     }];
@@ -595,7 +596,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 
 - (void)tabTapped:(UIButton *)t {
     NSInteger i = t.tag - 100;
-    NSString *key = i == 0 ? @"recent" : i == 1 ? @"gifs" : (i - 2 < (NSInteger)self.rgSets.count ? str(self.rgSets[i - 2][@"id"]) : @"recent");
+    NSString *key = i == 0 ? @"recent" : i == 1 ? @"gifs" : (i - 2 < (NSInteger)self.rgSets.count ? RGStr(self.rgSets[i - 2][@"id"]) : @"recent");
     BOOL wasGifs = [self.rgTab isEqualToString:@"gifs"];
     self.rgTab = key;
     [[NSUserDefaults standardUserDefaults] setObject:key forKey:@"RGStickerTab"];
@@ -628,8 +629,8 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 - (void)showList:(NSDictionary *)json toTop:(BOOL)toTop {
     self.rgShownList = json;
     self.rgSections = json[@"sections"];
-    self.rgNext = str(json[@"next"]);
-    self.rgEmpty = str(json[@"empty"]);
+    self.rgNext = RGStr(json[@"next"]);
+    self.rgEmpty = RGStr(json[@"empty"]);
     [self showGrid:toTop];
 }
 
@@ -681,7 +682,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
         NSMutableDictionary *first = [me.rgSections[0] mutableCopy];
         first[@"items"] = [first[@"items"] arrayByAddingObjectsFromArray:more[0][@"items"] ?: @[]];
         me.rgSections = @[first];
-        me.rgNext = str(json[@"next"]);
+        me.rgNext = RGStr(json[@"next"]);
         [me showGrid:NO];
     }];
 }
@@ -710,10 +711,10 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     CGFloat width = self.rgGrid.bounds.size.width, y = 0;
     BOOL any = NO;
     for (NSDictionary *section in self.rgSections) {
-        NSArray *items = [section[@"items"] isKindOfClass:[NSArray class]] ? section[@"items"] : @[];
+        NSArray *items = RGArr(section[@"items"]);
         if (!items.count) continue;
         any = YES;
-        NSString *title = str(section[@"title"]);
+        NSString *title = RGStr(section[@"title"]);
         if (title.length) {
             [self.rgGrid addSubview:sectionLabel(title, width, y + 2)];
             if ([section[@"edit"] boolValue]) {
@@ -764,7 +765,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     NSInteger playing = 0;
     for (UIView *v in self.rgGrid.subviews) {
         NSDictionary *item = v.tag >= 1000 ? [self itemFor:v.tag] : nil;
-        NSDictionary *media = [item[@"media"] isKindOfClass:[NSDictionary class]] ? item[@"media"] : nil;
+        NSDictionary *media = RGDict(item[@"media"]);
         if (!media) continue;
         RGLoopView *loop = (RGLoopView *)[v viewWithTag:2];
         BOOL inView = CGRectIntersectsRect(CGRectInset(v.frame, 0, 10), seen);
@@ -830,7 +831,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     }
     NSDictionary *fields;
     // (_item: how it looks while it waits to be sent, 1.3.0.)
-    if ([item[@"kind"] isEqual:@"gif"]) fields = str(item[@"inline"]).length ? @{ @"inline": item[@"inline"], @"_item": item } : @{ @"gif": item[@"file"], @"_item": item };
+    if ([item[@"kind"] isEqual:@"gif"]) fields = RGStr(item[@"inline"]).length ? @{ @"inline": item[@"inline"], @"_item": item } : @{ @"gif": item[@"file"], @"_item": item };
     else fields = @{ @"sticker": item[@"file"], @"_item": item };
     if (self.onSend) self.onSend(fields);
 }
@@ -1013,7 +1014,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 
 - (void)show {
     NSDictionary *p = self.rgPack;
-    self.rgTitle.text = str(p[@"title"]);
+    self.rgTitle.text = RGStr(p[@"title"]);
     for (UIView *v in [self.rgGrid.subviews copy]) if (v.tag >= 1000) [v removeFromSuperview];
     [self.rgItems removeAllObjects];
     CGFloat y = layItems(p[@"items"], self.rgGrid, self.rgGrid.bounds.size.width, 4, self, @selector(itemTapped:), 1000, self.rgItems);
@@ -1031,7 +1032,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     BOOL on = ![self.rgPack[@"installed"] boolValue];
     __weak RGStickerPack *weakSelf = self;
     self.rgToggle.enabled = NO;
-    [[RGAPI shared] post:@"/api/v1/stickers/pack" fields:@{ @"set": str(self.rgPack[@"id"]), @"on": on ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] post:@"/api/v1/stickers/pack" fields:@{ @"set": RGStr(self.rgPack[@"id"]), @"on": on ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
         RGStickerPack *me = weakSelf;
         me.rgToggle.enabled = YES;
         if (error) { say(error); return; }

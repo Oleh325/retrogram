@@ -3,6 +3,16 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.18.2
+
+- No visible changes: a release of inner work. The chat screen's code is
+  split into smaller files, repeated code became shared helpers, and
+  code nothing used any more is gone.
+- Automatic checks for the app's code (only APIs iOS 6 has) and its
+  translations (every text in every language, with the same blanks).
+- Editing your profile (name, bio, username, photo) now counts toward
+  the server's limit of actions a minute, like other changes.
+
 ## 1.18.1
 
 - Managing groups and channels (part 2): Invite Links (new links with a

@@ -1,4 +1,5 @@
 #import "RGLocation.h"
+#import "RGJSON.h"
 #import <MapKit/MapKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import "RGLang.h"
@@ -176,7 +177,7 @@ static const CGFloat kRowH = 60;
 
 - (void)openApple {
     NSDictionary *p = self.rgPlace;
-    RGOpenInMaps([p[@"lat"] doubleValue], [p[@"lon"] doubleValue], [p[@"title"] isKindOfClass:[NSString class]] ? p[@"title"] : @"");
+    RGOpenInMaps([p[@"lat"] doubleValue], [p[@"lon"] doubleValue], RGStr(p[@"title"]));
 }
 
 - (void)openGoogle {

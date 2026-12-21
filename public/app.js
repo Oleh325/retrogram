@@ -265,9 +265,6 @@
   if (jump) {
     jump.onclick = jumpToBack;
   }
-  if (byId('latest')) {
-    byId('latest').onclick = jumpToLatest;
-  }
 
   // ---- live updates ----
 
@@ -2131,7 +2128,7 @@
     var panelNext = '';
     var panelLoading = false;
     var panelSending = false;
-    var searchTimer = null;
+    var gifSearchTimer = null;
     var lastTab = 'recent';
     try {
       lastTab = localStorage.rgStickerTab || 'recent';
@@ -2271,8 +2268,8 @@
         }
       };
       panelSearch.addEventListener('input', function () {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(searchNow, 500);
+        clearTimeout(gifSearchTimer);
+        gifSearchTimer = setTimeout(searchNow, 500);
       }, false);
       // The keyboard is up while searching: the same layout as typing a
       // message (nothing fixed, see .typing).
@@ -2289,7 +2286,7 @@
       panelSearch.addEventListener('keydown', function (e) {
         if (e.keyCode === 13) {
           e.preventDefault(); // Search on the keyboard: don't submit the message form
-          clearTimeout(searchTimer);
+          clearTimeout(gifSearchTimer);
           searchNow();
           panelSearch.blur();
         }
@@ -3433,7 +3430,7 @@
     var holdTimer = null;
     var holdStart = null;
     var cancelNextClick = false;
-    var held = false;
+    var rowHeld = false;
 
     var listPost = function (path, fields, done) {
       var body = '_csrf=' + encodeURIComponent(csrf);
@@ -3531,7 +3528,7 @@
       setTimeout(function () { Retro.sheet(buttons); }, 0);
     };
 
-    var holdable = function (box) {
+    var rowHoldable = function (box) {
       box.addEventListener('touchstart', function (e) {
         clearTimeout(holdTimer);
         var row = e.target;
@@ -3544,10 +3541,10 @@
         }
         holdStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
 
-        held = false;
+        rowHeld = false;
         cancelNextClick = false;
         holdTimer = setTimeout(function () {
-          held = true;
+          rowHeld = true;
           cancelNextClick = true;
           if (key === 'archive') {
             sheetForArchive(row);
@@ -3565,8 +3562,8 @@
       // one iOS sends anyway, see Retro.sheet).
       box.addEventListener('touchend', function (e) {
         clearTimeout(holdTimer);
-        if (held) {
-          held = false;
+        if (rowHeld) {
+          rowHeld = false;
           e.preventDefault();
         }
       }, false);
@@ -3578,7 +3575,7 @@
         }
       }, true);
     };
-    holdable(live);
+    rowHoldable(live);
   }
 
   // Archived chats hidden (held and "Hide"): its row at the top of the

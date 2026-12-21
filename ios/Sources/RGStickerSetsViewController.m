@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGStickerSetsViewController.h"
 #import "RGStickers.h"
 #import "RGDrag.h"
@@ -6,7 +8,6 @@
 #import "RGImages.h"
 #import "RGTheme.h"
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
 
 @interface RGStickerSetsViewController ()
 @property (nonatomic, strong) NSMutableArray *rgSets;   // { id, title, count, cover }
@@ -91,10 +92,10 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 
 - (void)save {
     NSMutableArray *ids = [NSMutableArray array];
-    for (NSDictionary *s in self.rgSets) [ids addObject:str(s[@"id"])];
+    for (NSDictionary *s in self.rgSets) [ids addObject:RGStr(s[@"id"])];
     [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Couldn't move it."));
             [self load];
             return;
         }
@@ -118,10 +119,10 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     NSDictionary *s = self.rgSets[indexPath.row];
-    cell.textLabel.text = str(s[@"title"]);
+    cell.textLabel.text = RGStr(s[@"title"]);
     NSInteger n = [s[@"count"] integerValue];
     cell.detailTextLabel.text = n ? RGPlural(n, @"%ld sticker", @"%ld stickers") : @"";
-    NSString *cover = str(s[@"cover"]);
+    NSString *cover = RGStr(s[@"cover"]);
     CGSize size = CGSizeMake(40, 40);
     UIImage *pic = cover.length ? [RGImages cachedSticker:cover size:size] : nil;
     cell.imageView.image = pic ?: [RGStickerSetsViewController blank];
@@ -150,7 +151,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSString *set = str(self.rgSets[indexPath.row][@"id"]);
+    NSString *set = RGStr(self.rgSets[indexPath.row][@"id"]);
     if (set.length) [RGStickerPack showSet:set in:self.navigationController.view send:nil];
 }
 

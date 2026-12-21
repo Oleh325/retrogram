@@ -108,8 +108,7 @@ their own session.
   - **Without JavaScript:** `?before=<id>` pages (not live) and a normal form
     POST with a 303 redirect to `#bottom`.
   - **Layout:** the send bar is `position: fixed` at the bottom, with a round ↓
-    jump button (`#jump`) shown when not at the bottom. (The paused iOS 3 path
-    keeps everything in page flow, with a "Latest" header button.)
+    jump button (`#jump`) shown when not at the bottom.
   - **Limits:** message length (4096) and send rate (20/min per session) are
     checked on the server.
 - **Time zone** (1.0.2): dates and times are rendered on the server in
@@ -1114,8 +1113,8 @@ their own session.
   `/msg/:mid` has `viewers` (`can_get_viewers`), GET
   `/msg/:mid/viewers` (`getMessageViewers`) -> `RGViewersViewController`
   (Seen By). ↓ unlocks the pinned bar (`rgPinLocked`) and shows the
-  latest pin; the send button shows `[RGFormat editButtonImage]` (a
-  checkmark) while editing; in Select `openMenu:` and the waiting menu
+  latest pin; the send button shows a checkmark while editing
+  (`updateSendLook`); in Select `openMenu:` and the waiting menu
   do nothing, and a tap picks through whichever recognizer gets it
   (`selectTap`, the service-name tap, else `didSelectRow`; once,
   `rgSelectTapAt`, `selectAt:path:`). `RGMessageMenu` lays buttons two
@@ -1564,6 +1563,30 @@ their own session.
   RGInfoViewController's `RGAddCell` lays out the Add Members icon with
   the real text label (the font is nil before layout); the service
   photo is 128 pt.
+- **1.18.2 (refactoring and checks; nothing changes for users):**
+  `npm run check` (see "Checks"). server.js is split into
+  `src/routes/*.js` (registered by server.js in the old order: Express
+  matches routes in the order they were added), `src/routes/common.js`
+  and `src/api.js`; a route file reaches what another defines only
+  through common.js (the countries list is one object, `countries`, so
+  no file assigns another's `let`). telegram.js's helpers that need no
+  session went to `src/tgutil.js`. The app's chat screen is
+  `RGChatViewController.m` (UIKit's and the protocols' methods, the
+  public header's, loading and the table) plus categories, all declared
+  in `RGChatViewController+Private.h`: a new method goes in its
+  category's `@interface` there (or the class extension, for the main
+  file), and a method of an adopted protocol or of the public header
+  must stay in the main file (a category implementing one is an error).
+  `RGJSON.h` (`RGStr`, `RGStrOrNil`, `RGArr`, `RGArrOrNil`, `RGDict`)
+  replaces the written-out type checks and the six copies of `str()`;
+  `RGAlert(title, message)` the plain OK alerts. Gone: the `ios3` class
+  (every page is `ios6`), the header's `action` button and `footer`,
+  the unused magnifier icon, `isTgs`, and app methods nothing called
+  (Move Up / Down, three RGFormat pictures, `coverFor:`). Fixes the
+  checks found: profile edits (name, bio, username, photo) now count as
+  actions; two pairs of app.js variables shared a name across sections
+  (`held` / `holdable` of the chat list's hold, `searchTimer` of the
+  GIF search) and are now separate.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.
@@ -1628,8 +1651,7 @@ their own session.
   there's nothing to scroll, so iOS 6 never passes the scroll on to the
   page. The version line is the last item in its flow (`.sidebar-inner`, an
   old-syntax flexbox with `min-height: 100%`), not fixed. Settings and profile editing go
-  here in 0.6.0. There's no version footer any more (`footer` in `layout()`
-  is unused).
+  here in 0.6.0. There's no version footer any more.
 - **Sessions** (`src/sessions.js`): a random `rg_sid` cookie per visitor.
   TDLib data lives in `data/sessions/<key>/`, where key = HMAC(server secret,
   sid), so folder names can't be turned back into cookies. The secret is
@@ -2060,13 +2082,12 @@ publish the IPA (`.github/workflows/app-release.yml`).
 ## Target devices
 
 **iOS 6 (iPhone 4S, Safari 6) is the target.** Make everything work and look
-good there. iOS 3 support is paused (2026-12-01): the `ios3` class and its
-CSS/markup paths are still in the code but aren't maintained or tested, so
+good there. iOS 3 support is paused (2026-12-01) and its code is gone
+(1.18.2: the `ios3` class, its styles and its "Latest" header button), so
 don't spend effort on iOS 3 workarounds unless that decision changes.
 
-- `src/platform.js` puts a class on `<html>` from the user agent: iPhone OS
-  2–4 → `ios3`, everything else → `ios6`. `?force=ios6` (or `ios3`, `auto`)
-  overrides it with a cookie, e.g. for desktop testing.
+- `src/platform.js` puts `ios6` on every page's `<html>` (it used to pick
+  `ios3` for iPhone OS 2–4).
 - New styles can go straight under `.ios6`, or into the base styles if they
   work on Safari 6.
 
@@ -2105,7 +2126,7 @@ pages (`profile.js`). Load it before them.
   the top/bottom on touchstart) so the page doesn't scroll along.
 
 **Performance (iPhone 4S):**
-- Pages and fragments are gzipped by `send()` in `server.js`.
+- Pages and fragments are gzipped by `send()` in `src/routes/common.js`.
 - Avoid paint-heavy styles on things that repeat (bubbles, avatars, list
   rows): no blurred `box-shadow` or gradients there (bubbles use a 1 px
   bottom border). One-off bars and buttons may have them.
@@ -2171,12 +2192,21 @@ Rules for both:
 ## Layout
 
 ```
-src/server.js        Express app, routes, HTTPS + HTTP servers
+src/server.js        the middleware, then the route files in order, errors, HTTPS + HTTP servers
+src/routes/common.js the Express app, config, sessions, media and what several route files share
+                     (send(), readyClient, threadOf, the API's chat answers...)
+src/routes/*.js      the routes, by area: login, api-* (the app's /api/v1), chats, chat, settings,
+                     stickers, uploads, info, actions, polls, messages, files, emoji, location...
+                     (1.18.2: split from server.js; names these notes put "in server.js" are in
+                     one of these or src/api.js: grep for them)
+src/api.js           the JSON builders for the app (apiMessage, apiChat, apiReactions, ...)
 src/config.js        env loading/validation
 src/appAuth.js       optional APP_PASSWORD gate, cookie, lockout
 src/sessions.js      visitor sessions: cookie, per-session TDLib clients, limits, cleanup
 src/telegram.js      one tdl client: auth state machine, chat cache + version counter
-src/platform.js      user agent -> ios3/ios6
+src/tgutil.js        telegram.js's helpers that need no session: limits, list keys, status words,
+                     TDLib inputs and requests; UserError
+src/platform.js      the <html> class (always ios6)
 src/version.js       app version from package.json
 src/lang.js          the app's language for server text (X-RG-Lang): t() / tp(), tables in src/lang/<code>.json
 src/media.js         ffmpeg conversions for iOS 6 (voice, music, GIFs, videos), cache, job limit
@@ -2184,13 +2214,42 @@ src/views/*.js       HTML rendering (content.js: message labels, time.js: date l
                      media.js: video/GIF/voice/music/file blocks,
                      avatar.js: letter avatars, icons.js: inline SVG icons)
 public/app.js        polling, older messages, sending (ES5 allowed)
-public/style.css     styles; iOS 6 under .ios6 (old iOS 3 base rules still in place)
+public/style.css     styles; iOS 6 under .ios6
 scripts/make-certs.js  private CA + server cert via system openssl
+scripts/check-*.js   `npm run check`'s own checks (web, lang, server, app; see "Checks")
+eslint.config.js     ESLint: ES5 for public/, Node for src/ and scripts/
+ios/Sources/RGChatViewController.m  the chat screen; its parts in RGChatViewController+<Part>.m
+                     (categories: Sending, Attach, Menu, Select, Strip, Pins, Search, Media,
+                     Mentions, Stickers, Bubbles, Swipe), shared in RGChatViewController+Private.h
+ios/Sources/RGJSON.h, RGAlert.h  RGStr / RGArr / RGDict... (typed JSON values), RGAlert (an OK alert)
 deploy/              install.sh (Ubuntu VPS), retrogram.service (systemd, own user,
                      ports 80/443 via CAP_NET_BIND_SERVICE, writes only data/),
                      certbot-deploy-hook.sh (copies renewed certs to data/le/)
 data/                sessions/, secret.key, certs/ (gitignored)
 ```
+
+## Checks
+
+Run `npm run check` before committing; it must pass. It runs:
+- ESLint (`eslint.config.js`): `public/` is ES5 for Safari 6 (no
+  `fetch`, `Promise`, `Map`, `closest`, `includes`, `Object.assign`,
+  `classList.toggle(x, on)`...), with undefined and unused names as
+  errors; `src/` and `scripts/` are Node.
+- `scripts/check-web.js`: style.css for Safari 6 (old flexbox only,
+  `-webkit-` on transforms / transitions / animations / gradients, no
+  `object-fit` or `var()`, a `-webkit-calc()` before `calc()`), and
+  `/static/` links in views only through `asset()`.
+- `scripts/check-lang.js`: every `RGL()` / `RGPlural()` of the app and
+  `tr()` / `tp()` of the server has an entry in every language table,
+  with the same placeholders (`--unused` lists entries nothing uses).
+- `scripts/check-server.js`: telegram.js methods that call a changing
+  TDLib method count it (`countSend` / `countAction` / `countCreate`;
+  exceptions are listed with their reason in `UNCOUNTED`), and no
+  `console` line logs phones, codes, passwords, text or session ids
+  (a reviewed line says `check-server: ok`); `--raw` lists views' raw().
+- `scripts/check-app.js`: no APIs newer than iOS 6 (a denylist; the
+  build's `-Wunguarded-availability` catches the rest) and no
+  `sizeWithFont:` in RGMessageCell's measuring.
 
 ## Deploying
 

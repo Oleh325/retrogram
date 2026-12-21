@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGFolderViewController.h"
 #import "RGAPI.h"
 #import "RGFormat.h"
@@ -175,7 +177,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
         self.rgState = 1;
         self.rgChats = chats;
         if (!self.rgName.text.length && [json[@"name"] isKindOfClass:[NSString class]]) self.rgName.text = json[@"name"];
-        for (id c in [json[@"chatIds"] isKindOfClass:[NSArray class]] ? json[@"chatIds"] : @[]) {
+        for (id c in RGArr(json[@"chatIds"])) {
             if ([c isKindOfClass:[NSNumber class]]) [self.rgPicked addObject:c];
         }
         [self filter];
@@ -267,11 +269,11 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chat"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chat"];
     NSDictionary *c = self.rgShown[indexPath.row];
-    NSString *title = [c[@"title"] isKindOfClass:[NSString class]] ? c[@"title"] : @"";
+    NSString *title = RGStr(c[@"title"]);
     cell.textLabel.text = title;
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     cell.accessoryType = [self.rgPicked containsObject:c[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-    NSString *url = [c[@"photo"] isKindOfClass:[NSString class]] ? c[@"photo"] : nil;
+    NSString *url = RGStrOrNil(c[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:34];
     cell.imageView.image = pic ?: [RGFormat avatarForTitle:title colorId:[c[@"color"] isKindOfClass:[NSNumber class]] ? [c[@"color"] integerValue] : -1
         chatId:[c[@"id"] longLongValue] saved:[c[@"saved"] boolValue] side:34];
@@ -341,7 +343,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     NSString *name = [self.rgName.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *problem = !name.length ? RGL(@"Enter a folder name.") : !self.rgPicked.count ? RGL(@"Choose at least one chat.") : nil;
     if (problem) {
-        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, problem);
         return;
     }
     [self.view endEditing:YES];
@@ -352,7 +354,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     [[RGAPI shared] post:@"/api/v1/folders/save" fields:fields done:^(NSInteger status, id json, NSString *error) {
         [self busy:NO];
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:RGL(@"Not saved") message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(RGL(@"Not saved"), error);
             return;
         }
         [self.navigationController popViewControllerAnimated:YES];
@@ -366,7 +368,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     [[RGAPI shared] post:path fields:@{} done:^(NSInteger status, id json, NSString *error) {
         [self busy:NO];
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error);
             return;
         }
         [self.navigationController popViewControllerAnimated:YES];

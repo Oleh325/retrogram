@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGMediaRow.h"
 #import "RGMedia.h"
 #import "RGTheme.h"
@@ -205,7 +206,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     self.rgTitle.textColor = RGColor(0x1d2733, 0xe8eaed);
     self.rgSub.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x7b8a99, 0x8b96a2);
     NSString *kind = media[@"kind"];
-    NSString *title = [media[@"title"] isKindOfClass:[NSString class]] ? media[@"title"] : @"";
+    NSString *title = RGStr(media[@"title"]);
     if ([kind isEqual:@"voice"]) title = RGL(@"Voice message");
     else if ([kind isEqual:@"note"]) title = RGL(@"Video message");
     else if (!title.length && [kind isEqual:@"video"]) title = RGL(@"Video");
@@ -213,7 +214,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     self.rgTitle.text = title.length ? title : [kind isEqual:@"file"] ? RGL(@"File") : RGL(@"Audio");
     self.rgTitle.lineBreakMode = [kind isEqual:@"file"] ? NSLineBreakByTruncatingMiddle : NSLineBreakByTruncatingTail;
     // A voice message: its waveform instead of the title (0.8.2).
-    NSArray *wave = [media[@"waveform"] isKindOfClass:[NSArray class]] ? media[@"waveform"] : nil;
+    NSArray *wave = RGArrOrNil(media[@"waveform"]);
     BOOL voice = [kind isEqual:@"voice"];
     self.rgSeek.media = media;
     self.rgSeek.values = voice ? (wave.count ? wave : @[@4]) : nil;

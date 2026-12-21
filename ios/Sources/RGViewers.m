@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGViewers.h"
 #import "RGTheme.h"
 #import "RGAPI.h"
@@ -6,7 +7,6 @@
 #import "RGFormat.h"
 #import "RGInfoViewController.h"
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
 
 @interface RGViewersViewController ()
 @property (nonatomic, assign) long long rgChat, rgMessage;
@@ -58,7 +58,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
         NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[key] isKindOfClass:[NSArray class]] ? json[key] : nil;
         if (list) {
             me.rgViewers = [(me.rgViewers ?: @[]) arrayByAddingObjectsFromArray:list];
-            me.rgNext = [json[@"next"] isKindOfClass:[NSString class]] ? json[@"next"] : nil;
+            me.rgNext = RGStrOrNil(json[@"next"]);
         } else if (!me.rgViewers) {
             me.rgViewers = @[];
             me.rgError = error ?: (me.rgReactors ? RGL(@"Couldn't load who reacted.") : RGL(@"Couldn't load who read it."));
@@ -109,14 +109,14 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     NSDictionary *v = self.rgViewers[indexPath.row];
-    NSString *name = str(v[@"name"]);
+    NSString *name = RGStr(v[@"name"]);
     cell.textLabel.text = name;
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     NSTimeInterval date = [v[@"date"] doubleValue];
     cell.detailTextLabel.text = date > 0 ? [NSString stringWithFormat:RGL(@"%@ at %@"), [RGFormat dayLabel:date], [RGFormat timeOfDay:date]] : @"";
     cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
     cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
-    NSString *url = str(v[@"photo"]);
+    NSString *url = RGStr(v[@"photo"]);
     UIImage *pic = url.length ? [RGImages cachedCircle:url side:36] : nil;
     cell.imageView.image = pic ?: [RGFormat avatarForTitle:name colorId:(v[@"color"] ? [v[@"color"] integerValue] : -1)
         chatId:[v[@"id"] longLongValue] saved:NO side:36];
@@ -128,7 +128,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
     if (self.rgReactors) {
         // The reaction at the right: its picture (else the emoji itself).
         UIImageView *emoji = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
-        NSString *pic = str(v[@"pic"]);
+        NSString *pic = RGStr(v[@"pic"]);
         UIImage *got = pic.length ? [RGImages cachedSticker:pic size:CGSizeMake(24, 24)] : nil;
         if (got) emoji.image = got;
         else if (pic.length) {
@@ -136,7 +136,7 @@ static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""
             [RGImages sticker:pic size:CGSizeMake(24, 24) done:^(UIImage *image) { weakEmoji.image = image; }];
         } else {
             UILabel *l = [[UILabel alloc] initWithFrame:emoji.bounds];
-            l.text = str(v[@"emoji"]);
+            l.text = RGStr(v[@"emoji"]);
             l.textAlignment = NSTextAlignmentCenter;
             l.backgroundColor = [UIColor clearColor];
             l.textColor = RGColor(0x6d7884, 0x8b96a2);

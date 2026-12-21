@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 
 static NSString *const kChosenKey = @"RGLanguage";
 static NSDictionary *table;     // the current language's (nil: English)
@@ -48,7 +49,7 @@ static NSArray *codes(void) { return @[@"en", @"uk", @"pl", @"de", @"fr", @"es",
         NSString *path = [[NSBundle mainBundle] pathForResource:[@"lang-" stringByAppendingString:code] ofType:@"json"];
         NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
         id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        table = [json isKindOfClass:[NSDictionary class]] ? json : nil;
+        table = RGDict(json);
         return table;
     }
 }

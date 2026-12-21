@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGSidebar.h"
 #import "RGEmojiLabel.h"
 #import <QuartzCore/QuartzCore.h>
@@ -248,7 +250,7 @@ static const CGFloat kWidth = 260;
         self.rgUnreadPills = [NSMutableArray array];
         for (NSDictionary *e in others) {
             NSDictionary *me = e[@"me"];
-            NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
+            NSString *name = RGStr(me[@"name"]);
             UIButton *b = [self item:name y:y];
             b.tag = keys.count;
             [keys addObject:e[@"key"]];
@@ -264,7 +266,7 @@ static const CGFloat kWidth = 260;
             [content addSubview:pill];
             [self.rgUnreadPills addObject:pill];
             b.titleEdgeInsets = UIEdgeInsetsMake(0, 12, 0, -12);
-            NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
+            NSString *url = RGStrOrNil(me[@"photo"]);
             UIImage *pic = [RGImages cachedCircle:url side:30];
             [b setImage:pic ?: [RGFormat avatarForTitle:name colorId:[me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5
                 chatId:[me[@"id"] longLongValue] saved:NO side:30] forState:UIControlStateNormal];
@@ -412,7 +414,7 @@ static const CGFloat kWidth = 260;
 }
 
 - (void)showMe:(NSDictionary *)me server:(NSString *)server {
-    NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
+    NSString *name = RGStr(me[@"name"]);
     self.rgName.text = name;
     NSMutableArray *lines = [NSMutableArray array];
     if ([me[@"username"] isKindOfClass:[NSString class]] && [me[@"username"] length]) [lines addObject:[@"@" stringByAppendingString:me[@"username"]]];
@@ -425,7 +427,7 @@ static const CGFloat kWidth = 260;
     f.origin.y = CGRectGetMaxY(self.rgName.frame) + 1;
     self.rgSub.frame = f;
     NSInteger color = [me[@"color"] isKindOfClass:[NSNumber class]] ? [me[@"color"] integerValue] : 5;
-    NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
+    NSString *url = RGStrOrNil(me[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:56];
     if (pic) self.rgPhoto.image = pic;
     else if (!me) self.rgPhoto.image = RGBlankCircle(56, [RGFormat hex:0x3a4654]);   // (nothing yet: no "?")
@@ -479,7 +481,7 @@ static const CGFloat kWidth = 260;
     if (index != sheet.destructiveButtonIndex) return;
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         if (error && status != 403) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error);
             return;
         }
         [self removeFromSuperview];

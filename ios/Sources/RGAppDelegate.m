@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGAppDelegate.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import "RGGifViewer.h"
@@ -315,7 +316,7 @@ static BOOL keepOutbox;
 - (void)loggedOut:(NSDictionary *)state {
     [RGSettingsViewController setLastSettings:nil];
     if ([RGAccounts dropCurrent]) [self accountSwitched];
-    else [self showLogin:[state isKindOfClass:[NSDictionary class]] ? state : nil];
+    else [self showLogin:RGDict(state)];
 }
 
 - (void)noteState:(NSDictionary *)state {
@@ -324,7 +325,7 @@ static BOOL keepOutbox;
 
 - (void)noteState:(NSDictionary *)state tries:(int)tries {
     if (![state isKindOfClass:[NSDictionary class]] || ![state[@"state"] isEqual:@"ready"]) return;
-    NSDictionary *me = [state[@"me"] isKindOfClass:[NSDictionary class]] ? state[@"me"] : nil;
+    NSDictionary *me = RGDict(state[@"me"]);
     if (!me) {
         // (Just logged in: Telegram may not have said who we are yet.)
         if (tries > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

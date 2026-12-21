@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGAlert.h"
 #import "RGRecorder.h"
 #import <AVFoundation/AVFoundation.h>
 #import "RGTheme.h"
@@ -349,7 +350,7 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
 }
 
 - (void)failed:(NSString *)why {
-    [[[UIAlertView alloc] initWithTitle:nil message:why delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+    RGAlert(nil, why);
     self.rgCancelled = YES;
     [self stop];
 }

@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGCache.h"
 #import "RGSettingsViewController.h"
 #import "RGSaver.h"
@@ -334,9 +336,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     NSDictionary *me = [RGSettingsViewController lastSettings];
-    NSString *name = [me[@"name"] isKindOfClass:[NSString class]] ? me[@"name"] : @"";
+    NSString *name = RGStr(me[@"name"]);
     UIImageView *photo = [[UIImageView alloc] initWithFrame:CGRectMake(10, 10, 60, 60)];
-    NSString *url = [me[@"photo"] isKindOfClass:[NSString class]] ? me[@"photo"] : nil;
+    NSString *url = RGStrOrNil(me[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:60];
     photo.image = pic ?: !me ? RGBlankCircle(60, RGColor(0xd5dbe1, 0x2a323c))   // (nothing yet: no "?")
         : [RGFormat avatarForTitle:name colorId:[me[@"color"] integerValue] chatId:[me[@"id"] longLongValue] saved:NO side:60];
@@ -427,7 +429,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (alert.tag == kSaveFolderAlert) {
         NSString *typed = [alert textFieldAtIndex:0].text;
         if (![RGSaver setSaveFolder:typed])
-            [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Retrogram can't save files there.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, RGL(@"Retrogram can't save files there."));
         [self.tableView reloadData];
         return;
     }
@@ -477,7 +479,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (index != sheet.destructiveButtonIndex) return;
     [[RGAPI shared] post:@"/api/v1/logout" fields:@{} done:^(NSInteger status, id json, NSString *error) {
         if (error && status != 403) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error);
             return;
         }
         [(RGAppDelegate *)[UIApplication sharedApplication].delegate loggedOut:json];   // (1.10.0: another account, if any)

@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGPhotoViewer.h"
 #import "RGLoader.h"
 #import "RGImages.h"
@@ -60,7 +61,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
     if (!self.rgSpinner.superview) [self.superview addSubview:self.rgSpinner];
     self.rgSpinner.center = self.center;
     if (!self.rgImage.image) {
-        NSString *mini = [item[@"mini"] isKindOfClass:[NSString class]] ? item[@"mini"] : nil;
+        NSString *mini = RGStrOrNil(item[@"mini"]);
         CGSize m = [RGImages miniSize:mini];
         if (m.width > 0 && m.height > 0) {
             CGSize b = self.bounds.size;
@@ -69,7 +70,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
             if (blur) [self setPicture:blur];
         }
     }
-    NSString *src = [item[@"src"] isKindOfClass:[NSString class]] ? item[@"src"] : nil;
+    NSString *src = RGStrOrNil(item[@"src"]);
     __weak RGZoomPage *weakSelf = self;
     if (src.length && ![src isEqualToString:url] && [RGImages haveFile:src]) {
         [RGImages full:src done:^(UIImage *image) {
@@ -357,7 +358,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
     NSDictionary *item = self.rgIndex < (NSInteger)self.rgItems.count ? self.rgItems[self.rgIndex] : nil;
     NSNumber *pos = [item[@"pos"] isKindOfClass:[NSNumber class]] ? item[@"pos"] : nil;
     self.rgCounter.text = pos && self.rgTotal ? [NSString stringWithFormat:RGL(@"%@ of %ld"), pos, (long)self.rgTotal] : @"";
-    self.rgInfo.text = [item[@"info"] isKindOfClass:[NSString class]] ? item[@"info"] : @"";
+    self.rgInfo.text = RGStr(item[@"info"]);
     BOOL counter = self.rgCounter.text.length > 0, info = self.rgInfo.text.length > 0;
     self.rgTopBar.hidden = !counter && !info;
     // Only the counter: a shorter bar.

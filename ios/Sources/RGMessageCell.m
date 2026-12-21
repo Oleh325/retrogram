@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGMessageCell.h"
 #import "RGEmojiLabel.h"
 #import <CoreText/CoreText.h>
@@ -90,26 +91,26 @@ static NSString *commentsText(NSInteger n) {
 // or GIF without any preview picture too), or nil.
 static NSDictionary *rowMediaOf(NSDictionary *m) {
     if ([m[@"photo"] isKindOfClass:[NSDictionary class]]) return nil;
-    return [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    return RGDict(m[@"media"]);
 }
 static const CGFloat kMediaRowH = 44, kNoteSide = 200, kMediaRowGap = 6;
 // 1.12.0: a link preview under the text: a bar, the site / title / text
 // (and a small square at the right, or a big picture under them).
 static const CGFloat kLinkThumb = 50, kLinkGap = 6, kLinkBigMaxH = 220;
 static NSDictionary *linkOf(NSDictionary *m) {
-    NSDictionary *l = [m[@"link"] isKindOfClass:[NSDictionary class]] ? m[@"link"] : nil;
+    NSDictionary *l = RGDict(m[@"link"]);
     return [l[@"url"] length] ? l : nil;
 }
 static NSDictionary *linkPhotoOf(NSDictionary *link) {
-    NSDictionary *p = [link[@"photo"] isKindOfClass:[NSDictionary class]] ? link[@"photo"] : nil;
+    NSDictionary *p = RGDict(link[@"photo"]);
     return [p[@"src"] length] && [p[@"w"] floatValue] > 0 && [p[@"h"] floatValue] > 0 ? p : nil;
 }
 // The preview's words, laid out for `width` (kept in the row).
 static NSDictionary *linkTextLayout(NSMutableDictionary *row, NSDictionary *link, BOOL out, CGFloat width) {
     if (row[@"linkLayout"] && [row[@"linkLayoutWidth"] floatValue] == width) return row[@"linkLayout"];
-    NSString *site = [link[@"site"] isKindOfClass:[NSString class]] ? link[@"site"] : @"";
-    NSString *title = [link[@"title"] isKindOfClass:[NSString class]] ? link[@"title"] : @"";
-    NSString *text = [link[@"text"] isKindOfClass:[NSString class]] ? link[@"text"] : @"";
+    NSString *site = RGStr(link[@"site"]);
+    NSString *title = RGStr(link[@"title"]);
+    NSString *text = RGStr(link[@"text"]);
     NSMutableArray *parts = [NSMutableArray array], *spans = [NSMutableArray array];
     NSUInteger at = 0;
     UIColor *accent = out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
@@ -136,7 +137,7 @@ static NSDictionary *linkTextLayout(NSMutableDictionary *row, NSDictionary *link
 }
 // 1.12.0: a group of files: its rows, one under another (else the one).
 static NSArray *rowMediaList(NSDictionary *m) {
-    NSArray *files = [m[@"fileItems"] isKindOfClass:[NSArray class]] ? m[@"fileItems"] : nil;
+    NSArray *files = RGArrOrNil(m[@"fileItems"]);
     if (files.count > 1) return files;
     NSDictionary *one = rowMediaOf(m);
     return one ? @[one] : nil;
@@ -152,7 +153,7 @@ static const CGFloat kTimeUp = 17;
 static UIFont *pillCountFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 static UIFont *pillOtherFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:14]; }); return f; }
 static NSArray *reactionsOf(NSDictionary *m) {
-    NSArray *list = [m[@"reactions"] isKindOfClass:[NSArray class]] ? m[@"reactions"] : nil;
+    NSArray *list = RGArrOrNil(m[@"reactions"]);
     return list.count ? list : nil;
 }
 static NSString *pillCount(NSDictionary *r) {
@@ -163,7 +164,7 @@ static NSString *pillCount(NSDictionary *r) {
 // (20 pt, overlapping) instead of the count.
 static const CGFloat kFace = 20, kFaceStep = 14;
 static NSArray *pillFaces(NSDictionary *r) {
-    NSArray *who = [r[@"who"] isKindOfClass:[NSArray class]] ? r[@"who"] : nil;
+    NSArray *who = RGArrOrNil(r[@"who"]);
     return who.count ? [who subarrayWithRange:NSMakeRange(0, MIN(who.count, (NSUInteger)3))] : nil;
 }
 static CGFloat pillWidth(NSDictionary *r) {
@@ -239,7 +240,7 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
     NSString *text = self.period <= 0 ? @"\u221e" : minutes < 60 ? [NSString stringWithFormat:@"%ld", MAX(minutes, 1L)]
         : [NSString stringWithFormat:RGL(@"%ldh"), (long)ceil(self.left / 3600)];
     UIFont *font = [UIFont boldSystemFontOfSize:text.length > 2 ? 9 : 11];
-    CGSize size = [text sizeWithFont:font];
+    CGSize size = [text sizeWithFont:font];   // (main thread: drawing)
     [color set];
     [text drawAtPoint:CGPointMake(roundf(c.x - size.width / 2), roundf(c.y - size.height / 2)) withFont:font];
 }
@@ -323,7 +324,7 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
     if (have && [row[@"layoutWidth"] floatValue] == width) return have;
     NSAttributedString *rich = row[@"rich"];
     if (!rich) {
-        NSArray *entities = [m[@"entities"] isKindOfClass:[NSArray class]] ? m[@"entities"] : @[];
+        NSArray *entities = RGArr(m[@"entities"]);
         rich = [RGTextView text:text entities:entities emoji:m[@"emoji"] font:textFont() color:RGColor(0x000000, 0xe8eaed)];
         row[@"rich"] = rich;
     }
@@ -335,8 +336,8 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
 
 // A reply's quote: the wider of its two lines plus the bar, within inner.
 static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
-    NSString *name = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
-    NSString *text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
+    NSString *name = RGStr(reply[@"name"]);
+    NSString *text = RGStr(reply[@"text"]);
     CGFloat w = MAX(widthOf(name, quoteNameFont()), widthOf(text, quoteFont()));
     // (1.15.0: a photo's picture before the lines.)
     if ([reply[@"thumb"] isKindOfClass:[NSDictionary class]]) w += kQuoteThumb;
@@ -344,7 +345,7 @@ static CGFloat quoteWidth(NSDictionary *reply, CGFloat inner) {
 }
 
 static NSDictionary *replyOf(NSDictionary *m) {
-    return [m[@"reply"] isKindOfClass:[NSDictionary class]] ? m[@"reply"] : nil;
+    return RGDict(m[@"reply"]);
 }
 
 // "Forwarded from <name>" (1.6.2): the original sender's name, or nil.
@@ -770,8 +771,8 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
     // 1.10.5: a video message's transcript, in a bubble of its own under
     // the circle (on the circle's side).
-    NSString *said = [m[@"noteText"] isKindOfClass:[NSString class]] ? m[@"noteText"] : nil;
-    NSArray *tiles = [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : nil;
+    NSString *said = RGStrOrNil(m[@"noteText"]);
+    NSArray *tiles = RGArrOrNil(row[@"tiles"]);
     if (said.length && tiles.count == 1) {
         CGRect circle = [tiles[0][@"frame"] CGRectValue];
         CGFloat inner = MIN(kMaxBubble, width - circle.origin.x - kSide) - 2 * kPadX;
@@ -786,12 +787,12 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         height = y + bh + ([row[@"last"] boolValue] ? 4 : 0);
         row[@"height"] = @(height);
     }
-    NSArray *rows = [m[@"buttons"] isKindOfClass:[NSArray class]] ? m[@"buttons"] : nil;
+    NSArray *rows = RGArrOrNil(m[@"buttons"]);
     if (!rows.count) return height;
     // Where the message is across: its bubble, else its picture / sticker.
     CGRect content = CGRectNull;
     if (row[@"bubble"]) content = [row[@"bubble"] CGRectValue];
-    for (NSDictionary *t in [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[])
+    for (NSDictionary *t in RGArr(row[@"tiles"]))
         content = CGRectUnion(content, [t[@"frame"] CGRectValue]);
     if (row[@"stickerFrame"]) content = CGRectUnion(content, [row[@"stickerFrame"] CGRectValue]);
     if (CGRectIsNull(content)) content = CGRectMake(kSide, 0, 200, 0);
@@ -808,7 +809,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         for (NSUInteger c = 0; c < line.count; c++) {
             NSDictionary *b = [line[c] isKindOfClass:[NSDictionary class]] ? line[c] : @{};
             [frames addObject:@{ @"frame": [NSValue valueWithCGRect:CGRectMake(x + c * (bw + kButtonGap), y, c + 1 == line.count ? w - c * (bw + kButtonGap) : bw, kButtonH)],
-                @"row": @(r), @"col": @(c), @"text": [b[@"text"] isKindOfClass:[NSString class]] ? b[@"text"] : @"", @"kind": b[@"kind"] ?: @"other" }];
+                @"row": @(r), @"col": @(c), @"text": RGStr(b[@"text"]), @"kind": b[@"kind"] ?: @"other" }];
         }
         y += kButtonH + kButtonGap;
     }
@@ -930,7 +931,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         }
         // A poll (1.9.0): the whole bubble wide, instead of text; its footer
         // line shares the bottom with the time.
-        NSDictionary *poll = [m[@"poll"] isKindOfClass:[NSDictionary class]] ? m[@"poll"] : nil;
+        NSDictionary *poll = RGDict(m[@"poll"]);
         CGFloat pollW = maxBubble - 2 * kPadX, pollH = 0;
         if (poll) {
             pollH = [RGPollView heightFor:poll width:pollW];
@@ -1143,7 +1144,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         }
         return;
     }
-    NSString *set = [st[@"set"] isKindOfClass:[NSString class]] ? st[@"set"] : @"";
+    NSString *set = RGStr(st[@"set"]);
     if (set.length && [self.rgDelegate respondsToSelector:@selector(messageCell:openPack:)]) {
         [self.rgDelegate messageCell:self openPack:set];
         return;
@@ -1159,8 +1160,8 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
 - (void)showSticker:(NSDictionary *)st frame:(CGRect)f {
     self.rgSticker.frame = f;
     self.rgSticker.hidden = NO;
-    NSString *still = [st[@"still"] isKindOfClass:[NSString class]] ? st[@"still"] : @"";
-    NSString *anim = [st[@"anim"] isKindOfClass:[NSString class]] ? st[@"anim"] : @"";
+    NSString *still = RGStr(st[@"still"]);
+    NSString *anim = RGStr(st[@"anim"]);
     if ([self.rgStickerURL isEqualToString:still] && self.rgSticker.image) return;
     self.rgStickerURL = still;
     self.rgStickerAlt.text = @"";
@@ -1221,9 +1222,9 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     [self.rgNoteText removeFromSuperview];
     self.rgNoteText = nil;
     NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
-    NSDictionary *photo = [m[@"photo"] isKindOfClass:[NSDictionary class]] ? m[@"photo"] : nil;
-    NSDictionary *media = [photo[@"media"] isKindOfClass:[NSDictionary class]] ? photo[@"media"] : nil;
-    NSArray *tiles = [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : nil;
+    NSDictionary *photo = RGDict(m[@"photo"]);
+    NSDictionary *media = RGDict(photo[@"media"]);
+    NSArray *tiles = RGArrOrNil(row[@"tiles"]);
     if (![media[@"kind"] isEqual:@"note"] || ![media[@"transcribe"] boolValue] || tiles.count != 1) return;
     CGRect circle = [tiles[0][@"frame"] CGRectValue], around = circle;
     if (row[@"bubble"] && ![row[@"looseNote"] boolValue] && ![row[@"bare"] boolValue]) around = CGRectUnion(around, [row[@"bubble"] CGRectValue]);
@@ -1248,7 +1249,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             [[UIColor colorWithRed:0.85 green:0.22 blue:0.23 alpha:1] setFill];
             CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, 22, 22));
             UIFont *font = [UIFont boldSystemFontOfSize:15];
-            CGSize t = [@"!" sizeWithFont:font];
+            CGSize t = [@"!" sizeWithFont:font];   // (main thread: drawing)
             [[UIColor whiteColor] set];
             [@"!" drawAtPoint:CGPointMake(roundf((22 - t.width) / 2), roundf((22 - t.height) / 2)) withFont:font];
             mark = UIGraphicsGetImageFromCurrentImageContext();
@@ -1259,7 +1260,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     }
     CGRect content = CGRectNull;
     if (row[@"bubble"] && !CGRectIsEmpty([row[@"bubble"] CGRectValue])) content = [row[@"bubble"] CGRectValue];
-    for (NSDictionary *t in [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[])
+    for (NSDictionary *t in RGArr(row[@"tiles"]))
         content = CGRectUnion(content, [t[@"frame"] CGRectValue]);
     if (row[@"stickerFrame"]) content = CGRectUnion(content, [row[@"stickerFrame"] CGRectValue]);
     if (CGRectIsNull(content)) { self.rgFailed.hidden = YES; return; }
@@ -1361,8 +1362,8 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgPillBack.frame = r;
         self.rgPill.frame = CGRectInset(r, 8, 3);
         self.rgPill.text = row[@"text"];
-        NSDictionary *photo = [row[@"photo"] isKindOfClass:[NSDictionary class]] ? row[@"photo"] : nil;
-        NSString *url = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : nil;
+        NSDictionary *photo = RGDict(row[@"photo"]);
+        NSString *url = RGStrOrNil(photo[@"src"]);
         if (url.length && row[@"photoFrame"]) {
             self.rgServicePhoto.hidden = NO;
             self.rgServicePhoto.frame = [row[@"photoFrame"] CGRectValue];
@@ -1416,7 +1417,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgAvatar.frame = [row[@"avatarFrame"] CGRectValue];
         self.rgAvatar.hidden = NO;
         // Letters, then the profile photo over them once it's here.
-        NSString *url = [m[@"senderPhoto"] isKindOfClass:[NSString class]] ? m[@"senderPhoto"] : nil;
+        NSString *url = RGStrOrNil(m[@"senderPhoto"]);
         self.rgAvatarURL = url;
         UIImage *pic = [RGImages cachedCircle:url side:kAvatar];
         self.rgAvatar.image = pic ?: [RGFormat avatarForTitle:m[@"sender"] colorId:(m[@"senderColor"] ? [m[@"senderColor"] integerValue] : -1)
@@ -1449,13 +1450,13 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             : [RGFormat accentColor:[reply[@"color"] integerValue] chatId:[reply[@"senderId"] longLongValue]];
         self.rgQuoteBar.backgroundColor = accent;
         self.rgQuoteName.textColor = accent;
-        self.rgQuoteName.text = [reply[@"name"] isKindOfClass:[NSString class]] ? reply[@"name"] : @"";
-        self.rgQuoteText.text = [reply[@"text"] isKindOfClass:[NSString class]] ? reply[@"text"] : @"";
+        self.rgQuoteName.text = RGStr(reply[@"name"]);
+        self.rgQuoteText.text = RGStr(reply[@"text"]);
         self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : RGColor(0x262626, 0xaab3bc);
         BOOL twoLines = self.rgQuoteName.text.length > 0;
         self.rgQuoteName.hidden = !twoLines;
         // (1.15.0) The replied photo / video's picture.
-        NSDictionary *thumb = [reply[@"thumb"] isKindOfClass:[NSDictionary class]] ? reply[@"thumb"] : nil;
+        NSDictionary *thumb = RGDict(reply[@"thumb"]);
         CGFloat tx = thumb ? 8 + kQuoteThumb : 8;
         [self showQuoteThumb:thumb];
         self.rgQuoteName.frame = CGRectMake(tx, 0, qf.size.width - tx, 17);
@@ -1695,7 +1696,7 @@ static NSArray *idsOfMessage(NSDictionary *m) {
 #pragma mark - service lines' names (1.10.4)
 
 + (NSDictionary *)serviceLinkIn:(NSDictionary *)row at:(CGPoint)point {
-    NSArray *links = [row[@"links"] isKindOfClass:[NSArray class]] ? row[@"links"] : nil;
+    NSArray *links = RGArrOrNil(row[@"links"]);
     NSString *text = row[@"text"];
     if (!links.count || !row[@"pill"] || ![text isKindOfClass:[NSString class]]) return nil;
     CGRect pill = [row[@"pill"] CGRectValue];
@@ -1809,7 +1810,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
             count.text = pillCount(r);
             count.textColor = chosen ? [UIColor whiteColor] : out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
             x += 18 + 4;
-            NSString *url = [r[@"pic"] isKindOfClass:[NSString class]] ? r[@"pic"] : nil;
+            NSString *url = RGStrOrNil(r[@"pic"]);
             __weak UIImageView *weakIcon = icon;
             NSDictionary *mine = self.rgMessage;
             [RGImages full:url done:^(UIImage *image) {
@@ -1827,8 +1828,8 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
             if (face.hidden) continue;
             NSDictionary *f = faces[k];
             face.frame = CGRectMake(x + k * kFaceStep, (kPillH - kFace) / 2, kFace, kFace);
-            NSString *name = [f[@"name"] isKindOfClass:[NSString class]] ? f[@"name"] : @"";
-            NSString *url = [f[@"photo"] isKindOfClass:[NSString class]] ? f[@"photo"] : @"";
+            NSString *name = RGStr(f[@"name"]);
+            NSString *url = RGStr(f[@"photo"]);
             UIImage *pic = url.length ? [RGImages cachedCircle:url side:kFace] : nil;
             face.image = pic ?: [RGFormat avatarForTitle:name colorId:[f[@"color"] integerValue] chatId:[f[@"id"] longLongValue] saved:NO side:kFace];
             if (url.length && !pic) {
@@ -2064,7 +2065,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
 
 - (void)tickLive {
     NSDictionary *map = nil;
-    for (NSDictionary *t in ([self.rgRowShown[@"tiles"] isKindOfClass:[NSArray class]] ? self.rgRowShown[@"tiles"] : @[]))
+    for (NSDictionary *t in (RGArr(self.rgRowShown[@"tiles"])))
         if ([t[@"photo"][@"map"] isKindOfClass:[NSDictionary class]]) map = t[@"photo"][@"map"];
     if (!map || self.rgLiveRing.hidden) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -2110,7 +2111,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     CGSize size = CGSizeMake(30, 30);
     NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] && ![thumb[@"spoiler"] boolValue] ? thumb[@"src"] : @"";
     UIImage *pic = src.length ? [RGImages cachedPhoto:src size:size corners:corners] : nil;
-    NSString *mini = [thumb[@"mini"] isKindOfClass:[NSString class]] ? thumb[@"mini"] : @"";
+    NSString *mini = RGStr(thumb[@"mini"]);
     self.rgQuoteThumb.image = pic ?: mini.length ? [RGImages mini:mini size:size corners:corners] : nil;
     if (pic || !src.length) return;
     self.rgQuoteThumbURL = src;
@@ -2167,7 +2168,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
 }
 
 - (NSDictionary *)replyQuote {
-    NSDictionary *r = [self.rgMessage[@"reply"] isKindOfClass:[NSDictionary class]] ? self.rgMessage[@"reply"] : nil;
+    NSDictionary *r = RGDict(self.rgMessage[@"reply"]);
     if (![r[@"quoteText"] isKindOfClass:[NSString class]] || ![r[@"quoteText"] length]) return nil;
     return @{ @"text": r[@"quoteText"], @"pos": r[@"quotePos"] ?: @0 };
 }

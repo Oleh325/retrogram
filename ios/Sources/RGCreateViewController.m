@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGCreateViewController.h"
 #import "RGChatViewController.h"
 #import "RGAPI.h"
@@ -213,11 +215,11 @@ enum { kNameSection, kSecondSection, kContactsSection };
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"contact"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:self.rgAddTo ? UITableViewCellStyleSubtitle : UITableViewCellStyleDefault reuseIdentifier:@"contact"];
     NSDictionary *c = self.rgShown[indexPath.row];
-    NSString *name = [c[@"name"] isKindOfClass:[NSString class]] ? c[@"name"] : @"";
+    NSString *name = RGStr(c[@"name"]);
     cell.textLabel.text = name;
     if (self.rgAddTo) {
         // (1.10.7: "bot" / @username under the name.)
-        NSString *username = [c[@"username"] isKindOfClass:[NSString class]] ? c[@"username"] : @"";
+        NSString *username = RGStr(c[@"username"]);
         cell.detailTextLabel.text = [c[@"bot"] boolValue] ? (username.length ? [NSString stringWithFormat:@"bot · @%@", username] : @"bot")
             : (username.length ? [@"@" stringByAppendingString:username] : @"");
         cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
@@ -225,7 +227,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
     }
     cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     cell.accessoryType = [self.rgPicked containsObject:c[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-    NSString *url = [c[@"photo"] isKindOfClass:[NSString class]] ? c[@"photo"] : nil;
+    NSString *url = RGStrOrNil(c[@"photo"]);
     UIImage *pic = [RGImages cachedCircle:url side:34];
     cell.imageView.image = pic ?: [RGFormat avatarForTitle:name colorId:[c[@"color"] integerValue] chatId:[c[@"id"] longLongValue] saved:NO side:34];
     if (url.length && !pic) {
@@ -322,7 +324,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
 // 1.10.7: POST /members/add; back to the info, which reloads.
 - (void)addPicked {
     if (!self.rgPicked.count) {
-        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Pick the people to add.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, RGL(@"Pick the people to add."));
         return;
     }
     [self.view endEditing:YES];
@@ -338,7 +340,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
         self.rgCreating = NO;
         self.navigationItem.rightBarButtonItem = button;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:RGL(@"Not added") message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(RGL(@"Not added"), error ?: RGL(@"Try again."));
             return;
         }
         NSInteger failed = [json[@"failed"] integerValue], added = [json[@"added"] integerValue];

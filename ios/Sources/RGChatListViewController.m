@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGChatListViewController.h"
 #import "RGAccounts.h"
 #import "RGTheme.h"
@@ -246,11 +248,11 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSMutableDictionary *c = [chat mutableCopy];
     if (chat[@"msg"]) {
         // (A message result: its chat, in the search look.)
-        NSString *sub = [chat[@"sub"] isKindOfClass:[NSString class]] ? chat[@"sub"] : @"";
+        NSString *sub = RGStr(chat[@"sub"]);
         [c addEntriesFromDictionary:@{ @"preview": sub, @"who": @"", @"label": @0, @"date": @0, @"out": @NO, @"unread": @0,
             @"mentions": @0, @"reactions": @0, @"marked": @NO, @"pinned": @NO, @"topic": @"", @"compact": @YES }];
-        NSDictionary *emoji = [chat[@"emoji"] isKindOfClass:[NSDictionary class]] ? chat[@"emoji"] : nil;
-        c[@"emoji"] = @{ @"title": [emoji[@"title"] isKindOfClass:[NSArray class]] ? emoji[@"title"] : @[] };
+        NSDictionary *emoji = RGDict(chat[@"emoji"]);
+        c[@"emoji"] = @{ @"title": RGArr(emoji[@"title"]) };
         [c removeObjectForKey:@"thumb"];
     }
     [c removeObjectsForKeys:@[@"match", @"msg", @"icon"]];
@@ -673,7 +675,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 - (void)showList:(NSDictionary *)json {
     [self.refreshControl endRefreshing];   // (1.10.4: once the list is new)
-    NSArray *chats = [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[];
+    NSArray *chats = RGArr(json[@"chats"]);
     [self takeLists:json];
     [self swapChats:[self withArchiveRow:chats]];
     if (self.rgSlideIn && chats.count) [self slideRowsIn];   // (1.7.1: a folder swipe's rows)
@@ -982,8 +984,8 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // The answer's folders (tabs) and Archived Chats summary.
 - (void)takeLists:(NSDictionary *)json {
     if (self.rgArchiveScreen || self.rgTabOrder) return;   // (not while a tab is dragged)
-    NSArray *folders = [json[@"folders"] isKindOfClass:[NSArray class]] ? json[@"folders"] : @[];
-    self.rgArchive = [json[@"archive"] isKindOfClass:[NSDictionary class]] ? json[@"archive"] : nil;
+    NSArray *folders = RGArr(json[@"folders"]);
+    self.rgArchive = RGDict(json[@"archive"]);
     NSInteger allUnread = [json[@"allUnread"] integerValue];
     if (![folders isEqual:self.rgFolders] || allUnread != self.rgAllUnread) {
         self.rgAllUnread = allUnread;
@@ -1072,7 +1074,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (self.rgList || !self.rgArchive || [RGChatListViewController archiveHidden]) return chats;
     NSDictionary *a = self.rgArchive;
     NSDictionary *row = @{ @"id": @"archive", @"archive": @YES, @"title": RGL(@"Archived Chats"),
-        @"preview": [a[@"names"] isKindOfClass:[NSString class]] ? a[@"names"] : @"",
+        @"preview": RGStr(a[@"names"]),
         @"unread": a[@"unread"] ?: @0, @"muted": @YES, @"date": @0 };
     return [@[row] arrayByAddingObjectsFromArray:chats];
 }
@@ -1267,7 +1269,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     self.rgCount = kFirst;
     self.rgPendingList = nil;
     NSArray *kept = [RGCache list:list][@"chats"];   // (1.14.0: folders' too)
-    self.rgChats = [self withArchiveRow:[kept isKindOfClass:[NSArray class]] ? kept : @[]];
+    self.rgChats = [self withArchiveRow:RGArr(kept)];
     self.rgStatus.text = self.rgChats.count ? @"" : RGL(@"Loading chats...");
     [self.tableView reloadData];
     [self.tableView setContentOffset:CGPointMake(0, -self.tableView.contentInset.top) animated:NO];
@@ -1365,7 +1367,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (folders.count == self.rgFolders.count) self.rgFolders = folders;
     [[RGAPI shared] post:@"/api/v1/folders/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Couldn't move it."));
             self.rgVersion = nil;
             [self load:YES];
             return;
@@ -1576,7 +1578,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSString *base = [NSString stringWithFormat:@"/api/v1/chat/%@/", row[@"id"]];
     void (^post)(NSString *, NSDictionary *) = ^(NSString *what, NSDictionary *fields) {
         [[RGAPI shared] post:[base stringByAppendingString:what] fields:fields done:^(NSInteger status, id json, NSString *error) {
-            if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            if (error) RGAlert(nil, error);
             self.rgVersion = nil;
             [self load:YES];
         }];
@@ -1592,7 +1594,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 - (void)deleteHeld {
     NSDictionary *row = self.rgHeld;
     [[RGAPI shared] post:[NSString stringWithFormat:@"/api/v1/chat/%@/delete-chat", row[@"id"]] fields:@{} done:^(NSInteger status, id json, NSString *error) {
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        if (error) RGAlert(nil, error);
         self.rgVersion = nil;
         [self load:YES];
     }];
@@ -1680,7 +1682,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     if (kv.count == 2) fields[kv[0]] = kv[1];
     [[RGAPI shared] post:@"/api/v1/pins/order" fields:fields done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't move it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Couldn't move it."));
         self.rgVersion = nil;   // (the server's order, either way)
         [self load:YES];
     }];
@@ -1714,7 +1716,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/lists%@", chat[@"id"], self.rgList ? [@"?" stringByAppendingString:self.rgList] : @""];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || self.rgHeld != chat) {
-            if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            if (error) RGAlert(nil, error);
             return;
         }
         self.rgHeldLists = json;
@@ -1774,7 +1776,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/%@", self.rgHeld[@"id"], action];
     [[RGAPI shared] post:path fields:f done:^(NSInteger status, id json, NSString *error) {
         if (error) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error);
             return;
         }
         [self load:YES];
@@ -1782,14 +1784,12 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)togglePin { [self act:@"pin-chat" fields:@{ @"on": [self.rgHeldLists[@"pinned"] boolValue] ? @"0" : @"1" }]; }
-- (void)moveUp { [self act:@"pin-move" fields:@{ @"dir": @"up" }]; }
-- (void)moveDown { [self act:@"pin-move" fields:@{ @"dir": @"down" }]; }
 
 - (void)toggleRead {
     NSDictionary *chat = self.rgHeld;
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/read-state", chat[@"id"]];
     [[RGAPI shared] post:path fields:@{ @"read": [self looksUnread:chat] ? @"1" : @"0" } done:^(NSInteger status, id json, NSString *error) {
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        if (error) RGAlert(nil, error);
         self.rgVersion = nil;
         [self load:YES];
     }];
@@ -1800,14 +1800,14 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/archive", self.rgHeld[@"id"]];
     NSDictionary *fields = @{ @"on": [self.rgHeldLists[@"archived"] boolValue] ? @"0" : @"1" };
     [[RGAPI shared] post:path fields:fields done:^(NSInteger status, id json, NSString *error) {
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        if (error) RGAlert(nil, error);
         else [self load:YES];
     }];
 }
 
 // The folders, ✓ where the chat is: a tap adds or takes it out.
 - (void)folderSheet {
-    NSArray *folders = [self.rgHeldLists[@"folders"] isKindOfClass:[NSArray class]] ? self.rgHeldLists[@"folders"] : @[];
+    NSArray *folders = RGArr(self.rgHeldLists[@"folders"]);
     NSMutableArray *actions = [NSMutableArray array];
     for (NSDictionary *f in folders) {
         NSString *title = [f[@"in"] boolValue] ? [NSString stringWithFormat:@"\u2713 %@", f[@"name"]] : [f[@"name"] description];
@@ -1821,7 +1821,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/folder", self.rgHeld[@"id"]];
     NSDictionary *fields = @{ @"folder": [folder[@"id"] description], @"on": [folder[@"in"] boolValue] ? @"0" : @"1" };
     [[RGAPI shared] post:path fields:fields done:^(NSInteger status, id json, NSString *error) {
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        if (error) RGAlert(nil, error);
         else [self load:YES];
     }];
 }
@@ -1982,9 +1982,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
             self.rgSearchError = [(error ?: RGL(@"Search failed.")) stringByAppendingString:RGL(@" Tap to try again.")];
         } else {
             self.rgSearchState = 2;
-            self.rgFoundChats = [json[@"chats"] isKindOfClass:[NSArray class]] ? json[@"chats"] : @[];
-            self.rgFoundMessages = [([json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[]) mutableCopy];
-            self.rgNext = [json[@"next"] isKindOfClass:[NSString class]] ? json[@"next"] : nil;
+            self.rgFoundChats = RGArr(json[@"chats"]);
+            self.rgFoundMessages = [(RGArr(json[@"messages"])) mutableCopy];
+            self.rgNext = RGStrOrNil(json[@"next"]);
         }
         [self.rgSearch.searchResultsTableView reloadData];
     }];
@@ -2000,9 +2000,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         if (status != 200 || ![json isKindOfClass:[NSDictionary class]]) {
             self.rgNext = nil;   // (the row goes; a new search starts over)
         } else {
-            NSArray *more = [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : @[];
+            NSArray *more = RGArr(json[@"messages"]);
             [self.rgFoundMessages addObjectsFromArray:more];
-            self.rgNext = [json[@"next"] isKindOfClass:[NSString class]] ? json[@"next"] : nil;
+            self.rgNext = RGStrOrNil(json[@"next"]);
         }
         // (after this cell pass: searchMore runs from cellForRow)
         [self.rgSearch.searchResultsTableView performSelector:@selector(reloadData) withObject:nil afterDelay:0];

@@ -140,18 +140,6 @@ static long long sRepliesId = 1271266957;
     return day / 10000 == [self dayNumber:now] / 10000 ? [thisYear stringFromDate:date] : [otherYear stringFromDate:date];
 }
 
-+ (UIImage *)bubbleImageWithColor:(UIColor *)color edge:(UIColor *)edge {
-    CGFloat side = 32, r = 14;
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
-    [edge setFill];
-    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 1, side, side - 1) cornerRadius:r] fill];
-    [color setFill];
-    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side - 1) cornerRadius:r] fill];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return [image stretchableImageWithLeftCapWidth:15 topCapHeight:15];
-}
-
 // Read ticks like the website's (and Telegram's): each an "L" of 1.5 pt
 // lines, 3 x 7 inside, turned 45°; the second 4 pt right of the first.
 // 11 x 10 pt for one, 15 x 10 for two (the CSS .ticks box).
@@ -292,11 +280,6 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
     return [self roundButtonWith:@"send"];
 }
 
-// 1.10.7: while editing, a checkmark on the same button.
-+ (UIImage *)editButtonImage {
-    return [self roundButtonWith:@"check"];
-}
-
 + (UIImage *)roundButtonWith:(NSString *)icon {
     CGFloat side = 34;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
@@ -425,18 +408,6 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         CGContextFillPath(c);
     }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
-+ (UIImage *)downloadButtonImage {
-    static UIImage *image;
-    if (image) return image;
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
-    [[UIColor colorWithWhite:0 alpha:0.45] setFill];
-    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(0, 0, 40, 40));
-    [[self icon:@"download" side:22 color:[UIColor whiteColor]] drawAtPoint:CGPointMake(9, 9)];
-    image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return image;
 }

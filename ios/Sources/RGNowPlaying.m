@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGNowPlaying.h"
 #import "RGPlayer.h"
 #import "RGEmojiLabel.h"
@@ -359,7 +360,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
             return;
         }
     }
-    NSString *title = [media[@"chatTitle"] isKindOfClass:[NSString class]] ? media[@"chatTitle"] : @"";
+    NSString *title = RGStr(media[@"chatTitle"]);
     RGChatViewController *chat = [[RGChatViewController alloc] initWithChat:@{ @"id": @(chatId), @"title": title }];
     [chat openAt:msgId];
     [nav pushViewController:chat animated:YES];
@@ -372,7 +373,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
     NSString *kind = media[@"kind"];
     NSString *what = [kind isEqual:@"note"] ? RGL(@"Video message") : [kind isEqual:@"voice"] ? RGL(@"Voice message")
         : ([media[@"title"] isKindOfClass:[NSString class]] && [media[@"title"] length] ? media[@"title"] : RGL(@"Audio"));
-    NSString *who = [media[@"who"] isKindOfClass:[NSString class]] ? media[@"who"] : @"";
+    NSString *who = RGStr(media[@"who"]);
     NSMutableAttributedString *line = [[NSMutableAttributedString alloc] init];
     if (who.length) {
         [line appendAttributedString:[[NSAttributedString alloc] initWithString:[who stringByAppendingString:@"  "] attributes:@{

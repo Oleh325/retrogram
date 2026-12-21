@@ -14,8 +14,6 @@
 // resizableImageWithCapInsets: (which tiles): iOS 6 over-releases its
 // pre-tiled image cache (_UIImageViewPretiledImageCacheKey) when image
 // views are resized, which crashed the chat in 0.1.0/0.1.1.
-// A chat bubble's stretchable picture: rounded, with a 1 px darker bottom edge.
-+ (UIImage *)bubbleImageWithColor:(UIColor *)color edge:(UIColor *)edge;
 // Read ticks drawn like the website's (one or two, 11 / 15 x 10 pt).
 + (UIImage *)ticksImage:(BOOL)read color:(UIColor *)color;
 // ---- the iOS 6 look (0.2.0), from the website's CSS ----
@@ -26,13 +24,10 @@
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round;
 + (UIImage *)tailImageOut:(BOOL)out;   // 7 x 12, the website's SVG
 + (UIImage *)navBarImage;               // the glossy blue header
-+ (UIImage *)editButtonImage;           // 1.10.7: the same with a checkmark (editing)
 + (UIImage *)sendButtonImage;
 + (UIImage *)roundButtonWith:(NSString *)icon;   // the same button with another icon (1.12.0: mic, camcorder)           // round blue button with the paper plane
 // The website's icons (views/icons.js): @"send", @"mute", @"pin", @"bookmark", @"download".
 + (UIImage *)icon:(NSString *)name side:(CGFloat)side color:(UIColor *)color;
-// The photo's download button: a 40 pt dark circle with the arrow.
-+ (UIImage *)downloadButtonImage;
 + (UIImage *)videoMarkImage;      // play mark on a video tile
 // 1.16.1: Select's look, shared by the chat and the media list: drawn
 // icons (close, save, delete, reply, forward, eye, arrow), a bottom-bar

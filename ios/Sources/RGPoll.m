@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGPoll.h"
 #import <CoreText/CoreText.h>
 #import "RGTheme.h"
@@ -37,8 +39,7 @@ static CGFloat textHeight(NSString *text, BOOL bold, CGFloat size, CGFloat width
     return ceilf(got.height) + 1;
 }
 
-static NSString *str(id v) { return [v isKindOfClass:[NSString class]] ? v : @""; }
-static NSArray *optionsOf(NSDictionary *poll) { return [poll[@"options"] isKindOfClass:[NSArray class]] ? poll[@"options"] : @[]; }
+static NSArray *optionsOf(NSDictionary *poll) { return RGArr(poll[@"options"]); }
 
 static const CGFloat kFootH = 22, kFootGap = 8, kRowPad = 12;
 static const CGFloat kPct = 40;   // the percentage's column ("100%" fits: 1.9.1), then the text
@@ -49,11 +50,11 @@ static const CGFloat kPct = 40;   // the percentage's column ("100%" fits: 1.9.1
 static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) {
     CGFloat y = 0;
     void (^put)(NSDictionary *) = ^(NSDictionary *item) { [items addObject:item]; };
-    NSString *q = str(poll[@"question"]);
+    NSString *q = RGStr(poll[@"question"]);
     CGFloat h = MAX(19, textHeight(q, YES, 15, w));
     if (items) put(@{ @"kind": @"question", @"frame": [NSValue valueWithCGRect:CGRectMake(0, y, w, h)], @"text": q });
     y += h;
-    NSString *d = str(poll[@"description"]);
+    NSString *d = RGStr(poll[@"description"]);
     if (d.length) {
         h = textHeight(d, NO, 14, w);
         y += 2;
@@ -64,7 +65,7 @@ static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) 
     y += 16 + 6;
     BOOL results = [poll[@"results"] boolValue];
     for (NSDictionary *o in optionsOf(poll)) {
-        NSString *t = str(o[@"text"]);
+        NSString *t = RGStr(o[@"text"]);
         if (results) {
             if ([o[@"chosen"] boolValue] || ([poll[@"quiz"] boolValue] && [o[@"correct"] boolValue]))
                 t = [t stringByAppendingString:[poll[@"quiz"] boolValue] && [o[@"chosen"] boolValue] && ![o[@"correct"] boolValue] ? @" ✗" : @" ✓"];
@@ -81,7 +82,7 @@ static CGFloat layoutPoll(NSDictionary *poll, CGFloat w, NSMutableArray *items) 
         y += 30;
     }
     for (NSString *key in @[@"explanation", @"restriction"]) {
-        NSString *note = str(poll[key]);
+        NSString *note = RGStr(poll[key]);
         if (!note.length) continue;
         h = textHeight(note, NO, 13, w - 14) + 10;
         y += 4;
@@ -216,7 +217,7 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
 
 - (NSString *)kindText {
     NSDictionary *p = self.rgPoll;
-    NSString *kind = str(p[@"kind"]);
+    NSString *kind = RGStr(p[@"kind"]);
     long long close = [p[@"closeDate"] longLongValue];
     if (!close) return kind;
     NSDate *at = [NSDate dateWithTimeIntervalSince1970:close];
@@ -414,7 +415,7 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
     if (!self.rgOptions.count) return RGL(@"Nobody has voted yet.");
     NSDictionary *o = self.rgOptions[section];
     NSInteger n = [o[@"votes"] integerValue];
-    return [NSString stringWithFormat:@"%@ — %@%% · %@%@", str(o[@"text"]), o[@"percent"],
+    return [NSString stringWithFormat:@"%@ — %@%% · %@%@", RGStr(o[@"text"]), o[@"percent"],
         self.rgQuiz ? RGPlural(n, @"%ld answer", @"%ld answers") : RGPlural(n, @"%ld vote", @"%ld votes"),
         self.rgQuiz && [o[@"correct"] boolValue] ? @" ✓" : @""];
 }
@@ -441,10 +442,10 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
         return cell;
     }
     NSDictionary *v = list[indexPath.row];
-    cell.textLabel.text = str(v[@"name"]);
-    NSString *url = str(v[@"photo"]);
+    cell.textLabel.text = RGStr(v[@"name"]);
+    NSString *url = RGStr(v[@"photo"]);
     UIImage *pic = url.length ? [RGImages cachedCircle:url side:30] : nil;
-    cell.imageView.image = pic ?: [RGFormat avatarForTitle:str(v[@"name"]) colorId:(v[@"color"] ? [v[@"color"] integerValue] : -1)
+    cell.imageView.image = pic ?: [RGFormat avatarForTitle:RGStr(v[@"name"]) colorId:(v[@"color"] ? [v[@"color"] integerValue] : -1)
         chatId:[v[@"id"] longLongValue] saved:NO side:30];
     if (url.length && !pic) {
         __weak UITableView *weakTable = tableView;
@@ -555,7 +556,7 @@ static NSArray *durations(void) {
     NSString *problem = !q.length ? RGL(@"Type a question.") : options.count < 2 ? RGL(@"Add at least two options.") :
         ([self isQuiz] && self.rgCorrect >= (NSInteger)options.count) ? RGL(@"Choose the right answer.") : nil;
     if (problem) {
-        [[[UIAlertView alloc] initWithTitle:nil message:problem delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, problem);
         return;
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:options options:0 error:NULL];

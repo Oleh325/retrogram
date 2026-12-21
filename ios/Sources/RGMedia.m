@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGMedia.h"
 #import "RGAPI.h"
 #import "RGAccounts.h"
@@ -115,7 +117,7 @@ static id rgFirstResponder;
 }
 
 + (NSString *)keyOf:(NSDictionary *)media {
-    NSString *url = [media[@"url"] isKindOfClass:[NSString class]] ? media[@"url"] : @"";
+    NSString *url = RGStr(media[@"url"]);
     return [media[@"kind"] isEqual:@"gif"] ? [url stringByAppendingString:@"?as=video"] : url;
 }
 
@@ -177,7 +179,7 @@ static id rgFirstResponder;
 // What a folder holds, for the Clear Cache page: a ".kind" file beside
 // it (1.1.18; older ones: GIFs by their name, the rest "other").
 + (void)markKind:(NSDictionary *)media in:(NSString *)dir {
-    NSString *kind = [media[@"kind"] isKindOfClass:[NSString class]] ? media[@"kind"] : @"";
+    NSString *kind = RGStr(media[@"kind"]);
     [[kind dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[dir stringByAppendingPathComponent:@".kind"] atomically:NO];
 }
 
@@ -264,7 +266,7 @@ static id rgFirstResponder;
 
 // Caches/media/_uids/<unique id>: the name of the folder holding that file.
 + (NSString *)uidPath:(NSDictionary *)media {
-    NSString *uid = [media[@"uid"] isKindOfClass:[NSString class]] ? media[@"uid"] : nil;
+    NSString *uid = RGStrOrNil(media[@"uid"]);
     if (!uid.length) return nil;
     NSCharacterSet *bad = [[NSCharacterSet alphanumericCharacterSet] invertedSet];
     NSString *safe = [[uid componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
@@ -563,7 +565,7 @@ static id rgFirstResponder;
     [self nextDownload];
     if ([self.playWhenReady isEqualToString:job.key]) self.playWhenReady = nil;
     [self changed:job.key];
-    if (job.byHand) [[[UIAlertView alloc] initWithTitle:nil message:message delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+    if (job.byHand) RGAlert(nil, message);
 }
 
 #pragma mark - playing (voice and music: AVAudioPlayer; a video message with sound: AVPlayer)
@@ -725,7 +727,7 @@ static id rgFirstResponder;
     if (viaPlayer && ![media[@"kind"] isEqual:@"note"]) {
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
         if (![asset tracksWithMediaType:AVMediaTypeAudio].count) {
-            [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"This phone can't play it.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, RGL(@"This phone can't play it."));
             return;
         }
         AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
@@ -915,8 +917,8 @@ static id rgFirstResponder;
     BOOL music = [m[@"kind"] isEqual:@"audio"];
     NSString *song = [m[@"song"] isKindOfClass:[NSString class]] && [m[@"song"] length] ? m[@"song"] : nil;
     NSString *artist = [m[@"artist"] isKindOfClass:[NSString class]] && [m[@"artist"] length] ? m[@"artist"] : nil;
-    NSString *who = [m[@"who"] isKindOfClass:[NSString class]] ? m[@"who"] : @"";
-    NSString *chat = [m[@"chatTitle"] isKindOfClass:[NSString class]] ? m[@"chatTitle"] : @"";
+    NSString *who = RGStr(m[@"who"]);
+    NSString *chat = RGStr(m[@"chatTitle"]);
     NSString *title = music ? (song ?: ([m[@"title"] isKindOfClass:[NSString class]] ? m[@"title"] : RGL(@"Audio")))
         : [m[@"kind"] isEqual:@"note"] ? RGL(@"Video message") : RGL(@"Voice message");
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
@@ -946,10 +948,6 @@ static id rgFirstResponder;
         }];
     }
     center.nowPlayingInfo = info;
-}
-
-- (UIImage *)coverFor:(NSDictionary *)media {
-    return [media[@"cover"] isEqual:self.coverURL] ? self.coverImage : nil;
 }
 
 // The hidden responder takes the remote's buttons: always in the

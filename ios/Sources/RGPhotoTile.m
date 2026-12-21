@@ -1,4 +1,5 @@
 #import "RGPhotoTile.h"
+#import "RGJSON.h"
 #import "RGNowPlaying.h"
 #import "RGTheme.h"
 #import "RGLoader.h"
@@ -129,7 +130,7 @@ static NSMutableSet *cancelledPhotos(void) {
 }
 
 - (void)showPhoto:(NSDictionary *)photo frame:(CGRect)frame corners:(UIEdgeInsets)corners {
-    NSDictionary *media = [photo[@"media"] isKindOfClass:[NSDictionary class]] ? photo[@"media"] : nil;
+    NSDictionary *media = RGDict(photo[@"media"]);
     BOOL sameMedia = media && [[RGMedia keyOf:media] isEqualToString:[RGMedia keyOf:self.media]];
     if (!sameMedia || !CGSizeEqualToSize(frame.size, self.frame.size)) { [self stopInline]; [self soundOff]; self.rgWantPlay = NO; }
     self.media = media;
@@ -337,7 +338,7 @@ static NSMutableSet *cancelledPhotos(void) {
     NSDictionary *media = self.media;
     if (!media) {
         // (A photo waiting to be sent, 1.3.1: its upload's percentage.)
-        NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+        NSString *label = RGStr(self.photo[@"label"]);
         self.rgBadge.hidden = !label.length;
         if (label.length) [self placeBadge:label];
         return;
@@ -353,7 +354,7 @@ static NSMutableSet *cancelledPhotos(void) {
         // percentage.
         self.rgLoader.rgState = RGLoaderHidden;
         self.rgPlay.hidden = YES;
-        NSString *label = [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+        NSString *label = RGStr(self.photo[@"label"]);
         self.rgBadge.hidden = !label.length;
         if (label.length) [self placeBadge:label];
         return;
@@ -408,7 +409,7 @@ static NSMutableSet *cancelledPhotos(void) {
         }
     }
     NSString *label = loading ? [NSString stringWithFormat:@"%d%%", (int)roundf(100 * [m progressOf:media])]
-        : [self.photo[@"label"] isKindOfClass:[NSString class]] ? self.photo[@"label"] : @"";
+        : RGStr(self.photo[@"label"]);
     // (1.8.0) A video message not played yet: a dot after its length,
     // the voice message's (1.10.5: a round blue one, not a "•").
     BOOL dot = !loading && label.length && [self isNote] && [m isUnheard:media];

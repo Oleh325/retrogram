@@ -722,7 +722,6 @@ function chatPage(opts) {
     back: thread ? thread.back : { href: opts.backHref || '/chats', label: 'Chats' },
     // The title and picture open the chat's info (a topic: the group's).
     titleHref: thread && thread.root ? null : '/chat/' + chat.id + '/info',
-    action: { href: opts.isLatest ? '#bottom' : '/chat/' + chat.id + q + '#bottom', label: 'Latest', id: 'latest' },
     right: saved ? savedMessagesAvatar('small') : avatar(chat.title, chat.accent_color_id, chat.id, 'small', chatPhoto(chat)),
     scripts: scripted ? ['/static/viewer.js', '/static/app.js'] : [],
     body: html`

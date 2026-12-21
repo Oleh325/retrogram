@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGChatCell.h"
 #import "RGTheme.h"
 #import "RGFormat.h"
@@ -229,7 +230,7 @@ static NSArray *rangesFor(id given, NSString *text) {
     if (![title isKindOfClass:[NSString class]]) title = @"";
     NSInteger colorId = [chat[@"color"] isKindOfClass:[NSNumber class]] ? [chat[@"color"] integerValue] : -1;
     // Letters, then the chat's photo over them once it's here (0.3.0).
-    NSString *url = [chat[@"photo"] isKindOfClass:[NSString class]] ? chat[@"photo"] : nil;
+    NSString *url = RGStrOrNil(chat[@"photo"]);
     self.rgAvatarURL = url;
     UIImage *pic = [RGImages cachedCircle:url side:54];
     // (0.7.5: a row may bring its own picture: Archived Chats, topics.)
@@ -245,7 +246,7 @@ static NSArray *rangesFor(id given, NSString *text) {
     }
     self.rgOnlineDot.hidden = ![chat[@"online"] boolValue];
 
-    NSDictionary *emoji = [chat[@"emoji"] isKindOfClass:[NSDictionary class]] ? chat[@"emoji"] : nil;
+    NSDictionary *emoji = RGDict(chat[@"emoji"]);
     self.rgTitle.text = [RGTextView plain:title emoji:rangesFor(emoji[@"title"], title) font:@"Helvetica-Bold" size:16 color:RGColor(0x000000, 0xe8eaed) spans:nil];
     self.rgTime.text = [RGFormat listTime:[chat[@"date"] doubleValue]];
     static UIImage *one, *two;
@@ -260,9 +261,9 @@ static NSArray *rangesFor(id given, NSString *text) {
     else if ([chat[@"queued"] isEqual:@"failed"]) self.rgTicks.image = [RGChatCell failedImage];
 
     // Preview: "Draft: ..." in red, else "Who: text".
-    NSString *draft = [chat[@"draft"] isKindOfClass:[NSString class]] ? chat[@"draft"] : nil;
-    NSString *who = [chat[@"who"] isKindOfClass:[NSString class]] ? chat[@"who"] : @"";
-    NSString *text = [chat[@"preview"] isKindOfClass:[NSString class]] ? chat[@"preview"] : @"";
+    NSString *draft = RGStrOrNil(chat[@"draft"]);
+    NSString *who = RGStr(chat[@"who"]);
+    NSString *text = RGStr(chat[@"preview"]);
     // A photo or video: its 18 pt picture first (the minithumbnail, then
     // the smallest size), and the text starts after it (spaces as wide as
     // the picture: highlighted rows keep working, unlike attributed text).
@@ -278,7 +279,7 @@ static NSArray *rangesFor(id given, NSString *text) {
         self.rgThumbPlay.hidden = ![thumb[@"round"] boolValue];
         UIEdgeInsets corners = UIEdgeInsetsMake(r, r, r, r);
         CGSize size = CGSizeMake(18, 18);
-        NSString *src = [thumb[@"src"] isKindOfClass:[NSString class]] ? thumb[@"src"] : @"";
+        NSString *src = RGStr(thumb[@"src"]);
         UIImage *pic = [RGImages cachedPhoto:src size:size corners:corners];
         self.rgThumb.image = pic ?: [RGImages mini:thumb[@"mini"] size:size corners:corners];
         if (!pic && src.length) {
@@ -332,7 +333,7 @@ static NSArray *rangesFor(id given, NSString *text) {
         ranges = [[RGTextView emojiIn:line] arrayByAddingObjectsFromArray:shifted(ranges, d)];   // (1.10.4: the topic's name too)
     }
     // A search result (0.7.5): the words found in bold, like the website.
-    NSString *match = [chat[@"match"] isKindOfClass:[NSString class]] ? chat[@"match"] : nil;
+    NSString *match = RGStrOrNil(chat[@"match"]);
     if (match.length && full.length) {
         NSMutableArray *sp = [spans mutableCopy];
         NSRange r = NSMakeRange(0, full.length);

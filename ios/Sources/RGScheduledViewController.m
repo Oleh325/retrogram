@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGAlert.h"
 #import "RGScheduledViewController.h"
 #import "RGChatViewController.h"
 #import "RGMessageCell.h"
@@ -69,7 +70,7 @@ extern UIColor *RGChatBackground(void);
         if (!me) return;
         NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"messages"] isKindOfClass:[NSArray class]] ? json[@"messages"] : nil;
         if (!list) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Couldn't load them.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Couldn't load them."));
             return;
         }
         [me show:list];
@@ -171,7 +172,7 @@ extern UIColor *RGChatBackground(void);
         RGScheduledViewController *me = weakSelf;
         if (!me) return;
         me.rgBusy = NO;
-        if (error) [[[UIAlertView alloc] initWithTitle:nil message:error delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        if (error) RGAlert(nil, error);
         [me load];
     }];
 }
@@ -186,7 +187,7 @@ extern UIColor *RGChatBackground(void);
         if (!me) return;
         me.rgBusy = NO;
         if (error || ![json isKindOfClass:[NSDictionary class]]) {
-            [[[UIAlertView alloc] initWithTitle:nil message:error ?: RGL(@"Try again.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+            RGAlert(nil, error ?: RGL(@"Try again."));
         }
         [me load];
     }];

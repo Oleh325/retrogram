@@ -8,7 +8,8 @@ include $(THEOS)/makefiles/common.mk
 APPLICATION_NAME = Retrogram
 Retrogram_FILES = $(wildcard Sources/*.m)
 Retrogram_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreText AVFoundation CoreMedia MediaPlayer AssetsLibrary ImageIO SystemConfiguration MapKit CoreLocation
-Retrogram_CFLAGS = -fobjc-arc -ISources
+# 1.18.2: anything newer than iOS 6 without a check fails the build.
+Retrogram_CFLAGS = -fobjc-arc -ISources -Wunguarded-availability
 
 include $(THEOS_MAKE_PATH)/application.mk
 

@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGForwardViewController.h"
 #import "RGTheme.h"
 #import "RGChatCell.h"
@@ -69,7 +70,7 @@
             return;
         }
         me.rgLists[@0] = chats;
-        NSArray *folders = [json[@"folders"] isKindOfClass:[NSArray class]] ? json[@"folders"] : @[];
+        NSArray *folders = RGArr(json[@"folders"]);
         if (folders.count) { me.rgFolders = folders; [me buildTabs]; }
         if (me.rgFolder) return;
         me.rgAll = chats;
@@ -135,7 +136,7 @@
     UIColor *blue = RGColor(0x2481cc, 0x6fb0f0);
     for (NSDictionary *f in all) {
         BOOL on = [f[@"id"] longLongValue] == self.rgFolder;
-        NSString *name = [f[@"name"] isKindOfClass:[NSString class]] ? f[@"name"] : @"";
+        NSString *name = RGStr(f[@"name"]);
         UIFont *font = on ? [UIFont boldSystemFontOfSize:14] : [UIFont systemFontOfSize:14];
         CGFloat tw = ceilf([name sizeWithFont:font].width) + 24;
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -197,7 +198,7 @@
     NSMutableArray *found = [NSMutableArray array];
     NSStringCompareOptions opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
     for (NSDictionary *c in self.rgAll ?: @[]) {
-        NSString *title = [c[@"title"] isKindOfClass:[NSString class]] ? c[@"title"] : @"";
+        NSString *title = RGStr(c[@"title"]);
         BOOL match = NO;
         for (NSString *word in [title componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
             if (word.length >= q.length && [word compare:q options:opts range:NSMakeRange(0, q.length)] == NSOrderedSame) { match = YES; break; }

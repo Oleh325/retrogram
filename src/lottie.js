@@ -93,17 +93,4 @@ async function frames(file, side, fps, seconds) {
   return { frames: await drawFrames(file, side, fps, seconds, false), fps: fps };
 }
 
-// Is it a .tgs file (gzip)?
-function isTgs(file) {
-  try {
-    const fd = fs.openSync(file, 'r');
-    const head = Buffer.alloc(2);
-    fs.readSync(fd, head, 0, 2, 0);
-    fs.closeSync(fd);
-    return head[0] === 0x1f && head[1] === 0x8b;
-  } catch (err) {
-    return false;
-  }
-}
-
-module.exports = { stillPng, frames, isTgs };
+module.exports = { stillPng, frames };

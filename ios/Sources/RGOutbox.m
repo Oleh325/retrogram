@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGOutbox.h"
 #import "RGAPI.h"
 #import "RGAccounts.h"
@@ -150,7 +151,7 @@ static NSString * const kQueueFile = @"queue.json";
     }
     if ([list isKindOfClass:[NSArray class]]) for (NSMutableDictionary *item in list) {
         if (![item isKindOfClass:[NSMutableDictionary class]] || ![item[@"uid"] isKindOfClass:[NSString class]]) continue;
-        NSArray *had = [item[@"attachments"] isKindOfClass:[NSArray class]] ? item[@"attachments"] : @[];
+        NSArray *had = RGArr(item[@"attachments"]);
         NSMutableArray *as = [NSMutableArray array];
         for (NSMutableDictionary *a in had) {
             if (![a isKindOfClass:[NSMutableDictionary class]] || ![a[@"file"] isKindOfClass:[NSString class]]) continue;
@@ -223,8 +224,8 @@ static NSString *durationText(long d) {
     for (NSDictionary *item in self.items) {
         if ([item[@"chat"] longLongValue] != chat || ![item[@"thread"] isEqualToString:thread ?: @""]) continue;
         NSDictionary *f = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"] : @{};
-        NSString *text = [f[@"text"] isKindOfClass:[NSString class]] ? f[@"text"] : @"";
-        NSArray *format = [item[@"entities"] isKindOfClass:[NSArray class]] ? item[@"entities"] : nil;   // (1.6.0)
+        NSString *text = RGStr(f[@"text"]);
+        NSArray *format = RGArrOrNil(item[@"entities"]);   // (1.6.0)
         NSMutableDictionary *base = [@{ @"id": @0, @"uid": item[@"uid"], @"date": item[@"date"] ?: @0, @"out": @YES,
             @"sender": @"", @"text": @"", @"service": [NSNull null], @"edited": @NO, @"read": @NO,
             @"state": item[@"failed"] ? @"failed" : @"sending" } mutableCopy];
@@ -242,7 +243,7 @@ static NSString *durationText(long d) {
                 if ([a[@"record"] isEqual:@"voice"]) {
                     // (1.12.0) A recorded voice message: its row.
                     m[@"media"] = @{ @"kind": @"voice", @"duration": a[@"duration"] ?: @0, @"src": @"", @"label": label,
-                        @"waveform": [a[@"waveform"] isKindOfClass:[NSArray class]] ? a[@"waveform"] : @[] };
+                        @"waveform": RGArr(a[@"waveform"]) };
                     [out addObject:m];
                     continue;
                 }
@@ -291,7 +292,7 @@ static NSString *durationText(long d) {
             }
             continue;
         }
-        NSDictionary *show = [item[@"show"] isKindOfClass:[NSDictionary class]] ? item[@"show"] : nil;
+        NSDictionary *show = RGDict(item[@"show"]);
         if (show[@"sticker"]) base[@"sticker"] = show[@"sticker"];
         else if (show[@"photo"]) base[@"photo"] = show[@"photo"];
         else {
@@ -307,7 +308,7 @@ static NSString *durationText(long d) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     for (NSDictionary *item in self.items) {
         NSDictionary *f = [item[@"fields"] isKindOfClass:[NSDictionary class]] ? item[@"fields"] : @{};
-        NSString *text = [f[@"text"] isKindOfClass:[NSString class]] ? f[@"text"] : @"";
+        NSString *text = RGStr(f[@"text"]);
         NSArray *as = item[@"attachments"];
         if (as.count && !text.length) {
             BOOL video = [[as[0] objectForKey:@"kind"] isEqual:@"video"];
@@ -357,7 +358,7 @@ static NSString *durationText(long d) {
         if (video && [f[@"file"] isKindOfClass:[NSString class]] && [photo[@"media"] isKindOfClass:[NSDictionary class]])
             [[RGMedia shared] useLocal:f[@"file"] for:photo[@"media"]];
         // Done once the links are the lasting ones (?u=: copied to disk).
-        NSString *src = [photo[@"src"] isKindOfClass:[NSString class]] ? photo[@"src"] : @"";
+        NSString *src = RGStr(photo[@"src"]);
         NSRange u = [src rangeOfString:@"?u="];
         if (u.location == NSNotFound || NSMaxRange(u) >= src.length) continue;
         [self.sentFiles removeObject:f];
@@ -633,7 +634,7 @@ static BOOL retryable(NSInteger status) {
     [self.items removeObject:item];
     // The files stay until a chat shows the sent messages (useSentFiles:),
     // by the ids the server says it sent (1.3.1), or Clear Cache.
-    NSArray *ids = [answer[@"sent"] isKindOfClass:[NSArray class]] ? answer[@"sent"] : @[];
+    NSArray *ids = RGArr(answer[@"sent"]);
     NSArray *as = item[@"attachments"];
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     for (NSUInteger i = 0; i < as.count; i++) {
@@ -751,7 +752,7 @@ static void reachChanged(SCNetworkReachabilityRef target, SCNetworkReachabilityF
     // (1.11.0: a file sent as it is: as_file and its own name.)
     BOOL asFile = [a[@"asFile"] boolValue];
     // (1.12.0: a recording: record=voice|note.)
-    NSString *record = [a[@"record"] isKindOfClass:[NSString class]] ? a[@"record"] : nil;
+    NSString *record = RGStrOrNil(a[@"record"]);
     NSString *type = record ? ([record isEqual:@"voice"] ? @"audio/mp4" : @"video/quicktime")
         : asFile ? @"application/octet-stream" : video ? @"video/mp4" : @"image/jpeg";
     NSDictionary *fields = record ? ([a[@"zoom"] isKindOfClass:[NSString class]] ? @{ @"record": record, @"zoom": a[@"zoom"] } : @{ @"record": record })

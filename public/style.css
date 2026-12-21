@@ -100,11 +100,6 @@ a {
   background: #2a5788;
 }
 
-/* iOS 3 only (paused): text "Latest" button */
-#header .action {
-  display: none;
-}
-
 #header .header-right {
   position: absolute;
   right: 8px;
@@ -220,13 +215,6 @@ input[type="password"] {
 
 .actions form {
   margin: 0 0 10px;
-}
-
-#footer {
-  padding: 0 10px 20px;
-  color: #8e8e93;
-  font-size: 12px;
-  text-align: center;
 }
 
 /* ---- Avatars (initials on Telegram's 7 accent colors) ---- */

@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGTopicsViewController.h"
 #import "RGAccounts.h"
 #import "RGChatViewController.h"
@@ -56,7 +57,7 @@ static BOOL forumsAsking;
     if (![self mayPreload:chatId]) return;
     if (!topicsTried) topicsTried = [NSMutableDictionary dictionary];
     NSMutableArray *unread = [NSMutableArray array], *rest = [NSMutableArray array];
-    for (NSDictionary *t in [json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]) {
+    for (NSDictionary *t in RGArr(json[@"topics"])) {
         if (![t isKindOfClass:[NSDictionary class]]) continue;
         long long tid = [t[@"id"] longLongValue], last = [t[@"lastId"] longLongValue];
         NSString *thread = [NSString stringWithFormat:@"topic=%lld", tid];
@@ -137,7 +138,7 @@ static BOOL forumsAsking;
     // (1.10.5) Hidden topics (a hidden General) go on top once the list
     // was pulled down, like Telegram's.
     NSArray *hidden = self.rgShowHidden && [json[@"hidden"] isKindOfClass:[NSArray class]] ? json[@"hidden"] : @[];
-    for (NSDictionary *t in [hidden arrayByAddingObjectsFromArray:[json[@"topics"] isKindOfClass:[NSArray class]] ? json[@"topics"] : @[]]) {
+    for (NSDictionary *t in [hidden arrayByAddingObjectsFromArray:RGArr(json[@"topics"])]) {
         if ([t isKindOfClass:[NSDictionary class]]) [rows addObject:[self rowFor:t]];
     }
     self.rgTopics = rows;
@@ -274,7 +275,7 @@ static BOOL forumsAsking;
 
 // A topic as a chat row: its name (a lock when closed) and last message.
 - (NSDictionary *)rowFor:(NSDictionary *)t {
-    NSString *name = [t[@"name"] isKindOfClass:[NSString class]] ? t[@"name"] : @"";
+    NSString *name = RGStr(t[@"name"]);
     long long tid = [t[@"id"] longLongValue];
     // No picture, like Telegram's topic rows (their custom emoji come later).
     NSMutableDictionary *row = [t mutableCopy];
@@ -303,7 +304,7 @@ static BOOL forumsAsking;
     NSDictionary *t = [self shownAt:indexPath.row];
     // The group's row (its picture in the header), titled by the topic.
     NSMutableDictionary *chat = [self.rgChat mutableCopy];
-    chat[@"title"] = [t[@"name"] isKindOfClass:[NSString class]] ? t[@"name"] : @"";
+    chat[@"title"] = RGStr(t[@"name"]);
     [chat removeObjectForKey:@"block"];   // (the topic's own comes with its answer)
     RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:chat thread:[NSString stringWithFormat:@"topic=%@", t[@"topic"]]
                                                                  lastRead:[t[@"lastRead"] longLongValue]];

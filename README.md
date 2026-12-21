@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.18.1**
+**Current version: 1.18.2**
 
 ## Features
 
@@ -377,6 +377,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 
 | Version | Changes |
 |---|---|
+| 1.18.2 | Refactoring and checks: `npm run check` (ES5 and Safari 6 rules for the website, language tables, iOS 6 APIs in the app, the server's limits and logging); the server's routes and the app's chat screen split into smaller files; shared helpers instead of copies; the leftover iOS 3 code and unused code removed; profile edits now count toward the per-minute action limit |
 | 1.18.1 | App: managing groups and channels, part 2 (invite links with limits, expiry and approval, who joined by each; recent actions; restricting one member; transferring ownership; discussion groups; converting to a supergroup); a supergroup shows its old basic group's messages (with replies and reactions); admin titles as colored pills on bubbles; restricted members don't get options they can't use; a bigger group photo circle; Add Members has its words; titles in member lists |
 | 1.18.0 | App: managing groups and channels, part 1 (picture, name, description, public or invite link, permissions and slow mode, admins and their rights (also viewing them; custom titles, shown in chats), removing members, removed users, join requests, history for new members, topics, signatures, saving content, reactions (all, none or chosen), auto-delete, deleting); new group photos under their service lines; the chat header's status line uses all the room |
 | 1.17.0 | The Replies chat: "View in chat" under each reply opens the comments at it; reactions go to the comment itself; Mute / Unmute instead of the message box; no "bot" in the header; its picture is a reply arrow on blue, like Telegram's; Saved Messages' bookmark is wider |
@@ -486,18 +487,23 @@ bugfixes and improvements. The version is shown in the menu (☰).
 ## Project layout
 
 ```
-src/server.js         Express app, routes, HTTPS + HTTP servers
+src/server.js         middleware, error pages, HTTPS + HTTP servers
+src/routes/           the routes by area (common.js: what they share)
+src/api.js            the app's JSON
 src/sessions.js       visitor sessions, per-session TDLib clients, limits, cleanup
 src/telegram.js       one TDLib client: login state machine, chat cache
+src/tgutil.js         its helpers that need no session
 src/appAuth.js        optional instance password
 src/views/            server-rendered HTML (chat list, chat page, media, login, avatars, icons)
 src/media.js          ffmpeg conversions for iOS 6 (voice, GIFs, videos)
 public/app.js         polling, older messages and sending, for the chat list and the open chat
 public/style.css      styles (iOS 6 under .ios6)
 scripts/make-certs.js private CA fallback
+scripts/check-*.js    the checks `npm run check` runs (with ESLint)
 deploy/               VPS install script, systemd service, certbot hook
 TESTING.md            the release checklist for the iPhone 4S
 ```
 
 Rules for contributors (iOS 6 target, ES5, security) are in
-[CLAUDE.md](CLAUDE.md).
+[CLAUDE.md](CLAUDE.md). Run `npm run check` before committing (after
+`npm install`, which brings ESLint).

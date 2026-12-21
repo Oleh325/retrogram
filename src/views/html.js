@@ -53,11 +53,10 @@ function csrfField(token) {
 }
 
 // opts: { title, platform, body, scripts?: [paths], back?: { href, label },
-//         action?: { href, label, id } (header text button on the right, iOS 3 only),
 //         right?: raw markup for the right of the header (e.g. an avatar),
 //         left?: raw markup for the left of the header (instead of back),
 //         after?: raw markup after the content (e.g. the sidebar),
-//         subtitle?: second line under the title (chat status), bodyClass?: string, footer?: bool,
+//         subtitle?: second line under the title (chat status), bodyClass?: string,
 //         titleHref?: the title (and the right-hand picture) link here (chat info) }
 // Tells the server the phone's time zone (views/time.js, 1.0.2): its UTC
 // offset (minutes east) at the start of 2013 (Telegram began in August
@@ -93,12 +92,11 @@ function layout(opts) {
 ${raw(TZ_SCRIPT)}
 </head>
 <body class="${opts.bodyClass || ''}" ontouchstart="">
-<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}${opts.left || ''}${opts.subtitle !== undefined ? html`<h1 class="with-sub${opts.subtitle ? '' : ' no-sub'}">${opts.titleHref ? html`<a href="${opts.titleHref}" class="h-link">` : ''}<span class="h-title">${opts.title}</span><span class="h-sub" id="chat-status">${opts.subtitle}</span>${opts.titleHref ? html`</a>` : ''}</h1>` : html`<h1>${opts.title}</h1>`}${opts.action ? html`<a href="${opts.action.href}" class="action" id="${opts.action.id || ''}">${opts.action.label}</a>` : ''}${opts.right ? html`<span class="header-right">${opts.titleHref ? html`<a href="${opts.titleHref}">${opts.right}</a>` : opts.right}</span>` : ''}</div>
+<div id="header">${opts.back ? html`<a href="${opts.back.href}" class="back"><span>${opts.back.label}</span></a>` : ''}${opts.left || ''}${opts.subtitle !== undefined ? html`<h1 class="with-sub${opts.subtitle ? '' : ' no-sub'}">${opts.titleHref ? html`<a href="${opts.titleHref}" class="h-link">` : ''}<span class="h-title">${opts.title}</span><span class="h-sub" id="chat-status">${opts.subtitle}</span>${opts.titleHref ? html`</a>` : ''}</h1>` : html`<h1>${opts.title}</h1>`}${opts.right ? html`<span class="header-right">${opts.titleHref ? html`<a href="${opts.titleHref}">${opts.right}</a>` : opts.right}</span>` : ''}</div>
 <div id="content">
 ${opts.body}
 </div>
 ${opts.after || ''}
-${opts.footer ? html`<div id="footer">Retrogram ${VERSION}</div>` : ''}
 ${scripts}
 </body>
 </html>

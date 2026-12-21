@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import "RGAlert.h"
+#import "RGJSON.h"
 #import "RGSaver.h"
 #import "RGImages.h"
 #import "RGMedia.h"
@@ -29,11 +31,11 @@ static NSString *const kAlbumName = @"Telegram";
     NSArray *photos = [m[@"albumItems"] isKindOfClass:[NSArray class]] && [m[@"albumItems"] count] ? m[@"albumItems"]
         : [m[@"photo"] isKindOfClass:[NSDictionary class]] ? @[m[@"photo"]] : @[];
     for (NSDictionary *p in photos) {
-        NSDictionary *media = [p[@"media"] isKindOfClass:[NSDictionary class]] ? p[@"media"] : nil;
+        NSDictionary *media = RGDict(p[@"media"]);
         if (media) [items addObject:@{ @"media": media }];
         else if (![p[@"video"] boolValue] && [p[@"full"] length]) [items addObject:@{ @"full": p[@"full"] }];
     }
-    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSDictionary *media = RGDict(m[@"media"]);
     NSString *kind = media[@"kind"];
     if (!photos.count && ([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) [items addObject:@{ @"media": media }];
     return items;
@@ -42,7 +44,7 @@ static NSString *const kAlbumName = @"Telegram";
 + (NSArray *)itemsWithFilesOf:(NSDictionary *)m {
     NSArray *items = [self itemsOf:m];
     if (items.count) return items;
-    NSDictionary *media = [m[@"media"] isKindOfClass:[NSDictionary class]] ? m[@"media"] : nil;
+    NSDictionary *media = RGDict(m[@"media"]);
     NSString *kind = media[@"kind"];
     if ([kind isEqual:@"voice"] || [kind isEqual:@"audio"] || [kind isEqual:@"file"]) {
         NSMutableDictionary *item = [@{ @"file": media } mutableCopy];
@@ -94,7 +96,7 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
 + (void)save:(NSArray *)items {
     RGSaver *s = [self shared];
     if (s.rgQueue.count) {
-        [[[UIAlertView alloc] initWithTitle:nil message:RGL(@"Still saving the last ones.") delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, RGL(@"Still saving the last ones."));
         return;
     }
     s.rgQueue = [items mutableCopy];
@@ -120,7 +122,7 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
         NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:RGL(@"Saved to %@."), where] : [NSString stringWithFormat:RGL(@"All %ld saved to %@."), (long)n, where])
             : !n ? RGL(@"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.")
             : [NSString stringWithFormat:RGL(@"%ld saved, %ld couldn't be."), (long)n, (long)failed];
-        [[[UIAlertView alloc] initWithTitle:nil message:text delegate:nil cancelButtonTitle:RGL(@"OK") otherButtonTitles:nil] show];
+        RGAlert(nil, text);
         return;
     }
     NSDictionary *item = self.rgQueue[0];

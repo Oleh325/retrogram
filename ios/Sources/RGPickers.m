@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGJSON.h"
 #import "RGPickers.h"
 #import "RGImages.h"
 #import "RGTheme.h"
@@ -174,8 +175,8 @@ static UIButton *reactionButton(NSDictionary *r, CGRect frame, BOOL chosen, id t
     pic.contentMode = UIViewContentModeScaleAspectFit;
     pic.userInteractionEnabled = NO;
     [b addSubview:pic];
-    NSString *url = [r[@"pic"] isKindOfClass:[NSString class]] ? r[@"pic"] : nil;
-    NSString *emoji = [r[@"emoji"] isKindOfClass:[NSString class]] ? r[@"emoji"] : @"";
+    NSString *url = RGStrOrNil(r[@"pic"]);
+    NSString *emoji = RGStr(r[@"emoji"]);
     __weak UIImageView *weakPic = pic;
     __weak UIButton *weakButton = b;
     [RGImages full:url done:^(UIImage *image) {
