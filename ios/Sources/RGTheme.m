@@ -16,6 +16,14 @@ static void load(void) {
     loaded = YES;
 }
 
+// 1.19.1: the app color, kept in a static (read off the main thread too).
+static NSInteger appColorIndex = -1;
+// [name, hue (degrees; -1 = gray), sample]
+static const struct { const char *name; float hue; unsigned sample; } kAppColors[] = {
+    { "Blue", 210, 0x3a84cf }, { "Cyan", 188, 0x2fa3b5 }, { "Green", 138, 0x3fa55a }, { "Purple", 265, 0x8a63d2 },
+    { "Pink", 330, 0xd25b9b }, { "Red", 356, 0xd2504f }, { "Orange", 26, 0xe0813a }, { "Graphite", -1, 0x6e7a86 } };
+static const NSInteger kAppColorCount = sizeof(kAppColors) / sizeof(kAppColors[0]);
+
 @implementation RGTheme
 
 + (BOOL)dark { load(); return dark; }
@@ -148,11 +156,57 @@ static void load(void) {
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
+
++ (NSInteger)appColor {
+    if (appColorIndex < 0) {
+        NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:@"RGAppColor"];
+        appColorIndex = i >= 0 && i < kAppColorCount ? i : 0;
+    }
+    return appColorIndex;
+}
+
++ (void)setAppColor:(NSInteger)index {
+    appColorIndex = index >= 0 && index < kAppColorCount ? index : 0;
+    [[NSUserDefaults standardUserDefaults] setInteger:appColorIndex forKey:@"RGAppColor"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (NSArray *)appColors {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSInteger i = 0; i < kAppColorCount; i++) [out addObject:@[@(kAppColors[i].name), @(kAppColors[i].sample)]];
+    return out;
+}
+
 @end
+
+
+unsigned RGTinted(unsigned rgb) {
+    NSInteger i = [RGTheme appColor];
+    if (i == 0) return rgb;
+    float r = ((rgb >> 16) & 255) / 255.0f, g = ((rgb >> 8) & 255) / 255.0f, b = (rgb & 255) / 255.0f;
+    float mx = MAX(r, MAX(g, b)), mn = MIN(r, MIN(g, b)), d = mx - mn;
+    // (In the dark theme its blue-grays too, the bars, rows and
+    // backgrounds, so the whole theme takes the color; gray text stays.)
+    BOOL dark = [RGTheme dark];
+    if (mx < (dark ? 0.04f : 0.2f) || d / mx < (dark ? 0.15f : 0.45f)) return rgb;
+    float h = mx == r ? fmodf((g - b) / d, 6) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+    if (h < (dark ? 185 : 192) || h > (dark ? 235 : 230)) return rgb;   // (only the app's blues)
+    float s = d / mx, v = mx;
+    if (kAppColors[i].hue < 0) s *= 0.18f;
+    else h = fmodf(h - 210 + kAppColors[i].hue + 360, 360);
+    // HSV back to RGB
+    float c = v * s, x = c * (1 - fabsf(fmodf(h / 60, 2) - 1)), m = v - c, rr = 0, gg = 0, bb = 0;
+    if (h < 60) { rr = c; gg = x; } else if (h < 120) { rr = x; gg = c; } else if (h < 180) { gg = c; bb = x; }
+    else if (h < 240) { gg = x; bb = c; } else if (h < 300) { rr = x; bb = c; } else { rr = c; bb = x; }
+    unsigned R = (unsigned)lroundf((rr + m) * 255), G = (unsigned)lroundf((gg + m) * 255), B = (unsigned)lroundf((bb + m) * 255);
+    return (MIN(R, 255u) << 16) | (MIN(G, 255u) << 8) | MIN(B, 255u);
+}
 
 UIColor *RGColor(unsigned light, unsigned darkColor) {
     static NSMutableDictionary *colors;
-    unsigned c = [RGTheme dark] ? darkColor : light;
+    unsigned c = RGTinted([RGTheme dark] ? darkColor : light);
     @synchronized ([RGTheme class]) {
         if (!colors) colors = [NSMutableDictionary dictionary];
         UIColor *have = colors[@(c)];

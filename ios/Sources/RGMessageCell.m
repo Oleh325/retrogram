@@ -210,6 +210,7 @@ static NSArray *offsetFrames(NSArray *frames, CGFloat dx, CGFloat dy) {
 static UIFont *dayFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 
 static UIColor *rgb(unsigned c) {
+    c = RGTinted(c);
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
 }
 
@@ -1603,7 +1604,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
 + (UIImage *)checkImage:(BOOL)on small:(BOOL)small {
     static NSMutableDictionary *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d", on, small, [RGTheme dark]];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d", on, small, (int)RGThemeIndex];
     if (cache[key]) return cache[key];
     CGFloat side = small ? 20 : 22;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);

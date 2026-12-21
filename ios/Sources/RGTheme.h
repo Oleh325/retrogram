@@ -29,6 +29,12 @@
 + (void)setSnowOn:(BOOL)on;
 + (BOOL)snowNow;          // the setting, and it's the season
 + (BOOL)snowSeason;
+// 1.19.1: the app's color (Settings > Appearance > App Color): 0 is
+// Telegram's blue, others turn the app's blues (bars, buttons, badges,
+// links) to another hue (RGTinted). The caller restyles.
++ (NSInteger)appColor;
++ (void)setAppColor:(NSInteger)index;
++ (NSArray *)appColors;   // [[name, 0xRRGGBB sample]] for the picker
 // Swiping in the chat list (1.7.1): @"folders" (the default: left / right
 // go to the next / previous folder), or swiping a chat to the left does
 // @"pin", @"read", @"archive", @"mute" or @"delete".
@@ -46,8 +52,13 @@
 // back for the same color, so "set only when it changes" checks work, and
 // it's safe off the main thread (rows are measured in the background).
 UIColor *RGColor(unsigned light, unsigned dark);
-// Index for static caches of drawn pictures: one per theme.
-#define RGThemeIndex ([RGTheme dark] ? 1 : 0)
+// Index for static caches of drawn pictures: one per theme and app color
+// (arrays of RGThemeSlots).
+#define RGThemeSlots 32
+#define RGThemeIndex (([RGTheme dark] ? 1 : 0) + 2 * (int)[RGTheme appColor])
+// A color of the app's blue family turned to the app color (1.19.1);
+// anything else (grays, Telegram's sender colors) as it is.
+unsigned RGTinted(unsigned rgb);
 
 // Grouped tables (Settings, Edit profile, new group / channel): iOS 6's
 // own look in the light theme, the website's dark groups in the dark one.

@@ -189,7 +189,7 @@ static UIButton *reactionButton(NSDictionary *r, CGRect frame, BOOL chosen, id t
 
 // ">" for the reactions row: opens all of them.
 static UIImage *moreArrow(void) {
-    static UIImage *madeFor[2];
+    static UIImage *madeFor[RGThemeSlots];
     UIImage *made = madeFor[RGThemeIndex];
     if (made) return made;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(10, 16), NO, 0);

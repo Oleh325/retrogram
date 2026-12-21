@@ -218,10 +218,13 @@ function apiReactions(m, tg, chat) {
   // (1.14.1: never in channels, which don't say who reacted: ours alone
   // showed there.)
   const faces = !!tg && !isChannelChat(chat) && (total < 4 || (chat && chat.type && chat.type._ === 'chatTypePrivate'));
+  // (1.19.1: asked for when Telegram hasn't listed them yet)
+  const asked = faces && chat && tg.reactorsOf ? tg.reactorsOf(chat.id, m) : null;
   return list.map(function (r) {
     if (r.type._ === 'reactionTypeEmoji') {
       const out = { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
       let senders = r.recent_sender_ids || [];
+      if (asked && asked[r.type.emoji] && asked[r.type.emoji].length > senders.length) senders = asked[r.type.emoji];
       // (A private chat may not list them: ours if chosen, the rest theirs.)
       if (faces && !senders.length && chat && chat.type && chat.type._ === 'chatTypePrivate' && tg.myUserId()) {
         const user = function (id) { return { _: 'messageSenderUser', user_id: id }; };

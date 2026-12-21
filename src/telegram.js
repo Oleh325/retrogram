@@ -353,6 +353,11 @@ function create(cfg, dir) {
   // 1.19.0: chat backgrounds and themes. Every background seen (installed
   // ones, chats', themes') by its key (backgrounds.keyOf), so its picture
   // can be made when the phone asks; Telegram's emoji chat themes by name.
+  // 1.19.1: who reacted, asked for when Telegram's message lists fewer
+  // recent senders than reactions (it fills them in only once the
+  // messages are viewed, and a peek views nothing): `chat:msg` ->
+  // { sig, byEmoji: emoji -> [sender_id] } or 'asking'.
+  const reactorsCache = new Map();
   const bgSeen = new Map();
   let emojiThemes = new Map();
   function noteBackground(bg) {
@@ -1376,6 +1381,55 @@ function create(cfg, dir) {
         }),
         next: r.next_offset || ''
       };
+    },
+
+    // 1.19.1: who left a message's reactions, for faces on small pills
+    // whose recent senders Telegram hasn't sent yet. Fetched in the
+    // background for the newest few such messages (the chat is bumped
+    // when they come); reactorsOf answers from what's kept.
+    reactionSig(m) {
+      const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
+      return (list || []).map(function (r) { return (r.type.emoji || r.type._) + '=' + r.total_count; }).join(',');
+    },
+    reactorsOf(chatId, m) {
+      const kept = reactorsCache.get(chatId + ':' + m.id);
+      return kept && kept !== 'asking' && kept.sig === this.reactionSig(m) ? kept.byEmoji : null;
+    },
+    fillReactors(chatId, messages) {
+      const chat = chats.get(chatId);
+      if (!chat || !chat.type || chat.type._ === 'chatTypePrivate' || chat.type._ === 'chatTypeSecret' ||
+          (chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel)) return;
+      const self = this;
+      let asked = 0;
+      for (let i = messages.length - 1; i >= 0 && asked < 6; i--) {
+        const m = messages[i];
+        const info = m && m.interaction_info && m.interaction_info.reactions;
+        if (!info || !info.can_get_added_reactions || !info.reactions || !info.reactions.length) continue;
+        const total = info.reactions.reduce(function (n, r) { return n + (r.total_count || 0); }, 0);
+        if (total >= 4) continue;
+        const missing = info.reactions.some(function (r) {
+          return r.type._ === 'reactionTypeEmoji' && (r.recent_sender_ids || []).length < r.total_count;
+        });
+        if (!missing) continue;
+        const key = chatId + ':' + m.id, sig = self.reactionSig(m);
+        const kept = reactorsCache.get(key);
+        if (kept === 'asking' || (kept && kept.sig === sig)) continue;
+        asked++;
+        reactorsCache.set(key, 'asking');
+        client.invoke({ _: 'getMessageAddedReactions', chat_id: chatId, message_id: m.id, reaction_type: null, offset: '', limit: 10 })
+          .then(function (r) {
+            const byEmoji = {};
+            (r.reactions || []).forEach(function (a) {
+              if (!a.type || a.type._ !== 'reactionTypeEmoji') return;
+              (byEmoji[a.type.emoji] = byEmoji[a.type.emoji] || []).push(a.sender_id);
+            });
+            reactorsCache.set(key, { sig: sig, byEmoji: byEmoji });
+            if (reactorsCache.size > 2000) reactorsCache.delete(reactorsCache.keys().next().value);
+            bumpMessages(chatId);
+          }, function () {
+            reactorsCache.set(key, { sig: sig, byEmoji: {} });
+          });
+      }
     },
 
     // 1.10.7: who read our message in a small group, and when (Telegram
@@ -3354,9 +3408,31 @@ function create(cfg, dir) {
         const key = noteBackground(bg);
         if (!key) continue;
         const spec = bgSeen.get(key).spec;
-        out.push({ key: key, kind: spec.kind, colors: spec.colors || [], dark: !!bg.is_dark });
+        const item = { key: key, kind: spec.kind, colors: spec.colors || [], dark: !!bg.is_dark };
+        // (1.19.1) A pattern's shape, so the app lists each once under
+        // Patterns, to be drawn over colors of the user's choosing.
+        if (spec.kind === 'pattern' && spec.id) {
+          const doc = bg.document && bg.document.document;
+          item.pattern = (doc && doc.remote && doc.remote.unique_id) || spec.id;
+          item.intensity = spec.intensity;
+        }
+        out.push(item);
       }
       return out;
+    },
+
+    // 1.19.1: a pattern seen this session (`key`) over other colors and
+    // at another intensity (-100..100: negative = the dark theme's black
+    // with the colors through it): the key of that, drawn like any.
+    patternKey(key, colors, intensity) {
+      const seen = bgSeen.get(key);
+      if (!seen || seen.spec.kind !== 'pattern' || !seen.spec.id) return null;
+      const spec = { kind: 'pattern', id: seen.spec.id, colors: colors, angle: colors.length === 2 ? 0 : seen.spec.angle || 0,
+        intensity: intensity, inverted: false };
+      const made = backgrounds.keyOf(spec);
+      bgSeen.set(made, { spec: spec, bg: seen.bg });
+      if (bgSeen.size > 500) bgSeen.delete(bgSeen.keys().next().value);
+      return made;
     },
 
     // A chat's own look (1.19.0): { light, dark }, each { bg (a key), out

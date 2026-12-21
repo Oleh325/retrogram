@@ -34,7 +34,7 @@ static long long sRepliesId = 1271266957;
     BOOL replies = !saved && chatId && chatId == sRepliesId;
     static NSCache *cache = nil;
     if (!cache) cache = [[NSCache alloc] init];
-    NSString *key = [NSString stringWithFormat:@"%lld|%ld|%d|%@|%.0f", chatId, (long)colorId, saved, title, side];
+    NSString *key = [NSString stringWithFormat:@"%lld|%ld|%d|%@|%.0f|%ld", chatId, (long)colorId, saved, title, side, (long)[RGTheme appColor]];
     UIImage *cached = [cache objectForKey:key];
     if (cached) return cached;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
@@ -179,6 +179,7 @@ static long long sRepliesId = 1271266957;
 #pragma mark - the iOS 6 look (0.2.0)
 
 + (UIColor *)hex:(unsigned)c {
+    c = RGTinted(c);   // (1.19.1: the app color)
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
 }
 
@@ -253,10 +254,10 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
 }
 
 + (UIImage *)tailImageOut:(BOOL)out {
-    static UIImage *tails[2][2][2];   // [theme][out][glossy]
+    static UIImage *tails[RGThemeSlots][2][2];   // [theme][out][glossy]
     static NSString *madeIn;          // (1.19.0: the look they're made in)
     if (![madeIn isEqualToString:[RGAppearance ident]]) {
-        for (int i = 0; i < 8; i++) tails[i / 4][(i / 2) % 2][i % 2] = nil;   // (ARC lets them go)
+        for (int i = 0; i < RGThemeSlots * 4; i++) tails[i / 4][(i / 2) % 2][i % 2] = nil;   // (ARC lets them go)
         madeIn = [RGAppearance ident];
     }
     BOOL gloss = [RGTheme glossyBubbles];

@@ -53,6 +53,7 @@ static float lightness(unsigned rgb) {
 
 @interface RGLookState : NSObject
 @property (nonatomic, copy) NSString *ident;
+@property (nonatomic) NSInteger palette;   // (1.19.1: the app color it was made in)
 @property (nonatomic, strong) NSNumber *outFill, *inFill, *outAccent;
 @property (nonatomic) CGFloat radius, textSize;
 @property (nonatomic, strong) NSDictionary *background;
@@ -66,7 +67,7 @@ static RGLookState *state;
 static NSDictionary *chatLook;
 static NSMutableDictionary *averages;   // picture path -> its average color
 
-static unsigned defaultBack(BOOL dark) { return dark ? 0x0f151b : 0xcfdce8; }   // (the website's chat page)
+static unsigned defaultBack(BOOL dark) { return RGTinted(dark ? 0x0f151b : 0xcfdce8); }   // (1.19.1: the app color's)   // (the website's chat page)
 
 static NSDictionary *settings(void) {
     return [[NSUserDefaults standardUserDefaults] dictionaryForKey:kLookKey] ?: @{};
@@ -112,13 +113,14 @@ static RGLookState *makeState(void) {
     s.background = bg;
     s.flat = !bg || [bg[@"kind"] isEqual:@"color"];
     s.back = backOf(bg, dark);
-    s.ident = [NSString stringWithFormat:@"%d|%@|%@|%@|%.0f|%.0f", dark, s.outFill ?: @"-", s.inFill ?: @"-", s.outAccent ?: @"-", s.radius, s.textSize];
+    s.palette = [RGTheme appColor];
+    s.ident = [NSString stringWithFormat:@"%d.%ld|%@|%@|%@|%.0f|%.0f", dark, (long)s.palette, s.outFill ?: @"-", s.inFill ?: @"-", s.outAccent ?: @"-", s.radius, s.textSize];
     return s;
 }
 
 static RGLookState *current(void) {
     @synchronized ([RGAppearance class]) {
-        if (!state || state.dark != [RGTheme dark]) state = makeState();
+        if (!state || state.dark != [RGTheme dark] || state.palette != [RGTheme appColor]) state = makeState();
         return state;
     }
 }
@@ -158,7 +160,7 @@ static UIColor *derived(unsigned fill, NSNumber *accent, RGRole role) {
     unsigned text = light ? 0x000000 : 0xf0f2f4;
     unsigned acc;
     if (accent) acc = [accent unsignedIntValue];
-    else if (s < 0.08f) acc = light ? 0x2a74c4 : 0x8fc1f2;   // (a gray bubble: Telegram's blue)
+    else if (s < 0.08f) acc = RGTinted(light ? 0x2a74c4 : 0x8fc1f2);   // (a gray bubble: Telegram's blue)
     else acc = light ? fromHSV(h, MIN(0.9f, MAX(0.45f, s * 1.5f + 0.3f)), 0.58f) : fromHSV(h, MIN(0.55f, MAX(0.25f, s * 0.7f)), 0.95f);
     // (an accent too close to the bubble: towards the text)
     if (fabsf(lightness(acc) - lightness(fill)) < 0.3f) acc = blend(acc, text, 0.45f);

@@ -172,7 +172,7 @@ static BOOL keepOutbox;
     [bar setTitleTextAttributes:@{ UITextAttributeTextColor: [UIColor whiteColor],
         UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.4],
         UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)] }];
-    [[UIBarButtonItem appearance] setTintColor:[RGTheme dark] ? [RGFormat hex:0x2b3846] : [RGFormat hex:0x3a6aa3]];
+    [[UIBarButtonItem appearance] setTintColor:[RGTheme dark] ? [RGFormat hex:0x2b3846] : [RGFormat hex:0x3a6aa3]];   // (hex: follows the app color)
     [[UISearchBar appearance] setTintColor:[RGTheme dark] ? [RGFormat hex:0x2a333d] : nil];
 }
 

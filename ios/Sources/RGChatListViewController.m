@@ -1081,7 +1081,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // A gray circle with a box, like the website's archive row.
 - (UIImage *)archiveIcon {
-    static UIImage *icons[2];
+    static UIImage *icons[RGThemeSlots];
     NSInteger t = RGThemeIndex;
     if (icons[t]) return icons[t];
     CGFloat side = 54;

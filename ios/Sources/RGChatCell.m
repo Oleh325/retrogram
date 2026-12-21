@@ -56,7 +56,7 @@ static NSArray *rangesFor(id given, NSString *text) {
 @implementation RGChatCell
 
 + (UIImage *)clockImage {
-    static UIImage *made[2];
+    static UIImage *made[RGThemeSlots];
     NSUInteger i = RGThemeIndex;
     if (made[i]) return made[i];
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(12, 12), NO, 0);
@@ -388,7 +388,7 @@ static NSArray *rangesFor(id given, NSString *text) {
 // 13.5 10.6 8 14 8 14z), white, 12 pt.
 // The blue dot with a ring in the row's color.
 + (UIImage *)onlineDot {
-    static UIImage *dots[2];
+    static UIImage *dots[RGThemeSlots];
     NSInteger t = RGThemeIndex;
     if (dots[t]) return dots[t];
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(14, 14), NO, 0);

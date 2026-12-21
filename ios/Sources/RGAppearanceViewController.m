@@ -2,6 +2,7 @@
 #import "RGAppearance.h"
 #import "RGLang.h"
 #import "RGJSON.h"
+#import "RGAlert.h"
 #import "RGTheme.h"
 #import "RGAPI.h"
 #import "RGMessageCell.h"
@@ -81,7 +82,7 @@ static void touched(void) {
         [heights addObject:@(h)];
         total += h;
     }
-    CGFloat y = MAX(0, self.bounds.size.height - total - 6);
+    CGFloat y = MAX(0, self.bounds.size.height - total - 14);
     for (NSUInteger i = 0; i < rows.count; i++) {
         CGFloat h = [heights[i] floatValue];
         RGMessageCell *cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -151,7 +152,7 @@ static void touched(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    RGLookPreview *preview = [[RGLookPreview alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 230)];
+    RGLookPreview *preview = [[RGLookPreview alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 270)];
     preview.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.tableView.tableHeaderView = preview;
     float h, s, v;
@@ -288,7 +289,51 @@ static UIImage *blurredImage(UIImage *image) {
 @property (nonatomic, strong) RGLookPreview *rgPreview;
 @property (nonatomic, strong) UIButton *rgBlur;
 @property (nonatomic, copy) void (^onDone)(NSDictionary *chosen);   // nil: cancelled
+// 1.19.1: a Telegram pattern (the grid's item: key, colors, intensity,
+// pattern), shown over the colors picked here.
+@property (nonatomic, strong) NSDictionary *rgPattern;
+@property (nonatomic, strong) NSArray *rgPatternColors;
+@property (nonatomic, strong) UISlider *rgIntensity;
+@property (nonatomic, strong) UIScrollView *rgSwatches;
+@property (nonatomic) NSInteger rgPatternSeq;
+@property (nonatomic) BOOL rgPatternReady;   // (the shown picture is the chosen colors')
 @end
+
+// A circle of one color or a gradient's colors (top to bottom), ringed
+// when chosen.
+static UIImage *colorsSwatch(NSArray *colors, BOOL chosen) {
+    CGFloat side = 40;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectMake(5, 5, side - 10, side - 10);
+    CGContextSaveGState(c);
+    CGContextAddEllipseInRect(c, r);
+    CGContextClip(c);
+    if (colors.count > 1) {
+        NSMutableArray *cg = [NSMutableArray array];
+        for (NSNumber *n in colors) [cg addObject:(__bridge id)hexOf([n unsignedIntValue]).CGColor];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)cg, NULL);
+        CGContextDrawLinearGradient(c, g, CGPointMake(0, r.origin.y), CGPointMake(0, CGRectGetMaxY(r)), 0);
+        CGGradientRelease(g);
+        CGColorSpaceRelease(space);
+    } else {
+        [hexOf([colors.firstObject unsignedIntValue]) setFill];
+        CGContextFillRect(c, r);
+    }
+    CGContextRestoreGState(c);
+    [[UIColor colorWithWhite:0.5 alpha:0.5] setStroke];
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokeEllipseInRect(c, CGRectInset(r, 0.5, 0.5));
+    if (chosen) {
+        [[UIColor whiteColor] setStroke];
+        CGContextSetLineWidth(c, 2.5);
+        CGContextStrokeEllipseInRect(c, CGRectMake(1.5, 1.5, side - 3, side - 3));
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
 
 @implementation RGBackgroundPreviewController
 
@@ -302,6 +347,7 @@ static UIImage *blurredImage(UIImage *image) {
     preview.background = self.rgBackground ?: @{};
     [view addSubview:preview];
     self.rgPreview = preview;
+    if (self.rgPattern) [self addPatternPanel];
     UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, b.size.height - 44, b.size.width, 44)];
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     bar.barStyle = UIBarStyleBlack;
@@ -327,6 +373,92 @@ static UIImage *blurredImage(UIImage *image) {
     [items addObject:set];
     bar.items = items;
     [view addSubview:bar];
+}
+
+#pragma mark - a pattern's colors (1.19.1)
+
+// Over the preview's bottom: the colors to put it on (its own, then the
+// plain colors and gradients), and how strongly it shows.
+- (void)addPatternPanel {
+    CGRect b = self.view.bounds;
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, b.size.height - 44 - 96, b.size.width, 96)];
+    panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    panel.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6f];
+    [self.view addSubview:panel];
+    UIScrollView *swatches = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 4, b.size.width, 48)];
+    swatches.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    swatches.showsHorizontalScrollIndicator = NO;
+    [panel addSubview:swatches];
+    self.rgSwatches = swatches;
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(20, 54, b.size.width - 40, 36)];
+    slider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    slider.minimumValue = 10;
+    slider.maximumValue = 100;
+    NSInteger own = labs((long)[self.rgPattern[@"intensity"] integerValue]);
+    slider.value = own >= 10 ? own : 50;
+    slider.continuous = NO;   // (a picture is made for each change)
+    [slider addTarget:self action:@selector(patternChanged) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:slider];
+    self.rgIntensity = slider;
+    self.rgPatternColors = RGArr(self.rgPattern[@"colors"]);
+    self.rgPatternReady = YES;   // (its own colors: the grid's picture)
+    [self showSwatches];
+}
+
+- (NSArray *)patternChoices {
+    NSMutableArray *list = [NSMutableArray array];
+    NSArray *own = RGArr(self.rgPattern[@"colors"]);
+    if (own.count) [list addObject:own];
+    for (NSNumber *c in [RGAppearance colorPresets]) if (![list containsObject:@[c]]) [list addObject:@[c]];
+    for (NSArray *g in [RGAppearance gradientPresets]) if (![list containsObject:g]) [list addObject:g];
+    return list;
+}
+
+- (void)showSwatches {
+    for (UIView *v in [self.rgSwatches.subviews copy]) [v removeFromSuperview];
+    NSArray *choices = [self patternChoices];
+    for (NSUInteger i = 0; i < choices.count; i++) {
+        UIButton *sw = [UIButton buttonWithType:UIButtonTypeCustom];
+        sw.frame = CGRectMake(6 + i * 44, 2, 44, 44);
+        [sw setImage:colorsSwatch(choices[i], [choices[i] isEqual:self.rgPatternColors]) forState:UIControlStateNormal];
+        sw.tag = (NSInteger)i;
+        [sw addTarget:self action:@selector(patternColorTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.rgSwatches addSubview:sw];
+    }
+    self.rgSwatches.contentSize = CGSizeMake(12 + choices.count * 44, 48);
+}
+
+- (void)patternColorTapped:(UIButton *)sw {
+    NSArray *choices = [self patternChoices];
+    if (sw.tag >= (NSInteger)choices.count) return;
+    self.rgPatternColors = choices[sw.tag];
+    [self showSwatches];
+    [self patternChanged];
+}
+
+// The server draws the pattern over these colors (once, for everyone);
+// the colors show meanwhile.
+- (void)patternChanged {
+    NSArray *colors = self.rgPatternColors;
+    NSInteger intensity = lroundf(self.rgIntensity.value) * ([RGTheme dark] ? -1 : 1);
+    NSInteger seq = ++self.rgPatternSeq;
+    self.rgPatternReady = NO;
+    self.rgPreview.background = @{ @"kind": colors.count > 1 ? @"gradient" : @"color", @"colors": colors };
+    NSMutableArray *hex = [NSMutableArray array];
+    for (NSNumber *n in colors) [hex addObject:[NSString stringWithFormat:@"%06x", [n unsignedIntValue] & 0xffffff]];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/background/%@/with?colors=%@&intensity=%ld",
+                      RGStr(self.rgPattern[@"key"]), [hex componentsJoinedByString:@","], (long)intensity];
+    [[RGAPI shared] get:path done:^(NSInteger status, id got, NSString *error) {
+        NSString *key = RGStrOrNil(RGDict(got)[@"key"]);
+        if (seq != self.rgPatternSeq) return;
+        if (!key) { if (error) RGAlert(nil, error); return; }
+        [RGAppearance fetchBackground:key thumb:NO done:^(NSString *file) {
+            if (seq != self.rgPatternSeq || !file) return;
+            self.rgBackground = @{ @"kind": @"telegram", @"key": key, @"pattern": RGStr(self.rgPattern[@"pattern"]), @"colors": colors };
+            self.rgPreview.background = self.rgBackground;
+            self.rgPatternReady = YES;
+        }];
+    }];
 }
 
 - (BOOL)blurred { return [RGStr(self.rgBackground[@"file"]) hasSuffix:@"-b.jpg"]; }
@@ -362,6 +494,7 @@ static UIImage *blurredImage(UIImage *image) {
 }
 
 - (void)set {
+    if (self.rgPattern && !self.rgPatternReady) return;   // (its picture is still being made)
     void (^done)(NSDictionary *) = self.onDone;
     NSDictionary *chosen = self.rgBackground ?: @{};
     [self dismissViewControllerAnimated:YES completion:^{ if (done) done(chosen); }];
@@ -450,14 +583,12 @@ static void rememberTile(UIButton *b, NSDictionary *bg) {
     NSDictionary *now = [RGAppearance background];
     BOOL chosen = (!bg && !now) || (bg && [bg isEqual:now]) ||
         (bg && [bg[@"kind"] isEqual:@"telegram"] && [now[@"kind"] isEqual:@"telegram"] && [bg[@"key"] isEqual:now[@"key"]]);
+    if (bg[@"pattern"] && [now[@"pattern"] isEqual:bg[@"pattern"]]) chosen = YES;
     if (chosen) {
-        UILabel *check = [[UILabel alloc] initWithFrame:CGRectMake(f.size.width - 26, f.size.height - 26, 22, 22)];
-        check.text = @"\u2713";
-        check.textAlignment = NSTextAlignmentCenter;
-        check.font = [UIFont boldSystemFontOfSize:14];
-        check.textColor = [UIColor whiteColor];
-        check.backgroundColor = [UIColor colorWithRed:0x24 / 255.0 green:0x81 / 255.0 blue:0xcc / 255.0 alpha:1];
-        check.layer.cornerRadius = 11;
+        // (1.19.1: Select's tick, as on a chosen photo)
+        UIImageView *check = [[UIImageView alloc] initWithImage:[RGMessageCell checkImage:YES small:YES]];
+        check.frame = CGRectMake(f.size.width - 26, 6, 20, 20);
+        check.tag = 77;
         [b addSubview:check];
     }
     [self.rgScroll addSubview:b];
@@ -470,8 +601,17 @@ static void rememberTile(UIButton *b, NSDictionary *bg) {
     CGFloat w = self.view.bounds.size.width, gap = 8;
     CGFloat tw = floorf((w - 4 * gap) / 3), th = roundf(tw * 1.4f);
     CGFloat y = 12;
-    UIButton *library = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    // (1.19.1: drawn in the theme's colors, like a grouped row: iOS 6's
+    // rounded button stays white in the dark theme)
+    UIButton *library = [UIButton buttonWithType:UIButtonTypeCustom];
     library.frame = CGRectMake(gap, y, w - 2 * gap, 44);
+    library.backgroundColor = RGColor(0xffffff, 0x1b2128);
+    library.layer.cornerRadius = 8;
+    library.layer.borderWidth = 1;
+    library.layer.borderColor = RGColor(0xaab2bd, 0x0b0f14).CGColor;
+    library.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [library setTitleColor:RGColor(0x385487, 0x6fb0f0) forState:UIControlStateNormal];
+    [library setTitleColor:RGColor(0x9aa8bd, 0x3a5878) forState:UIControlStateHighlighted];
     [library setTitle:RGL(@"Choose from Library") forState:UIControlStateNormal];
     [library addTarget:self action:@selector(chooseFromLibrary) forControlEvents:UIControlEventTouchUpInside];
     [self.rgScroll addSubview:library];
@@ -484,22 +624,40 @@ static void rememberTile(UIButton *b, NSDictionary *bg) {
     NSDictionary *now = [RGAppearance background];
     if ([now[@"kind"] isEqual:@"photo"]) [mine insertObject:now atIndex:1];   // (the photo in use)
     y = [self tiles:mine from:y w:tw h:th gap:gap];
-    if (self.rgTelegram.count || self.rgError) {
-        [self title:@"Telegram" y:y];
-        y += 30;
+    // Telegram's: its patterns (each shape once, 1.19.1: drawn over the
+    // colors picked for it), then its other backgrounds.
+    NSMutableArray *tg = [NSMutableArray array], *patterns = [NSMutableArray array];
+    NSMutableSet *shapes = [NSMutableSet set];
+    for (NSDictionary *item in self.rgTelegram) {
+        if (!RGStr(item[@"key"]).length) continue;
+        NSString *shape = RGStrOrNil(item[@"pattern"]);
+        if (shape) {
+            if ([shapes containsObject:shape]) continue;
+            [shapes addObject:shape];
+            [patterns addObject:@{ @"kind": @"telegram", @"key": item[@"key"], @"colors": RGArr(item[@"colors"]), @"pattern": shape,
+                                   @"intensity": [item[@"intensity"] isKindOfClass:[NSNumber class]] ? item[@"intensity"] : @50 }];
+        } else {
+            [tg addObject:@{ @"kind": @"telegram", @"key": item[@"key"], @"colors": RGArr(item[@"colors"]) }];
+        }
     }
     if (self.rgError) {
+        [self title:@"Telegram" y:y];
+        y += 30;
         UILabel *l = [self title:self.rgError y:y];
         l.font = [UIFont systemFontOfSize:14];
         l.numberOfLines = 0;
         y += 40;
     }
-    NSMutableArray *tg = [NSMutableArray array];
-    for (NSDictionary *item in self.rgTelegram) {
-        if (!RGStr(item[@"key"]).length) continue;
-        [tg addObject:@{ @"kind": @"telegram", @"key": item[@"key"], @"colors": RGArr(item[@"colors"]) }];
+    if (patterns.count) {
+        [self title:RGL(@"Patterns") y:y];
+        y += 30;
+        y = [self tiles:patterns from:y w:tw h:th gap:gap];
     }
-    y = [self tiles:tg from:y w:tw h:th gap:gap];
+    if (tg.count) {
+        [self title:@"Telegram" y:y];
+        y += 30;
+        y = [self tiles:tg from:y w:tw h:th gap:gap];
+    }
     self.rgScroll.contentSize = CGSizeMake(w, y + 10);
 }
 
@@ -513,8 +671,10 @@ static void rememberTile(UIButton *b, NSDictionary *bg) {
             NSString *key = bg[@"key"];
             UIImageView *pic = [[UIImageView alloc] initWithFrame:b.bounds];
             pic.contentMode = UIViewContentModeScaleAspectFill;
+            pic.clipsToBounds = YES;
             pic.userInteractionEnabled = NO;
-            [b insertSubview:pic atIndex:1];
+            UIView *check = [b viewWithTag:77];
+            if (check) [b insertSubview:pic belowSubview:check]; else [b addSubview:pic];
             NSString *have = [RGAppearance backgroundPath:key thumb:YES];
             if (have) pic.image = [RGAppearance pictureAt:have];
             else [RGAppearance fetchBackground:key thumb:YES done:^(NSString *path) { if (path) pic.image = [RGAppearance pictureAt:path]; }];
@@ -532,6 +692,10 @@ static void rememberTile(UIButton *b, NSDictionary *bg) {
 
 - (void)preview:(NSDictionary *)bg {
     RGBackgroundPreviewController *vc = [[RGBackgroundPreviewController alloc] init];
+    if (bg[@"pattern"]) {
+        vc.rgPattern = bg;
+        bg = @{ @"kind": @"telegram", @"key": bg[@"key"], @"pattern": bg[@"pattern"], @"colors": bg[@"colors"] ?: @[] };
+    }
     vc.rgBackground = bg;
     __weak RGBackgroundViewController *me = self;
     vc.onDone = ^(NSDictionary *chosen) {
@@ -625,9 +789,9 @@ enum { kThemeSec, kChatSec, kOtherSec, kResetSec, kSecs };
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 250)];
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 284)];
     head.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    RGLookPreview *preview = [[RGLookPreview alloc] initWithFrame:CGRectMake(10, 12, head.bounds.size.width - 20, 238)];
+    RGLookPreview *preview = [[RGLookPreview alloc] initWithFrame:CGRectMake(10, 12, head.bounds.size.width - 20, 272)];
     preview.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     preview.layer.cornerRadius = 10;
     preview.layer.borderWidth = 1;
@@ -714,7 +878,7 @@ enum { kThemeSec, kChatSec, kOtherSec, kResetSec, kSecs };
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSecs; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == kThemeSec) return 1;
+    if (section == kThemeSec) return 2;
     if (section == kChatSec) return 6;
     if (section == kOtherSec) return [RGTheme snowSeason] ? 3 : 2;
     return [RGAppearance isDefault] ? 0 : 1;
@@ -752,6 +916,44 @@ enum { kThemeSec, kChatSec, kOtherSec, kResetSec, kSecs };
     RGStyleGroupedCell(cell);
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return indexPath.section == kThemeSec && indexPath.row == 1 ? 92 : 44;
+}
+
+// 1.19.1: the app's color, a row of circles under its name; a tap makes
+// the screens again in it (like the dark theme), back here.
+- (void)appColorsIn:(UITableViewCell *)cell {
+    cell.textLabel.text = nil;
+    CGFloat w = self.tableView.bounds.size.width - 20;
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, w - 20, 24)];
+    title.backgroundColor = [UIColor clearColor];
+    title.font = [UIFont boldSystemFontOfSize:17];
+    title.textColor = RGColor(0x000000, 0xe8eaed);
+    title.text = RGL(@"App Color");
+    [cell.contentView addSubview:title];
+    NSArray *colors = [RGTheme appColors];
+    NSArray *names = @[RGL(@"Blue"), RGL(@"Cyan"), RGL(@"Green"), RGL(@"Purple"), RGL(@"Pink"), RGL(@"Red"), RGL(@"Orange"), RGL(@"Graphite")];
+    CGFloat step = floorf((w - 8) / colors.count);
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(4 + i * step + (step - 40) / 2, 38, 40, 44);
+        [b setImage:swatch([colors[i][1] unsignedIntValue], (NSInteger)i == [RGTheme appColor], NO) forState:UIControlStateNormal];
+        b.accessibilityLabel = i < names.count ? names[i] : nil;
+        b.tag = (NSInteger)i;
+        [b addTarget:self action:@selector(appColorTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [cell.contentView addSubview:b];
+    }
+}
+
+- (void)appColorTapped:(UIButton *)b {
+    if (b.tag == [RGTheme appColor]) return;
+    [RGTheme setAppColor:b.tag];
+    [RGChatViewController clearMemory];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [(RGAppDelegate *)[UIApplication sharedApplication].delegate restyleShowing:[[RGAppearanceViewController alloc] init]];
+    });
+}
+
 - (NSString *)backgroundName {
     NSString *kind = RGStr([RGAppearance background][@"kind"]);
     if ([kind isEqual:@"color"]) return RGL(@"Color");
@@ -765,8 +967,14 @@ enum { kThemeSec, kChatSec, kOtherSec, kResetSec, kSecs };
     NSInteger s = indexPath.section, r = indexPath.row;
     if (s == kChatSec && r == 3) return self.rgText;
     if (s == kChatSec && r == 4) return self.rgCorners;
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-    if (s == kThemeSec) {
+    // (Value1 lays its label out at the left whatever its alignment: the
+    // centered Reset row is a default one.)
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:s == kResetSec ? UITableViewCellStyleDefault : UITableViewCellStyleValue1 reuseIdentifier:nil];
+    if (s == kThemeSec && r == 1) {
+        cell.textLabel.text = RGL(@"App Color");
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        [self appColorsIn:cell];
+    } else if (s == kThemeSec) {
         cell.textLabel.text = RGL(@"Dark theme");
         cell.accessoryView = self.rgDark;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;

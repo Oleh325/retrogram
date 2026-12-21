@@ -1468,6 +1468,29 @@ static const NSInteger kGridColumns = 4;
     return self.rgResults.count ? RGPlural(self.rgTotal, @"%ld message", @"%ld messages") : nil;
 }
 
+// (1.19.1) The "N messages" title in the theme's colors, like the chat
+// list's search results (iOS's own stays light in the dark theme).
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSString *title = [self tableView:tableView titleForHeaderInSection:section];
+    if (!title) return nil;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 24)];
+    v.backgroundColor = RGColor(0xeef1f4, 0x151b21);
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, tableView.bounds.size.width - 24, 24)];
+    l.font = [UIFont boldSystemFontOfSize:14];
+    l.text = title;
+    l.textColor = RGColor(0x6d7884, 0x8b96a2);
+    l.backgroundColor = [UIColor clearColor];
+    [v addSubview:l];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 23, tableView.bounds.size.width, 1)];
+    line.backgroundColor = RGColor(0xd9d9d9, 0x0b0f14);
+    [v addSubview:line];
+    return v;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return [self tableView:tableView titleForHeaderInSection:section] ? 24 : 0;
+}
+
 // The text around the first match, the match in bold.
 - (NSAttributedString *)snippet:(NSString *)text {
     text = [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];

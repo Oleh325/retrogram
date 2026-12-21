@@ -290,6 +290,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
   const block = postBlockIn(tg, chat, thread);
   const replies = await tg.replyTargets(chat.id, messages);
   if (!peek) await tg.loadProps(messages);   // (1.18.3: the menu's choices on each message)
+  tg.fillReactors(chat.id, messages);   // (1.19.1: faces Telegram hasn't listed yet)
   // (1.9.1: a topic's own pins, newest first; none in comments.)
   const topicPins = thread && thread.topic && !peek ? await tg.pinnedMessages(chat.id, thread.topic).catch(function () { return []; }) : null;
   const pinned = topicPins ? topicPins[0] || null : thread ? null : await tg.pinnedMessage(chat.id);

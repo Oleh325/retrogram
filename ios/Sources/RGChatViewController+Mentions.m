@@ -60,7 +60,7 @@
         count.text = n > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)n];
         CGFloat w = MAX(20, ceilf([count.text sizeWithFont:count.font].width) + 10);
         UIView *badge = [b viewWithTag:8];
-        badge.frame = CGRectMake(b.bounds.size.width - w + 4, -5, w, 20);
+        badge.frame = CGRectMake(roundf((b.bounds.size.width - w) / 2), -9, w, 20);   // (1.19.1: centered, like ↓'s)
         count.frame = badge.bounds;
     }
     if (show == !b.hidden) return;
@@ -73,7 +73,7 @@
     CGFloat x = self.view.bounds.size.width - 50, y = self.rgBar.frame.origin.y - 50;
     for (UIButton *b in @[self.rgJump, self.rgMentionButton, self.rgReactionButton]) {
         b.frame = CGRectMake(x, y, 42, 42);
-        if (!b.hidden) y -= 50;
+        if (!b.hidden) y -= 54;   // (1.19.1: room for the count, 9 pt above its circle)
     }
 }
 

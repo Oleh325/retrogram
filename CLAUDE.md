@@ -1653,6 +1653,29 @@ their own session.
   (presets + hue / saturation / brightness), `RGBackgroundViewController`
   (grid), `RGBackgroundPreviewController` (Set / Cancel, Blur). A theme
   switch restyles onto Appearance (`restyleShowing:`).
+- **1.19.1:** the app color: `[RGTheme appColor]` (NSUserDefaults
+  `RGAppColor`, `appColors`: Blue, Cyan, Green, Purple, Pink, Red,
+  Orange, Graphite) and `RGTinted(rgb)`, which turns the app's blues
+  (hue 192-230, saturation >= 0.45; in the dark theme also its
+  blue-grays: 185-235, >= 0.15, so bars, rows and backgrounds take it)
+  to the color's hue (graphite: gray);
+  `RGColor`, `[RGFormat hex:]` and RGMessageCell's `rgb()` go through it,
+  so Telegram's sender colors (`accentColor:`) don't. `RGThemeIndex` is
+  theme + 2 x app color: static picture caches are `[RGThemeSlots]`
+  arrays, and cache keys use RGThemeIndex, not `[RGTheme dark]`; the
+  look's `ident` includes it. A change restyles (`restyleShowing:`).
+  Patterns: `/api/v1/backgrounds` items carry `pattern` (the shape's
+  unique id) and `intensity`; `GET /api/v1/background/:key/with?colors=
+  rrggbb,...&intensity=` (`tg.patternKey`: the seen pattern over other
+  colors, -100..100) answers { key }; the app's grid lists each shape
+  once (Patterns) and `RGBackgroundPreviewController`'s `rgPattern` panel
+  (swatches + an intensity slider, negative in the dark theme) asks for
+  it; the chosen background keeps `pattern`. Reaction faces:
+  `tg.fillReactors` (apiChatData) asks `getMessageAddedReactions` for the
+  newest 6 messages whose small pills (under 4) list fewer recent senders
+  than reactions (Telegram fills them in only once messages are viewed,
+  and a peek views nothing), kept by the reactions' signature
+  (`reactorsOf`), then bumps the chat; apiReactions uses them.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

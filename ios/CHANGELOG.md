@@ -3,6 +3,22 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.19.1
+
+- App Color (Settings > Appearance): the app's blue (bars, buttons,
+  badges, links, the send button) in cyan, green, purple, pink, red,
+  orange or graphite; in the dark theme the bars, rows and background
+  take its tint too.
+- Patterns: Telegram's patterns in Chat Background, drawn over a color
+  or gradient of your choosing, with a slider for how strongly they show.
+- The chosen background has the same tick as selected photos.
+- Choose from Library is dark in the dark theme; Reset to Default is
+  centered; the preview has room for its last message.
+- The @ and ♥ buttons' counts are centered, like ↓'s; the "N messages"
+  title of a chat's search is dark in the dark theme.
+- Reaction faces show in a chat's preview (holding a chat in the list):
+  the server now asks Telegram who reacted when it hasn't said yet.
+
 ## 1.19.0
 
 - Appearance has its own page in Settings, like Telegram's: a small chat
