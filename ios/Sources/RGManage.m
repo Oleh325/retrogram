@@ -1,4 +1,5 @@
 #import "RGManage.h"
+#import "RGAppearance.h"
 #import "RGJSON.h"
 #import "RGLang.h"
 #import "RGAPI.h"
@@ -1279,6 +1280,7 @@ static NSString *durationText(long seconds) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.backgroundColor = RGChatBackground();
+    self.tableView.backgroundView = [[RGBackdrop alloc] initWithFrame:self.tableView.bounds];   // (1.19.0)
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.contentInset = UIEdgeInsetsMake(4, 0, 8, 0);
     self.tableView.tableFooterView = [[UIView alloc] init];

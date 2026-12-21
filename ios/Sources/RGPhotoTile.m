@@ -1,4 +1,5 @@
 #import "RGPhotoTile.h"
+#import "RGAppearance.h"
 #import "RGJSON.h"
 #import "RGNowPlaying.h"
 #import "RGTheme.h"
@@ -521,6 +522,7 @@ static BOOL inlinePaused = NO;
     [self.layer insertSublayer:layer.superlayer atIndex:0];   // (over the picture, under the subviews)
     CALayer *cover = [self cornerCover];
     if (cover) [self.layer insertSublayer:cover above:layer.superlayer];
+    else [self maskCorners:layer.superlayer];
     self.rgPlayerCover = cover;
     self.rgPlayer = player;
     self.rgPlayerLayer = layer;
@@ -553,6 +555,7 @@ static BOOL inlinePaused = NO;
     [self takeVideo];
     CALayer *cover = [self cornerCover];
     if (cover) [self.layer insertSublayer:cover above:clip];
+    else [self maskCorners:clip];
     self.rgSoundCover = cover;
     // The ring: from the top, clockwise, as far as it has played.
     CGSize s = self.bounds.size;
@@ -724,6 +727,7 @@ static BOOL inlinePaused = NO;
 // The corners outside the tile's shape, in the color around it: a still
 // picture (one per size, corners and color), or nil without corners.
 - (CALayer *)cornerCover {
+    if (![RGAppearance flatBackground]) return nil;   // (1.19.0: maskCorners: over a picture)
     UIEdgeInsets k = self.rgCorners;
     UIColor *color = self.aroundColor, *back = self.backColor;
     CGSize s = self.bounds.size;
@@ -760,6 +764,18 @@ static BOOL inlinePaused = NO;
     cover.contents = (id)image.CGImage;
     cover.contentsScale = image.scale;
     return cover;
+}
+
+// (1.19.0) Over a background picture a still cover can't match what's
+// behind: the video's layer is masked to the tile's shape instead (iOS 6
+// redraws it offscreen, slower: only then).
+- (void)maskCorners:(CALayer *)clip {
+    UIEdgeInsets k = self.rgCorners;
+    if (!clip || [RGAppearance flatBackground] || (k.top < 0.5 && k.left < 0.5 && k.bottom < 0.5 && k.right < 0.5)) return;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = clip.bounds;
+    mask.path = [self cornersPath].CGPath;
+    clip.mask = mask;
 }
 
 // The tile's shape: its corners' radii (UIEdgeInsets as RGImages has them:

@@ -202,7 +202,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [RGCache saveChat:self.rgChatId thread:self.rgThread answer:answer];
     self.rgSavedAt = [NSDate timeIntervalSinceReferenceDate];
     id key = [self rowsKey];
-    rowsCache[key] = self.rgRows;
+    rowsCache[key] = @{ @"rows": self.rgRows ?: @[], @"look": self.rgRowsLook ?: @"" };   // (1.19.0: rows hold the look's colors)
     [rowsCacheOrder removeObject:key];
     [rowsCacheOrder addObject:key];
     while (rowsCacheOrder.count > kMemoryChats) {
@@ -298,14 +298,23 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)loadView {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountGone) name:RGAccountChanged object:nil];
+    // 1.19.0: the chat's own look (as kept) before anything is drawn.
+    if ([self keepable]) self.rgLook = RGDict([RGCache chat:self.rgChatId thread:self.rgThread][@"look"]);
+    [RGAppearance useChatLook:self.rgLook];
     UIView *view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].applicationFrame];
     view.backgroundColor = RGChatBackground();
     self.view = view;
     CGRect b = view.bounds;
+    // The background, fixed behind the list (the list and its rows are
+    // clear over a picture).
+    RGBackdrop *backdrop = [[RGBackdrop alloc] initWithFrame:b];
+    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [view addSubview:backdrop];
+    self.rgBackdrop = backdrop;
 
     UITableView *t = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height - kBarHeight) style:UITableViewStylePlain];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    t.backgroundColor = RGChatBackground();
+    t.backgroundColor = [UIColor clearColor];
     t.separatorStyle = UITableViewCellSeparatorStyleNone;
     t.dataSource = self;
     t.delegate = self;
@@ -837,6 +846,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [RGAppearance useChatLook:self.rgLook];   // (1.19.0: back from another chat with a look of its own)
     // (1.8.0) What plays is from here: this chat goes on with it again.
     NSString *playing = [[RGMedia shared].currentMedia[@"url"] description];
     if ([playing hasPrefix:[NSString stringWithFormat:@"/media/%lld/", self.rgChatId]]) [RGMedia shared].upNext = nil;
@@ -876,10 +886,12 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     }
     if (cached && !placing) {
         [self.view layoutIfNeeded];
-        NSArray *rows = rowsCache[[self rowsKey]];
+        NSDictionary *keptRows = rowsCache[[self rowsKey]];
+        NSArray *rows = [keptRows[@"look"] isEqual:[RGAppearance ident]] ? keptRows[@"rows"] : nil;
         NSArray *kept = RGArr(cached[@"messages"]);
         if (rows) {
             self.rgRows = [rows mutableCopy];   // (reused: nothing to measure)
+            self.rgRowsLook = keptRows[@"look"];
             [self.rgTable reloadData];
         } else if (kept.count > 20) {
             // Only on disk: the newest 20 at once (little to measure), the
@@ -928,6 +940,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [self closeStickers:NO];
     [self saveToCache];
     [self saveDraft];
+    // (1.19.0: the next screen draws in the user's own look; a chat shown
+    // again, or another one, sets its own in viewWillAppear.)
+    [RGAppearance useChatLook:nil];
     // (1.8.0: what plays goes on after leaving: the Now playing strip
     // stops it. The voice and video messages after it play on.)
     // (1.10.4: only the chat it plays from: any other chat left, or a
@@ -1289,6 +1304,12 @@ static UIImage *keyPressedImage(UIColor *color) {
 
 - (void)apply:(NSDictionary *)json {
     BOOL first = !self.rgLoaded;
+    // 1.19.0: the chat's own look changed (or came): rows are made anew.
+    if (json[@"look"] && ![RGDict(json[@"look"]) ?: @{} isEqual:self.rgLook ?: @{}]) {
+        self.rgLook = RGDict(json[@"look"]);
+        if (self.isViewLoaded && self.view.window) [RGAppearance useChatLook:self.rgLook];
+        @synchronized (self.rgMeasured) { [self.rgMeasured removeAllObjects]; }
+    }
     if (json[@"polls"]) self.rgPolls = [json[@"polls"] boolValue];
     if (json[@"channel"]) self.rgChannel = [json[@"channel"] boolValue];
     // The server's first answer (kept ones have no version) decides where
@@ -2120,7 +2141,11 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // group) are the old ones, with their measured layout: a refresh then only
 // measures what's new or edited.
 - (NSMutableArray *)reuseRows:(NSMutableArray *)rows {
-    if (!self.rgRows.count) return rows;
+    // (1.19.0) Rows made in another look have its colors and sizes.
+    NSString *look = [RGAppearance ident];
+    BOOL sameLook = [self.rgRowsLook isEqualToString:look];
+    self.rgRowsLook = look;
+    if (!self.rgRows.count || !sameLook) return rows;
     NSMutableDictionary *old = [NSMutableDictionary dictionaryWithCapacity:self.rgRows.count];
     for (NSDictionary *r in self.rgRows) {
         id key = [r[@"kind"] isEqualToString:@"msg"] ? (r[@"msg"][@"uid"] ?: r[@"msg"][@"id"]) : r[@"text"];

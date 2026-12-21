@@ -1609,6 +1609,50 @@ their own session.
   it's the one playing (`restColor`: ours showed no progress). `RGDarkClear(field)` after `clearButtonMode` (a drawn ✕ as the
   `rightView` in the dark theme; search bars get it through
   `RGStyleSearchBar`).
+- **1.19.0 (chat appearance, app):** `RGAppearance` (RGAppearance.m,
+  NSUserDefaults `RGLook`: `light` / `dark` each { out, in, bg }, and
+  `radius`, `text`, `noChatThemes` for both) is one immutable snapshot
+  (`current()`, rebuilt on a change or a theme switch; `ident` names it:
+  dark | bubble colors | accent | radius | text size). `RGSide(out, role,
+  outLight, outDark, inLight, inDark)` gives a bubble color: the old
+  `RGColor` defaults unless a color is set for that side, then made from
+  it (`derived`: text black / light by lightness, accent from its hue,
+  meta / pale / pill / edge blends). Use it for anything colored by
+  the bubble (RGMessageCell, RGFormat's bubble and tail, RGMediaRow,
+  RGPoll); RGTextView's links follow the text color. Rows hold their
+  look: the chat's `rgRowsLook` (`reuseRows:` makes new rows in a new
+  look), rowsCache keeps { rows, look }, and the pool is emptied when
+  the chat's `look` changes. `textFont()` is per size; bubble pictures
+  are `2 * radius + 8` x `2 * radius + 1`, stretched at the middle.
+  Backgrounds: `RGBackdrop` (behind the chat's list in its root view,
+  the scheduled / admin log tables' `backgroundView`; colors, a
+  CAGradientLayer, or a picture, aspect fill; `dim` for a chat's own in
+  dark), cells are clear unless `flatBackground` (then opaque in
+  `RGChatBackground()`, which is now the average of a picture), and
+  playing videos are masked (`maskCorners:`) instead of covered.
+  Telegram's backgrounds: `src/backgrounds.js` draws any (`specOf`:
+  wallpaper / pattern: TGV = gzipped SVG, sharp, the fill darkened under
+  it, a negative intensity = black with the fill through it / fill:
+  solid, linear, freeform = blurred SVG blobs) into a 640 x 1136 JPEG
+  (`-t`: 200 x 300) named by the spec's hash, made once for everyone in
+  `data/backgrounds/`; `tg.installedBackgrounds(dark)`, `tg.chatLook(chat)`
+  ({ light, dark } of { bg, out, accent, dim } from `chat.theme` (emoji
+  themes from `updateEmojiChatThemes`, gift themes) and `chat.background`
+  (`updateChatBackground` / `updateChatTheme` bump the chat)),
+  `tg.backgroundPicture` (keys seen this session, `bgSeen`); routes
+  `/api/v1/backgrounds?dark=` and `/api/v1/background/:key[?thumb=1]`
+  (api-look.js, a year's cache). Chat answers carry `look`; the chat
+  VC's `rgLook` (from the kept answer in loadView, then answers) goes to
+  `[RGAppearance useChatLook:]` in viewWillAppear, nil when it goes.
+  The phone keeps pictures for good in Application Support/RGBackgrounds
+  (shared by accounts, never cleared; also `list-light|dark.json`, and
+  `photo-*.jpg` for photos, `-b` blurred with CIGaussianBlur; unused
+  ones go: `dropUnusedPhotos`). Screens (RGAppearanceViewController.m):
+  `RGAppearanceViewController` (Settings' Appearance row; `RGLookPreview`
+  on top: made-up rows through RGMessageCell), `RGBubbleColorViewController`
+  (presets + hue / saturation / brightness), `RGBackgroundViewController`
+  (grid), `RGBackgroundPreviewController` (Set / Cancel, Blur). A theme
+  switch restyles onto Appearance (`restyleShowing:`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

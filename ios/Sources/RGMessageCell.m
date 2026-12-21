@@ -1,6 +1,7 @@
 #import "RGLang.h"
 #import "RGJSON.h"
 #import "RGMessageCell.h"
+#import "RGAppearance.h"
 #import "RGEmojiLabel.h"
 #import <CoreText/CoreText.h>
 #import "RGTheme.h"
@@ -21,7 +22,17 @@ static const CGFloat kPhotoW = 230, kPhotoH = 300, kPhotoMinW = 220, kPhotoPad =
 static const CGFloat kAvatar = 32;      // a sender's circle in groups (the website's .avatar.small)
 
 // (dispatch_once: rows are also measured in the background, 0.5.6)
-static UIFont *textFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:16]; }); return f; }
+// (1.19.0: the size chosen in Appearance; one font per size, kept)
+static UIFont *textFont(void) {
+    static NSMutableDictionary *fonts;
+    CGFloat size = [RGAppearance textSize];
+    @synchronized ([RGMessageCell class]) {
+        if (!fonts) fonts = [NSMutableDictionary dictionary];
+        UIFont *f = fonts[@(size)];
+        if (!f) { f = [UIFont systemFontOfSize:size]; fonts[@(size)] = f; }
+        return f;
+    }
+}
 static UIFont *nameFont(void) { static UIFont *f; static dispatch_once_t once; dispatch_once(&once, ^{ f = [UIFont boldSystemFontOfSize:13]; }); return f; }
 // Text widths for measuring rows (1.2.0): rows are measured in the
 // background, and on iOS 6 sizeWithFont: goes through WebKit's fonts,
@@ -113,7 +124,7 @@ static NSDictionary *linkTextLayout(NSMutableDictionary *row, NSDictionary *link
     NSString *text = RGStr(link[@"text"]);
     NSMutableArray *parts = [NSMutableArray array], *spans = [NSMutableArray array];
     NSUInteger at = 0;
-    UIColor *accent = out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
+    UIColor *accent = RGSide(out, RGRoleAccent, 0x3d8b37, 0xa6dc9b, 0x2a74c4, 0x8fc1f2);
     if (site.length) {
         [parts addObject:site];
         [spans addObject:@[@(at), @(site.length), @"HelveticaNeue-Bold"]];
@@ -128,7 +139,7 @@ static NSDictionary *linkTextLayout(NSMutableDictionary *row, NSDictionary *link
     if (text.length) [parts addObject:text];
     NSString *all = [parts componentsJoinedByString:@"\n"];
     NSAttributedString *rich = [RGTextView plain:all emoji:[RGTextView emojiIn:all] font:@"HelveticaNeue" size:14
-                                           color:RGColor(0x000000, 0xe8eaed) spans:spans];
+                                           color:RGSide(out, RGRoleText, 0x000000, 0xe8eaed, 0x000000, 0xe8eaed) spans:spans];
     NSDictionary *layout = [RGTextView layout:rich width:width];
     row[@"linkRich"] = rich;
     row[@"linkLayout"] = layout;
@@ -202,7 +213,6 @@ static UIColor *rgb(unsigned c) {
     return [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
 }
 
-UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the website's chat page
 
 // A live location's time left (1.15.0): a ring that empties, the minutes
 // (or hours, rounded up) in the middle.
@@ -335,7 +345,7 @@ static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDict
     NSAttributedString *rich = row[@"rich"];
     if (!rich) {
         NSArray *entities = RGArr(m[@"entities"]);
-        rich = [RGTextView text:text entities:entities emoji:m[@"emoji"] font:textFont() color:RGColor(0x000000, 0xe8eaed)];
+        rich = [RGTextView text:text entities:entities emoji:m[@"emoji"] font:textFont() color:RGSide([m[@"out"] boolValue], RGRoleText, 0x000000, 0xe8eaed, 0x000000, 0xe8eaed)];
         row[@"rich"] = rich;
     }
     NSDictionary *layout = [RGTextView layout:rich width:width];
@@ -671,7 +681,7 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
     row[@"bubble"] = [NSValue valueWithCGRect:bubble];
 
     // Corners (the bubble's: 16 outside, 6 beside its group, 0 at the tail).
-    CGFloat in0 = 16 - kPhotoPad, near = 6 - kPhotoPad;
+    CGFloat in0 = [RGAppearance radius] - kPhotoPad, near = [RGAppearance nearRadius] - kPhotoPad;   // (1.19.0: the chosen corners)
     CGFloat tl, tr, br, bl;
     if (out) { tl = in0; tr = first ? in0 : near; br = tailCorner ? 0 : (last ? in0 : near); bl = in0; }
     else     { tl = first ? in0 : near; tr = in0; br = in0; bl = tailCorner ? 0 : (last ? in0 : near); }
@@ -1327,6 +1337,13 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
 
 - (void)showRow:(NSDictionary *)row {
     self.rgRowShown = row;
+    // (1.19.0) Opaque in a plain background's color (cheaper to scroll),
+    // clear over a picture.
+    UIColor *behind = [RGAppearance flatBackground] ? RGChatBackground() : [UIColor clearColor];
+    if (self.backgroundColor != behind) {
+        self.backgroundColor = behind;
+        self.contentView.backgroundColor = behind;
+    }
     BOOL divider = [row[@"kind"] isEqualToString:@"divider"];
     BOOL pill = ![row[@"kind"] isEqualToString:@"msg"];
     self.rgDivider.hidden = !divider;
@@ -1442,7 +1459,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     }
     // (What's around them, for a playing video's corners: 1.1.18.)
     if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] || [row[@"looseNote"] boolValue] ? RGChatBackground()
-        : out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)];
+        : RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36)];
     if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
     else if (self.rgStickerURL) {
         self.rgStickerURL = nil;
@@ -1456,13 +1473,13 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgQuote.frame = qf;
         self.rgQuote.hidden = NO;
         BOOL deleted = [reply[@"deleted"] boolValue];
-        UIColor *accent = deleted ? rgb(0x95a3b0) : out ? RGColor(0x4fae4e, 0x8fc58a)
+        UIColor *accent = deleted ? rgb(0x95a3b0) : out ? RGSide(YES, RGRoleAccent, 0x4fae4e, 0x8fc58a, 0, 0)
             : [RGFormat accentColor:[reply[@"color"] integerValue] chatId:[reply[@"senderId"] longLongValue]];
         self.rgQuoteBar.backgroundColor = accent;
         self.rgQuoteName.textColor = accent;
         self.rgQuoteName.text = RGStr(reply[@"name"]);
         self.rgQuoteText.text = RGStr(reply[@"text"]);
-        self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : RGColor(0x262626, 0xaab3bc);
+        self.rgQuoteText.textColor = deleted ? rgb(0x95a3b0) : RGSide(out, RGRoleQuote, 0x262626, 0xaab3bc, 0x262626, 0xaab3bc);
         BOOL twoLines = self.rgQuoteName.text.length > 0;
         self.rgQuoteName.hidden = !twoLines;
         // (1.15.0) The replied photo / video's picture.
@@ -1482,14 +1499,14 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgText.frame = [row[@"textFrame"] CGRectValue];
         // Only when it changes: setting a drawn view's color redraws it,
         // which redrew every visible message's text on every update.
-        UIColor *back = [m[@"out"] boolValue] ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
+        UIColor *back = RGSide([m[@"out"] boolValue], RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36);
         [RGMessageCell setBack:back of:self.rgText];
-        self.rgText.quoteColor = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
+        self.rgText.quoteColor = RGSide([m[@"out"] boolValue], RGRoleAccent, 0x4fae4e, 0x8fc58a, 0x2481cc, 0x6fb0f0);
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
     [self showLive:row];
     BOOL onPhoto = row[@"pillFrame"] != nil;
-    UIColor *timeColor = onPhoto ? [UIColor whiteColor] : out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x95a3b0, 0x8b96a2);
+    UIColor *timeColor = onPhoto ? [UIColor whiteColor] : RGSide(out, RGRoleMeta, 0x5aa64b, 0x8fc58a, 0x95a3b0, 0x8b96a2);
     if (onPhoto) {
         self.rgPhotoPill.frame = [row[@"pillFrame"] CGRectValue];
         self.rgPhotoPill.hidden = NO;
@@ -1502,8 +1519,8 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         CGFloat tw = ticks == 2 ? 15 : 11;
         self.rgTime.frame = CGRectMake(tf.origin.x, tf.origin.y, tf.size.width - tw - 3, tf.size.height);
         // (Made for each theme; ticksImage keeps them by color.)
-        UIImage *one = [RGFormat ticksImage:NO color:RGColor(0x5fa958, 0x8fc58a)];
-        UIImage *two = [RGFormat ticksImage:YES color:RGColor(0x5fa958, 0x8fc58a)];
+        UIImage *one = [RGFormat ticksImage:NO color:RGSide(YES, RGRoleMeta, 0x5fa958, 0x8fc58a, 0, 0)];
+        UIImage *two = [RGFormat ticksImage:YES color:RGSide(YES, RGRoleMeta, 0x5fa958, 0x8fc58a, 0, 0)];
         static UIImage *oneWhite, *twoWhite;
         if (!oneWhite) {
             oneWhite = [RGFormat ticksImage:NO color:[UIColor whiteColor]];
@@ -1555,7 +1572,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     NSString *fwd = fwdOf(m);
     self.rgFwd.hidden = !fwd || !row[@"fwdFrame"];
     if (!self.rgFwd.hidden) {
-        UIColor *color = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
+        UIColor *color = RGSide([m[@"out"] boolValue], RGRoleAccent, 0x4fae4e, 0x8fc58a, 0x2481cc, 0x6fb0f0);
         // (The name starts where the language's words end: never a fixed
         // length, Japanese's is shorter than English's.)
         NSString *head = RGL(@"Forwarded from ");
@@ -1760,11 +1777,11 @@ static NSArray *idsOfMessage(NSDictionary *m) {
 + (UIImage *)pillFor:(BOOL)out chosen:(BOOL)chosen {
     static NSMutableDictionary *made;
     if (!made) made = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d", (int)RGThemeIndex, out, chosen];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d%@", (int)RGThemeIndex, out, chosen, [RGAppearance ident]];
     UIImage *have = made[key];
     if (have) return have;
-    UIColor *c = chosen ? (out ? RGColor(0x5fa958, 0x3a84cf) : RGColor(0x4a9ae4, 0x3a84cf))
-                        : (out ? RGColor(0xcdeeb6, 0x2f4a2b) : RGColor(0xe1edf9, 0x26394d));
+    UIColor *c = chosen ? RGSide(out, RGRoleAccent, 0x5fa958, 0x3a84cf, 0x4a9ae4, 0x3a84cf)
+                        : RGSide(out, RGRolePill, 0xcdeeb6, 0x2f4a2b, 0xe1edf9, 0x26394d);
     have = [self pillImage:c];
     made[key] = have;
     return have;
@@ -1818,7 +1835,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
         } else {
             count.font = pillCountFont();
             count.text = pillCount(r);
-            count.textColor = chosen ? [UIColor whiteColor] : out ? RGColor(0x3d8b37, 0xa6dc9b) : RGColor(0x2a74c4, 0x8fc1f2);
+            count.textColor = chosen ? [UIColor whiteColor] : RGSide(out, RGRoleAccent, 0x3d8b37, 0xa6dc9b, 0x2a74c4, 0x8fc1f2);
             x += 18 + 4;
             NSString *url = RGStrOrNil(r[@"pic"]);
             __weak UIImageView *weakIcon = icon;
@@ -1881,14 +1898,14 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     self.rgLink.frame = f;
     self.rgLink.hidden = NO;
     self.rgLinkBar.frame = CGRectMake(0, 0, 2, f.size.height);
-    self.rgLinkBar.backgroundColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x3a84cf, 0x6aa9e9);
+    self.rgLinkBar.backgroundColor = RGSide(out, RGRoleAccent, 0x5aa64b, 0x8fc58a, 0x3a84cf, 0x6aa9e9);
     BOOL thumb = [row[@"linkThumb"] boolValue];
     CGFloat textH = [row[@"linkTextH"] floatValue], bigH = [row[@"linkBigH"] floatValue];
     CGFloat wordsW = f.size.width - 10 - (thumb ? kLinkThumb + 8 : 0);
     self.rgLinkText.hidden = textH <= 0;
     if (textH > 0) {
         self.rgLinkText.frame = CGRectMake(10, 0, wordsW, textH);
-        UIColor *back = out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
+        UIColor *back = RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36);
         [RGMessageCell setBack:back of:self.rgLinkText];
         [self.rgLinkText setText:row[@"linkRich"] layout:row[@"linkLayout"]];
     }
@@ -2052,10 +2069,10 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     if (!live) { [self.rgLiveTimer invalidate]; self.rgLiveTimer = nil; return; }
     BOOL out = [row[@"msg"][@"out"] boolValue];
     self.rgLiveLine.frame = [row[@"liveFrame"] CGRectValue];
-    self.rgLiveLine.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x8a96a3, 0x8b96a2);
-    [RGMessageCell setBack:out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36) of:self.rgLiveLine];
+    self.rgLiveLine.textColor = RGSide(out, RGRoleMeta, 0x5aa64b, 0x8fc58a, 0x8a96a3, 0x8b96a2);
+    [RGMessageCell setBack:RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36) of:self.rgLiveLine];
     self.rgLiveRing.frame = [row[@"ringFrame"] CGRectValue];
-    self.rgLiveRing.color = out ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x3a84cf, 0x6fb0f0);
+    self.rgLiveRing.color = RGSide(out, RGRoleAccent, 0x4fae4e, 0x8fc58a, 0x3a84cf, 0x6fb0f0);
     [self tickLive];
     if (!self.rgLiveTimer && self.window) [self startLiveTimer];
 }

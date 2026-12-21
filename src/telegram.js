@@ -27,6 +27,7 @@ const RIGHT_KEYS = ['can_manage_chat', 'can_change_info', 'can_post_messages', '
   'can_manage_video_chats', 'can_manage_tags', 'is_anonymous'];
 const { getTdjson } = require('prebuilt-tdlib');
 const { VERSION } = require('./version');
+const backgrounds = require('./backgrounds');
 const {
   limit, checkLength, topicIdOf, setPosition, listKey, sameItems, chatListOf, actionLabel, members,
   statusText, replyInput, inputContent, scheduleOptions, msgText, durationWords, historyRequest, sendTarget,
@@ -349,6 +350,20 @@ function create(cfg, dir) {
   const propsCache = new Map();
   const PROPS_MS = 30000;
 
+  // 1.19.0: chat backgrounds and themes. Every background seen (installed
+  // ones, chats', themes') by its key (backgrounds.keyOf), so its picture
+  // can be made when the phone asks; Telegram's emoji chat themes by name.
+  const bgSeen = new Map();
+  let emojiThemes = new Map();
+  function noteBackground(bg) {
+    const spec = backgrounds.specOf(bg);
+    if (!spec) return null;
+    const key = backgrounds.keyOf(spec);
+    bgSeen.set(key, { spec: spec, bg: bg });
+    if (bgSeen.size > 500) bgSeen.delete(bgSeen.keys().next().value);
+    return key;
+  }
+
   function onUpdate(u) {
     if (u.chat_id && u.message_id) propsCache.delete(u.chat_id + ':' + u.message_id);
     if (u._ === 'updateMessageSendSucceeded' && u.message) propsCache.delete(u.message.chat_id + ':' + u.old_message_id);
@@ -492,6 +507,20 @@ function create(cfg, dir) {
 
       case 'updateChatPhoto':
         patch(u.chat_id, function (c) { c.photo = u.photo; });
+        break;
+
+      case 'updateChatBackground':
+        patch(u.chat_id, function (c) { c.background = u.background; });
+        bumpMessages(u.chat_id);
+        break;
+
+      case 'updateChatTheme':
+        patch(u.chat_id, function (c) { c.theme = u.theme; });
+        bumpMessages(u.chat_id);
+        break;
+
+      case 'updateEmojiChatThemes':
+        emojiThemes = new Map((u.chat_themes || []).map(function (t) { return [t.name, t]; }));
         break;
 
       case 'updateChatAccentColors':
@@ -3316,6 +3345,71 @@ function create(cfg, dir) {
     },
 
     // What may be done with a message (TDLib messageProperties), or null.
+    // 1.19.0: Telegram's backgrounds for the phone's theme: [{ key, kind,
+    // colors, dark }] (kind wallpaper / pattern / fill; colors: the fill's).
+    async installedBackgrounds(dark) {
+      const r = await client.invoke({ _: 'getInstalledBackgrounds', for_dark_theme: !!dark });
+      const out = [];
+      for (const bg of r.backgrounds || []) {
+        const key = noteBackground(bg);
+        if (!key) continue;
+        const spec = bgSeen.get(key).spec;
+        out.push({ key: key, kind: spec.kind, colors: spec.colors || [], dark: !!bg.is_dark });
+      }
+      return out;
+    },
+
+    // A chat's own look (1.19.0): { light, dark }, each { bg (a key), out
+    // (our bubbles' color), accent, dim (0-100, dark only) }, or null. Its
+    // theme (an emoji or gift theme) gives both; its own background
+    // (chat.background) goes over the theme's.
+    chatLook(chat) {
+      if (!chat) return null;
+      let theme = null;
+      const t = chat.theme;
+      if (t && t._ === 'chatThemeEmoji') theme = emojiThemes.get(t.name) || null;
+      else if (t && t._ === 'chatThemeGift' && t.gift_theme) theme = t.gift_theme;
+      const side = function (s) {
+        if (!s) return {};
+        const out = {};
+        const fill = backgrounds.fillOf(s.outgoing_message_fill);
+        if (fill && fill.colors.length) out.out = fill.colors[0];
+        if (s.has_outgoing_message_accent_color) out.accent = s.outgoing_message_accent_color & 0xffffff;
+        else if (Number.isInteger(s.accent_color)) out.accent = s.accent_color & 0xffffff;
+        const key = s.background ? noteBackground(s.background) : null;
+        if (key) out.bg = key;
+        return out;
+      };
+      const look = { light: theme ? side(theme.light_settings) : {}, dark: theme ? side(theme.dark_settings) : {} };
+      const own = chat.background;
+      if (own && own.background) {
+        let key = null, darkKey = null;
+        if (own.background.type && own.background.type._ === 'backgroundTypeChatTheme') {
+          const th = emojiThemes.get(own.background.type.theme_name);
+          if (th) { key = side(th.light_settings).bg; darkKey = side(th.dark_settings).bg; }
+        } else {
+          key = darkKey = noteBackground(own.background);
+        }
+        if (key) look.light.bg = key;
+        if (darkKey) { look.dark.bg = darkKey; look.dark.dim = own.dark_theme_dimming || 0; }
+      }
+      if (!Object.keys(look.light).length && !Object.keys(look.dark).length) return null;
+      return look;
+    },
+
+    // The picture of a background seen in this session (a key from
+    // installedBackgrounds / chatLook): a JPEG's path, or null.
+    async backgroundPicture(dataDir, key, thumb) {
+      const seen = bgSeen.get(key);
+      if (!seen) return null;
+      const self = this;
+      return backgrounds.backgroundJpeg(dataDir, seen.spec, thumb, async function () {
+        if (!seen.bg.document || !seen.bg.document.document) return null;
+        const got = await self.downloadFile(seen.bg.document.document.id);
+        return got && got.local ? got.local.path : null;
+      });
+    },
+
     // (1.18.3) Fetches what's not kept of the messages' properties
     // (local to TDLib, all at once), for propsOf.
     async loadProps(messages) {

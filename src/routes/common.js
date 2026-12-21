@@ -366,6 +366,8 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     scheduled: thread || peek ? 0 : (await tg.scheduledMessages(chat.id)).length,
     // 1.10.5: a bot's reply keyboard (tg.replyKeyboard)
     keyboard: thread ? null : await tg.replyKeyboard(chat),
+    // 1.19.0: the chat's own theme / background (tg.chatLook), or null
+    look: tg.chatLook(chat),
     messages: messages.map(function (m) { return apiMessage(tg, chat, m, replies); })
   };
 }
@@ -492,7 +494,7 @@ const UPLOAD_KEEP_MS = 60 * 60 * 1000;
 // The visitor's logged-in client, or null.
 // (1.10.2) Asking makes us online, except for what the app asks by
 // itself (preloads, other accounts' counts, emoji).
-const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji)|emoji\/)/;
+const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji|background\/)|emoji\/)/;
 async function readyClient(req) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return null;

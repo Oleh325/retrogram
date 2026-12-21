@@ -3,6 +3,21 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.19.0
+
+- Appearance has its own page in Settings, like Telegram's: a small chat
+  at the top shows how your chats will look, and the settings are under
+  it.
+- Chat backgrounds: plain colors, gradients, Telegram's own backgrounds
+  (wallpapers and patterns), or a photo from your library (blurred if you
+  like). Telegram's backgrounds are kept on the phone for good.
+- Bubble colors: pick a color for your bubbles and for theirs (or make
+  your own); the text, links and times follow it.
+- Text size and bubble corners, with sliders.
+- Chats' themes: a chat with its own theme or background in Telegram
+  shows it (can be turned off).
+- Kept separately for the light and the dark theme.
+
 ## 1.18.3
 
 - Glossy bubbles: Settings > Appearance > Glossy bubbles gives message

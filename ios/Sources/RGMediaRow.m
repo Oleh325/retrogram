@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGAppearance.h"
 #import "RGJSON.h"
 #import "RGMediaRow.h"
 #import "RGMedia.h"
@@ -203,8 +204,8 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     CGFloat w = self.bounds.size.width;
     self.rgTitle.frame = CGRectMake(50, 3, w - 50, 18);
     self.rgSub.frame = CGRectMake(50, 23, w - 50 - room, 16);
-    self.rgTitle.textColor = RGColor(0x1d2733, 0xe8eaed);
-    self.rgSub.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x7b8a99, 0x8b96a2);
+    self.rgTitle.textColor = RGSide(out, RGRoleText, 0x1d2733, 0xe8eaed, 0x1d2733, 0xe8eaed);
+    self.rgSub.textColor = RGSide(out, RGRoleMeta, 0x5aa64b, 0x8fc58a, 0x7b8a99, 0x8b96a2);
     NSString *kind = media[@"kind"];
     NSString *title = RGStr(media[@"title"]);
     if ([kind isEqual:@"voice"]) title = RGL(@"Voice message");
@@ -243,7 +244,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
 // (1.10.2) The waveform is all in the row's color until it's been played,
 // then its unplayed part is pale, as before.
 - (void)restColor {
-    UIColor *pale = self.rgOut ? RGColor(0xa8d99a, 0x4b6e48) : RGColor(0xc5d6e8, 0x3c5368);
+    UIColor *pale = RGSide(self.rgOut, RGRolePale, 0xa8d99a, 0x4b6e48, 0xc5d6e8, 0x3c5368);
     // (1.18.3: not while it's the one playing: then the played part has
     // to show, also on ours the other side hasn't heard yet)
     UIColor *rest = [[RGMedia shared] isUnheard:self.media] && ![[RGMedia shared] isCurrent:self.media] ? [self tint] : pale;
@@ -378,7 +379,7 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
 #pragma mark - pictures
 
 - (UIColor *)tint {
-    return self.rgOut ? RGColor(0x5fb35a, 0x5d9b58) : RGColor(0x3a8bd6, 0x4a8fd0);
+    return RGSide(self.rgOut, RGRoleAccent, 0x5fb35a, 0x5d9b58, 0x3a8bd6, 0x4a8fd0);
 }
 
 - (UIImage *)iconImage:(RGRowIcon)icon {

@@ -7,6 +7,7 @@
 #import "RGAccounts.h"
 #import "RGNowPlaying.h"
 #import "RGTheme.h"
+#import "RGAppearance.h"
 #import "RGCache.h"
 #import "RGLoader.h"
 #import <QuartzCore/QuartzCore.h>
@@ -271,6 +272,11 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) NSTimeInterval rgCountsHeldUntil;
 @property (nonatomic, strong) NSDictionary *rgLastAnswer;   // for the cache
 @property (nonatomic, strong) NSDictionary *rgCachedAnswer; // from disk, shown on opening
+// 1.19.0: the chat's own theme / background (the answer's `look`), the
+// look its rows were made in, and the background behind the list.
+@property (nonatomic, strong) NSDictionary *rgLook;
+@property (nonatomic, copy) NSString *rgRowsLook;
+@property (nonatomic, strong) RGBackdrop *rgBackdrop;
 @property (nonatomic, assign) NSTimeInterval rgSavedAt;
 @property (nonatomic, strong) NSDictionary *rgChatRow;      // the list's row: the bar before the first answer
 @property (nonatomic, assign) NSInteger rgPrepSeq;          // newest rows being measured

@@ -1,5 +1,6 @@
 #import "RGLang.h"
 #import "RGFormat.h"
+#import "RGAppearance.h"
 #import "RGTheme.h"
 
 @implementation RGFormat
@@ -218,10 +219,12 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round {
     static NSMutableDictionary *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d%d%d%d", out, first, last, round, RGThemeIndex, [RGTheme glossyBubbles]];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d%d%d%d%@", out, first, last, round, RGThemeIndex, [RGTheme glossyBubbles], [RGAppearance ident]];
     if (cache[key]) return cache[key];
-    CGFloat w = 40, h = 33;
-    CGFloat near = 6, far = 16;
+    // (1.19.0: the chosen corners; the picture is just big enough for them,
+    // its middle row and column stretched)
+    CGFloat near = [RGAppearance nearRadius], far = [RGAppearance radius];
+    CGFloat w = 2 * far + 8, h = 2 * far + 1;
     CGFloat top = first ? far : near, bottom = round ? far : (last ? 0 : near);
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
     CGRect body = CGRectMake(0, 0, w, h - 1);
@@ -230,7 +233,7 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
     // The website's 1 px bottom border: rgba(0, 0, 0, 0.14) (out: a green one).
     [[UIColor colorWithWhite:0 alpha:[RGTheme dark] ? 0.4 : out ? 0.12 : 0.14] setFill];
     [edge fill];
-    [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
+    [RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36) setFill];
     [fill fill];
     if ([RGTheme glossyBubbles]) {
         // (1.18.3) iOS 6's Messages look: a highlight in the top cap and a
@@ -239,11 +242,11 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
         CGContextRef ctx = UIGraphicsGetCurrentContext();
         CGContextSaveGState(ctx);
         [fill addClip];
-        glossBand(ctx, 0, 15, 1, [RGTheme dark] ? 0.1 : 0.6, 0);
-        glossBand(ctx, h - 16, h - 1, 0, 0, [RGTheme dark] ? 0.14 : 0.07);
+        glossBand(ctx, 0, far - 1, 1, [RGTheme dark] ? 0.1 : 0.6, 0);
+        glossBand(ctx, h - far, h - 1, 0, 0, [RGTheme dark] ? 0.14 : 0.07);
         CGContextRestoreGState(ctx);
     }
-    UIImage *image = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:17 topCapHeight:16];
+    UIImage *image = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:(NSInteger)far + 1 topCapHeight:(NSInteger)far];
     UIGraphicsEndImageContext();
     cache[key] = image;
     return image;
@@ -251,6 +254,11 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
 
 + (UIImage *)tailImageOut:(BOOL)out {
     static UIImage *tails[2][2][2];   // [theme][out][glossy]
+    static NSString *madeIn;          // (1.19.0: the look they're made in)
+    if (![madeIn isEqualToString:[RGAppearance ident]]) {
+        for (int i = 0; i < 8; i++) tails[i / 4][(i / 2) % 2][i % 2] = nil;   // (ARC lets them go)
+        madeIn = [RGAppearance ident];
+    }
     BOOL gloss = [RGTheme glossyBubbles];
     UIImage *have = tails[RGThemeIndex][out ? 1 : 0][gloss ? 1 : 0];
     if (have) return have;
@@ -264,7 +272,7 @@ static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, C
         [p addCurveToPoint:CGPointMake(7, 3) controlPoint1:CGPointMake(3, 11.4) controlPoint2:CGPointMake(6, 9)];
     }
     [p closePath];
-    [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
+    [RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36) setFill];
     [p fill];
     if (gloss) {   // (the bubble's bottom shade, which the tail continues)
         CGContextRef ctx = UIGraphicsGetCurrentContext();

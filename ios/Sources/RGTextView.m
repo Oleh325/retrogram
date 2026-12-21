@@ -237,6 +237,16 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
     if (end < text.length && end > 0) text = [text substringToIndex:end];
     NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text];
     NSUInteger len = text.length;
+    // (1.19.0) Links: the light blue on light text (a dark bubble, also
+    // one of the user's colors), else the dark one.
+    CGFloat white = 0, alpha = 0;
+    if (![color getWhite:&white alpha:&alpha]) {
+        CGFloat r = 0, g = 0, b = 0;
+        [color getRed:&r green:&g blue:&b alpha:&alpha];
+        white = 0.299f * r + 0.587f * g + 0.114f * b;
+    }
+    UIColor *links = white > 0.6f ? [UIColor colorWithRed:0x6f / 255.0 green:0xb0 / 255.0 blue:0xf0 / 255.0 alpha:1]
+                                  : [UIColor colorWithRed:0x24 / 255.0 green:0x81 / 255.0 blue:0xcc / 255.0 alpha:1];
     // Per character: what applies (so fonts combine: bold + italic).
     NSUInteger n = len;
     char *bold = calloc(n + 1, 1), *italic = calloc(n + 1, 1), *mono = calloc(n + 1, 1);
@@ -266,7 +276,7 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
             [s addAttribute:(NSString *)kCTParagraphStyleAttributeName value:(__bridge id)style range:r];
             CFRelease(style);
         }
-        else if ([t isEqualToString:@"tag"]) [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(id)linkColor().CGColor range:r];
+        else if ([t isEqualToString:@"tag"]) [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(id)links.CGColor range:r];
         else {
             NSString *kind = nil, *value = nil;
             if ([t isEqualToString:@"url"]) { kind = @"url"; value = [e[@"u"] isKindOfClass:[NSString class]] ? e[@"u"] : piece; }
@@ -277,7 +287,7 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
             if (kind && value.length) {
                 [s addAttribute:RGLinkKind value:kind range:r];
                 [s addAttribute:RGLinkValue value:value range:r];
-                [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(id)linkColor().CGColor range:r];
+                [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(id)links.CGColor range:r];
             }
         }
     }

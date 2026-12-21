@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGAppearance.h"
 #import "RGAlert.h"
 #import "RGScheduledViewController.h"
 #import "RGChatViewController.h"
@@ -56,6 +57,7 @@ extern UIColor *RGChatBackground(void);
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.backgroundColor = RGChatBackground();
+    self.tableView.backgroundView = [[RGBackdrop alloc] initWithFrame:self.tableView.bounds];   // (1.19.0)
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.contentInset = UIEdgeInsetsMake(4, 0, 8, 0);
     self.tableView.tableFooterView = [[UIView alloc] init];

@@ -168,6 +168,7 @@ require('./routes/api-stickers');
 require('./routes/api-info');
 require('./routes/api-manage');
 require('./routes/api-folders');
+require('./routes/api-look');
 require('./routes/chats');
 require('./routes/settings');
 require('./routes/chat');

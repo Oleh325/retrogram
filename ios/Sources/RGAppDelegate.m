@@ -179,10 +179,15 @@ static BOOL keepOutbox;
 // After a theme change (0.6.2): the screens are made again in its colors,
 // like the website reloading the page, back on Settings.
 - (void)restyle {
+    [self restyleShowing:nil];
+}
+
+- (void)restyleShowing:(UIViewController *)screen {
     [self applyAppearance];
     [RGChatViewController clearMemory];   // (rows hold their text in the old colors)
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[[RGChatListViewController alloc] init]];
     [nav pushViewController:[[RGSettingsViewController alloc] init] animated:NO];
+    if (screen) [nav pushViewController:screen animated:NO];
     self.window.rootViewController = nav;
     [RGNowPlaying attach:nav];
 }

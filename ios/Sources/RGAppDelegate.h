@@ -4,6 +4,7 @@
 @property (nonatomic, strong) UIWindow *window;
 - (void)showChats;
 - (void)restyle;   // after a theme change: the screens again, on Settings
+- (void)restyleShowing:(UIViewController *)screen;   // (1.19.0) and this one over Settings
 - (void)showLogin:(NSDictionary *)state; // nil: asks the server for it
 - (void)sessionLost;   // 1.14.1: a 401: logged out only if /api/v1/state says so
 // Clear cache (1.1.18): kept chats, pictures, media and sticker lists go

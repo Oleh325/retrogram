@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGAppearance.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 #import "RGPoll.h"
@@ -258,10 +259,10 @@ static UIImage *markImage(BOOL square, BOOL ticked, UIColor *color, UIColor *edg
     layoutPoll(poll, w, items);
     self.rgItems = items;
     BOOL out = self.rgOut;
-    UIColor *text = RGColor(0x000000, 0xe8eaed);
-    UIColor *accent = out ? RGColor(0x4a9a36, 0x8fd29a) : RGColor(0x2481cc, 0x6fb0f0);
-    UIColor *gray = out ? RGColor(0x5c9a4c, 0x8fc29a) : RGColor(0x8e8e93, 0x8b96a2);
-    UIColor *edge = out ? RGColor(0x9cc68a, 0x56705c) : RGColor(0xb4bcc4, 0x56616d);
+    UIColor *text = RGSide(out, RGRoleText, 0x000000, 0xe8eaed, 0x000000, 0xe8eaed);
+    UIColor *accent = RGSide(out, RGRoleAccent, 0x4a9a36, 0x8fd29a, 0x2481cc, 0x6fb0f0);
+    UIColor *gray = RGSide(out, RGRoleMeta, 0x5c9a4c, 0x8fc29a, 0x8e8e93, 0x8b96a2);
+    UIColor *edge = RGSide(out, RGRoleEdge, 0x9cc68a, 0x56705c, 0xb4bcc4, 0x56616d);
     UIColor *green = RGColor(0x3fa63f, 0x6cc47a), *red = RGColor(0xd9383a, 0xff6b6b);
     BOOL multiple = [poll[@"multiple"] boolValue];
     NSSet *ticks = [self ticks];

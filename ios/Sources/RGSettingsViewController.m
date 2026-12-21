@@ -14,6 +14,7 @@
 #import "RGTheme.h"
 #import "RGChatViewController.h"
 #import "RGStickerSetsViewController.h"
+#import "RGAppearanceViewController.h"
 
 static NSDictionary *lastSettings;
 
@@ -21,7 +22,7 @@ enum { kSaveFolderAlert = 93 };
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kExperimentalSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgGlossSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
+@property (nonatomic, strong) UISwitch *rgAutoSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
 @end
 
 // 1.14.0: the app's language, a list with a checkmark (eight languages
@@ -123,18 +124,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 - (void)viewDidLoad {
     [super viewDidLoad];
     RGStyleGroupedTable(self.tableView);
-    self.rgDarkSwitch = [[UISwitch alloc] init];
-    self.rgDarkSwitch.on = [RGTheme dark];
-    [self.rgDarkSwitch addTarget:self action:@selector(darkChanged) forControlEvents:UIControlEventValueChanged];
     self.rgAutoSwitch = [[UISwitch alloc] init];
     self.rgAutoSwitch.on = [RGTheme autoDownload];
     [self.rgAutoSwitch addTarget:self action:@selector(autoChanged) forControlEvents:UIControlEventValueChanged];
-    self.rgEmojiSwitch = [[UISwitch alloc] init];
-    self.rgEmojiSwitch.on = ![RGTheme smallEmoji];
-    [self.rgEmojiSwitch addTarget:self action:@selector(emojiChanged) forControlEvents:UIControlEventValueChanged];
-    self.rgGlossSwitch = [[UISwitch alloc] init];
-    self.rgGlossSwitch.on = [RGTheme glossyBubbles];
-    [self.rgGlossSwitch addTarget:self action:@selector(glossChanged) forControlEvents:UIControlEventValueChanged];
     self.rgGifSwitch = [[UISwitch alloc] init];
     self.rgGifSwitch.on = [RGTheme autoplayGifs];
     [self.rgGifSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
@@ -144,9 +136,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgUnreadSwitch = [[UISwitch alloc] init];
     self.rgUnreadSwitch.on = [RGTheme unreadFirst];
     [self.rgUnreadSwitch addTarget:self action:@selector(unreadFirstChanged) forControlEvents:UIControlEventValueChanged];
-    self.rgSnowSwitch = [[UISwitch alloc] init];
-    self.rgSnowSwitch.on = [RGTheme snowOn];
-    [self.rgSnowSwitch addTarget:self action:@selector(snowChanged) forControlEvents:UIControlEventValueChanged];
 }
 
 - (void)unreadFirstChanged {
@@ -154,10 +143,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [[NSNotificationCenter defaultCenter] postNotificationName:@"RGChatOrderChanged" object:nil];
 }
 
-- (void)snowChanged {
-    [RGTheme setSnowOn:self.rgSnowSwitch.on];
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"RGSnowChanged" object:nil];
-}
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -169,15 +154,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }];
 }
 
-- (NSInteger)themeRows { return [RGTheme snowSeason] ? 4 : 3; }
-
-- (void)darkChanged {
-    [RGTheme setDark:self.rgDarkSwitch.on];
-    // After the switch has moved: every screen again, in the new colors.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [(RGAppDelegate *)[UIApplication sharedApplication].delegate restyle];
-    });
-}
+// (1.19.0: Appearance has its own page; then Language)
+- (NSInteger)themeRows { return 1; }
 
 - (void)autoplayChanged {
     [RGTheme setAutoplayGifs:self.rgGifSwitch.on];
@@ -188,15 +166,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [RGTheme setAutoDownload:self.rgAutoSwitch.on];
 }
 
-- (void)glossChanged {
-    [RGTheme setGlossyBubbles:self.rgGlossSwitch.on];
-    [RGChatViewController clearMemory];   // (bubbles are drawn anew for the next chat)
-}
-
-- (void)emojiChanged {
-    [RGTheme setSmallEmoji:!self.rgEmojiSwitch.on];
-    [RGChatViewController clearMemory];   // (rows kept in memory have the old size)
-}
 
 #pragma mark - table
 
@@ -211,7 +180,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == kThemeSection) return RGL(@"Appearance");
     if (section == kChatListSection) return RGL(@"Chat List");
     if (section == kMediaSection) return RGL(@"Media");
     if (section == kAdvancedSection) return RGL(@"Advanced");
@@ -220,10 +188,6 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == kThemeSection && [RGTheme snowSeason])
-        return RGL(@"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji. Winter snow: snow in the chat list's bar for the holidays (December and January).");
-    if (section == kThemeSection)
-        return RGL(@"A message that is just one emoji shows it big and animated, like Telegram. Off: as a regular emoji.");
     if (section == kChatListSection)
         return [[RGTheme swipeAction] isEqual:@"folders"] ? RGL(@"Swipe the chat list left or right to go to the next or previous folder. Double-tap a message to react with the quick reaction.")
             : RGL(@"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.");
@@ -317,9 +281,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
-        cell.textLabel.text = @[RGL(@"Dark theme"), RGL(@"Big animated emoji"), RGL(@"Glossy bubbles"), RGL(@"Winter snow")][MIN(indexPath.row, 3)];
-        cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgGlossSwitch, self.rgSnowSwitch][MIN(indexPath.row, 3)];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.textLabel.text = RGL(@"Appearance");
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == kMediaSection && (indexPath.row == 1 || indexPath.row == 2)) {
         cell.textLabel.text = indexPath.row == 1 ? RGL(@"Autoplay GIFs") : RGL(@"Autoplay video messages");
         cell.accessoryView = indexPath.row == 1 ? self.rgGifSwitch : self.rgNoteSwitch;
@@ -398,6 +361,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         [alert show];
     } else if (indexPath.section == kThemeSection && indexPath.row == [self themeRows]) {
         [self.navigationController pushViewController:[[RGLanguageViewController alloc] init] animated:YES];
+    } else if (indexPath.section == kThemeSection) {
+        [self.navigationController pushViewController:[[RGAppearanceViewController alloc] init] animated:YES];
     } else if (indexPath.section == kChatListSection && indexPath.row == 1) {
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Double-tap a message to react with it") delegate:self
             cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:RGL(@"Choose Emoji..."), RGL(@"Off"), nil];
