@@ -3,6 +3,21 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.18.3
+
+- Glossy bubbles: Settings > Appearance > Glossy bubbles gives message
+  bubbles the shine of iOS 6's Messages.
+- A voice message of yours that the other side hasn't heard yet shows how
+  far it has played while you listen (it was green on green).
+- The message menu opens at once: messages now come with what can be
+  done with them, so the app no longer waits for the server first.
+- Reading a chat now sticks: the server checks that Telegram took the
+  read, and the app tries again until it has (a channel could stay
+  unread on your other devices, and on top of the list).
+- A paused voice message stays in Now Playing while you record a voice
+  or video message, so you can go on listening afterwards.
+- In the dark theme the ✕ that clears a search box is easy to see.
+
 ## 1.18.2
 
 - No visible changes: a release of inner work. The chat screen's code is

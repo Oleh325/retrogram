@@ -198,6 +198,17 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
     return p;
 }
 
+// A vertical band from y0 to y1 of white (white = 1) or black, its alpha
+// going from a0 to a1 (the glossy bubbles, 1.18.3).
+static void glossBand(CGContextRef ctx, CGFloat y0, CGFloat y1, CGFloat white, CGFloat a0, CGFloat a1) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGFloat c[8] = { white, white, white, a0, white, white, white, a1 };
+    CGGradientRef g = CGGradientCreateWithColorComponents(space, c, NULL, 2);
+    CGContextDrawLinearGradient(ctx, g, CGPointMake(0, y0), CGPointMake(0, y1), 0);
+    CGGradientRelease(g);
+    CGColorSpaceRelease(space);
+}
+
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last {
     return [self bubbleImageOut:out first:first last:last round:NO];
 }
@@ -207,7 +218,7 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
 + (UIImage *)bubbleImageOut:(BOOL)out first:(BOOL)first last:(BOOL)last round:(BOOL)round {
     static NSMutableDictionary *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%d%d%d%d%d", out, first, last, round, RGThemeIndex];
+    NSString *key = [NSString stringWithFormat:@"%d%d%d%d%d%d", out, first, last, round, RGThemeIndex, [RGTheme glossyBubbles]];
     if (cache[key]) return cache[key];
     CGFloat w = 40, h = 33;
     CGFloat near = 6, far = 16;
@@ -221,6 +232,17 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
     [edge fill];
     [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
     [fill fill];
+    if ([RGTheme glossyBubbles]) {
+        // (1.18.3) iOS 6's Messages look: a highlight in the top cap and a
+        // shade in the bottom one; the stretched row between (y 16) stays
+        // the plain color, so tall bubbles don't streak.
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        CGContextSaveGState(ctx);
+        [fill addClip];
+        glossBand(ctx, 0, 15, 1, [RGTheme dark] ? 0.1 : 0.6, 0);
+        glossBand(ctx, h - 16, h - 1, 0, 0, [RGTheme dark] ? 0.14 : 0.07);
+        CGContextRestoreGState(ctx);
+    }
     UIImage *image = [UIGraphicsGetImageFromCurrentImageContext() stretchableImageWithLeftCapWidth:17 topCapHeight:16];
     UIGraphicsEndImageContext();
     cache[key] = image;
@@ -228,8 +250,9 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
 }
 
 + (UIImage *)tailImageOut:(BOOL)out {
-    static UIImage *tails[2][2];   // [theme][out]
-    UIImage *have = tails[RGThemeIndex][out ? 1 : 0];
+    static UIImage *tails[2][2][2];   // [theme][out][glossy]
+    BOOL gloss = [RGTheme glossyBubbles];
+    UIImage *have = tails[RGThemeIndex][out ? 1 : 0][gloss ? 1 : 0];
     if (have) return have;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(7, 12), NO, 0);
     UIBezierPath *p = [UIBezierPath bezierPath];
@@ -243,9 +266,17 @@ static UIBezierPath *cornerPath(CGRect r, CGFloat tl, CGFloat tr, CGFloat br, CG
     [p closePath];
     [(out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36)) setFill];
     [p fill];
+    if (gloss) {   // (the bubble's bottom shade, which the tail continues)
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        CGContextSaveGState(ctx);
+        [p addClip];
+        CGFloat lo = [RGTheme dark] ? 0.14 : 0.07;
+        glossBand(ctx, 0, 12, 0, lo * 3 / 15, lo);
+        CGContextRestoreGState(ctx);
+    }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    tails[RGThemeIndex][out ? 1 : 0] = image;
+    tails[RGThemeIndex][out ? 1 : 0][gloss ? 1 : 0] = image;
     return image;
 }
 

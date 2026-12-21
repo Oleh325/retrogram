@@ -618,6 +618,7 @@ static NSArray *durations(void) {
     field.font = [UIFont systemFontOfSize:16];
     field.returnKeyType = UIReturnKeyNext;
     field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    RGDarkClear(field);   // (1.18.3)
     field.delegate = self;
     [field addTarget:self action:@selector(edited:) forControlEvents:UIControlEventEditingChanged];
     RGStyleField(field);

@@ -132,6 +132,13 @@ static void load(void) {
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
++ (BOOL)glossyBubbles { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGGlossyBubbles"]; }
+
++ (void)setGlossyBubbles:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"RGGlossyBubbles"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 + (BOOL)smallEmoji { load(); return smallEmoji; }
 
 + (void)setSmallEmoji:(BOOL)on {
@@ -266,6 +273,56 @@ static UIImage *searchMagnifier(void) {
     return image;
 }
 
+// (1.18.3) The ✕ that clears a search: a #8a939c circle (the magnifier's
+// gray) with the cross cut out in the field's dark color. iOS 6's own was
+// a pale circle that hardly showed on the dark field.
+static UIImage *darkClearImage(void) {
+    static UIImage *image;
+    if (image) return image;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(19, 19), NO, 0);
+    [[UIColor colorWithRed:0x8a / 255.0 green:0x93 / 255.0 blue:0x9c / 255.0 alpha:1] setFill];
+    CGContextFillEllipseInRect(UIGraphicsGetCurrentContext(), CGRectMake(2, 2, 15, 15));
+    UIBezierPath *x = [UIBezierPath bezierPath];
+    [x moveToPoint:CGPointMake(6.5, 6.5)]; [x addLineToPoint:CGPointMake(12.5, 12.5)];
+    [x moveToPoint:CGPointMake(12.5, 6.5)]; [x addLineToPoint:CGPointMake(6.5, 12.5)];
+    x.lineWidth = 1.8;
+    x.lineCapStyle = kCGLineCapRound;
+    [[UIColor colorWithRed:0x12 / 255.0 green:0x17 / 255.0 blue:0x1d / 255.0 alpha:1] setStroke];
+    [x stroke];
+    image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+@interface UITextField (RGDarkClear)
+@end
+@implementation UITextField (RGDarkClear)
+// Like iOS's own: asks the delegate, empties, and says the text changed.
+- (void)rgClearText {
+    if ([self.delegate respondsToSelector:@selector(textFieldShouldClear:)] && ![self.delegate textFieldShouldClear:self]) return;
+    self.text = @"";
+    [self sendActionsForControlEvents:UIControlEventEditingChanged];
+    [[NSNotificationCenter defaultCenter] postNotificationName:UITextFieldTextDidChangeNotification object:self];
+}
+// (Shown only with text in the box, like iOS's.)
+- (void)rgShowClear {
+    self.rightView.hidden = !self.text.length;
+}
+@end
+
+void RGDarkClear(UITextField *field) {
+    if (![RGTheme dark] || field.clearButtonMode == UITextFieldViewModeNever || field.rightView) return;
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, 0, 27, 19);
+    [b setImage:darkClearImage() forState:UIControlStateNormal];
+    [b addTarget:field action:@selector(rgClearText) forControlEvents:UIControlEventTouchUpInside];
+    field.rightView = b;
+    field.rightViewMode = field.clearButtonMode;
+    field.clearButtonMode = UITextFieldViewModeNever;
+    [field addTarget:field action:@selector(rgShowClear) forControlEvents:UIControlEventEditingChanged | UIControlEventEditingDidBegin];
+    b.hidden = !field.text.length;
+}
+
 // The website's dark search bar (0.6.2): iOS 6 only tints the bar's
 // gradient and keeps its field white, so both are drawn, and the field's
 // text and keyboard made dark.
@@ -288,6 +345,8 @@ void RGStyleSearchBar(UISearchBar *bar) {
     UIGraphicsEndImageContext();
     bar.backgroundImage = back;
     [bar setSearchFieldBackgroundImage:RGDarkFieldImage(30) forState:UIControlStateNormal];
+    [bar setImage:darkClearImage() forSearchBarIcon:UISearchBarIconClear state:UIControlStateNormal];
+    [bar setImage:darkClearImage() forSearchBarIcon:UISearchBarIconClear state:UIControlStateHighlighted];
     for (UIView *v in bar.subviews) {
         if (![v isKindOfClass:[UITextField class]]) continue;
         UITextField *field = (UITextField *)v;

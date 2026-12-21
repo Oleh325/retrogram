@@ -404,6 +404,7 @@ static NSString *durationText(long seconds) {
         self.rgTitleField.placeholder = RGL(@"admin");
         self.rgTitleField.font = [UIFont systemFontOfSize:17];
         self.rgTitleField.clearButtonMode = UITextFieldViewModeWhileEditing;
+        RGDarkClear(self.rgTitleField);   // (1.18.3)
         self.rgTitleField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
         self.rgTitleField.enabled = !self.rgReadOnly;
         RGStyleField(self.rgTitleField);
@@ -1033,6 +1034,7 @@ static NSString *durationText(long seconds) {
         self.rgName.placeholder = RGL(@"Link Name (Optional)");
         self.rgName.font = [UIFont systemFontOfSize:17];
         self.rgName.clearButtonMode = UITextFieldViewModeWhileEditing;
+        RGDarkClear(self.rgName);   // (1.18.3)
         self.rgName.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
         RGStyleField(self.rgName);
     }

@@ -27,6 +27,7 @@ static NSString * const kQueueFile = @"queue.json";
 @property (nonatomic, strong) NSMutableDictionary *reads;   // "chat|thread" -> { chat, thread, upTo }
 @property (nonatomic, assign) BOOL readBusy;
 @property (nonatomic, strong) NSMutableDictionary *readDone; // "chat|thread" -> newest read (this run)
+@property (nonatomic, strong) NSMutableDictionary *readTries;   // "chat|thread" -> refusals so far (1.18.3)
 @property (nonatomic, strong) NSMutableDictionary *localReads; // "chat|thread" -> { upTo, left, base } (1.6.2)
 @property (nonatomic, strong) NSMutableDictionary *sendingItem;
 @property (nonatomic, assign) NSTimeInterval retryDelay;
@@ -558,7 +559,19 @@ static BOOL retryable(NSInteger status) {
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%@/seen%@%@", r[@"chat"], [thread length] ? @"?" : @"", thread ?: @""];
     [[RGAPI shared] post:path fields:@{ @"ids": [r[@"upTo"] description] } done:^(NSInteger status, id json, NSString *error) {
         self.readBusy = NO;
-        if (retryable(status)) { [self later]; return; }
+        // 503: Telegram didn't take it (1.18.3). Tried again later, at most
+        // 8 times: then it's dropped, and so is our own count of it, so the
+        // list shows what Telegram says instead of a read that never was.
+        if (status == 503) {
+            if (!self.readTries) self.readTries = [NSMutableDictionary dictionary];
+            NSInteger tries = [self.readTries[key] integerValue] + 1;
+            self.readTries[key] = @(tries);
+            if (tries < 8) { [self later]; return; }
+            [self.readTries removeObjectForKey:key];
+            [self.readDone removeObjectForKey:key];
+            [self.localReads removeObjectForKey:key];
+        } else if (retryable(status)) { [self later]; return; }
+        else [self.readTries removeObjectForKey:key];
         // Done (or refused for good): unless a newer read came meanwhile.
         if ([self.reads[key][@"upTo"] isEqual:r[@"upTo"]]) {
             [self.reads removeObjectForKey:key];

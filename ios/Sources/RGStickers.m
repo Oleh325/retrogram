@@ -336,6 +336,7 @@ static int sharedTheme = -1;
         search.font = [UIFont systemFontOfSize:15];
         search.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
         search.clearButtonMode = UITextFieldViewModeWhileEditing;
+        RGDarkClear(search);   // (1.18.3)
         search.returnKeyType = UIReturnKeySearch;
         search.autocorrectionType = UITextAutocorrectionTypeNo;
         search.delegate = self;

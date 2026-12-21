@@ -75,7 +75,7 @@ static const CGFloat kCancelAt = 110, kLockAt = 70, kCircle = 240, kZoomMax = 3;
 
 - (void)start {
     self.rgWhy = [NSMutableString string];
-    [[RGMedia shared] stopAudio];
+    [[RGMedia shared] pauseForRecording];
     // The chat's silent loops stop first; the session changes a moment
     // later, once they've let go.
     [[NSNotificationCenter defaultCenter] postNotificationName:RGRecordingStarted object:self];

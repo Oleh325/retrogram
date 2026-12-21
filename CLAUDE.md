@@ -1587,6 +1587,28 @@ their own session.
   actions; two pairs of app.js variables shared a name across sections
   (`held` / `holdable` of the chat list's hold, `searchTimer` of the
   GIF search) and are now separate.
+- **1.18.3 (fixes, glossy bubbles):** `tg.markRead` returns whether
+  Telegram took the read (the read line reached the newest id within
+  1.5 s, else the chat is opened, viewed again, 2.5 s; `readLineReaches`),
+  and `/seen` answers 503 when not (404 was taken as done: a channel
+  stayed unread on other devices); `tg.loadChat` (getChat when not
+  loaded). The app's outbox retries a refused read 8 times
+  (`readTries`), then drops it with its local count. `[RGMedia
+  pauseForRecording]` (the recorder pauses instead of `stopAudio`;
+  `quietIfIdle` also gives the session back while paused). API messages
+  carry `can` (`canFlags` in api.js from `tg.loadProps` /
+  `tg.propsOf`: getMessageProperties kept 30 s per message, dropped on
+  its updates; letters r x f p e d D v s, `M` = ask `/msg/:mid`) and
+  `isPinned`; the app's `quickProps:` makes the menu from them at once
+  (stickers, GIFs and captions to edit still ask). `[RGTheme
+  glossyBubbles]` (`RGGlossyBubbles`, Settings > Appearance): `glossBand`
+  in RGFormat draws a highlight in the bubble's top cap and a shade in
+  the bottom one (the stretched row stays plain), the tail continues the
+  shade; texts over them are clear, not opaque (`+[RGMessageCell
+  setBack:of:]`). An unheard voice row draws its unplayed part pale while
+  it's the one playing (`restColor`: ours showed no progress). `RGDarkClear(field)` after `clearButtonMode` (a drawn ✕ as the
+  `rightView` in the dark theme; search bars get it through
+  `RGStyleSearchBar`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

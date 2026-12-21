@@ -521,6 +521,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (void)openMap:(NSDictionary *)map message:(long long)messageId;
 - (void)newPoll;
 - (void)openMenu:(NSDictionary *)m;
+- (NSDictionary *)quickProps:(NSDictionary *)m;
 - (void)showMenu:(NSDictionary *)m props:(NSDictionary *)p reactions:(NSArray *)reactions error:(NSString *)error status:(NSInteger)status;
 - (void)runMenu:(NSString *)title message:(NSDictionary *)m;
 - (void)deleteMessage:(NSDictionary *)m forAll:(BOOL)all;

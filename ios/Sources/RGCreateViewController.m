@@ -52,6 +52,7 @@ enum { kNameSection, kSecondSection, kContactsSection };
     f.font = [UIFont systemFontOfSize:17];
     f.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     f.clearButtonMode = UITextFieldViewModeWhileEditing;
+    RGDarkClear(f);   // (1.18.3)
     f.delegate = self;
     f.backgroundColor = [UIColor clearColor];
     RGStyleField(f);

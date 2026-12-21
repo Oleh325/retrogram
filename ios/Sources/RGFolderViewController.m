@@ -134,6 +134,7 @@ static const CGFloat kPickerH = 225, kPickerRow = 50;
     f.font = [UIFont systemFontOfSize:17];
     f.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     f.clearButtonMode = UITextFieldViewModeWhileEditing;
+    RGDarkClear(f);   // (1.18.3)
     f.delegate = self;
     f.returnKeyType = UIReturnKeyDone;
     f.backgroundColor = [UIColor clearColor];

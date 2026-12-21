@@ -343,7 +343,16 @@ function create(cfg, dir) {
     }, 6000));   // (1.4.3: was 2 s; busy forums change all the time)
   }
 
+  // 1.18.3: what Telegram allows with each message (getMessageProperties),
+  // "chat:id" -> { props, at }: the app's messages carry it, so its menu
+  // opens at once. Kept 30 s, and dropped when the message changes.
+  const propsCache = new Map();
+  const PROPS_MS = 30000;
+
   function onUpdate(u) {
+    if (u.chat_id && u.message_id) propsCache.delete(u.chat_id + ':' + u.message_id);
+    if (u._ === 'updateMessageSendSucceeded' && u.message) propsCache.delete(u.message.chat_id + ':' + u.old_message_id);
+    if (u._ === 'updateDeleteMessages') u.message_ids.forEach(function (id) { propsCache.delete(u.chat_id + ':' + id); });
     switch (u._) {
       case 'updateAuthorizationState':
         if (u.authorization_state._ === 'authorizationStateWaitCode') codeAt = Date.now();
@@ -654,6 +663,20 @@ function create(cfg, dir) {
       default:
         break;
     }
+  }
+
+  // Waits (up to ms) for a chat's read line to reach a message, or for
+  // nothing to be left unread.
+  function readLineReaches(chatId, upTo, ms) {
+    const until = Date.now() + ms;
+    return new Promise(function (resolve) {
+      (function check() {
+        const c = chats.get(chatId);
+        if (!c || c.unread_count === 0 || (c.last_read_inbox_message_id || 0) >= upTo) return resolve(true);
+        if (Date.now() >= until) return resolve(false);
+        setTimeout(check, 100);
+      })();
+    });
   }
 
   function patch(chatId, fn) {
@@ -2838,19 +2861,47 @@ function create(cfg, dir) {
       await client.invoke({ _: 'closeChat', chat_id: id }).catch(function () {});
     },
 
-    // Marks messages as read, also on the user's other devices.
+    // A chat this session hasn't loaded yet (an idle client reopened from
+    // disk knows only what Telegram sent since): fetched, or null.
+    async loadChat(chatId) {
+      if (!chats.has(chatId)) await client.invoke({ _: 'getChat', chat_id: chatId }).catch(function () {});
+      return chats.get(chatId) || null;
+    },
+
+    // Marks messages as read, also on the user's other devices. Answers
+    // whether Telegram took it (1.18.3): for a whole chat, its read line
+    // must reach the newest of them. viewMessages on a closed chat could
+    // leave it where it was (a channel stayed unread on other devices while
+    // the app counted it read), so then it's tried again with the chat
+    // open, as the website reads; false lets the app's outbox try later.
     async markRead(chatId, messageIds, thread) {
-      if (!messageIds.length) return;
-      await client.invoke({
-        _: 'viewMessages',
-        chat_id: chatId,
-        message_ids: messageIds,
-        source: { _: thread && thread.topic ? 'messageSourceForumTopicHistory'
-          : thread && thread.root ? 'messageSourceMessageThreadHistory' : 'messageSourceChatHistory' },
-        force_read: true
-      }).catch(function (err) {
-        console.error('[tdl] viewMessages failed:', err.message || err);
-      });
+      if (!messageIds.length) return true;
+      const view = function () {
+        return client.invoke({
+          _: 'viewMessages',
+          chat_id: chatId,
+          message_ids: messageIds,
+          source: { _: thread && thread.topic ? 'messageSourceForumTopicHistory'
+            : thread && thread.root ? 'messageSourceMessageThreadHistory' : 'messageSourceChatHistory' },
+          force_read: true
+        }).then(function () { return true; }, function (err) {
+          console.error('[tdl] viewMessages failed:', err.message || err);
+          return false;
+        });
+      };
+      const viewed = await view();
+      if (thread) return viewed;   // (topics and comments keep their own lines)
+      const upTo = Math.max.apply(null, messageIds);
+      if (await readLineReaches(chatId, upTo, 1500)) return true;
+      const opened = openChatId === chatId;
+      if (!opened) await client.invoke({ _: 'openChat', chat_id: chatId }).catch(function () {});
+      await view();
+      const reached = await readLineReaches(chatId, upTo, 2500);
+      if (!opened && openChatId !== chatId) await client.invoke({ _: 'closeChat', chat_id: chatId }).catch(function () {});
+      if (reached) return true;
+      // (A message that's gone can't be read: nothing to try again.)
+      const there = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: upTo }).catch(function () { return null; });
+      return !there;
     },
 
     // replyToId: the message this one replies to, or 0. thread: into a forum
@@ -3265,6 +3316,31 @@ function create(cfg, dir) {
     },
 
     // What may be done with a message (TDLib messageProperties), or null.
+    // (1.18.3) Fetches what's not kept of the messages' properties
+    // (local to TDLib, all at once), for propsOf.
+    async loadProps(messages) {
+      const now = Date.now();
+      const want = (messages || []).filter(function (m) {
+        if (!m || !m.id || m.sending_state) return false;   // (still sending: nothing to offer yet)
+        const k = propsCache.get(m.chat_id + ':' + m.id);
+        return !(k && now - k.at < PROPS_MS);
+      });
+      await Promise.all(want.map(function (m) {
+        return client.invoke({ _: 'getMessageProperties', chat_id: m.chat_id, message_id: m.id }).then(function (p) {
+          propsCache.set(m.chat_id + ':' + m.id, { props: p, at: now });
+        }, function () {});
+      }));
+      if (propsCache.size > 3000) {
+        for (const [k, v] of propsCache) if (now - v.at >= PROPS_MS) propsCache.delete(k);
+        while (propsCache.size > 3000) propsCache.delete(propsCache.keys().next().value);
+      }
+    },
+
+    propsOf(m) {
+      const k = propsCache.get(m.chat_id + ':' + m.id);
+      return k ? k.props : null;
+    },
+
     async messageProperties(chatId, messageId) {
       try {
         return await client.invoke({ _: 'getMessageProperties', chat_id: chatId, message_id: messageId });

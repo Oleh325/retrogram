@@ -21,7 +21,7 @@ enum { kSaveFolderAlert = 93 };
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kExperimentalSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
+@property (nonatomic, strong) UISwitch *rgDarkSwitch, *rgAutoSwitch, *rgEmojiSwitch, *rgGlossSwitch, *rgSnowSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
 @end
 
 // 1.14.0: the app's language, a list with a checkmark (eight languages
@@ -132,6 +132,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgEmojiSwitch = [[UISwitch alloc] init];
     self.rgEmojiSwitch.on = ![RGTheme smallEmoji];
     [self.rgEmojiSwitch addTarget:self action:@selector(emojiChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgGlossSwitch = [[UISwitch alloc] init];
+    self.rgGlossSwitch.on = [RGTheme glossyBubbles];
+    [self.rgGlossSwitch addTarget:self action:@selector(glossChanged) forControlEvents:UIControlEventValueChanged];
     self.rgGifSwitch = [[UISwitch alloc] init];
     self.rgGifSwitch.on = [RGTheme autoplayGifs];
     [self.rgGifSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
@@ -166,7 +169,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }];
 }
 
-- (NSInteger)themeRows { return [RGTheme snowSeason] ? 3 : 2; }
+- (NSInteger)themeRows { return [RGTheme snowSeason] ? 4 : 3; }
 
 - (void)darkChanged {
     [RGTheme setDark:self.rgDarkSwitch.on];
@@ -183,6 +186,11 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 
 - (void)autoChanged {
     [RGTheme setAutoDownload:self.rgAutoSwitch.on];
+}
+
+- (void)glossChanged {
+    [RGTheme setGlossyBubbles:self.rgGlossSwitch.on];
+    [RGChatViewController clearMemory];   // (bubbles are drawn anew for the next chat)
 }
 
 - (void)emojiChanged {
@@ -309,8 +317,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (indexPath.section == kThemeSection) {
-        cell.textLabel.text = @[RGL(@"Dark theme"), RGL(@"Big animated emoji"), RGL(@"Winter snow")][MIN(indexPath.row, 2)];
-        cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgSnowSwitch][MIN(indexPath.row, 2)];
+        cell.textLabel.text = @[RGL(@"Dark theme"), RGL(@"Big animated emoji"), RGL(@"Glossy bubbles"), RGL(@"Winter snow")][MIN(indexPath.row, 3)];
+        cell.accessoryView = @[self.rgDarkSwitch, self.rgEmojiSwitch, self.rgGlossSwitch, self.rgSnowSwitch][MIN(indexPath.row, 3)];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection && (indexPath.row == 1 || indexPath.row == 2)) {
         cell.textLabel.text = indexPath.row == 1 ? RGL(@"Autoplay GIFs") : RGL(@"Autoplay video messages");
@@ -386,6 +394,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         field.autocorrectionType = UITextAutocorrectionTypeNo;
         field.placeholder = @"Documents";
         field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        RGDarkClear(field);   // (1.18.3)
         [alert show];
     } else if (indexPath.section == kThemeSection && indexPath.row == [self themeRows]) {
         [self.navigationController pushViewController:[[RGLanguageViewController alloc] init] animated:YES];

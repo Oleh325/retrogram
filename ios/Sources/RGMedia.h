@@ -64,6 +64,7 @@ extern NSString * const RGMediaSoundStarted;
 - (void)toggle:(NSDictionary *)media;
 - (void)play:(NSDictionary *)media;
 - (void)stopAudio;
+- (void)pauseForRecording;   // 1.18.3: paused, kept on the strip
 // 1.10.8: voice and video messages at 1x / 1.5x / 2x (kept for good,
 // RGPlaybackSpeed); music always at 1x. nextSpeed steps to the next one
 // and applies it to what plays now.

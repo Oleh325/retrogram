@@ -681,6 +681,21 @@ static id rgFirstResponder;
     [self play:media];
 }
 
+// Recording (1.18.3): what plays is paused, not dropped, so it stays on
+// the Now playing strip and can go on after our reply.
+- (void)pauseForRecording {
+    self.playWhenReady = nil;
+    if (!self.currentMedia) return;
+    if ([self isPlaying:self.currentMedia]) {
+        self.userPaused = YES;
+        [self.player pause];
+        [self.videoPlayer pause];
+        [self tick:NO];
+        [self changed:self.playerKey];
+        [self updateNowPlaying];
+    }
+}
+
 - (void)play:(NSDictionary *)media {
     if ([self fileFor:media]) { [self startAudio:media]; return; }
     NSString *old = self.playWhenReady;
@@ -700,7 +715,9 @@ static id rgFirstResponder;
 }
 
 - (void)quietIfIdle {
-    if (self.player || self.videoPlayer) return;
+    // (1.18.3: a paused one doesn't count: it's kept through a recording,
+    // and a tap on it activates the session again.)
+    if ((self.player && self.player.playing) || (self.videoPlayer && self.videoPlayer.rate > 0)) return;
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
     [RGMedia quietSession];
 }

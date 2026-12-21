@@ -47,6 +47,7 @@ enum { kNameSection, kBioSection, kUsernameSection, kSections };
     f.font = [UIFont systemFontOfSize:17];
     f.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     f.clearButtonMode = UITextFieldViewModeWhileEditing;
+    RGDarkClear(f);   // (1.18.3)
     f.returnKeyType = UIReturnKeyNext;
     f.delegate = self;
     f.backgroundColor = [UIColor clearColor];

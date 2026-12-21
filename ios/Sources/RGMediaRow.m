@@ -244,7 +244,9 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
 // then its unplayed part is pale, as before.
 - (void)restColor {
     UIColor *pale = self.rgOut ? RGColor(0xa8d99a, 0x4b6e48) : RGColor(0xc5d6e8, 0x3c5368);
-    UIColor *rest = [[RGMedia shared] isUnheard:self.media] ? [self tint] : pale;
+    // (1.18.3: not while it's the one playing: then the played part has
+    // to show, also on ours the other side hasn't heard yet)
+    UIColor *rest = [[RGMedia shared] isUnheard:self.media] && ![[RGMedia shared] isCurrent:self.media] ? [self tint] : pale;
     if (rest == self.rgSeek.rest) return;
     self.rgSeek.rest = rest;
     [self.rgSeek setNeedsDisplay];

@@ -303,6 +303,16 @@ UIColor *RGChatBackground(void) { return RGColor(0xcfdce8, 0x0f151b); } // the w
 
 @implementation RGMessageCell
 
+// A text's background: the bubble's color (opaque: cheaper to scroll),
+// or (1.18.3) clear over glossy bubbles, whose shine an opaque box hid.
+// Only when it changes: setting a drawn view's color redraws it.
++ (void)setBack:(UIColor *)back of:(UIView *)view {
+    BOOL gloss = [RGTheme glossyBubbles];
+    UIColor *want = gloss ? [UIColor clearColor] : back;
+    if (view.opaque == gloss) view.opaque = !gloss;
+    if (view.backgroundColor != want) view.backgroundColor = want;
+}
+
 // The time line in a bubble: "14:05", "edited 14:05", plus the clock or
 // "!" for ours while sending / failed (sent ones get drawn ticks).
 static NSString *timeText(NSDictionary *m) {
@@ -1473,7 +1483,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         // Only when it changes: setting a drawn view's color redraws it,
         // which redrew every visible message's text on every update.
         UIColor *back = [m[@"out"] boolValue] ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
-        if (self.rgText.backgroundColor != back) self.rgText.backgroundColor = back;
+        [RGMessageCell setBack:back of:self.rgText];
         self.rgText.quoteColor = [m[@"out"] boolValue] ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x2481cc, 0x6fb0f0);
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
@@ -1879,7 +1889,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     if (textH > 0) {
         self.rgLinkText.frame = CGRectMake(10, 0, wordsW, textH);
         UIColor *back = out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
-        if (self.rgLinkText.backgroundColor != back) self.rgLinkText.backgroundColor = back;
+        [RGMessageCell setBack:back of:self.rgLinkText];
         [self.rgLinkText setText:row[@"linkRich"] layout:row[@"linkLayout"]];
     }
     NSDictionary *lp = linkPhotoOf(link);
@@ -2043,7 +2053,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
     BOOL out = [row[@"msg"][@"out"] boolValue];
     self.rgLiveLine.frame = [row[@"liveFrame"] CGRectValue];
     self.rgLiveLine.textColor = out ? RGColor(0x5aa64b, 0x8fc58a) : RGColor(0x8a96a3, 0x8b96a2);
-    self.rgLiveLine.backgroundColor = out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36);
+    [RGMessageCell setBack:out ? RGColor(0xe3fbcd, 0x2c4a33) : RGColor(0xffffff, 0x232c36) of:self.rgLiveLine];
     self.rgLiveRing.frame = [row[@"ringFrame"] CGRectValue];
     self.rgLiveRing.color = out ? RGColor(0x4fae4e, 0x8fc58a) : RGColor(0x3a84cf, 0x6fb0f0);
     [self tickLive];

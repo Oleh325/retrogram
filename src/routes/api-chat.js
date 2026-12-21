@@ -94,6 +94,7 @@ app.get('/api/v1/chat/:id/older', async function (req, res) {
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const older = await c.tg.getHistory(c.chat.id, before, count, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, older);
+  await c.tg.loadProps(older);   // (1.18.3)
   res.json({ hasMore: older.length >= count, messages: older.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });
 
@@ -108,6 +109,7 @@ app.get('/api/v1/chat/:id/around', async function (req, res) {
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const page = await c.tg.getHistoryAround(c.chat.id, at, thread).catch(function () { return []; });
   const replies = await c.tg.replyTargets(c.chat.id, page);
+  await c.tg.loadProps(page);   // (1.18.3)
   const last = c.chat.last_message;
   res.json({
     hasOlder: page.length > 0,
@@ -137,6 +139,7 @@ app.get('/api/v1/chat/:id/newer', async function (req, res) {
   const thread = await threadOf(req.query, c.tg, c.chat, true);
   const got = await c.tg.getHistoryAfter(c.chat.id, after, 50, thread).catch(function () { return { messages: [], hasMore: false }; });
   const replies = await c.tg.replyTargets(c.chat.id, got.messages);
+  await c.tg.loadProps(got.messages);   // (1.18.3)
   // (1.8.0: not marked read here: the app reads what it shows, /seen.)
   res.json({ hasMore: !!got.hasMore, messages: got.messages.map(function (m) { return apiMessage(c.tg, c.chat, m, replies); }) });
 });

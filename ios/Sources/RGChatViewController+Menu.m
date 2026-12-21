@@ -217,8 +217,24 @@
     if ([m[@"uid"] isKindOfClass:[NSString class]]) { [self openQueued:m[@"uid"]]; return; }
     long long mid = [m[@"id"] longLongValue];
     if (!mid || self.rgMenuLoading) return;   // (still sending)
-    // 1.18.1: a message of the group before it became a supergroup: read
-    // only (it's in another chat), like Telegram.
+    // 1.18.3: the message says what Telegram allows (`can`): the menu opens
+    // at once, with the chat's kept reactions (else the usual ones, and the
+    // chat's are fetched for next time).
+    NSDictionary *quick = [self quickProps:m];
+    if (quick) {
+        BOOL reacts = ![m[@"service"] isKindOfClass:[NSString class]];
+        long long chatId = self.rgChatId;
+        NSArray *kept = reacts ? [RGCache reactions:chatId] : nil;
+        [self showMenu:m props:quick reactions:reacts ? (kept ?: [RGTheme quickReactionChoices]) : @[] error:nil status:200];
+        if (reacts && !kept) {
+            long long reactId = [m[@"reactId"] longLongValue] ?: mid;
+            [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", chatId, reactId] done:^(NSInteger status, id json, NSString *error) {
+                NSArray *got = RGArrOrNil(RGDict(json)[@"reactions"]);
+                if (got.count) [RGCache saveReactions:chatId list:got];
+            }];
+        }
+        return;
+    }
     self.rgMenuLoading = YES;
     // What Telegram allows with it, and (0.9.8) the reactions it may get,
     // asked together; the menu opens when both have answered.
@@ -267,6 +283,41 @@
         reactions = got;
         ready();
     }];
+}
+
+// (1.18.3) /msg/:mid's answer made from the message's `can` (canFlags in
+// api.js), or nil when the server has to be asked: no `can` (an older
+// server, or not known yet), a caption or photo to edit (`M`), a sticker
+// or GIF (whether it's a favorite / in My GIFs).
+- (NSDictionary *)quickProps:(NSDictionary *)m {
+    NSString *can = RGStrOrNil(m[@"can"]);
+    if (!can || [can rangeOfString:@"M"].location != NSNotFound) return nil;
+    if (RGDict(m[@"sticker"]) || [RGDict(m[@"photo"])[@"gif"] boolValue]) return nil;
+    BOOL (^has)(NSString *) = ^BOOL(NSString *flag) { return [can rangeOfString:flag].location != NSNotFound; };
+    BOOL pinned = [m[@"isPinned"] boolValue];
+    NSMutableDictionary *p = [@{ @"reply": @(has(@"r")), @"replyElsewhere": @(has(@"x")), @"forward": @(has(@"f")),
+        @"pin": @(has(@"p") && !pinned), @"unpin": @(has(@"p") && pinned), @"edit": @(has(@"e")),
+        @"deleteForMe": @(has(@"d")), @"deleteForAll": @(has(@"D")), @"viewers": @(has(@"v")),
+        @"text": has(@"e") ? RGStr(m[@"text"]) : @"" } mutableCopy];
+    // (the message's entities as /msg/:mid's formatOf gives them: only what
+    // the box can format; pre = code, a link only when not the text itself)
+    NSString *text = RGStr(m[@"text"]);
+    NSMutableArray *format = [NSMutableArray array];
+    NSSet *kinds = [NSSet setWithObjects:@"bold", @"italic", @"underline", @"strike", @"spoiler", @"code", nil];
+    for (NSDictionary *e in RGArr(m[@"entities"])) {
+        if (![e isKindOfClass:[NSDictionary class]]) continue;
+        NSString *t = RGStr(e[@"t"]);
+        NSInteger o = [e[@"o"] integerValue], l = [e[@"l"] integerValue];
+        if (l <= 0 || o < 0 || o + l > (NSInteger)text.length) continue;
+        if ([kinds containsObject:t]) [format addObject:@{ @"t": t, @"o": @(o), @"l": @(l) }];
+        else if ([t isEqualToString:@"pre"]) [format addObject:@{ @"t": @"code", @"o": @(o), @"l": @(l) }];
+        else if ([t isEqualToString:@"url"] && RGStr(e[@"u"]).length && ![RGStr(e[@"u"]) isEqualToString:[text substringWithRange:NSMakeRange(o, l)]])
+            [format addObject:@{ @"t": @"link", @"o": @(o), @"l": @(l), @"u": RGStr(e[@"u"]) }];
+    }
+    if (has(@"e")) p[@"entities"] = format;
+    NSDictionary *poll = RGDict(m[@"poll"]);
+    if (poll) p[@"poll"] = @{ @"retract": @([poll[@"canRetract"] boolValue]), @"stop": @(has(@"s")), @"quiz": @([poll[@"quiz"] boolValue]) };
+    return p;
 }
 
 - (void)showMenu:(NSDictionary *)m props:(NSDictionary *)p reactions:(NSArray *)reactions error:(NSString *)error status:(NSInteger)status {

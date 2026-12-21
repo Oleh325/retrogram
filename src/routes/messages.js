@@ -135,14 +135,17 @@ app.post(['/chat/:id/seen', '/api/v1/chat/:id/seen'], async function (req, res) 
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
   const id = parseId(req.params.id);
-  const chat = id === null ? null : tg.getChat(id);
+  // (1.18.3: a chat the session hasn't loaded yet is fetched: a 404 made
+  // the app drop the read.)
+  const chat = id === null ? null : await tg.loadChat(id);
   if (!chat) return res.status(404).end();
   const ids = String(req.body.ids || '').split(',').slice(0, 100)
     .map(function (v) { return parseId(v); })
     .filter(function (v) { return v !== null && v > 0; });
-  // (In a topic or comments: read there, ?topic= / ?thread=.)
-  await tg.markRead(chat.id, ids, await threadOf(req.query, tg, chat, true));
-  res.status(204).end();
+  // (In a topic or comments: read there, ?topic= / ?thread=.) Telegram
+  // didn't take it: 503, so the app's outbox tries again later.
+  const taken = await tg.markRead(chat.id, ids, await threadOf(req.query, tg, chat, true));
+  res.status(taken ? 204 : 503).end();
 });
 
 // Members to suggest after "@" while typing in a group (JSON).

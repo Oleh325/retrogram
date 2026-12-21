@@ -221,6 +221,7 @@
     f.delegate = self;
     f.returnKeyType = UIReturnKeyGo;
     f.clearButtonMode = UITextFieldViewModeWhileEditing;
+    RGDarkClear(f);   // (1.18.3)
     f.autocorrectionType = UITextAutocorrectionTypeNo;
     f.autocapitalizationType = UITextAutocapitalizationTypeNone;
     if ([self isPhone]) {
@@ -250,6 +251,7 @@
         s.autocorrectionType = UITextAutocorrectionTypeNo;
         s.autocapitalizationType = UITextAutocapitalizationTypeNone;
         s.clearButtonMode = UITextFieldViewModeWhileEditing;
+        RGDarkClear(s);   // (1.18.3)
         s.delegate = self;
         RGStyleField(s);
         // (1.10.0: every account on the phone uses the same server; it's

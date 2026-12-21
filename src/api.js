@@ -390,6 +390,24 @@ function servicePhoto(m) {
   return { src: apiFileUrl(size.photo), mini: p.minithumbnail ? p.minithumbnail.data : undefined };
 }
 
+// 1.18.3: what the menu may offer, from Telegram's properties (tg.loadProps
+// first; none known: undefined, and the app asks /msg/:mid as before):
+// r reply, x reply in another chat, f forward, p pin / unpin, e edit the
+// text, d delete for me, D for everyone, v Seen By, s stop the poll;
+// M = ask /msg/:mid (a caption or photo to edit: the album's details).
+function canFlags(tg, chat, m, isChannel) {
+  const p = tg.propsOf(m);
+  if (!p) return undefined;
+  const old = m.chat_id && m.chat_id !== chat.id && !isChannel;   // (a converted group's: replied from the supergroup)
+  const c = m.content || {};
+  const captioned = c._ !== 'messageText' && c.caption !== undefined;
+  return (p.can_be_replied || (old && p.can_be_replied_in_another_chat) ? 'r' : '') +
+    (p.can_be_replied_in_another_chat ? 'x' : '') + (p.can_be_forwarded ? 'f' : '') + (p.can_be_pinned ? 'p' : '') +
+    (p.can_be_edited && c._ === 'messageText' ? 'e' : '') + (captioned && (p.can_be_edited || p.can_edit_media) ? 'M' : '') +
+    (p.can_be_deleted_only_for_self ? 'd' : '') + (p.can_be_deleted_for_all_users ? 'D' : '') +
+    (p.can_get_viewers ? 'v' : '') + (p.can_be_edited && c._ === 'messagePoll' && c.poll && !c.poll.is_closed ? 's' : '');
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   // (1.17.0) A reply in the Replies chat: the comment it copies, whose
@@ -516,6 +534,9 @@ function apiMessage(tg, chat, m, replies) {
     // 1.18.1: a message of the basic group this supergroup was before
     // (merged into its history; read only).
     fromChat: m.chat_id && m.chat_id !== chat.id && !isChannel ? m.chat_id : undefined,
+    // 1.18.3: the menu's choices (canFlags), and whether it's pinned.
+    can: canFlags(tg, chat, m, isChannel),
+    isPinned: m.is_pinned || undefined,
     text: place ? place.text : sticker || m.content._ === 'messagePoll' ? '' : photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''),
     // 1.9.0: a poll or quiz (views/poll.js pollData)
     poll: m.content._ === 'messagePoll' && m.content.poll ? pollData(m) : undefined,

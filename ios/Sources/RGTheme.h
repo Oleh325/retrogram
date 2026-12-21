@@ -11,6 +11,9 @@
 // and animated (1.5.0; off by default: big, like Telegram).
 + (BOOL)smallEmoji;
 + (void)setSmallEmoji:(BOOL)on;
+// (1.18.3) Bubbles with iOS 6's gloss (Settings > Appearance; off by default).
++ (BOOL)glossyBubbles;
++ (void)setGlossyBubbles:(BOOL)on;
 // (1.8.1) GIFs and video messages loop silently in chats by themselves
 // (on by default); off, they show their picture and play when tapped.
 // 1.14.0: the chat list puts unread chats first (after the pinned ones).
@@ -60,6 +63,9 @@ UIImage *RGDarkFieldImage(CGFloat height);
 // Search messages): its tint and magnifier; in the dark theme the drawn
 // bar and field, light text and the dark keyboard.
 void RGStyleSearchBar(UISearchBar *bar);
+// (1.18.3) The dark theme's ✕ in a text field (iOS 6's is a pale circle
+// that vanished on the dark field): call it after setting clearButtonMode.
+void RGDarkClear(UITextField *field);
 // A plain circle while there's no picture or name yet (no "?").
 UIImage *RGBlankCircle(CGFloat side, UIColor *color);
 // Section titles drawn by the app (0.6.2), for grouped tables: iOS 6's
