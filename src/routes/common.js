@@ -22,7 +22,7 @@ const { emojify, emojiRanges } = require('../emoji');
 const sharp = require('sharp');
 const Busboy = require('busboy');
 const { previewText, mediaPreview, contentText } = require('../views/content');
-const { apiMessage, apiReactions, hasUnreadReactions, isChannelChat, quoteLine } = require('../api');
+const { apiMessage, apiReactions, hasUnreadReactions, isChannelChat, quoteLine, customEmojiUrl } = require('../api');
 
 const cfg = config.load();
 const media = createMedia(cfg);
@@ -421,6 +421,9 @@ async function apiTopics(tg, chat, version) {
         emoji: { title: emojiRanges(t.info.name || ''), who: emojiRanges(who), preview: emojiRanges(shown), draft: [] },
         // The topic's icon color (0xRRGGBB), for its round mark.
         iconColor: t.info.icon ? t.info.icon.color : 0x6fb9f0,
+        // 1.20.0: its custom emoji icon's picture, before its name
+        iconPic: t.info.icon && t.info.icon.custom_emoji_id && String(t.info.icon.custom_emoji_id) !== '0'
+          ? customEmojiUrl(String(t.info.icon.custom_emoji_id), false, 64) : undefined,
         general: !!t.info.is_general,
         closed: !!t.info.is_closed,
         pinned: !!t.is_pinned,
@@ -495,7 +498,7 @@ const UPLOAD_KEEP_MS = 60 * 60 * 1000;
 // The visitor's logged-in client, or null.
 // (1.10.2) Asking makes us online, except for what the app asks by
 // itself (preloads, other accounts' counts, emoji).
-const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji|background\/)|emoji\/)/;
+const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji|background\/|custom-emoji\/)|emoji\/)/;
 async function readyClient(req) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return null;

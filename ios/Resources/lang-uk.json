@@ -132,6 +132,12 @@
 "A title shown instead of \"admin\" next to their name, up to 16 characters.": "Назва посади показується навпроти імені замість «адмін».",
 "Accurate to %@": "З точністю до %@",
 "Add": "Додати",
+"Add %ld Emoji": {
+"few": "Додати %ld емоджі",
+"many": "Додати %ld емоджі",
+"one": "Додати %ld емоджі",
+"other": "Додати %ld емоджі"
+},
 "Add %ld Stickers": {
 "few": "Додати %ld наліпки",
 "many": "Додати %ld наліпок",
@@ -566,6 +572,12 @@
 "Red": "Червоний",
 "Regular": "Звичайний",
 "Remain Anonymous": "Залишатися анонімним",
+"Remove %ld Emoji": {
+"few": "Прибрати %ld емоджі",
+"many": "Прибрати %ld емоджі",
+"one": "Прибрати %ld емоджі",
+"other": "Прибрати %ld емоджі"
+},
 "Remove %ld Stickers": {
 "few": "Вилучити %ld наліпки",
 "many": "Вилучити %ld наліпок",

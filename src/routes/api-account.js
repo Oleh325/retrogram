@@ -5,7 +5,8 @@ const tr = require('../lang').t;
 const apiFileUrl = require('../views/avatar').fileUrl;
 const APP_VERSION = require('../version').VERSION;
 const { CHATS_FIRST, CHATS_MAX, CHATS_PRELOAD, CHAT_LIMIT, FRIENDLY_ERRORS, SEARCH_CHATS, SEARCH_MESSAGES, WAIT_PHONE, apiChatAnswer, apiChatFor, app, chatListOf, codeVia, currentClient, describeError, idList, parseId, readyClient, receiveSquarePhoto, sessions } = require('./common');
-const { apiChat, apiSearchChat, searchSnippet, wellFormed } = require('../api');
+const { apiChat, apiSearchChat, searchSnippet, wellFormed, withCustomEmoji } = require('../api');
+const { emojiRanges } = require('../emoji');
 
 // ---- JSON API for the native app (app 0.0.1) -----------------------------
 // The app uses the same visitor session (the rg_sid cookie) and CSRF token
@@ -139,7 +140,12 @@ app.get('/api/v1/chats', async function (req, res) {
     hasMore: !!hasMore,
     // 1.7.1: unread = the tab's badge (unread chats with notifications on);
     // allUnread for All's.
-    folders: tg.getFolders().map(function (f) { return { id: f.id, name: f.name, unread: tg.unreadChatCount('folder:' + f.id) }; }),
+    // 1.20.0: emoji = the name's custom emoji ranges, when it has any
+    folders: tg.getFolders().map(function (f) {
+      const custom = (f.entities || []).some(function (e) { return e.type && e.type._ === 'textEntityTypeCustomEmoji'; });
+      return { id: f.id, name: f.name, unread: tg.unreadChatCount('folder:' + f.id),
+        emoji: custom ? withCustomEmoji(emojiRanges(f.name), { text: f.name, entities: f.entities }, tg) : undefined };
+    }),
     allUnread: tg.unreadChatCount('chatListMain'),
     archive: archive && archive.count ? { count: archive.count, unread: archive.unread, names: archive.names.filter(Boolean).join(', ') } : null,
     chats: listChats(tg, n, list.key, req.query.unread === '1').map(function (chat) { return apiChat(tg, chat, list.key); })

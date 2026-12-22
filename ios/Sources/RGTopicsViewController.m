@@ -1,6 +1,7 @@
 #import "RGLang.h"
 #import "RGJSON.h"
 #import "RGTopicsViewController.h"
+#import "RGTextView.h"
 #import "RGAccounts.h"
 #import "RGChatViewController.h"
 #import "RGChatCell.h"
@@ -277,9 +278,28 @@ static BOOL forumsAsking;
 - (NSDictionary *)rowFor:(NSDictionary *)t {
     NSString *name = RGStr(t[@"name"]);
     long long tid = [t[@"id"] longLongValue];
-    // No picture, like Telegram's topic rows (their custom emoji come later).
+    // No picture, like Telegram's topic rows; 1.20.0: a topic with a
+    // custom emoji icon has it before its name (a stand-in character the
+    // picture replaces, its range first and the name's after it).
     NSMutableDictionary *row = [t mutableCopy];
-    row[@"title"] = [t[@"closed"] boolValue] ? [name stringByAppendingString:@" \U0001F512"] : name;
+    NSString *title = [t[@"closed"] boolValue] ? [name stringByAppendingString:@" \U0001F512"] : name;
+    NSString *icon = RGStrOrNil(t[@"iconPic"]);
+    if (icon.length) {
+        NSMutableDictionary *emoji = [RGDict(t[@"emoji"]) mutableCopy] ?: [NSMutableDictionary dictionary];
+        id given = emoji[@"title"];
+        NSArray *ranges = [given isKindOfClass:[NSArray class]] && [given count] ? given : [RGTextView emojiIn:title];
+        NSMutableArray *moved = [NSMutableArray arrayWithObject:@[@0, @1, icon, @0]];
+        for (NSArray *r in ranges) {
+            if (![r isKindOfClass:[NSArray class]] || r.count < 4) continue;
+            NSMutableArray *m = [r mutableCopy];
+            m[0] = @([r[0] integerValue] + 2);
+            [moved addObject:m];
+        }
+        emoji[@"title"] = moved;
+        row[@"emoji"] = emoji;
+        title = [@"\u25CF " stringByAppendingString:title];
+    }
+    row[@"title"] = title;
     row[@"noAvatar"] = @YES;
     row[@"topic"] = @(tid);
     row[@"id"] = self.rgChat[@"id"];

@@ -6,4 +6,6 @@
 // before. One line: alignment, shadow, "..." at the end; attributedText
 // with UIKit fonts and colors works too.
 @interface RGEmojiLabel : UILabel
+// 1.20.0: the server's ranges (custom emoji too) instead of finding them.
+@property (nonatomic, strong) NSArray *ranges;
 @end

@@ -130,6 +130,64 @@ const ENTITY_KINDS = {
   textEntityTypeBotCommand: 'tag'
 };
 
+// 1.20.0: custom emoji. A picture by the emoji's id (the server makes it
+// once for everyone: api-emoji.js); side in pixels, anim = a looping GIF.
+function customEmojiUrl(id, anim, side) {
+  return '/api/v1/custom-emoji/' + id + '?s=' + side + (anim ? '&m=anim' : '');
+}
+
+// The text's emoji ranges with its custom emoji in them: [offset, length,
+// picture, 0, id, repaint] (repaint 1: drawn in the text's color, like
+// Telegram's text-colored emoji), replacing the plain emoji under them.
+function withCustomEmoji(ranges, ft, tg) {
+  const ents = ((ft && ft.entities) || []).filter(function (e) {
+    return e.type && e.type._ === 'textEntityTypeCustomEmoji' && e.length > 0 && e.offset >= 0;
+  }).slice(0, 300);
+  if (!ents.length) return ranges;
+  const custom = ents.map(function (e) {
+    const id = String(e.type.custom_emoji_id);
+    const st = tg && tg.customEmojiSticker(id);
+    const repaint = st && st.full_type && st.full_type.needs_repainting ? 1 : 0;
+    return [e.offset, e.length, customEmojiUrl(id, false, 64), 0, id, repaint];
+  });
+  const kept = ranges.filter(function (r) {
+    return !custom.some(function (c) { return r[0] < c[0] + c[1] && c[0] < r[0] + r[1]; });
+  });
+  return kept.concat(custom).sort(function (a, b) { return a[0] - b[0]; });
+}
+
+// A message that is one custom emoji and nothing else: shown big and
+// moving (looping, like Telegram's), as the app's animoji; a tap opens
+// its pack. Null when its sticker isn't known yet (then it's inline).
+function customAnimoji(m, tg) {
+  // Telegram sends a lone custom emoji as an animated emoji whose
+  // sticker is the custom emoji's: the same, looping, with its pack.
+  const ae = m.content._ === 'messageAnimatedEmoji' ? m.content.animated_emoji : null;
+  const aes = ae && ae.sticker;
+  if (aes && aes.full_type && aes.full_type._ === 'stickerFullTypeCustomEmoji' && aes.full_type.custom_emoji_id) {
+    const cid = String(aes.full_type.custom_emoji_id);
+    const f = aes.format && aes.format._;
+    return {
+      w: 120, h: 120, still: customEmojiUrl(cid, false, 300),
+      anim: f === 'stickerFormatWebm' || f === 'stickerFormatTgs' ? customEmojiUrl(cid, true, 300) : '',
+      emoji: m.content.emoji || aes.emoji || '', loop: true, set: aes.set_id && String(aes.set_id) !== '0' ? String(aes.set_id) : ''
+    };
+  }
+  const ft = m.content._ === 'messageText' ? m.content.text : null;
+  if (!ft || !ft.entities || ft.entities.length !== 1) return null;
+  const e = ft.entities[0];
+  if (!e.type || e.type._ !== 'textEntityTypeCustomEmoji' || ft.text.trim() !== ft.text.substr(e.offset, e.length)) return null;
+  const id = String(e.type.custom_emoji_id);
+  const st = tg.customEmojiSticker(id);
+  if (!st) return null;
+  const format = st.format && st.format._;
+  const moving = format === 'stickerFormatWebm' || format === 'stickerFormatTgs';
+  return {
+    w: 120, h: 120, still: customEmojiUrl(id, false, 300), anim: moving ? customEmojiUrl(id, true, 300) : '',
+    emoji: st.emoji || '', loop: true, set: st.set_id && String(st.set_id) !== '0' ? String(st.set_id) : ''
+  };
+}
+
 function apiEntities(ft) {
   if (!ft || !ft.entities || !ft.entities.length) return [];
   const len = (ft.text || '').length;
@@ -252,6 +310,10 @@ function apiReactions(m, tg, chat) {
         });
       }
       return out;
+    }
+    // 1.20.0: a custom emoji's own picture (tapping one comes in 1.20.1)
+    if (r.type._ === 'reactionTypeCustomEmoji') {
+      return { custom: String(r.type.custom_emoji_id), pic: customEmojiUrl(String(r.type.custom_emoji_id), false, 64), count: r.total_count, chosen: !!r.is_chosen };
     }
     return { other: r.type._ === 'reactionTypePaid' ? '⭐' : '◆', count: r.total_count };
   });
@@ -555,7 +617,7 @@ function apiMessage(tg, chat, m, replies) {
     // 1.5.0: a lone animated emoji, { w, h, still, anim (plays once),
     // emoji }; the app shows it big unless its setting says small (the
     // text is the emoji).
-    animoji: animatedEmoji(m.content) || undefined,
+    animoji: customAnimoji(m, tg) || animatedEmoji(m.content) || undefined,
     service: service,
     // 1.18.0: a new group / channel photo, as a circle under the line
     // ({ src, mini }; a tap opens the chat's photos).
@@ -590,7 +652,9 @@ function apiMessage(tg, chat, m, replies) {
     buttons: inlineButtons(m),
     // 1.4.4: the text's emoji, [offset, length, picture, old] (UTF-16, like
     // entities); the app draws them as pictures (emojiRanges in emoji.js).
-    emoji: sticker ? [] : place ? emojiRanges(place.text) : emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : ''))
+    emoji: sticker ? [] : place ? emojiRanges(place.text)
+      : withCustomEmoji(emojiRanges(photo || playable ? (m.content.caption && m.content.caption.text) || '' : (text !== null ? text : '')),
+        m.content._ === 'messageText' ? m.content.text : m.content.caption, tg)
   };
 }
 
@@ -782,6 +846,8 @@ module.exports = {
   MAP_W,
   apiChat,
   apiGif,
+  customEmojiUrl,
+  withCustomEmoji,
   apiMember,
   apiMessage,
   apiReactions,

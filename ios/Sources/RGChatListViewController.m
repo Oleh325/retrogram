@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGEmojiLabel.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 #import "RGChatListViewController.h"
@@ -1160,6 +1161,9 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
         NSString *name = [fo[@"name"] description];
         [b setTitle:name forState:UIControlStateNormal];
+        // (1.20.0) A name with custom emoji: drawn by a label with the
+        // server's ranges (the button's title stays, unseen, for its size).
+        NSArray *nameEmoji = [fo[@"emoji"] isKindOfClass:[NSArray class]] ? fo[@"emoji"] : nil;
         [b setTitleColor:on ? RGColor(0x2481cc, 0x6fb0f0) : RGColor(0x6d7884, 0x8b96a2) forState:UIControlStateNormal];
         CGFloat w = ceilf([name sizeWithFont:b.titleLabel.font].width) + 24;
         // (1.7.1) Its unread chats with notifications on, in a pill after
@@ -1182,6 +1186,18 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
             b.titleEdgeInsets = UIEdgeInsetsMake(0, 0, 0, pw + 4);
         }
         b.frame = CGRectMake(x, 0, w, 38);
+        if (nameEmoji.count) {
+            RGEmojiLabel *l = [[RGEmojiLabel alloc] initWithFrame:CGRectMake(12, 0, w - 24 - (pill ? pill.frame.size.width + 4 : 0), 38)];
+            l.backgroundColor = [UIColor clearColor];
+            l.font = b.titleLabel.font;
+            l.textColor = [b titleColorForState:UIControlStateNormal];
+            l.textAlignment = NSTextAlignmentCenter;
+            l.text = name;
+            l.ranges = nameEmoji;
+            l.userInteractionEnabled = NO;
+            [b setTitleColor:[UIColor clearColor] forState:UIControlStateNormal];
+            [b addSubview:l];
+        }
         if (pill) [b addSubview:pill];
         b.tag = [fo[@"id"] integerValue];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];

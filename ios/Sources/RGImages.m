@@ -18,6 +18,12 @@ static const NSInteger kMaxActive = 3;
 static const NSInteger kMaxEmoji = 1;   // (iOS opens only a few connections to one server: uploads and polls need theirs)
 static NSInteger activeEmoji = 0;
 static NSMutableDictionary *owners;    // url -> the screen it was asked for (1.4.4)
+// Emoji pictures (ours, and 1.20.0's custom emoji) have download slots
+// of their own (kMaxEmoji).
+static NSString * const kCustomEmoji = @"/api/v1/custom-emoji/";
+static BOOL isEmojiURL(NSString *url) {
+    return [url hasPrefix:@"/emoji/"] || [url hasPrefix:kCustomEmoji];
+}
 static NSString *focusKey;
 
 // One download that can be stopped (sendAsynchronousRequest can't be).
@@ -144,6 +150,9 @@ static void setPackState(NSString *state, long long got, long long total) {
     // Emoji pictures (reactions, 0.9.8): their link names the picture and
     // its version (?v=), so it never changes either.
     else if ([url hasPrefix:@"/emoji/"] && [url rangeOfString:@"?v="].location != NSNotFound) key = [@"emoji-" stringByAppendingString:[url substringFromIndex:7]];
+    // (1.20.0) Custom emoji: their link names the emoji (an id Telegram
+    // never reuses); kept for good like the emoji ("-emoji-" files).
+    else if ([url hasPrefix:kCustomEmoji]) key = [@"emoji-c" stringByAppendingString:[url substringFromIndex:kCustomEmoji.length]];
     else return nil;
     NSString *name = [NSString stringWithFormat:@"%lu-%@", (unsigned long)[[RGAPI shared].server hash], key];
     NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
@@ -433,7 +442,7 @@ static NSDictionary *ranks;   // url -> its place (NSNumber)
     for (NSString *u in queue) {
         NSNumber *r = ranks[u];
         if (!r || [r integerValue] >= bestRank) continue;
-        BOOL emoji = [u hasPrefix:@"/emoji/"];
+        BOOL emoji = isEmojiURL(u);
         if (emoji ? activeEmoji >= kMaxEmoji : active >= kMaxActive) continue;
         best = u;
         bestRank = [r integerValue];
@@ -450,7 +459,7 @@ static NSDictionary *ranks;   // url -> its place (NSNumber)
         for (int pass = 0; pass < 2 && !url; pass++) {
             for (NSString *u in [queue reverseObjectEnumerator]) {
                 if (pass == 0 && ![owners[u] isEqual:focusKey ?: @""]) continue;
-                BOOL emoji = [u hasPrefix:@"/emoji/"];
+                BOOL emoji = isEmojiURL(u);
                 if (emoji ? activeEmoji < kMaxEmoji : active < kMaxActive) { url = u; break; }
             }
         }
@@ -458,7 +467,7 @@ static NSDictionary *ranks;   // url -> its place (NSNumber)
             if ([self makeRoom]) continue;
             break;
         }
-        BOOL isEmoji = [url hasPrefix:@"/emoji/"];
+        BOOL isEmoji = isEmojiURL(url);
         [queue removeObject:url];
         if (isEmoji) activeEmoji++; else active++;
         NSURL *u = [NSURL URLWithString:[[RGAPI shared].server stringByAppendingString:url]];
@@ -508,10 +517,10 @@ static NSDictionary *ranks;   // url -> its place (NSNumber)
 // waiting, and it starts over later).
 + (BOOL)makeRoom {
     BOOL wanted = NO;
-    for (NSString *u in queue) if (![u hasPrefix:@"/emoji/"] && [owners[u] isEqual:focusKey ?: @""]) { wanted = YES; break; }
+    for (NSString *u in queue) if (!isEmojiURL(u) && [owners[u] isEqual:focusKey ?: @""]) { wanted = YES; break; }
     if (!wanted || active < kMaxActive) return NO;
     for (NSString *url in [running allKeys]) {
-        if ([url hasPrefix:@"/emoji/"] || [owners[url] isEqual:focusKey ?: @""]) continue;
+        if (isEmojiURL(url) || [owners[url] isEqual:focusKey ?: @""]) continue;
         RGImageFetch *fetch = running[url];
         fetch.done = nil;
         [fetch.connection cancel];

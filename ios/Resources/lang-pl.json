@@ -132,6 +132,12 @@
 "A title shown instead of \"admin\" next to their name, up to 16 characters.": "Tytuł, który członkowie będą widzieć zamiast „administrator”.",
 "Accurate to %@": "Z dokładnością do %@",
 "Add": "Dodaj",
+"Add %ld Emoji": {
+"few": "Dodaj %ld emoji",
+"many": "Dodaj %ld emoji",
+"one": "Dodaj %ld emoji",
+"other": "Dodaj %ld emoji"
+},
 "Add %ld Stickers": {
 "few": "Dodaj %ld naklejki",
 "many": "Dodaj %ld naklejek",
@@ -565,6 +571,12 @@
 "Red": "Czerwony",
 "Regular": "Zwykły",
 "Remain Anonymous": "Zachować anonimowość",
+"Remove %ld Emoji": {
+"few": "Usuń %ld emoji",
+"many": "Usuń %ld emoji",
+"one": "Usuń %ld emoji",
+"other": "Usuń %ld emoji"
+},
 "Remove %ld Stickers": {
 "few": "Usuń %ld naklejki",
 "many": "Usuń %ld naklejek",

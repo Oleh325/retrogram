@@ -105,6 +105,10 @@
 "A title shown instead of \"admin\" next to their name, up to 16 characters.": "Se mostrará un título en lugar de “admin.”.",
 "Accurate to %@": "Exacta a %@",
 "Add": "Añadir",
+"Add %ld Emoji": {
+"one": "Añadir %ld emoji",
+"other": "Añadir %ld emoji"
+},
 "Add %ld Stickers": {
 "one": "Añadir %ld sticker",
 "other": "Añadir %ld stickers"
@@ -535,6 +539,10 @@
 "Red": "Rojo",
 "Regular": "Normal",
 "Remain Anonymous": "Ser anónimo",
+"Remove %ld Emoji": {
+"one": "Quitar %ld emoji",
+"other": "Quitar %ld emoji"
+},
 "Remove %ld Stickers": {
 "one": "Eliminar %ld sticker",
 "other": "Eliminar %ld stickers"

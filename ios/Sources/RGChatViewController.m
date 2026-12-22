@@ -1603,7 +1603,8 @@ static UIImage *keyPressedImage(UIColor *color) {
         if (!out) out = [messages mutableCopy];
         NSMutableDictionary *c = [m mutableCopy];
         NSMutableDictionary *st = [a mutableCopy];
-        st[@"once"] = @YES;
+        // (1.20.0: a custom emoji loops, and a tap opens its pack)
+        if (![a[@"loop"] boolValue]) st[@"once"] = @YES;
         c[@"sticker"] = st;
         out[i] = c;
     }
@@ -1921,7 +1922,9 @@ static UIImage *keyPressedImage(UIColor *color) {
         merged[@"senderId"] = m[@"senderId"] ?: @0;
         if (m[@"senderColor"]) merged[@"senderColor"] = m[@"senderColor"];
         if (m[@"senderPhoto"]) merged[@"senderPhoto"] = m[@"senderPhoto"];
-        merged[@"photo"] = m[@"photo"];
+        // (A group of files, or messages still being sent, may have no
+        // photo on the first item: setting nil crashed after sending.)
+        if (m[@"photo"]) merged[@"photo"] = m[@"photo"]; else [merged removeObjectForKey:@"photo"];
         NSString *caption = @"";
         NSMutableArray *photos = [NSMutableArray array];
         for (NSDictionary *item in items) {
@@ -1929,6 +1932,14 @@ static UIImage *keyPressedImage(UIColor *color) {
             if ([item[@"photo"] isKindOfClass:[NSDictionary class]]) [photos addObject:item[@"photo"]];
         }
         merged[@"text"] = caption;
+        // (Its caption's formatting and emoji go with it: before 1.20.0
+        // only file groups took them, so a photo album whose caption was
+        // on another item than the last lost both.)
+        for (NSDictionary *item in items) if ([item[@"text"] length]) {
+            if (item[@"entities"]) merged[@"entities"] = item[@"entities"]; else [merged removeObjectForKey:@"entities"];
+            if (item[@"emoji"]) merged[@"emoji"] = item[@"emoji"]; else [merged removeObjectForKey:@"emoji"];
+            break;
+        }
         merged[@"albumItems"] = photos;
         if (!photos.count) {
             // (1.12.0) A group of files / music: one bubble of rows.
@@ -1936,12 +1947,6 @@ static UIImage *keyPressedImage(UIColor *color) {
             for (NSDictionary *item in items) if ([item[@"media"] isKindOfClass:[NSDictionary class]]) [files addObject:item[@"media"]];
             [merged removeObjectForKey:@"albumItems"];
             if (files.count > 1) merged[@"fileItems"] = files;
-            // (Its caption's formatting goes with it.)
-            for (NSDictionary *item in items) if ([item[@"text"] length]) {
-                if (item[@"entities"]) merged[@"entities"] = item[@"entities"]; else [merged removeObjectForKey:@"entities"];
-                if (item[@"emoji"]) merged[@"emoji"] = item[@"emoji"]; else [merged removeObjectForKey:@"emoji"];
-                break;
-            }
         }
         // "N comments": the album's item that has them (0.7.5).
         for (NSDictionary *item in items) {
@@ -1965,7 +1970,7 @@ static UIImage *keyPressedImage(UIColor *color) {
         // (1.15.0) The album as a whole: its item with the caption, else
         // the first. A reply to it is to the album (the whole row lights
         // up); a reply to another item is to that photo.
-        merged[@"headId"] = items[0][@"id"];
+        if (items[0][@"id"]) merged[@"headId"] = items[0][@"id"];
         for (NSDictionary *item in items) if ([item[@"text"] length]) { merged[@"headId"] = item[@"id"]; break; }
         [out addObject:merged];
         i = j;
@@ -2721,6 +2726,14 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [self openChatAt:[@"/api/v1/resolve/" stringByAppendingString:[value stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]]];
     } else if ([kind isEqualToString:@"user"]) {
         [self openChatAt:[@"/api/v1/user/" stringByAppendingString:value]];
+    } else if ([kind isEqualToString:@"emoji"]) {
+        // (1.20.0) A custom emoji: its pack.
+        __weak RGChatViewController *weakSelf = self;
+        [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/custom-emoji/%@/set", value] done:^(NSInteger status, id json, NSString *error) {
+            NSString *set = RGStrOrNil(RGDict(json)[@"set"]);
+            if (set.length) [weakSelf messageCell:cell openPack:set];
+            else if (error) RGAlert(nil, error);
+        }];
     }
 }
 

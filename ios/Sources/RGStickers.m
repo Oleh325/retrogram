@@ -194,21 +194,34 @@ static void say(NSString *message) {
 
 // Lays items out in rows (stickers: as many 64 pt cells as fit; GIFs: 3
 // a row), adding their buttons to `into` from y. Returns the new y.
-static CGFloat layItems(NSArray *items, UIView *into, CGFloat width, CGFloat y, id target, SEL action, NSInteger firstTag, NSMutableArray *all) {
+// (cols: 0 = as many as fit; 1.20.0: custom emoji packs give 8)
+static CGFloat layItemsIn(NSArray *items, UIView *into, CGFloat width, CGFloat y, NSInteger wanted, id target, SEL action, NSInteger firstTag, NSMutableArray *all) {
     if (!items.count) return y;
     BOOL gifs = [items[0][@"kind"] isEqual:@"gif"];
-    NSInteger cols = gifs ? 3 : MAX(4, (NSInteger)floorf(width / 64));
+    NSInteger cols = gifs ? 3 : wanted > 0 ? wanted : MAX(4, (NSInteger)floorf(width / 64));
     CGFloat cw = floorf(width / cols), ch = gifs ? kGifH : cw;
     CGFloat left = floorf((width - cw * cols) / 2);
     for (NSUInteger i = 0; i < items.count; i++) {
         CGRect f = CGRectMake(left + (i % cols) * cw, y + (i / cols) * ch, cw, ch);
         UIButton *b = itemButton(items[i], gifs ? CGRectInset(f, 1, 1) : f);
+        if (wanted > 0 && !gifs) {
+            // (Custom emoji, smaller: room around each.)
+            UIView *pic = [b viewWithTag:1];
+            CGSize ps = pic.frame.size;
+            CGFloat room = cw - 14, k = MIN(1, MIN(room / MAX(1, ps.width), room / MAX(1, ps.height)));
+            ps = CGSizeMake(roundf(ps.width * k), roundf(ps.height * k));
+            pic.frame = CGRectMake(roundf((cw - ps.width) / 2), roundf((ch - ps.height) / 2), ps.width, ps.height);
+        }
         b.tag = firstTag + (NSInteger)i;
         [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
         [into addSubview:b];
         [all addObject:items[i]];
     }
     return y + ((items.count + cols - 1) / cols) * ch;
+}
+
+static CGFloat layItems(NSArray *items, UIView *into, CGFloat width, CGFloat y, id target, SEL action, NSInteger firstTag, NSMutableArray *all) {
+    return layItemsIn(items, into, width, y, 0, target, action, firstTag, all);
 }
 
 static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
@@ -1018,11 +1031,16 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     self.rgTitle.text = RGStr(p[@"title"]);
     for (UIView *v in [self.rgGrid.subviews copy]) if (v.tag >= 1000) [v removeFromSuperview];
     [self.rgItems removeAllObjects];
-    CGFloat y = layItems(p[@"items"], self.rgGrid, self.rgGrid.bounds.size.width, 4, self, @selector(itemTapped:), 1000, self.rgItems);
+    // (1.20.0) A custom emoji pack: smaller, more to a row; added or
+    // removed, not sent.
+    BOOL emoji = [p[@"emoji"] boolValue];
+    CGFloat y = layItemsIn(p[@"items"], self.rgGrid, self.rgGrid.bounds.size.width, 4, emoji ? 6 : 0, self, @selector(itemTapped:), 1000, self.rgItems);
     self.rgGrid.contentSize = CGSizeMake(self.rgGrid.bounds.size.width, y + 4);
     NSUInteger n = [p[@"items"] count];
     BOOL installed = [p[@"installed"] boolValue];
-    [self.rgToggle setTitle:installed ? RGPlural(n, @"Remove %ld Sticker", @"Remove %ld Stickers") : RGPlural(n, @"Add %ld Sticker", @"Add %ld Stickers") forState:UIControlStateNormal];
+    NSString *toggle = emoji ? (installed ? RGPlural(n, @"Remove %ld Emoji", @"Remove %ld Emoji") : RGPlural(n, @"Add %ld Emoji", @"Add %ld Emoji"))
+        : installed ? RGPlural(n, @"Remove %ld Sticker", @"Remove %ld Stickers") : RGPlural(n, @"Add %ld Sticker", @"Add %ld Stickers");
+    [self.rgToggle setTitle:toggle forState:UIControlStateNormal];
     UIColor *c = installed ? RGColor(0xd9383a, 0xff6b6b) : RGColor(0x2a74c4, 0x8fc1f2);
     [self.rgToggle setTitleColor:c forState:UIControlStateNormal];
     [self.rgToggle setTitleColor:[c colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
@@ -1046,6 +1064,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     NSInteger i = b.tag - 1000;
     if (i < 0 || i >= (NSInteger)self.rgItems.count) return;
     NSDictionary *item = self.rgItems[i];
+    if ([self.rgPack[@"emoji"] boolValue]) return;   // (custom emoji: nothing to send or keep one by one)
     self.rgPicked = item;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     if (self.rgSend) [sheet addButtonWithTitle:RGL(@"Send Sticker")];

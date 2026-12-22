@@ -105,6 +105,10 @@
 "A title shown instead of \"admin\" next to their name, up to 16 characters.": "En tittel som medlemmer vil se i stedet for \"administrator\".",
 "Accurate to %@": "%@ nøyaktighet",
 "Add": "Legg til",
+"Add %ld Emoji": {
+"one": "Legg til %ld emoji",
+"other": "Legg til %ld emojier"
+},
 "Add %ld Stickers": {
 "one": "Legg til %ld klistremerke",
 "other": "Legg til %ld klistremerker"
@@ -535,6 +539,10 @@
 "Red": "Rød",
 "Regular": "Vanlig",
 "Remain Anonymous": "Forbli anonym",
+"Remove %ld Emoji": {
+"one": "Fjern %ld emoji",
+"other": "Fjern %ld emojier"
+},
 "Remove %ld Stickers": {
 "one": "Fjern %ld klistremerke",
 "other": "Fjern %ld klistremerker"

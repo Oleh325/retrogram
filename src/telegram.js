@@ -358,6 +358,10 @@ function create(cfg, dir) {
   // messages are viewed, and a peek views nothing): `chat:msg` ->
   // { sig, byEmoji: emoji -> [sender_id] } or 'asking'.
   const reactorsCache = new Map();
+  // 1.20.0: custom emoji (id -> TDLib sticker, null = Telegram has none),
+  // and the ids being asked for (id -> promise).
+  const customEmoji = new Map();
+  const customAsking = new Map();
   const bgSeen = new Map();
   let emojiThemes = new Map();
   function noteBackground(bg) {
@@ -620,7 +624,9 @@ function create(cfg, dir) {
       case 'updateChatFolders':
         mainListPosition = u.main_chat_list_position || 0;
         folders = u.chat_folders.map(function (f) {
-          return { id: f.id, name: f.name && f.name.text ? f.name.text.text : 'Folder' };
+          // (1.20.0: its custom emoji, for the app's tabs: `entities`)
+          return { id: f.id, name: f.name && f.name.text ? f.name.text.text : 'Folder',
+            entities: f.name && f.name.text && f.name.text.entities ? f.name.text.entities : [] };
         });
         folderPins.clear();
         bump();
@@ -1381,6 +1387,52 @@ function create(cfg, dir) {
         }),
         next: r.next_offset || ''
       };
+    },
+
+    // 1.20.0: custom emoji's stickers, asked for in batches of 200 (one
+    // getCustomEmojiStickers) and kept for the session; ids as strings.
+    async loadCustomEmoji(ids) {
+      const want = [], waits = [];
+      for (const id of new Set((ids || []).map(String))) {
+        if (!/^\d{1,20}$/.test(id) || customEmoji.has(id)) continue;
+        if (customAsking.has(id)) waits.push(customAsking.get(id));
+        else want.push(id);
+      }
+      for (let i = 0; i < want.length; i += 200) {
+        const part = want.slice(i, i + 200);
+        const asking = client.invoke({ _: 'getCustomEmojiStickers', custom_emoji_ids: part }).then(function (r) {
+          const got = new Map();
+          (r.stickers || []).forEach(function (st) {
+            const id = st.full_type && st.full_type.custom_emoji_id ? String(st.full_type.custom_emoji_id) : '';
+            if (id) got.set(id, st);
+          });
+          part.forEach(function (id) { customEmoji.set(id, got.get(id) || null); });
+          if (customEmoji.size > 5000) customEmoji.delete(customEmoji.keys().next().value);
+        }, function () {}).then(function () { part.forEach(function (id) { customAsking.delete(id); }); });
+        part.forEach(function (id) { customAsking.set(id, asking); });
+        waits.push(asking);
+      }
+      await Promise.all(waits);
+    },
+    // The kept sticker of a custom emoji (undefined: not asked yet).
+    customEmojiSticker(id) {
+      return customEmoji.get(String(id));
+    },
+    // The custom emoji in messages (text, captions, reactions).
+    customEmojiIds(messages) {
+      const ids = [];
+      (messages || []).forEach(function (m) {
+        if (!m || !m.content) return;
+        const ft = m.content._ === 'messageText' ? m.content.text : m.content.caption;
+        ((ft && ft.entities) || []).forEach(function (e) {
+          if (e.type && e.type._ === 'textEntityTypeCustomEmoji') ids.push(String(e.type.custom_emoji_id));
+        });
+        const r = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
+        (r || []).forEach(function (x) {
+          if (x.type && x.type._ === 'reactionTypeCustomEmoji') ids.push(String(x.type.custom_emoji_id));
+        });
+      });
+      return ids;
     },
 
     // 1.19.1: who left a message's reactions, for faces on small pills
@@ -3102,7 +3154,8 @@ function create(cfg, dir) {
       const set = await client.invoke({ _: 'getStickerSet', set_id: String(setId) }).catch(function () { return null; });
       if (!set) return null;
       set.stickers.forEach(function (st) { offer('sticker', st, st.sticker); });
-      return { id: String(set.id), title: set.title, installed: !!set.is_installed && !set.is_archived, stickers: set.stickers };
+      return { id: String(set.id), title: set.title, installed: !!set.is_installed && !set.is_archived, stickers: set.stickers,
+        emoji: !!(set.sticker_type && set.sticker_type._ === 'stickerTypeCustomEmoji') };
     },
 
     async setPackInstalled(setId, on) {
@@ -3334,6 +3387,11 @@ function create(cfg, dir) {
     },
 
     async replyTargets(chatId, messages) {
+      // (1.20.0) Every page and batch of messages comes through here: their
+      // custom emoji are asked for meanwhile (1.5 s at most), so apiMessage
+      // knows which are text-colored and which lone ones move.
+      const emoji = this.customEmojiIds(messages);
+      const warming = emoji.length ? Promise.race([this.loadCustomEmoji(emoji), new Promise(function (r) { setTimeout(r, 1500); })]) : null;
       const out = new Map();
       // (1.17.0) In the Replies chat, each reply's comment too ('src:<id>'),
       // whose reactions show there.
@@ -3367,6 +3425,7 @@ function create(cfg, dir) {
           out.set(id, m);
         });
       }
+      if (warming) await warming;
       return out;
     },
 

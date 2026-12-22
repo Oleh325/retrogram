@@ -125,7 +125,8 @@ app.get('/api/v1/stickers/pack', async function (req, res) {
   const pack = await tg.stickerPack(String(req.query.set || ''));
   if (!pack) return res.status(404).json({ error: 'missing', message: tr('This sticker pack isn\'t available.') });
   const favs = await tg.favoriteStickerIds();
-  res.json({ id: pack.id, title: pack.title, installed: pack.installed, items: pack.stickers.map(function (st) { return apiSticker(st, favs); }) });
+  // (1.20.0: emoji = a custom emoji pack: added and removed, not sent)
+  res.json({ id: pack.id, title: pack.title, installed: pack.installed, emoji: pack.emoji, items: pack.stickers.map(function (st) { return apiSticker(st, favs); }) });
 });
 
 // Add / remove a pack, a favorite, a saved GIF: as the website's (file,

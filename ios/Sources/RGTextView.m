@@ -11,6 +11,7 @@ static NSString * const RGSpoiler = @"RGSpoiler";     // its offset, as NSNumber
 static NSString * const RGStrike = @"RGStrike";
 static NSString * const RGQuote = @"RGQuote";
 static NSString * const RGEmojiPic = @"RGEmojiPic";   // an emoji drawn as a picture (1.4.4): its link
+static NSString * const RGEmojiTint = @"RGEmojiTint";     // (1.20.0) a text-colored custom emoji: the text's color
 static NSString * const RGEmojiNative = @"RGEmojiNative";   // one iOS 6 has: drawn with its own font, as a picture
 
 // An emoji iOS 6 has, drawn once with the phone's Apple Color Emoji into a
@@ -214,6 +215,12 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         BOOL native = [e[3] boolValue] && ![RGImages packHas:pic];
         if (native && !all) continue;          // (and there are few)
         NSMutableDictionary *attrs = [[s attributesAtIndex:o effectiveRange:NULL] mutableCopy];
+        // (1.20.0) A custom emoji: [.., id, repaint]. A tap opens its pack
+        // (unless it's in a link); a text-colored one takes the text's color.
+        if (e.count >= 6 && [e[4] isKindOfClass:[NSString class]]) {
+            if (!attrs[RGLinkKind]) { attrs[RGLinkKind] = @"emoji"; attrs[RGLinkValue] = e[4]; }
+            if ([e[5] boolValue] && attrs[(NSString *)kCTForegroundColorAttributeName]) attrs[RGEmojiTint] = attrs[(NSString *)kCTForegroundColorAttributeName];
+        }
         attrs[(NSString *)kCTRunDelegateAttributeName] = (__bridge id)delegate;
         // (iOS 6's fonts have no glyph for U+FFFC: CoreText drew its
         // missing-character box under the picture. Clear, it isn't seen.)
@@ -505,7 +512,24 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
                 continue;
             }
             UIImage *image = [RGImages cachedSticker:pic size:size];
-            if (image) { [image drawInRect:box]; continue; }
+            if (image) {
+                id tint = attrs[RGEmojiTint];
+                if (tint) {
+                    // (In the text's color: the picture's shape filled.)
+                    CGContextRef c = UIGraphicsGetCurrentContext();
+                    CGContextSaveGState(c);
+                    CGContextBeginTransparencyLayerWithRect(c, box, NULL);
+                    [image drawInRect:box];
+                    CGContextSetBlendMode(c, kCGBlendModeSourceIn);
+                    CGContextSetFillColorWithColor(c, (__bridge CGColorRef)tint);
+                    CGContextFillRect(c, box);
+                    CGContextEndTransparencyLayer(c);
+                    CGContextRestoreGState(c);
+                } else {
+                    [image drawInRect:box];
+                }
+                continue;
+            }
             __weak UIView *weakView = view;
             id mine = [view respondsToSelector:@selector(text)] ? [(id)view text] : nil;
             dispatch_async(dispatch_get_main_queue(), ^{

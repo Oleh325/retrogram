@@ -1676,6 +1676,34 @@ their own session.
   than reactions (Telegram fills them in only once messages are viewed,
   and a peek views nothing), kept by the reactions' signature
   (`reactorsOf`), then bumps the chat; apiReactions uses them.
+- **1.20.0 (custom emoji, shown; app):** `GET
+  /api/v1/custom-emoji/:id?s=64|128|300[&m=anim]` (api-custom-emoji.js:
+  the emoji's sticker from `tg.loadCustomEmoji` / `customEmojiSticker`
+  (`getCustomEmojiStickers`, 200 a call, kept per session), drawn by
+  `media.stickerImage` and copied into `data/custom-emoji/` once for
+  everyone, a year's public cache; QUIET) and `/:id/set` ({ set }).
+  `tg.replyTargets` preloads the messages' custom emoji (1.5 s at most:
+  every page and batch goes through it). api.js: `customEmojiUrl`,
+  `withCustomEmoji` (emoji ranges get [o, l, picture, 0, id, repaint],
+  replacing plain ones under them; `needs_repainting` = drawn in the
+  text's color), `customAnimoji` (a message of one custom emoji: the
+  `animoji` with `loop` and `set`, also from a `messageAnimatedEmoji`
+  whose sticker is a custom emoji (it played once as a plain one); the app's `withBigEmoji` doesn't make
+  it `once`, so a tap opens the pack), reaction pills { custom, pic,
+  count, chosen } (not tappable until 1.20.1), topics' `iconPic` (the
+  app puts a stand-in "● " and its range before the name), folders'
+  `emoji` (from the name's entities, kept by `updateChatFolders`;
+  `RGEmojiLabel ranges` in the tab). App: RGTextView's range with an id
+  is a link of kind `emoji` (-> `/set` -> `RGStickerPack`), `RGEmojiTint`
+  fills a text-colored one (a transparency layer, source-in); RGImages
+  gives custom emoji the emoji slots (`isEmojiURL`) and keeps them for
+  good (`emoji-c` disk names); the pack's `emoji` (`stickerTypeCustomEmoji`)
+  lays 6 a row (`layItemsIn`, smaller, with room), says Add / Remove N
+  Emoji, and sends nothing. Fix: `mergeAlbums` gives a photo album its
+  caption's `entities` and `emoji` (only file groups got them, so a
+  caption on another item than the last lost its formatting and emoji),
+  and sets `photo` / `headId` only when the item has one (nil crashed
+  after sending an album).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

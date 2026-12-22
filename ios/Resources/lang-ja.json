@@ -89,6 +89,9 @@
 "A title shown instead of \"admin\" next to their name, up to 16 characters.": "管理者の代わりとして表示されます。",
 "Accurate to %@": "誤差 %@",
 "Add": "追加",
+"Add %ld Emoji": {
+"other": "%ld個の絵文字を追加"
+},
 "Add %ld Stickers": {
 "other": "%ld枚のステッカーを追加"
 },
@@ -517,6 +520,9 @@
 "Red": "レッド",
 "Regular": "標準",
 "Remain Anonymous": "匿名での送信",
+"Remove %ld Emoji": {
+"other": "%ld個の絵文字を削除"
+},
 "Remove %ld Stickers": {
 "other": "%ld枚のステッカーを削除"
 },

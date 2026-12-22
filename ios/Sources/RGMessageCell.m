@@ -1870,7 +1870,8 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
         }
         // (The first on top, as Telegram stacks them.)
         for (NSInteger k = (NSInteger)faces.count - 1; k >= 0; k--) [b bringSubviewToFront:[b viewWithTag:kPillFaceTag + k]];
-        b.userInteractionEnabled = !other;
+        // (1.20.0: a custom emoji's pill shows its picture; taps come later)
+        b.userInteractionEnabled = !other && ![r[@"custom"] isKindOfClass:[NSString class]];
     }
 }
 

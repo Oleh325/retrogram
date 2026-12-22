@@ -19,6 +19,7 @@
 - (void)setAttributedText:(NSAttributedString *)text { [self forget]; [super setAttributedText:text]; }
 - (void)setFont:(UIFont *)font { [self forget]; [super setFont:font]; }
 - (void)setTextColor:(UIColor *)color { [self forget]; [super setTextColor:color]; }
+- (void)setRanges:(NSArray *)ranges { [self forget]; _ranges = ranges; [self setNeedsDisplay]; }
 
 static CTFontRef ctFont(UIFont *font) {
     NSString *name = font.fontName;
@@ -34,7 +35,7 @@ static CTFontRef ctFont(UIFont *font) {
     self.rgChecked = YES;
     if (self.numberOfLines != 1) return nil;   // (one line only: others as before)
     NSString *plain = self.text ?: @"";
-    NSArray *emoji = plain.length ? [RGTextView emojiIn:plain] : nil;
+    NSArray *emoji = self.ranges.count ? self.ranges : plain.length ? [RGTextView emojiIn:plain] : nil;
     if (!emoji.count) return nil;
     NSAttributedString *source = self.attributedText;
     NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:plain];

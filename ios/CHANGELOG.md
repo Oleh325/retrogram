@@ -3,6 +3,20 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.20.0
+
+- Custom emoji show as Telegram's pictures instead of plain emoji: in
+  messages and captions, folder names, reactions (instead of ◆) and
+  before topic names. Text-colored ones take the text's color.
+- A message that is one custom emoji shows it big and moving.
+- A tap on a custom emoji opens its pack: Add / Remove N Emoji, six
+  smaller emoji to a row.
+- Fix: a photo album's caption lost its formatting and emoji pictures
+  (iOS 6 drew boxes instead) when the caption wasn't on the album's
+  last photo.
+- Fix: a crash right after sending an album, when its first message had
+  no photo yet.
+
 ## 1.19.1
 
 - App Color (Settings > Appearance): the app's blue (bars, buttons,
