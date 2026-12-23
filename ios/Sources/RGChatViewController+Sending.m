@@ -395,10 +395,13 @@
     NSDictionary *d = RGDict(json[@"draft"]);
     NSString *text = RGStr(d[@"text"]);
     if (!text.length || self.rgInput.text.length || self.rgMode || self.rgThread.length || self.rgInput.hidden) return;
-    self.rgInput.text = text;
+    // (1.20.2: with its formatting and custom emoji)
+    NSArray *ents = RGArrOrNil(d[@"entities"]);
+    if (ents.count) [self.rgInput setText:text entities:ents];
+    else self.rgInput.text = text;
     [self updateSendLook];
     long long replyTo = [d[@"replyTo"] longLongValue];
-    self.rgDraftSaved = [NSString stringWithFormat:@"%@|%lld", text, replyTo];
+    self.rgDraftSaved = [NSString stringWithFormat:@"%@|%lld|%@", text, replyTo, [RGComposeBox json:self.rgInput.entities] ?: @""];
     if (!replyTo) return;
     for (NSDictionary *m in (RGArr(json[@"messages"]))) {
         if ([m[@"id"] longLongValue] != replyTo) continue;
@@ -423,10 +426,14 @@
     NSString *text = self.rgInput.text ?: @"";
     if (![text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length) text = @"";
     long long replyTo = [self.rgMode isEqualToString:@"reply"] && !self.rgReplyChat ? self.rgModeId : 0;
-    NSString *key = [NSString stringWithFormat:@"%@|%lld", text, text.length ? replyTo : 0];
-    if ([key isEqualToString:self.rgDraftSaved ?: @"|0"]) return;
+    // (1.20.2) Its formatting and custom emoji too (offsets into the text).
+    NSString *ents = text.length ? [RGComposeBox json:self.rgInput.entities] : nil;
+    NSString *key = [NSString stringWithFormat:@"%@|%lld|%@", text, text.length ? replyTo : 0, ents ?: @""];
+    if ([key isEqualToString:self.rgDraftSaved ?: @"|0|"]) return;
     self.rgDraftSaved = key;
-    [[RGAPI shared] post:[self path:@"/draft"] fields:@{ @"text": text, @"reply_to": @(text.length ? replyTo : 0) } done:^(NSInteger status, id json, NSString *error) {}];
+    NSMutableDictionary *fields = [@{ @"text": text, @"reply_to": @(text.length ? replyTo : 0) } mutableCopy];
+    if (ents) fields[@"entities"] = ents;
+    [[RGAPI shared] post:[self path:@"/draft"] fields:fields done:^(NSInteger status, id json, NSString *error) {}];
 }
 
 @end

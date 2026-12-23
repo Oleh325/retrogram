@@ -25,6 +25,10 @@
 "one": "%ld dag",
 "other": "%ld dager"
 },
+"%ld emoji": {
+"one": "%ld emoji",
+"other": "%ld emoji"
+},
 "%ld joined": {
 "one": "%ld person ble med",
 "other": "%ld personer ble med"
@@ -141,6 +145,7 @@
 "Allow Adding Options": "Tillat å legge til alternativer",
 "Allow Changing the Vote": "Tillat å endre stemme",
 "Already logged in to Telegram on another device? Scan a code with it instead.": "Allerede logget inn på Telegram på en annen enhet? Skann en kode med den i stedet.",
+"Animated Emoji": "Animerte emoji",
 "App Color": "Appfarge",
 "Appearance": "Utseende",
 "Approve New Members": "Godkjenn nye medlemmer",
@@ -318,6 +323,7 @@
 "Edit message": "Rediger melding",
 "Edit · tap here to replace media": "Rediger · trykk her for å bytte medier",
 "Embed Links": "Bygge inn lenker",
+"Emoji Packs": "Emojipakker",
 "Empty = private": "Tom = privat",
 "Ends After": "Slutter etter",
 "Enter Password": "Oppgi passord",
@@ -452,6 +458,7 @@
 "No comments yet": "Ingen kommentarer her ennå",
 "No contacts match.": "Ingen kontakter passer.",
 "No contacts yet.": "Ingen kontakter ennå.",
+"No emoji packs yet.": "Ingen emojipakker ennå.",
 "No folders yet.": "Ingen mapper ennå.",
 "No one found.": "Fant ingen.",
 "No one is asking to join.": "Det er ingen ventende medlemsforespørsler.",
@@ -499,7 +506,7 @@
 "Photo": "Bilde",
 "Photo not set": "Bilde ikke satt",
 "Photos and Videos": "Bilder og videoer",
-"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.": "Bilder og medier lastes av seg selv når de kommer til syne (videoer og GIF-er opptil 10 MB, talemeldinger, musikk og filer opptil 1 MB). Av: de venter på et trykk, for å spare data. Autoavspilling: GIF-er og videomeldinger spilles uten lyd i samtaler; av: de spilles når du trykker. For denne telefonen.",
+"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. Animated emoji: custom emoji in messages move, a few on screen at a time. For this phone.": "Bilder og medier lastes av seg selv når de kommer til syne (videoer og GIF-er opptil 10 MB, talemeldinger, musikk og filer opptil 1 MB). Av: de venter på et trykk, for å spare data. Autoavspilling: GIF-er og videomeldinger spilles uten lyd i samtaler; av: de spilles når du trykker. Animerte emoji: egendefinerte emoji i meldinger beveger seg, noen få på skjermen om gangen. For denne telefonen.",
 "Photos can't be added while editing or forwarding.": "Bilder kan ikke legges til mens du redigerer eller videresender.",
 "Pick the people to add.": "Velg hvem som skal legges til.",
 "Pin": "Fest",

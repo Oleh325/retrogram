@@ -13,6 +13,12 @@
 - (void)forget {
     self.rgDrawn = nil;
     self.rgChecked = NO;
+    [RGTextView emojiTextChanged:self];   // (1.20.2)
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [RGTextView emojiHostMoved:self];
 }
 
 - (void)setText:(NSString *)text { [self forget]; [super setText:text]; }

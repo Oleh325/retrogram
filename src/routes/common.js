@@ -22,7 +22,7 @@ const { emojify, emojiRanges } = require('../emoji');
 const sharp = require('sharp');
 const Busboy = require('busboy');
 const { previewText, mediaPreview, contentText } = require('../views/content');
-const { apiMessage, apiReactions, hasUnreadReactions, isChannelChat, quoteLine, customEmojiUrl } = require('../api');
+const { apiMessage, apiReactions, hasUnreadReactions, isChannelChat, quoteLine, customEmojiUrl, previewEmoji, apiDraft } = require('../api');
 
 const cfg = config.load();
 const media = createMedia(cfg);
@@ -363,7 +363,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     hasOlder: !since && !fromStart && messages.length >= limit,
     // app 0.9.8: the chat's draft (not in topics or comments) and how many
     // messages wait to be sent later
-    draft: thread ? null : tg.draftOf(chat),
+    draft: thread ? null : apiDraft(tg.draftOf(chat)),
     scheduled: thread || peek ? 0 : (await tg.scheduledMessages(chat.id)).length,
     // 1.10.5: a bot's reply keyboard (tg.replyKeyboard)
     keyboard: thread ? null : await tg.replyKeyboard(chat),
@@ -418,7 +418,7 @@ async function apiTopics(tg, chat, version) {
         id: t.info.forum_topic_id,
         name: t.info.name,
         // 1.10.4: emoji ranges like a chat row's (the app's pictures).
-        emoji: { title: emojiRanges(t.info.name || ''), who: emojiRanges(who), preview: emojiRanges(shown), draft: [] },
+        emoji: { title: emojiRanges(t.info.name || ''), who: emojiRanges(who), preview: msg ? previewEmoji(msg, shown, tg) : emojiRanges(shown), draft: [] },
         // The topic's icon color (0xRRGGBB), for its round mark.
         iconColor: t.info.icon ? t.info.icon.color : 0x6fb9f0,
         // 1.20.0: its custom emoji icon's picture, before its name

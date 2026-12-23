@@ -51,7 +51,8 @@ typedef void (^RGStickerSend)(NSDictionary *fields);
 @property (nonatomic, copy) void (^onLoaded)(void);   // a new answer (its packs: tabs)
 - (void)load;
 - (void)showPart:(NSString *)part;
-- (void)search:(NSString *)q;   // (empty: the part again)   // recent / regular / a custom pack's id
+- (void)search:(NSString *)q;   // (empty: the part again)
+- (void)orderPacks:(NSArray *)ids;   // (1.20.2: dragged)   // recent / regular / a custom pack's id
 + (NSArray *)keptPacks;
 - (void)refreshRecent;
 + (NSArray *)keptCustom;

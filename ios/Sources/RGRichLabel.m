@@ -86,7 +86,13 @@ static CGFloat gapWidth(void *ref) { return *(CGFloat *)ref; }
     _text = text;
     self.rgLines = nil;
     self.rgWhite = nil;
+    [RGTextView emojiTextChanged:self];   // (1.20.2)
     [self setNeedsDisplay];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [RGTextView emojiHostMoved:self];
 }
 
 - (void)setLines:(NSInteger)lines {

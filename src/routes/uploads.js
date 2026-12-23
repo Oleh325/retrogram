@@ -5,6 +5,7 @@ const tr = require('../lang').t;
 const { attachPage } = require('../views/chat');
 const { UserError } = require('../telegram');
 const { messagePage } = require('../views/message');
+const { parseFormat } = require('../api');
 const { app, chatForAction, chatHref, chatNotFound, describeError, failAction, isXhr, media, parseId, postBlockIn, processUploads, readyClient, readyUploads, receiveUploads, send, threadOf } = require('./common');
 
 // Waits for background-prepared videos (the no-JS attach form), up to ms.
@@ -105,8 +106,10 @@ app.post(['/chat/:id/draft', '/api/v1/chat/:id/draft'], async function (req, res
   if (!c) return;
   const text = String(req.body.text || '').slice(0, 4096);
   const replyTo = parseId(String(req.body.reply_to || '')) || 0;
+  // (1.20.2: the app's formatting and custom emoji, offsets into the text)
+  const format = /\S/.test(text) ? parseFormat(req.body.entities, text, 0) : [];
   try {
-    await c.tg.setDraft(c.chat.id, /\S/.test(text) ? text : '', replyTo);
+    await c.tg.setDraft(c.chat.id, /\S/.test(text) ? text : '', replyTo, format);
   } catch (err) {
     return failAction(req, res, describeError(err));
   }

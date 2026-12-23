@@ -22,6 +22,10 @@
 + (BOOL)autoplayGifs;
 + (void)setAutoplayGifs:(BOOL)on;
 + (BOOL)autoplayNotes;
+// 1.20.2: custom emoji in message text play (a few on screen at a time);
+// off by default.
++ (BOOL)animatedEmoji;
++ (void)setAnimatedEmoji:(BOOL)on;
 + (void)setAutoplayNotes:(BOOL)on;
 // Winter holidays (1.6.3): snow in the chat list's bar and a snowman
 // before "Chats", in December and January, unless turned off.

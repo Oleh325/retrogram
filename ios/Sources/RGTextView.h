@@ -61,4 +61,9 @@
 - (void)mark:(NSRange)range;
 // Where a piece of the text is (view coordinates), or CGRectNull.
 - (CGRect)rectOf:(NSRange)range;
+// 1.20.2: views drawing emoji with drawEmojiIn tell the custom emoji
+// player when they come and go (didMoveToWindow) and when their text
+// changes (what played stops).
++ (void)emojiHostMoved:(UIView *)view;
++ (void)emojiTextChanged:(UIView *)view;
 @end

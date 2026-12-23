@@ -327,6 +327,7 @@ static const CGFloat kEmojiRowH = 40, kEmojiTitleH = 26, kEmojiPic = 28;
 @property (nonatomic, copy) NSString *rgQuery;      // (a search: its answer's rows instead)
 @property (nonatomic, strong) NSDictionary *rgFound;
 @property (nonatomic, assign) NSInteger rgSearchSeq;
+@property (nonatomic, strong) UIView *rgPeek;
 @end
 
 @implementation RGEmojiPicker
@@ -348,8 +349,38 @@ static NSString * const kEmojiRecentKey = @"RGEmojiRecent";
         self.rgTable = t;
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
         [t addGestureRecognizer:tap];
+        // (1.20.2) Holding a custom emoji: it big, like a sticker.
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+        hold.minimumPressDuration = 0.45;
+        [t addGestureRecognizer:hold];
+        [tap requireGestureRecognizerToFail:hold];
     }
     return self;
+}
+
+- (void)held:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) {
+        NSDictionary *item = [self itemAt:[g locationInView:self.rgTable]];
+        NSString *cid = RGStrOrNil(item[@"id"]);
+        if (!cid) return;
+        NSString *base = [@"/api/v1/custom-emoji/" stringByAppendingString:cid];
+        NSDictionary *peekItem = @{ @"src": RGStr(item[@"pic"]), @"big": [base stringByAppendingString:@"?s=300"],
+            @"bigAnim": [base stringByAppendingString:@"?s=300&m=anim"], @"emoji": RGStr(item[@"emoji"]), @"w": @512, @"h": @512 };
+        self.rgPeek = showPeek(peekItem, hostOf(self));
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        hidePeek(self.rgPeek);
+        self.rgPeek = nil;
+    }
+}
+
+- (NSDictionary *)itemAt:(CGPoint)at {
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:at];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return nil;
+    NSArray *items = RGArr(self.rgRows[path.row][@"items"]);
+    CGFloat width = self.rgTable.bounds.size.width, cw = floorf(width / kEmojiCols), left = floorf((width - cw * kEmojiCols) / 2);
+    NSInteger col = (NSInteger)floorf((at.x - left) / cw);
+    if (col < 0 || col >= (NSInteger)items.count) return nil;
+    return items[col];
 }
 
 + (NSArray *)recent {
@@ -380,6 +411,19 @@ static NSString * const kEmojiRecentKey = @"RGEmojiRecent";
     for (NSDictionary *p in RGArr(kept[@"packs"]))
         if ([p isKindOfClass:[NSDictionary class]] && RGStrOrNil(p[@"id"]) && RGArr(p[@"items"]).count) [out addObject:p];
     return out;
+}
+
+// 1.20.2: the packs in a new order (dragged), kept at once.
+- (void)orderPacks:(NSArray *)ids {
+    NSMutableDictionary *a = [RGDict(keptList(@"emoji-picker")) mutableCopy];
+    if (!a) return;
+    NSArray *packs = RGArr(a[@"packs"]);
+    NSMutableArray *sorted = [NSMutableArray array];
+    for (NSString *pid in ids) for (NSDictionary *p in packs) if ([p isKindOfClass:[NSDictionary class]] && [RGStr(p[@"id"]) isEqualToString:pid]) [sorted addObject:p];
+    for (NSDictionary *p in packs) if (![sorted containsObject:p]) [sorted addObject:p];
+    a[@"packs"] = sorted;
+    keepList(@"emoji-picker", a, YES);
+    self.rgAnswer = a;
 }
 
 // What the picker shows (a tab of the panel's Emoji part): recent,
@@ -502,14 +546,8 @@ static NSString * const kEmojiRecentKey = @"RGEmojiRecent";
 }
 
 - (void)tapped:(UITapGestureRecognizer *)g {
-    CGPoint at = [g locationInView:self.rgTable];
-    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:at];
-    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
-    NSArray *items = RGArr(self.rgRows[path.row][@"items"]);
-    CGFloat width = self.rgTable.bounds.size.width, cw = floorf(width / kEmojiCols), left = floorf((width - cw * kEmojiCols) / 2);
-    NSInteger col = (NSInteger)floorf((at.x - left) / cw);
-    if (col < 0 || col >= (NSInteger)items.count) return;
-    NSDictionary *item = items[col];
+    NSDictionary *item = [self itemAt:[g locationInView:self.rgTable]];
+    if (!item) return;
     [RGEmojiPicker noteRecent:item];
     if (self.onPick) self.onPick(item);
 }
@@ -815,6 +853,7 @@ static NSString *emojiPartOf(NSString *tab) {
 #pragma mark tabs
 
 - (void)loadTabs {
+    if (self.rgEmoji && !self.rgEmoji.hidden) [self.rgEmoji load];   // (1.20.2: emoji packs changed too)
     __weak RGStickerPanel *weakSelf = self;
     NSDictionary *kept = keptList(@"tabs");
     if (!self.rgSets && [kept[@"sets"] isKindOfClass:[NSArray class]]) self.rgSets = kept[@"sets"];
@@ -885,8 +924,8 @@ static NSString *emojiPartOf(NSString *tab) {
         } else if ([key isEqualToString:@"emoji"]) {
             [t setImage:[RGStickerPanel smileyImage:ink] forState:UIControlStateNormal];
         } else {
-            // Holding a sticker pack's tab moves it (1.7.0).
-            if ([part isEqualToString:@"stickers"]) {
+            // Holding a pack's tab moves it (1.7.0; 1.20.2 custom emoji packs too).
+            {
                 UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(packTabHeld:)];
                 hold.minimumPressDuration = 0.35;
                 [t addGestureRecognizer:hold];
@@ -922,7 +961,9 @@ static NSString *emojiPartOf(NSString *tab) {
 // (reorderInstalledStickerSets), like the chat list's folder tabs. Recent
 // and GIFs stay first; near the strip's edges it scrolls along.
 static const CGFloat kTabStep = 46;   // (a tab and its gap)
-static const NSInteger kFixedTabs = 1;   // (Recent, before the packs; 1.20.1)
+// (The tabs before the packs: Recent; 1.20.2: in the Emoji part, Recently
+// Used and the regular emoji.)
+#define kFixedTabs ([partOf(self.rgTab) isEqualToString:@"emoji"] ? 2 : 1)
 
 - (void)packTabHeld:(UILongPressGestureRecognizer *)g {
     UIButton *b = (UIButton *)g.view;
@@ -1008,6 +1049,7 @@ static const NSInteger kFixedTabs = 1;   // (Recent, before the packs; 1.20.1)
 }
 
 - (void)savePackOrder:(NSArray *)order {
+    if ([partOf(self.rgTab) isEqualToString:@"emoji"]) { [self saveEmojiPackOrder:order]; return; }
     NSMutableArray *sets = [NSMutableArray array];
     for (UIView *v in order) {
         NSInteger i = v.tag - 100 - kFixedTabs;
@@ -1022,6 +1064,25 @@ static const NSInteger kFixedTabs = 1;   // (Recent, before the packs; 1.20.1)
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
             RGAlert(nil, error ?: RGL(@"Couldn't move it."));
         // (Both ways: the server's order, here and on Sticker Packs.)
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
+    }];
+}
+
+// 1.20.2: the custom emoji packs' new order (reorderInstalledStickerSets
+// with stickerTypeCustomEmoji): at once in the kept picker answer.
+- (void)saveEmojiPackOrder:(NSArray *)order {
+    NSArray *packs = [RGEmojiPicker keptPacks];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (UIView *v in order) {
+        NSInteger i = v.tag - 100 - kFixedTabs;
+        if (i >= 0 && i < (NSInteger)packs.count) [ids addObject:RGStr(packs[i][@"id"])];
+    }
+    if (ids.count != packs.count) { [self showTabs]; return; }
+    [self.rgEmoji orderPacks:ids];
+    [self showTabs];
+    [[RGAPI shared] post:@"/api/v1/stickers/order?type=emoji" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
+        if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue])
+            RGAlert(nil, error ?: RGL(@"Couldn't move it."));
         [[NSNotificationCenter defaultCenter] postNotificationName:@"RGStickerSetsChanged" object:nil];
     }];
 }

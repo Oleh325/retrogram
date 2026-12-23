@@ -134,6 +134,12 @@ static const NSInteger kAppColorCount = sizeof(kAppColors) / sizeof(kAppColors[0
     [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoAutoGifs"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
++ (BOOL)animatedEmoji { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGAnimatedEmoji"]; }
++ (void)setAnimatedEmoji:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"RGAnimatedEmoji"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"RGAnimatedEmojiChanged" object:nil];
+}
 + (BOOL)autoplayNotes { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"RGNoAutoNotes"]; }
 + (void)setAutoplayNotes:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"RGNoAutoNotes"];

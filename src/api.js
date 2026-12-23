@@ -156,6 +156,32 @@ function withCustomEmoji(ranges, ft, tg) {
   return kept.concat(custom).sort(function (a, b) { return a[0] - b[0]; });
 }
 
+// 1.20.2: a list row's preview (the message's text or caption, its spaces
+// folded, maybe after a file's name) with the message's custom emoji in
+// its emoji ranges: each found in order by its stand-in emoji. Unknown
+// stickers are asked for in the background (text-colored ones then come
+// right with the next answer).
+function previewEmoji(msg, preview, tg) {
+  const ranges = emojiRanges(preview);
+  const c = msg && msg.content;
+  const ft = c && (c._ === 'messageText' ? c.text : c.caption);
+  const ents = ((ft && ft.entities) || []).filter(function (e) {
+    return e.type && e.type._ === 'textEntityTypeCustomEmoji' && e.length > 0;
+  }).sort(function (a, b) { return a.offset - b.offset; }).slice(0, 100);
+  if (!ents.length || !preview) return ranges;
+  const mapped = [];
+  let from = 0;
+  ents.forEach(function (e) {
+    const stand = ft.text.substr(e.offset, e.length);
+    const at = stand ? preview.indexOf(stand, from) : -1;
+    if (at < 0) return;
+    mapped.push({ offset: at, length: stand.length, type: e.type });
+    from = at + stand.length;
+  });
+  if (tg && tg.loadCustomEmoji) tg.loadCustomEmoji(mapped.map(function (e) { return e.type.custom_emoji_id; })).catch(function () {});
+  return withCustomEmoji(ranges, { entities: mapped }, tg);
+}
+
 // A message that is one custom emoji and nothing else: shown big and
 // moving (looping, like Telegram's), as the app's animoji; a tap opens
 // its pack. Null when its sticker isn't known yet (then it's inline).
@@ -269,6 +295,14 @@ function formatOf(ft) {
     }
     return out;
   });
+}
+
+// 1.20.2: a chat's draft for the app: { text, replyTo, entities } (its
+// formatting and custom emoji, as formatOf gives a message's).
+function apiDraft(d) {
+  if (!d) return null;
+  const entities = formatOf(d.ft);
+  return { text: d.text, replyTo: d.replyTo, entities: entities.length ? entities : undefined };
 }
 
 function apiLinkPreview(content) {
@@ -789,7 +823,7 @@ function apiChat(tg, chat, key) {
     // message ("Photo", "Sticker", a file's name), blue in the list; emoji
     // ranges of the title / who / preview / draft (as on messages).
     label: label,
-    emoji: { title: emojiRanges(title), who: emojiRanges(who), preview: emojiRanges(preview), draft: draftText ? emojiRanges(draftText) : [] },
+    emoji: { title: emojiRanges(title), who: emojiRanges(who), preview: msg && !draftText ? previewEmoji(msg, preview, tg) : emojiRanges(preview), draft: draftText ? previewEmoji({ content: { _: 'messageText', text: draft.ft } }, draftText, tg) : [] },
     // 1.4.3: a forum's last message's topic (a line above the preview).
     topic: msg && tg.lastTopicName ? tg.lastTopicName(chat) : '',
     thumb: draft ? null : thumb,
@@ -871,6 +905,8 @@ module.exports = {
   customEmojiUrl,
   reactionPic,
   withCustomEmoji,
+  previewEmoji,
+  apiDraft,
   apiMember,
   apiMessage,
   apiReactions,

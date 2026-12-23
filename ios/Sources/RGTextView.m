@@ -13,6 +13,178 @@ static NSString * const RGQuote = @"RGQuote";
 static NSString * const RGEmojiPic = @"RGEmojiPic";   // an emoji drawn as a picture (1.4.4): its link
 static NSString * const RGEmojiTint = @"RGEmojiTint";     // (1.20.0) a text-colored custom emoji: the text's color
 static NSString * const RGEmojiNative = @"RGEmojiNative";   // one iOS 6 has: drawn with its own font, as a picture
+static NSString * const RGEmojiAnim = @"RGEmojiAnim";       // (1.20.2) a custom emoji that can play: its id
+
+#import <objc/runtime.h>
+
+// 1.20.2: custom emoji playing in texts (messages, the chat and topic
+// lists), only in views on screen. At most kMaxKinds different ones at a
+// time (iOS 6 keeps every frame in memory; the same emoji elsewhere shares
+// its frames) and kMaxPlaces places. Spots are noted while the text draws
+// (drawEmojiIn), then put in place (commit).
+static const NSUInteger kMaxKinds = 24, kMaxPlaces = 60;
+static NSCountedSet *playingKinds;
+static NSUInteger playingPlaces;
+static NSHashTable *emojiHosts;
+
+@interface RGEmojiPlay : NSObject
+@property (nonatomic, weak) UIView *host;
+@property (nonatomic, strong) NSMutableArray *pending;          // spots of this draw: { key, id, box }
+@property (nonatomic, strong) NSMutableDictionary *overlays;    // key -> { view, id, on }
+@property (nonatomic, assign) BOOL scheduled, wants;
+@end
+
+@implementation RGEmojiPlay
+- (void)releaseAll {
+    BOOL any = self.overlays.count > 0;
+    // (One that played was left out of the drawn text: drawn again with
+    // its still, else its place stayed empty when it came back on screen.)
+    if (any) [self.host setNeedsDisplay];
+    for (NSDictionary *o in self.overlays.allValues) {
+        [o[@"view"] removeFromSuperview];
+        [playingKinds removeObject:o[@"id"]];
+        playingPlaces--;
+    }
+    [self.overlays removeAllObjects];
+    if (any) dispatch_async(dispatch_get_main_queue(), ^{
+        for (UIView *v in [emojiHosts allObjects]) {
+            RGEmojiPlay *st = objc_getAssociatedObject(v, @selector(emojiPlay));
+            if (st.wants && v.window) [v setNeedsDisplay];
+        }
+    });
+}
+- (void)dealloc { [self releaseAll]; }
+@end
+
+static RGEmojiPlay *playOf(UIView *v, BOOL make) {
+    RGEmojiPlay *st = objc_getAssociatedObject(v, @selector(emojiPlay));
+    if (!st && make) {
+        st = [[RGEmojiPlay alloc] init];
+        st.host = v;
+        st.overlays = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(v, @selector(emojiPlay), st, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!emojiHosts) {
+            emojiHosts = [NSHashTable weakObjectsHashTable];
+            playingKinds = [NSCountedSet set];
+            [[NSNotificationCenter defaultCenter] addObserverForName:@"RGAnimatedEmojiChanged" object:nil queue:nil usingBlock:^(NSNotification *n) {
+                for (UIView *h in [emojiHosts allObjects]) {
+                    if (![RGTheme animatedEmoji]) [playOf(h, NO) releaseAll];
+                    [h setNeedsDisplay];
+                }
+            }];
+        }
+        [emojiHosts addObject:v];
+    }
+    return st;
+}
+
+// Shown: in a window, and nothing up the chain hidden.
+static BOOL isShown(UIView *v) {
+    if (!v.window) return NO;
+    for (UIView *u = v; u; u = u.superview) if (u.hidden || u.alpha < 0.01f) return NO;
+    return YES;
+}
+
+// (1.20.2) Players that stopped while their text stayed (iOS 6's table
+// hides a row that scrolled away and shows it again; the hidden image view
+// stops, and nothing redraws the text) are started again, twice a second
+// while any play.
+static NSTimer *emojiTimer;
+
+@interface RGEmojiTick : NSObject
+@end
+
+@implementation RGEmojiTick
++ (void)tick:(NSTimer *)timer {
+    if (!playingPlaces) { [emojiTimer invalidate]; emojiTimer = nil; return; }
+    for (UIView *h in [emojiHosts allObjects]) {
+        RGEmojiPlay *st = objc_getAssociatedObject(h, @selector(emojiPlay));
+        if (!st.overlays.count || !isShown(h)) continue;
+        BOOL restarted = NO;
+        for (NSDictionary *o in st.overlays.allValues) {
+            UIImageView *v = o[@"view"];
+            if ([o[@"on"] boolValue] && !v.isAnimating) { [v startAnimating]; restarted = YES; }
+        }
+        if (restarted) [h setNeedsDisplay];   // (the still under it goes)
+    }
+}
+@end
+
+static void startEmojiTimer(void) {
+    if (emojiTimer) return;
+    emojiTimer = [NSTimer timerWithTimeInterval:0.5 target:[RGEmojiTick class] selector:@selector(tick:) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:emojiTimer forMode:NSRunLoopCommonModes];
+}
+
+// The spots this draw noted, put in place: gone ones stop, new ones play
+// while there's room.
+static void commitEmoji(RGEmojiPlay *st) {
+    st.scheduled = NO;
+    UIView *host = st.host;
+    NSArray *spots = st.pending ?: @[];
+    st.pending = nil;
+    if (!host || !host.window || ![RGTheme animatedEmoji]) { [st releaseAll]; return; }
+    NSMutableSet *keys = [NSMutableSet set];
+    for (NSDictionary *sp in spots) [keys addObject:sp[@"key"]];
+    BOOL freed = NO;
+    for (NSString *k in [st.overlays allKeys]) {
+        if ([keys containsObject:k]) continue;
+        NSDictionary *o = st.overlays[k];
+        if ([o[@"on"] boolValue]) [host setNeedsDisplay];
+        [o[@"view"] removeFromSuperview];
+        [playingKinds removeObject:o[@"id"]];
+        playingPlaces--;
+        [st.overlays removeObjectForKey:k];
+        freed = YES;
+    }
+    st.wants = NO;
+    for (NSDictionary *sp in spots) {
+        NSString *k = sp[@"key"], *cid = sp[@"id"];
+        if (st.overlays[k]) {
+            UIImageView *v = st.overlays[k][@"view"];
+            if ([st.overlays[k][@"on"] boolValue] && !v.isAnimating && isShown(host)) {
+                [v startAnimating];
+                if (v.isAnimating) [host setNeedsDisplay];
+            }
+            continue;
+        }
+        if (playingPlaces >= kMaxPlaces || (![playingKinds countForObject:cid] && playingKinds.count >= kMaxKinds)) { st.wants = YES; continue; }
+        [playingKinds addObject:cid];
+        playingPlaces++;
+        CGRect box = [sp[@"box"] CGRectValue];
+        UIImageView *v = [[UIImageView alloc] initWithFrame:box];
+        v.userInteractionEnabled = NO;
+        v.backgroundColor = [UIColor clearColor];
+        [host addSubview:v];
+        NSMutableDictionary *o = [@{ @"view": v, @"id": cid } mutableCopy];
+        st.overlays[k] = o;
+        NSString *url = [NSString stringWithFormat:@"/api/v1/custom-emoji/%@?s=64&m=anim", cid];
+        __weak RGEmojiPlay *weakSt = st;
+        [RGImages emojiAnimation:url size:box.size done:^(UIImage *image) {
+            RGEmojiPlay *me = weakSt;
+            if (!me || me.overlays[k] != o) return;
+            if (!image.images.count) return;   // (a still one: its picture stays; the place stays taken)
+            // (Frames as animationImages, the first as its image: an
+            // animated UIImage as `image` came back blank on iOS 6 after its
+            // view had left the screen.)
+            v.animationImages = image.images;
+            v.animationDuration = image.duration > 0 ? image.duration : image.images.count / 15.0;
+            v.image = image.images.firstObject;
+            [v startAnimating];
+            o[@"on"] = @YES;
+            startEmojiTimer();
+            [me.host setNeedsDisplay];   // (its still goes)
+        }];
+    }
+    if (freed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (UIView *h in [emojiHosts allObjects]) {
+                RGEmojiPlay *o = playOf(h, NO);
+                if (o.wants && h.window && h != host) [h setNeedsDisplay];
+            }
+        });
+    }
+}
 
 // An emoji iOS 6 has, drawn once with the phone's Apple Color Emoji into a
 // picture (1.4.4): measuring many in a text took ~30 ms each, drawing one
@@ -101,6 +273,27 @@ static UIColor *linkColor(void) {
 
 - (void)dealloc {
     if (_rgFrame) CFRelease(_rgFrame);
+}
+
+#pragma mark - playing custom emoji (1.20.2)
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [RGTextView emojiHostMoved:self];
+}
+
++ (void)emojiHostMoved:(UIView *)view {
+    RGEmojiPlay *st = playOf(view, NO);
+    if (!view.window) [st releaseAll];
+    else {
+        for (NSDictionary *o in st.overlays.allValues)
+            if ([o[@"on"] boolValue] && ![o[@"view"] isAnimating]) [o[@"view"] startAnimating];
+        if (st || [RGTheme animatedEmoji]) [view setNeedsDisplay];
+    }
+}
+
++ (void)emojiTextChanged:(UIView *)view {
+    [playOf(view, NO) releaseAll];
 }
 
 #pragma mark - building
@@ -219,6 +412,7 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         // (unless it's in a link); a text-colored one takes the text's color.
         if (e.count >= 6 && [e[4] isKindOfClass:[NSString class]]) {
             if (!attrs[RGLinkKind]) { attrs[RGLinkKind] = @"emoji"; attrs[RGLinkValue] = e[4]; }
+            if (![e[5] boolValue]) attrs[RGEmojiAnim] = e[4];   // (1.20.2: a text-colored one stays still)
             if ([e[5] boolValue] && attrs[(NSString *)kCTForegroundColorAttributeName]) attrs[RGEmojiTint] = attrs[(NSString *)kCTForegroundColorAttributeName];
         }
         attrs[(NSString *)kCTRunDelegateAttributeName] = (__bridge id)delegate;
@@ -380,6 +574,12 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     if (!pics && text.length) [text enumerateAttribute:RGEmojiNative inRange:NSMakeRange(0, text.length) options:0
         usingBlock:^(id value, NSRange range, BOOL *stop) { if (value) { pics = YES; *stop = YES; } }];
     _rgHasEmoji = pics;
+    // (1.20.2) Custom emoji that may play: the new text's, after the old ones stop.
+    __block BOOL anim = NO;
+    if (pics) [text enumerateAttribute:RGEmojiAnim inRange:NSMakeRange(0, text.length) options:0
+        usingBlock:^(id value, NSRange range, BOOL *stop) { if (value) { anim = YES; *stop = YES; } }];
+    (void)anim;
+    [RGTextView emojiTextChanged:self];
     [self setNeedsDisplay];
 }
 
@@ -503,10 +703,26 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
         CTFontRef font = (__bridge CTFontRef)attrs[(NSString *)kCTFontAttributeName];
         CGFloat side = emojiSide(font ? CTFontGetSize(font) : 16);
         CFRange r = CTRunGetStringRange(run);
+        NSString *cid = [RGTheme animatedEmoji] && view ? attrs[RGEmojiAnim] : nil;
         for (CFIndex i = 0; i < r.length; i++) {
             CGFloat x = CTLineGetOffsetForStringIndex(line, r.location + i, NULL);
             CGRect box = CGRectMake(origin.x + x, origin.y - roundf(side * 0.8f), side, side);
             CGSize size = CGSizeMake(side, side);
+            if (cid) {
+                // (1.20.2) Noted for the player; one playing isn't drawn still.
+                RGEmojiPlay *st = playOf(view, YES);
+                if (!st.scheduled) {
+                    st.scheduled = YES;
+                    st.pending = [NSMutableArray array];
+                    __weak RGEmojiPlay *weakSt = st;
+                    dispatch_async(dispatch_get_main_queue(), ^{ if (weakSt) commitEmoji(weakSt); });
+                }
+                NSString *key = [NSString stringWithFormat:@"%@:%ld@%.0f,%.0f", cid, (long)(r.location + i), box.origin.x, box.origin.y];
+                [st.pending addObject:@{ @"key": key, @"id": cid, @"box": [NSValue valueWithCGRect:box] }];
+                // (Its still is left out only while its player moves.)
+                NSDictionary *o = st.overlays[key];
+                if ([o[@"on"] boolValue] && [o[@"view"] isAnimating]) continue;
+            }
             if (native) {
                 [nativeEmoji(native, side) drawInRect:box];
                 continue;

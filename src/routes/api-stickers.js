@@ -4,7 +4,7 @@ const tr = require('../lang').t;
 const { packCover } = require('../views/stickers');
 const { UserError } = require('../telegram');
 const { apiChatAnswer, apiChatFor, apiClient, app, chatListOf, describeError, failAction, idList, parseId, postBlockIn, processUploads, receiveUploads, sendOnce, stickerTabOf, threadOf } = require('./common');
-const { apiGif, apiSticker } = require('../api');
+const { apiGif, apiSticker, customEmojiUrl } = require('../api');
 
 // ---- app 0.9.8: sending media, reactions, scheduled, info ----
 
@@ -27,9 +27,12 @@ app.post('/api/v1/chat/:id/upload', async function (req, res) {
 app.get('/api/v1/stickers/tabs', async function (req, res) {
   const tg = await apiClient(req, res);
   if (!tg) return;
-  const sets = await tg.stickerSets().catch(function () { return []; });
+  // (1.20.2: ?type=emoji, the custom emoji packs: covers as custom emoji pictures)
+  const emoji = req.query.type === 'emoji';
+  const sets = await tg.stickerSets(emoji).catch(function () { return []; });
   res.json({ sets: sets.map(function (set) {
-    return { id: set.id, title: set.title, count: set.size || 0, cover: packCover(set) };
+    const cid = emoji && set.cover && set.cover.full_type && set.cover.full_type.custom_emoji_id;
+    return { id: set.id, title: set.title, count: set.size || 0, cover: cid ? customEmojiUrl(String(cid), false, 64) : packCover(set) };
   }) });
 });
 
@@ -40,7 +43,7 @@ app.post('/api/v1/stickers/order', async function (req, res) {
   if (!tg) return;
   const ids = String(req.body.ids || '').split(',').filter(function (s) { return /^-?\d{1,20}$/.test(s); }).slice(0, 500);
   try {
-    await tg.setStickerSetOrder(ids);
+    await tg.setStickerSetOrder(ids, req.query.type === 'emoji');
   } catch (err) {
     return failAction(req, res, describeError(err));
   }

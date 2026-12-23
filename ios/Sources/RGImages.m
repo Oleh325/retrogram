@@ -678,9 +678,19 @@ static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
 }
 
 + (void)animation:(NSString *)url size:(CGSize)size done:(RGImageDone)done {
+    [self animation:url size:size scale:1 cache:animations done:done];
+}
+
++ (void)emojiAnimation:(NSString *)url size:(CGSize)size done:(RGImageDone)done {
+    static NSCache *small;
+    if (!small) { small = [[NSCache alloc] init]; small.countLimit = 28; }
+    [self animation:url size:size scale:[UIScreen mainScreen].scale cache:small done:done];
+}
+
++ (void)animation:(NSString *)url size:(CGSize)size scale:(CGFloat)scale cache:(NSCache *)cache done:(RGImageDone)done {
     if (!url.length) { done(nil); return; }
     NSString *key = [self stickerKey:url size:size];
-    UIImage *have = [animations objectForKey:key];
+    UIImage *have = [cache objectForKey:key];
     if (have) { done(have); return; }
     [self data:url done:^(NSData *data) {
         UIImage *animated = nil;
@@ -696,7 +706,7 @@ static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
                 NSDictionary *gif = props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
                 double delay = [gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
                 total += delay >= 0.02 ? delay : 0.1;
-                UIImage *frame = fitted([UIImage imageWithCGImage:f], size, 1);
+                UIImage *frame = fitted([UIImage imageWithCGImage:f], size, scale);
                 CGImageRelease(f);
                 if (frame) [frames addObject:frame];
             }
@@ -704,7 +714,7 @@ static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
             if (frames.count > 1) animated = [UIImage animatedImageWithImages:frames duration:total];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (animated) [animations setObject:animated forKey:key];
+            if (animated) [cache setObject:animated forKey:key];
             done(animated);
         });
     }];

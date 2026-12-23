@@ -36,7 +36,7 @@ static const CGFloat kMaxH = 106;   // about 5 lines, then it scrolls
 @property (nonatomic, assign) NSRange changeRange;    // the change iOS announced
 @property (nonatomic, copy) NSString *changeText;
 @property (nonatomic, strong) NSArray *pics;               // (1.20.1) { r, pic }: pictures over the text
-@property (nonatomic, strong) NSMutableArray *picViews, *picURLs;
+@property (nonatomic, strong) NSMutableArray *picViews, *picURLs, *picFull;
 - (void)toggle:(NSString *)kind;
 - (void)plain;
 - (void)askLink;
@@ -173,7 +173,24 @@ static UIImage *fieldImage(void) {
     [super layoutSubviews];
     CGRect was = self.tv.frame;
     [self layoutText];
-    if (!CGRectEqualToRect(was, self.tv.frame)) [self placeContent];
+    if (!CGRectEqualToRect(was, self.tv.frame)) {
+        [self placeContent];
+        [self placeLater];
+    }
+}
+
+// (1.20.2) The pictures placed again once the text is laid out (a draft
+// set before the box was on screen got none: the stand-ins showed).
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) [self placeLater];
+}
+
+- (void)placeLater {
+    if (!self.pics.count) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(placePictures) object:nil];
+    [self performSelector:@selector(placePictures) withObject:nil afterDelay:0.05];
+    [self performSelector:@selector(placePictures) withObject:nil afterDelay:0.4];
 }
 
 // While it all fits, the text stays at the top (iOS 6 scrolls a line up
@@ -237,27 +254,50 @@ static UIImage *fieldImage(void) {
         }
         [self.ents addObject:m];
     }
-    [self normalize];
-    if (self.styled || self.ents.count) {
+    if (self.styled || [self hasFormat]) {
         self.tv.attributedText = [[NSAttributedString alloc] initWithString:text attributes:[self baseAttributes]];
     } else {
         self.tv.text = text;
     }
+    // (1.20.2: after the text is in: normalize clips to the box's text, and
+    // against the old (empty) one a draft's or an edit's emoji all went)
+    [self normalize];
     self.lastText = text;
     [self render];
     [self measure];
 }
 
+// (1.20.2) A range never inside an emoji's two halves. A caret stays a
+// caret (the composed range of an empty one is the character after it:
+// an emoji put in before a line break replaced the break).
+static NSRange wholeCharacters(NSString *text, NSRange r) {
+    if (r.location >= text.length) return r;
+    if (r.length) return [text rangeOfComposedCharacterSequencesForRange:r];
+    NSRange c = [text rangeOfComposedCharacterSequenceAtIndex:r.location];
+    return c.location < r.location ? NSMakeRange(NSMaxRange(c), 0) : r;
+}
+
+// Formatting other than custom emoji (those are pictures over the text).
+- (BOOL)hasFormat {
+    for (NSDictionary *e in self.ents) if (![e[@"t"] isEqual:@"emoji"]) return YES;
+    return NO;
+}
+
 - (void)replaceRange:(NSRange)range withText:(NSString *)piece {
     NSString *was = self.text;
     if (NSMaxRange(range) > was.length) return;
+    // (Never inside an emoji's two halves.)
+    range = wholeCharacters(was, range);
     NSString *now = [was stringByReplacingCharactersInRange:range withString:piece];
-    [self shiftFrom:range.location to:NSMaxRange(range) length:piece.length];
-    if (self.styled || self.ents.count) {
+    if (self.styled || [self hasFormat]) {
         self.tv.attributedText = [[NSAttributedString alloc] initWithString:now attributes:[self baseAttributes]];
     } else {
         self.tv.text = now;
     }
+    // (1.20.2: shifted after the text is in: normalize clips the formats to
+    // the box's text, and against the old one an emoji pushed past its end
+    // was cut to half (sent as two "?") or dropped (sent as a plain emoji))
+    [self shiftFrom:range.location to:NSMaxRange(range) length:piece.length];
     self.lastText = now;
     self.tv.selectedRange = NSMakeRange(range.location + piece.length, 0);
     [self render];
@@ -344,7 +384,14 @@ static UIImage *fieldImage(void) {
         BOOL known = piece && NSMaxRange(r) <= was.length && was.length - r.length + piece.length == now.length &&
             [[was stringByReplacingCharactersInRange:r withString:piece] isEqualToString:now];
         if (known) {
-            [self shiftFrom:r.location to:NSMaxRange(r) length:piece.length];
+            // (1.20.2) Only where it differs: iOS replaces whole words
+            // (autocorrect, the suggestions), a custom emoji glued to the
+            // word included, often by the same text, and the emoji went.
+            NSString *old = [was substringWithRange:r];
+            NSUInteger p = 0, q = 0;
+            while (p < old.length && p < piece.length && [old characterAtIndex:p] == [piece characterAtIndex:p]) p++;
+            while (q < old.length - p && q < piece.length - p && [old characterAtIndex:old.length - 1 - q] == [piece characterAtIndex:piece.length - 1 - q]) q++;
+            [self shiftFrom:r.location + p to:NSMaxRange(r) - q length:piece.length - p - q];
         } else {
             NSUInteger p = 0, s = 0, wl = was.length, nl = now.length;
             while (p < wl && p < nl && [was characterAtIndex:p] == [now characterAtIndex:p]) p++;
@@ -362,6 +409,7 @@ static UIImage *fieldImage(void) {
 
 - (void)textViewDidBeginEditing:(UITextView *)textView {
     self.tv.rgFormatting = NO;
+    [self placeLater];
     [UIMenuController sharedMenuController].menuItems = formatItem();
 }
 
@@ -540,8 +588,18 @@ static UIImage *fieldImage(void) {
 
 #pragma mark - showing it
 
+// (1.20.2: no paragraph spacing: iOS 6's text view makes attributed lines
+// blocks, with a gap under them otherwise)
 - (NSDictionary *)baseAttributes {
-    return @{ NSFontAttributeName: boxFont(), NSForegroundColorAttributeName: RGColor(0x000000, 0xe8eaed) };
+    static NSParagraphStyle *para;
+    if (!para) {
+        NSMutableParagraphStyle *p = [[NSMutableParagraphStyle alloc] init];
+        p.paragraphSpacing = 0;
+        p.paragraphSpacingBefore = 0;
+        p.lineSpacing = 0;
+        para = [p copy];
+    }
+    return @{ NSFontAttributeName: boxFont(), NSForegroundColorAttributeName: RGColor(0x000000, 0xe8eaed), NSParagraphStyleAttributeName: para };
 }
 
 // The text again with its formatting (also once more after the last
@@ -551,7 +609,20 @@ static UIImage *fieldImage(void) {
     NSUInteger n = text.length;
     NSArray *pics = [self picturesIn:text];
     self.pics = pics;
-    if (!self.ents.count && !self.styled && !pics.count) return;
+    // (1.20.2) Only formatting makes the text attributed: pictures are views
+    // over it, and iOS 6's text view turned attributed lines into blocks
+    // (an empty space under the text after the first new line).
+    if (![self hasFormat]) {
+        if (self.styled) {
+            NSRange sel = self.tv.selectedRange;
+            CGPoint offset = self.tv.contentOffset;
+            self.tv.text = text;
+            if (NSMaxRange(sel) <= n) self.tv.selectedRange = sel;
+            self.tv.contentOffset = offset;
+            self.styled = NO;
+        }
+        return;
+    }
     NSRange sel = self.tv.selectedRange;
     CGPoint offset = self.tv.contentOffset;
     NSDictionary *base = [self baseAttributes];
@@ -588,14 +659,12 @@ static UIImage *fieldImage(void) {
         i = j;
     }
     free(flags);
-    // (1.20.1) Under a picture the character is drawn clear.
-    for (NSDictionary *p in pics) [s addAttribute:NSForegroundColorAttributeName value:[UIColor clearColor] range:[p[@"r"] rangeValue]];
     self.tv.attributedText = s;
     if (NSMaxRange(sel) <= n) self.tv.selectedRange = sel;
     self.tv.contentOffset = offset;
     // What's typed next is plain until the next redraw puts its format on.
     if ([self.tv respondsToSelector:@selector(setTypingAttributes:)]) self.tv.typingAttributes = base;
-    self.styled = self.ents.count > 0 || pics.count > 0;
+    self.styled = YES;
 }
 
 // 1.20.1: what's shown as a picture: custom emoji, and emoji iOS 6 can't
@@ -626,38 +695,109 @@ static UIImage *fieldImage(void) {
 
 // The pictures over their characters (image views in the text view, so
 // they scroll with it), after the text is laid out.
+// 1.20.1: the text view's positions by UTF-16 offset. iOS 6's (web)
+// text view steps over whole characters (an emoji is one step, though its
+// length is counted in UTF-16 units), so offsets can't be converted: the
+// text is walked one position at a time, each step's text measured.
+// (1.20.2) A line that wraps has two positions at one offset (its end, and
+// the next line's start), with no text between: counting that step as a
+// character put every picture after a wrap one character early. `first`
+// keeps an offset's first position (where a picture ends: on its line),
+// `last` its last (where one starts: the next line's start).
+- (NSDictionary *)positionsByOffset {
+    NSMutableDictionary *first = [NSMutableDictionary dictionary], *last = [NSMutableDictionary dictionary];
+    UITextPosition *p = self.tv.beginningOfDocument, *end = self.tv.endOfDocument;
+    NSUInteger at = 0;
+    first[@0] = last[@0] = p;
+    for (NSUInteger guard = 0; p && guard < 8000 && [self.tv comparePosition:p toPosition:end] == NSOrderedAscending; guard++) {
+        UITextPosition *next = [self.tv positionFromPosition:p offset:1];
+        if (!next || [self.tv comparePosition:next toPosition:p] != NSOrderedDescending) break;
+        UITextRange *r = [self.tv textRangeFromPosition:p toPosition:next];
+        at += r ? [self.tv textInRange:r].length : 1;
+        if (!first[@(at)]) first[@(at)] = next;
+        last[@(at)] = next;
+        p = next;
+    }
+    return @{ @"first": first, @"last": last };
+}
+
+// The box's emoji glyph width (iOS 6's Apple Color Emoji at the box's size).
+static CGFloat emojiGlyphWidth(void) {
+    static CGFloat w;
+    if (!w) w = roundf([@"\U0001F600" sizeWithFont:boxFont()].width) ?: 20;
+    return w;
+}
+
+// How many glyphs a picture's range is (one emoji, normally).
+- (NSUInteger)glyphsIn:(NSRange)r {
+    __block NSUInteger n = 0;
+    [self.text enumerateSubstringsInRange:r options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+        usingBlock:^(NSString *sub, NSRange sr, NSRange er, BOOL *stop) { n++; }];
+    return n;
+}
+
 - (void)placePictures {
     if (!self.picViews) { self.picViews = [NSMutableArray array]; self.picURLs = [NSMutableArray array]; }
     NSUInteger used = 0, n = self.text.length;
+    NSDictionary *positions = self.pics.count ? [self positionsByOffset] : nil;
+    self.picFull = [NSMutableArray array];
     CGFloat side = 20;
     for (NSDictionary *p in self.pics) {
         NSRange r = [p[@"r"] rangeValue];
         if (NSMaxRange(r) > n) continue;
-        UITextPosition *a = [self.tv positionFromPosition:self.tv.beginningOfDocument offset:r.location];
-        UITextPosition *b = a ? [self.tv positionFromPosition:a offset:r.length] : nil;
+        UITextPosition *a = positions[@"last"][@(r.location)], *b = positions[@"first"][@(NSMaxRange(r))];
         UITextRange *range = a && b ? [self.tv textRangeFromPosition:a toPosition:b] : nil;
         if (!range) continue;
         // (The carets on both sides first: iOS 6 gave no first rect for
         // the text's last characters, so an emoji at the end showed only
         // once something followed it.)
+        // (1.20.2) Every emoji's room is an emoji glyph's width: placed by
+        // the caret after it (the one before sits at the previous line's end
+        // when the emoji starts a line, and then the room came out narrow),
+        // else the one before, else the first rect.
         CGRect ca = [self.tv caretRectForPosition:a], cb = [self.tv caretRectForPosition:b];
+        BOOL okA = !CGRectIsNull(ca) && !CGRectIsInfinite(ca) && ca.size.height > 0;
+        BOOL okB = !CGRectIsNull(cb) && !CGRectIsInfinite(cb) && cb.size.height > 0;
+        CGFloat gw = emojiGlyphWidth() * (CGFloat)MAX((NSUInteger)1, [self glyphsIn:r]);
         CGRect f = CGRectNull;
-        if (!CGRectIsNull(ca) && !CGRectIsNull(cb) && ca.size.height > 0 && fabsf(ca.origin.y - cb.origin.y) < 2 && cb.origin.x > ca.origin.x)
-            f = CGRectMake(ca.origin.x, ca.origin.y, cb.origin.x - ca.origin.x, ca.size.height);
-        else f = [self.tv firstRectForRange:range];
-        if (CGRectIsNull(f) || CGRectIsInfinite(f) || f.size.height <= 0) continue;
-        UIImageView *v;
-        if (used < self.picViews.count) v = self.picViews[used];
+        if (okA && okB && fabsf(ca.origin.y - cb.origin.y) < 2 && cb.origin.x > ca.origin.x)
+            f = CGRectMake(ca.origin.x, ca.origin.y, MIN(cb.origin.x - ca.origin.x, gw + 2), ca.size.height);
+        else if (okB && cb.origin.x >= gw - 1)
+            f = CGRectMake(cb.origin.x - gw, cb.origin.y, gw, cb.size.height);
+        else if (okA)
+            f = CGRectMake(ca.origin.x, ca.origin.y, gw, ca.size.height);
         else {
-            v = [[UIImageView alloc] init];
-            v.userInteractionEnabled = NO;
-            v.contentMode = UIViewContentModeScaleAspectFit;
-            [self.picViews addObject:v];
+            f = [self.tv firstRectForRange:range];
+            if (!CGRectIsNull(f) && !CGRectIsInfinite(f)) f.size.width = gw;
+        }
+        if (CGRectIsNull(f) || CGRectIsInfinite(f) || f.size.height <= 0) continue;
+        // (1.20.1) A cover in the box's color under the picture: iOS 6 draws
+        // emoji in their own colors, so the clear text color didn't hide
+        // the custom emoji's stand-in, and both showed.
+        UIView *cover;
+        if (used < self.picViews.count) cover = self.picViews[used];
+        else {
+            cover = [[UIView alloc] init];
+            cover.userInteractionEnabled = NO;
+            UIImageView *pic = [[UIImageView alloc] init];
+            pic.contentMode = UIViewContentModeScaleAspectFit;
+            [cover addSubview:pic];
+            [self.picViews addObject:cover];
             [self.picURLs addObject:@""];
         }
-        if (v.superview != self.tv) [self.tv addSubview:v];
-        v.hidden = NO;
-        v.frame = CGRectMake(roundf(f.origin.x + (f.size.width - side) / 2), roundf(f.origin.y + (f.size.height - side) / 2), side, side);
+        UIImageView *v = cover.subviews.firstObject;
+        if (cover.superview != self.tv) [self.tv addSubview:cover];
+        cover.hidden = NO;
+        cover.backgroundColor = RGColor(0xffffff, 0x12171d);
+        // (1.20.2) Exactly the stand-in's room: a 20 pt picture is wider
+        // than iOS 6's emoji glyph and covered what came next.
+        CGFloat k = MIN(side, MIN(f.size.width, f.size.height));
+        CGRect cf = CGRectMake(roundf(f.origin.x), roundf(f.origin.y), roundf(f.size.width), roundf(f.size.height));
+        CGRect pf = CGRectMake(roundf((cf.size.width - k) / 2), roundf((cf.size.height - k) / 2), k, k);
+        cover.clipsToBounds = YES;
+        [self.picFull addObject:@[[NSValue valueWithCGRect:cf], [NSValue valueWithCGRect:pf]]];
+        cover.frame = cf;
+        v.frame = pf;
         NSString *url = p[@"pic"];
         if (![self.picURLs[used] isEqual:url]) {
             self.picURLs[used] = url;
@@ -677,6 +817,26 @@ static UIImage *fieldImage(void) {
         used++;
     }
     for (NSUInteger i = used; i < self.picViews.count; i++) [self.picViews[i] setHidden:YES];
+    [self clipPictures];
+}
+
+// (1.20.2) Only inside the rounded box: the text view reaches 3 pt past
+// it, and a picture at the edge stuck out while the text scrolled.
+- (void)clipPictures {
+    CGRect inside = [self convertRect:CGRectInset(self.bounds, 0, 2) toView:self.tv];
+    for (NSUInteger i = 0; i < self.picFull.count && i < self.picViews.count; i++) {
+        UIView *cover = self.picViews[i];
+        CGRect cf = [self.picFull[i][0] CGRectValue], pf = [self.picFull[i][1] CGRectValue];
+        CGRect shown = CGRectIntersection(cf, inside);
+        if (CGRectIsNull(shown) || shown.size.height < 1) { cover.hidden = YES; continue; }
+        cover.hidden = NO;
+        cover.frame = shown;
+        [cover.subviews.firstObject setFrame:CGRectOffset(pf, cf.origin.x - shown.origin.x, cf.origin.y - shown.origin.y)];
+    }
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (self.picFull.count) [self clipPictures];
 }
 
 - (void)insertEmoji:(NSString *)emoji custom:(NSDictionary *)item {
@@ -684,6 +844,7 @@ static UIImage *fieldImage(void) {
     NSString *text = self.text;
     NSRange r = self.tv.selectedRange;
     if (r.location == NSNotFound || NSMaxRange(r) > text.length) r = NSMakeRange(text.length, 0);
+    r = wholeCharacters(text, r);
     [self replaceRange:r withText:emoji];
     if (item && [item[@"id"] isKindOfClass:[NSString class]]) {
         [self.ents addObject:[@{ @"t": @"emoji", @"o": @(r.location), @"l": @(emoji.length), @"id": item[@"id"],

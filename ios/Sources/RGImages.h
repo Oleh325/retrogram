@@ -81,6 +81,8 @@ extern NSString * const RGEmojiPackChanged;
 // A video sticker's looping GIF as an animated UIImage at size (frames
 // drawn at 1x: iOS 6 keeps them all in memory; the last 3 are kept).
 + (void)animation:(NSString *)url size:(CGSize)size done:(RGImageDone)done;
+// 1.20.2: a custom emoji's in text: small, at the screen's scale (12 kept).
++ (void)emojiAnimation:(NSString *)url size:(CGSize)size done:(RGImageDone)done;
 
 // Telegram's minithumbnail (base64 JPEG, ~40 px) drawn at size, rounded.
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners;

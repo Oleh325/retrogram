@@ -32,6 +32,12 @@
 "one": "%ld день",
 "other": "%ld днів"
 },
+"%ld emoji": {
+"few": "%ld емоджі",
+"many": "%ld емоджі",
+"one": "%ld емоджі",
+"other": "%ld емоджі"
+},
 "%ld joined": {
 "few": "приєдналися %ld людини",
 "many": "приєдналися %ld людей",
@@ -172,6 +178,7 @@
 "Allow Adding Options": "Додавання варіантів",
 "Allow Changing the Vote": "Дозволити змінювати голос",
 "Already logged in to Telegram on another device? Scan a code with it instead.": "Уже увійшли в Telegram на іншому пристрої? Натомість відскануйте ним код.",
+"Animated Emoji": "Анімовані емоджі",
 "App Color": "Колір застосунку",
 "Appearance": "Вигляд",
 "Approve New Members": "Схвалювати нових учасників",
@@ -351,6 +358,7 @@
 "Edit message": "Змінити повідомлення",
 "Edit · tap here to replace media": "Редагування · торкніться, щоб замінити медіа",
 "Embed Links": "Вставляти передогляд посилань",
+"Emoji Packs": "Набори емоджі",
 "Empty = private": "Порожньо = приватний",
 "Ends After": "Завершується через",
 "Enter Password": "Введіть пароль",
@@ -485,6 +493,7 @@
 "No comments yet": "Коментарів ще немає",
 "No contacts match.": "Немає таких контактів.",
 "No contacts yet.": "Контактів ще немає.",
+"No emoji packs yet.": "Ще немає наборів емоджі.",
 "No folders yet.": "Папок ще немає.",
 "No one found.": "Нікого не знайдено.",
 "No one is asking to join.": "Немає поточних запитів на приєднання.",
@@ -532,7 +541,7 @@
 "Photo": "Фото",
 "Photo not set": "Фото не встановлено",
 "Photos and Videos": "Фото та відео",
-"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.": "Фото й медіа завантажуються самі, коли зʼявляються на екрані (відео та GIF до 10 МБ, голосові, музика й файли до 1 МБ). Якщо вимкнено, вони чекають на дотик, щоб заощадити трафік. Автовідтворення: GIF і відеоповідомлення грають у чатах без звуку; якщо вимкнено, грають після дотику. Для цього телефону.",
+"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. Animated emoji: custom emoji in messages move, a few on screen at a time. For this phone.": "Фото й медіа завантажуються самі, коли зʼявляються на екрані (відео та GIF до 10 МБ, голосові, музика й файли до 1 МБ). Якщо вимкнено, вони чекають на дотик, щоб заощадити трафік. Автовідтворення: GIF і відеоповідомлення грають у чатах без звуку; якщо вимкнено, грають після дотику. Анімовані емоджі: кастомні емоджі в повідомленнях рухаються, кілька на екрані водночас. Для цього телефону.",
 "Photos can't be added while editing or forwarding.": "Фото не можна додати під час редагування чи пересилання.",
 "Pick the people to add.": "Виберіть, кого додати.",
 "Pin": "Прикріпити",

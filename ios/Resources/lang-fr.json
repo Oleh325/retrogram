@@ -25,6 +25,10 @@
 "one": "%ld jour",
 "other": "%ld jours"
 },
+"%ld emoji": {
+"one": "%ld emoji",
+"other": "%ld emoji"
+},
 "%ld joined": {
 "one": "%ld a rejoint",
 "other": "%ld ont rejoint"
@@ -141,6 +145,7 @@
 "Allow Adding Options": "Autoriser l'ajout d'options",
 "Allow Changing the Vote": "Autoriser à changer de vote",
 "Already logged in to Telegram on another device? Scan a code with it instead.": "Déjà connecté à Telegram sur un autre appareil ? Scannez plutôt un code avec celui-ci.",
+"Animated Emoji": "Emoji animés",
 "App Color": "Couleur de l'app",
 "Appearance": "Apparence",
 "Approve New Members": "Approuver les nouveaux membres",
@@ -318,6 +323,7 @@
 "Edit message": "Modifier le message",
 "Edit · tap here to replace media": "Modifier · touchez ici pour remplacer le média",
 "Embed Links": "Afficher les aperçus de liens",
+"Emoji Packs": "Packs d’emoji",
 "Empty = private": "Vide = privé",
 "Ends After": "Se termine après",
 "Enter Password": "Saisir le mot de passe",
@@ -452,6 +458,7 @@
 "No comments yet": "Aucun commentaire ici pour le moment",
 "No contacts match.": "Aucun contact correspondant.",
 "No contacts yet.": "Pas encore de contacts.",
+"No emoji packs yet.": "Aucun pack d’emoji pour l’instant.",
 "No folders yet.": "Pas encore de dossiers.",
 "No one found.": "Personne n'a été trouvé.",
 "No one is asking to join.": "Il n'y a aucune demande d'adhésion en attente.",
@@ -499,7 +506,7 @@
 "Photo": "Photo",
 "Photo not set": "Photo non définie",
 "Photos and Videos": "Photos et vidéos",
-"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.": "Les photos et médias se chargent seuls en apparaissant à l'écran (vidéos et GIF jusqu'à 10 Mo, messages vocaux, musique et fichiers jusqu'à 1 Mo). Désactivé, ils attendent un toucher, pour économiser les données. Lecture auto : les GIF et messages vidéo jouent sans le son dans les échanges ; désactivé, ils jouent au toucher. Pour ce téléphone.",
+"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. Animated emoji: custom emoji in messages move, a few on screen at a time. For this phone.": "Les photos et médias se chargent seuls en apparaissant à l'écran (vidéos et GIF jusqu'à 10 Mo, messages vocaux, musique et fichiers jusqu'à 1 Mo). Désactivé, ils attendent un toucher, pour économiser les données. Lecture auto : les GIF et messages vidéo jouent sans le son dans les échanges ; désactivé, ils jouent au toucher. Emoji animés : les emoji personnalisés des messages bougent, quelques-uns à la fois à l’écran. Pour ce téléphone.",
 "Photos can't be added while editing or forwarding.": "Impossible d'ajouter des photos pendant une modification ou un transfert.",
 "Pick the people to add.": "Choisissez les personnes à ajouter.",
 "Pin": "Épingler",

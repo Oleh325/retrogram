@@ -254,7 +254,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         _rgRows = [NSMutableArray array];
         _rgTrail = [NSMutableArray array];
         _rgAttachments = [NSMutableArray array];
-        _rgDraftSaved = @"|0";
+        _rgDraftSaved = @"|0|";
         self.hidesBottomBarWhenPushed = YES;
         // 1.3.0: sending goes through the outbox.
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];

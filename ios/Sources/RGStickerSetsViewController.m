@@ -13,17 +13,25 @@
 @property (nonatomic, strong) NSMutableArray *rgSets;   // { id, title, count, cover }
 @property (nonatomic, strong) RGRowDrag *rgDrag;
 @property (nonatomic, strong) UILabel *rgStatus;
+@property (nonatomic, assign) BOOL rgEmoji;
 @end
 
 @implementation RGStickerSetsViewController
 
 - (id)init {
+    return [self initEmoji:NO];
+}
+
+- (id)initEmoji:(BOOL)emoji {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        self.title = RGL(@"Sticker Packs");
+        _rgEmoji = emoji;
+        self.title = emoji ? RGL(@"Emoji Packs") : RGL(@"Sticker Packs");
         _rgSets = [NSMutableArray array];
     }
     return self;
 }
+
+- (NSString *)typeQuery { return self.rgEmoji ? @"?type=emoji" : @""; }
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -54,13 +62,13 @@
 
 - (void)load {
     if (self.rgDrag.active) return;
-    [[RGAPI shared] get:@"/api/v1/stickers/tabs" done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] get:[@"/api/v1/stickers/tabs" stringByAppendingString:[self typeQuery]] done:^(NSInteger status, id json, NSString *error) {
         if (self.rgDrag.active) return;
         NSArray *sets = [json isKindOfClass:[NSDictionary class]] && [json[@"sets"] isKindOfClass:[NSArray class]] ? json[@"sets"] : nil;
         if (!sets) { self.rgStatus.text = error ?: RGL(@"Couldn't load your packs."); return; }
         [self.rgSets removeAllObjects];
         for (NSDictionary *s in sets) if ([s isKindOfClass:[NSDictionary class]]) [self.rgSets addObject:s];
-        self.rgStatus.text = self.rgSets.count ? RGL(@"Hold a pack and drag it to move it.") : RGL(@"No sticker packs yet.");
+        self.rgStatus.text = self.rgSets.count ? RGL(@"Hold a pack and drag it to move it.") : self.rgEmoji ? RGL(@"No emoji packs yet.") : RGL(@"No sticker packs yet.");
         [self.tableView reloadData];
     }];
 }
@@ -93,7 +101,7 @@
 - (void)save {
     NSMutableArray *ids = [NSMutableArray array];
     for (NSDictionary *s in self.rgSets) [ids addObject:RGStr(s[@"id"])];
-    [[RGAPI shared] post:@"/api/v1/stickers/order" fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
+    [[RGAPI shared] post:[@"/api/v1/stickers/order" stringByAppendingString:[self typeQuery]] fields:@{ @"ids": [ids componentsJoinedByString:@","] } done:^(NSInteger status, id json, NSString *error) {
         if (![json isKindOfClass:[NSDictionary class]] || ![json[@"ok"] boolValue]) {
             RGAlert(nil, error ?: RGL(@"Couldn't move it."));
             [self load];
@@ -121,7 +129,7 @@
     NSDictionary *s = self.rgSets[indexPath.row];
     cell.textLabel.text = RGStr(s[@"title"]);
     NSInteger n = [s[@"count"] integerValue];
-    cell.detailTextLabel.text = n ? RGPlural(n, @"%ld sticker", @"%ld stickers") : @"";
+    cell.detailTextLabel.text = !n ? @"" : self.rgEmoji ? RGPlural(n, @"%ld emoji", @"%ld emoji") : RGPlural(n, @"%ld sticker", @"%ld stickers");
     NSString *cover = RGStr(s[@"cover"]);
     CGSize size = CGSizeMake(40, 40);
     UIImage *pic = cover.length ? [RGImages cachedSticker:cover size:size] : nil;

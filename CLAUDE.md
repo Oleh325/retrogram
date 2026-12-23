@@ -1751,6 +1751,62 @@ their own session.
   `holdLine`: the row's y less the top inset, after every shown list,
   the older loader, `layoutForKeyboard` and 0.3 / 1 s after placing)
   until the user drags, `jumpTo:` or `scrollToBottom:`.
+- **1.20.2 (animated emoji, Emoji Packs; app):** `[RGTheme
+  animatedEmoji]` (`RGAnimatedEmoji`, off by default, Settings > Media;
+  posts `RGAnimatedEmojiChanged`). `withEmoji` marks custom emoji that
+  aren't text-colored `RGEmojiAnim` (their id); `drawEmojiIn` (messages'
+  RGTextView, RGRichLabel rows, RGEmojiLabel) notes their boxes per view
+  (`RGEmojiPlay`, an associated object) and `commitEmoji` (right after
+  the draw) lays an animated UIImageView over each (`[RGImages
+  emojiAnimation:]`: `/api/v1/custom-emoji/<id>?s=64&m=anim` at the
+  screen's scale, 28 kept), at most `kMaxKinds` (24) different emoji and
+  `kMaxPlaces` (60) in all (`playingKinds`, a counted set: the same
+  emoji shares its frames); one playing isn't drawn still. Hosts call
+  `+emojiHostMoved:` (didMoveToWindow: off screen they stop) and
+  `+emojiTextChanged:`; freed room redraws hosts that wanted more, and
+  stopping one that played redraws its host (its still was left out).
+  Drafts carry formatting: POST `/draft` takes `entities` (parseFormat,
+  offsets into the untrimmed text) -> `tg.setDraft(..., entities)`;
+  `draftOf` gives `ft`, the app's chat answer `apiDraft` (+ `entities`,
+  formatOf), the list's draft ranges custom emoji; the app's `saveDraft`
+  key includes the entities' JSON, `applyDraft` uses `setText:entities:`.
+  The box's emoji room is from the carets around it (at most one emoji
+  glyph wide, `emojiGlyphWidth`), else by one caret, else
+  `firstRectForRange`; `positionsByOffset` gives `first` / `last`
+  positions per offset (a wrapped line has two at one offset, with no
+  text between: counted as a character, every picture after a wrap sat
+  one early); `placeLater` on showing, focusing and resizing. A change
+  iOS announces counts only where it differs (autocorrect replaces a
+  whole word, a glued custom emoji included, often by the same text).
+  Emoji players use `animationImages` (frame 0 as `image`): an animated
+  UIImage as `image` came back blank after leaving the screen; a still
+  is left out only while its player `isAnimating`; `RGEmojiTick` (0.5 s,
+  common modes, while any play) restarts stopped players of shown hosts
+  (`isShown`: iOS 6's table hides rows that scrolled away). RGComposeBox:
+  `normalize` clips to the box's current text, so the text goes in first
+  (`setText:entities:`, `replaceRange:`), else emoji past the old end
+  were cut to half or dropped; ranges snap to composed characters (`wholeCharacters`: a caret stays a caret; the composed range of an empty one is the next character, and an emoji put in before a line break replaced it); the
+  text is attributed only with formatting (`hasFormat`: pictures are
+  covers; attributed lines got a block's space under them; `baseAttributes` has a paragraph style without spacing). List
+  previews get custom emoji ranges (`previewEmoji` in api.js: the
+  message's custom emoji found in the folded preview by their stand-ins,
+  `loadCustomEmoji` in the background; chat rows and topic rows). Emoji Packs =
+  `RGStickerSetsViewController initEmoji:YES` (`/api/v1/stickers/tabs?type=emoji`
+  and `/stickers/order?type=emoji`: `tg.stickerSets(emoji)` /
+  `setStickerSetOrder(ids, emoji)`, covers as custom emoji pictures).
+  The panel's Emoji part drags custom pack tabs too (`kFixedTabs` is 2
+  there; `saveEmojiPackOrder`, `[RGEmojiPicker orderPacks:]` keeps the
+  new order at once); `loadTabs` reloads the picker. Fix: the compose
+  box's pictures sit on a cover in the field's color (`placePictures`):
+  iOS 6 draws emoji in color, so the clear text color didn't hide a
+  custom emoji's stand-in (Telegram's app hides it with a clear color
+  too, which works with TextKit only). iOS 6's UITextView steps over
+  whole characters (`positionFromPosition:offset:1` = an emoji) while
+  its offsets don't match UTF-16, so `positionsByOffset` walks the text
+  one position at a time (each step's `textInRange:` length) and maps
+  UTF-16 offsets to positions; a picture's box is from the carets at
+  both ends. Holding a custom emoji in the picker shows it big
+  (`showPeek`, like stickers; the tap waits for the hold to fail).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

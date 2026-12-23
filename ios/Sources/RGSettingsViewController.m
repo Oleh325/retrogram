@@ -22,7 +22,7 @@ enum { kSaveFolderAlert = 93 };
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kExperimentalSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgAutoSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch;
+@property (nonatomic, strong) UISwitch *rgAutoSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch, *rgEmojiSwitch;
 @end
 
 // 1.14.0: the app's language, a list with a checkmark (eight languages
@@ -133,6 +133,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgNoteSwitch = [[UISwitch alloc] init];
     self.rgNoteSwitch.on = [RGTheme autoplayNotes];
     [self.rgNoteSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgEmojiSwitch = [[UISwitch alloc] init];
+    self.rgEmojiSwitch.on = [RGTheme animatedEmoji];
+    [self.rgEmojiSwitch addTarget:self action:@selector(autoplayChanged) forControlEvents:UIControlEventValueChanged];
     self.rgUnreadSwitch = [[UISwitch alloc] init];
     self.rgUnreadSwitch.on = [RGTheme unreadFirst];
     [self.rgUnreadSwitch addTarget:self action:@selector(unreadFirstChanged) forControlEvents:UIControlEventValueChanged];
@@ -160,6 +163,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 - (void)autoplayChanged {
     [RGTheme setAutoplayGifs:self.rgGifSwitch.on];
     [RGTheme setAutoplayNotes:self.rgNoteSwitch.on];
+    if (self.rgEmojiSwitch.on != [RGTheme animatedEmoji]) [RGTheme setAnimatedEmoji:self.rgEmojiSwitch.on];
 }
 
 - (void)autoChanged {
@@ -170,7 +174,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 5 : section == kChatListSection ? 2 : section == kExperimentalSection ? ([RGSettingsViewController experimental] ? 1 : 0) : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 7 : section == kChatListSection ? 2 : section == kExperimentalSection ? ([RGSettingsViewController experimental] ? 1 : 0) : 1; }
 
 // (1.16.1) Experimental options: shown after 7 taps on the version line.
 + (BOOL)experimental { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGExperimental"]; }
@@ -192,7 +196,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         return [[RGTheme swipeAction] isEqual:@"folders"] ? RGL(@"Swipe the chat list left or right to go to the next or previous folder. Double-tap a message to react with the quick reaction.")
             : RGL(@"Swipe a chat to the left to do this. Double-tap a message to react with the quick reaction.");
     if (section == kMediaSection)
-        return RGL(@"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. For this phone.");
+        return RGL(@"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. Animated emoji: custom emoji in messages move, a few on screen at a time. For this phone.");
     if (section == kExperimentalSection && [RGSettingsViewController experimental])
         return RGL(@"Chats with unread messages that aren't muted come right after the pinned ones.");
     if (section == kAdvancedSection)
@@ -270,7 +274,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
-    if (indexPath.section == kMediaSection && indexPath.row == 4) {
+    if (indexPath.section == kMediaSection && indexPath.row == 6) {
         // (1.16.1) Where Save puts voice messages, music and files.
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = RGL(@"Save Files To");
@@ -288,7 +292,11 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         cell.accessoryView = indexPath.row == 1 ? self.rgGifSwitch : self.rgNoteSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
-        cell.textLabel.text = RGL(@"Sticker Packs");   // (1.7.0: their order)
+        cell.textLabel.text = RGL(@"Animated Emoji");   // (1.20.2)
+        cell.accessoryView = self.rgEmojiSwitch;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == kMediaSection && (indexPath.row == 4 || indexPath.row == 5)) {
+        cell.textLabel.text = indexPath.row == 4 ? RGL(@"Sticker Packs") : RGL(@"Emoji Packs");   // (1.7.0, 1.20.2: their order)
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == kMediaSection) {
         cell.textLabel.text = RGL(@"Auto-download media");
@@ -342,9 +350,9 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == kProfileSection) {
         [self.navigationController pushViewController:[[RGProfileViewController alloc] init] animated:YES];
-    } else if (indexPath.section == kMediaSection && indexPath.row == 3) {
-        [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] init] animated:YES];
-    } else if (indexPath.section == kMediaSection && indexPath.row == 4) {
+    } else if (indexPath.section == kMediaSection && (indexPath.row == 4 || indexPath.row == 5)) {
+        [self.navigationController pushViewController:[[RGStickerSetsViewController alloc] initEmoji:indexPath.row == 5] animated:YES];
+    } else if (indexPath.section == kMediaSection && indexPath.row == 6) {
         // (1.16.1: two buttons and no text: with three and a message,
         // iOS 6 put the box up over the title. Empty = the default.)
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:RGL(@"Save Files To") message:nil

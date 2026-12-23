@@ -1939,12 +1939,14 @@ function create(cfg, dir) {
       const text = d && d.content && d.content._ === 'draftMessageContentText' && d.content.text ? d.content.text.text : '';
       if (!text) return null;
       const r = d.reply_to;
-      return { text: text, replyTo: r && r._ === 'inputMessageReplyToMessage' ? r.message_id : 0 };
+      // (1.20.2: `ft`, the formatted text: its formatting and custom emoji)
+      return { text: text, ft: d.content.text, replyTo: r && r._ === 'inputMessageReplyToMessage' ? r.message_id : 0 };
     },
 
     // Saves what's in the message box as the chat's draft (Telegram keeps
     // it, so other devices see it), or clears it (empty text).
-    async setDraft(chatId, text, replyToId) {
+    // (1.20.2: entities = TDLib textEntity list, from parseFormat)
+    async setDraft(chatId, text, replyToId, entities) {
       countAction();
       await client.invoke({
         _: 'setChatDraftMessage',
@@ -1953,7 +1955,7 @@ function create(cfg, dir) {
           _: 'draftMessage',
           reply_to: replyToId ? { _: 'inputMessageReplyToMessage', message_id: replyToId } : null,
           date: 0,
-          content: { _: 'draftMessageContentText', text: { _: 'formattedText', text: text } }
+          content: { _: 'draftMessageContentText', text: { _: 'formattedText', text: text, entities: entities || [] } }
         } : null
       });
     },
@@ -3151,8 +3153,9 @@ function create(cfg, dir) {
     // ---- stickers and GIFs (1.1.0) ----
 
     // Installed sticker sets: [{ id, title, cover (a sticker for the tab) }].
-    async stickerSets() {
-      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
+    // (1.20.2: emoji = the custom emoji packs.)
+    async stickerSets(emoji) {
+      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: emoji ? 'stickerTypeCustomEmoji' : 'stickerTypeRegular' } });
       // (Archived packs stay out, 1.4.3.)
       const sets = r.sets.filter(function (set) { return !set.is_archived; });
       // A pack listed without stickers (covers) or a drawable thumbnail
@@ -4241,12 +4244,13 @@ function create(cfg, dir) {
       await client.invoke({ _: 'reorderChatFolders', chat_folder_ids: ids, main_chat_list_position: mainListPosition });
     },
 
-    async setStickerSetOrder(ids) {
-      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' } });
+    async setStickerSetOrder(ids, emoji) {
+      const type = { _: emoji ? 'stickerTypeCustomEmoji' : 'stickerTypeRegular' };
+      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: type });
       const have = r.sets.filter(function (set) { return !set.is_archived; }).map(function (set) { return String(set.id); });
       if (!sameItems(have, ids)) throw new UserError(tr('Your sticker packs changed meanwhile. Try again.'));
       countAction();
-      await client.invoke({ _: 'reorderInstalledStickerSets', sticker_type: { _: 'stickerTypeRegular' }, sticker_set_ids: ids });
+      await client.invoke({ _: 'reorderInstalledStickerSets', sticker_type: type, sticker_set_ids: ids });
     },
 
     // Moves a pinned chat one place up (dir -1) or down (+1) among the pins.

@@ -3,6 +3,43 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.20.2
+
+- Custom emoji show in the chat list's and topic list's previews.
+- Settings > Media > Animated Emoji: custom emoji in messages, the chat
+  list and topic previews and folder tabs play, only on screen (still
+  again when scrolled away): up to 24 different ones at a time (the same
+  emoji elsewhere shares its frames), 60 places. Text-colored ones stay
+  still.
+- Settings > Media > Emoji Packs: your custom emoji packs; hold one and
+  drag it to move it, a tap opens it (Remove is there).
+- In the sticker panel's Emoji part, holding a custom pack's tab and
+  dragging it moves the pack too.
+- Fix: in the message box a custom emoji's stand-in emoji showed under
+  its picture (iOS 6 draws emoji in color, ignoring the clear text
+  color); a cover in the box's color now hides it. And the pictures sit
+  on their emoji: iOS 6's text box counts an emoji as one position, not
+  two, so pictures after an emoji drifted right and one at the end of
+  the text had no place until something followed it. A picture takes
+  exactly its emoji's room (it covered the next emoji or letters), and
+  stays inside the rounded box while the text scrolls; every picture is
+  an emoji's size (one starting a line came out small, one at the end
+  could go missing), and after a line that wraps pictures no longer sit
+  one character early (over the letter before). A custom emoji typed
+  right after a word no longer turns back into a plain emoji when iOS
+  corrects the word. A draft's custom emoji show when the chat opens.
+  Putting an emoji in (or a draft, or a message to edit) no longer cuts
+  the custom emoji near the end to half (sent as "?" squares) or drops
+  them (sent as plain emoji). No more empty space under the text after
+  the first new line.
+- Drafts keep their formatting and custom emoji (saved with Telegram,
+  so other devices see them too).
+- A custom emoji that played and scrolled away shows its picture again
+  when it comes back, and moves again (its place stayed empty; after a
+  short scroll it stayed still). Up to 24 different emoji play at a time.
+- Holding a custom emoji in the Emoji part shows it big (playing), like
+  holding a sticker.
+
 ## 1.20.1
 
 - The sticker panel has three parts, switched at its bottom left: Emoji
