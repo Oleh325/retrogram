@@ -257,6 +257,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         [c removeObjectForKey:@"thumb"];
     }
     [c removeObjectsForKeys:@[@"match", @"msg", @"icon"]];
+    if (chat[@"msg"]) [c removeObjectForKey:@"format"];
     for (NSString *k in [c allKeys]) if ([c[k] isKindOfClass:[NSNull class]]) [c removeObjectForKey:k];
     if (![NSJSONSerialization isValidJSONObject:c]) return;
     NSMutableArray *list = [self kept];
@@ -1040,6 +1041,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         m[@"preview"] = q[@"text"];
         m[@"who"] = [c[@"group"] boolValue] ? RGL(@"You") : @"";   // (1.6.2: groups only)
         m[@"label"] = @0;
+        [m removeObjectForKey:@"format"];
         NSMutableDictionary *emoji = [c[@"emoji"] isKindOfClass:[NSDictionary class]] ? [c[@"emoji"] mutableCopy] : [NSMutableDictionary dictionary];
         emoji[@"preview"] = @[];
         emoji[@"who"] = @[];

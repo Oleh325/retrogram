@@ -177,7 +177,7 @@ static CGFloat gapWidth(void *ref) { return *(CGFloat *)ref; }
                     if (tail[(NSString *)kCTForegroundColorAttributeName] && !tail[(NSString *)kCTRunDelegateAttributeName])
                         tokenAttrs[(NSString *)kCTForegroundColorAttributeName] = tail[(NSString *)kCTForegroundColorAttributeName];
                 }
-                for (NSString *k in @[@"RGEmojiPic", @"RGEmojiNative", RGGap]) [tokenAttrs removeObjectForKey:k];
+                for (NSString *k in @[@"RGEmojiPic", @"RGEmojiNative", @"RGEmojiAnim", @"RGStrike", @"RGSpoiler", RGGap]) [tokenAttrs removeObjectForKey:k];
                 NSAttributedString *dots = [[NSAttributedString alloc] initWithString:@"…" attributes:tokenAttrs];
                 CTLineRef token = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)dots);
                 line = CTLineCreateTruncatedLine(whole, w, kCTLineTruncationEnd, token);
@@ -220,6 +220,7 @@ static CGFloat gapWidth(void *ref) { return *(CGFloat *)ref; }
         CTLineDraw(line, c);
         CGContextRestoreGState(c);
         [RGTextView drawEmojiIn:line origin:CGPointMake(x, y) view:self];
+        [RGTextView drawDecorIn:line origin:CGPointMake(x, y)];   // (1.20.3)
         y += self.lineHeight;
         first = NO;
     }

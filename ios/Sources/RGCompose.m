@@ -214,9 +214,23 @@ static UIImage *fieldImage(void) {
     [self clampOffset];
 }
 
+// (1.20.3) The text's height with the view's 8 + 8 around it. With
+// formatting, iOS 6's text view (web content: attributed lines become
+// blocks) gave a content size taller than its text after the first new
+// line, and the box grew and scrolled into empty space: then it's taken
+// from the caret at the text's end.
+- (CGFloat)contentHeight {
+    CGFloat size = self.tv.contentSize.height;
+    if (!self.styled || !self.text.length) return size;
+    CGRect end = [self.tv caretRectForPosition:self.tv.endOfDocument];
+    if (CGRectIsNull(end) || CGRectIsInfinite(end) || end.size.height <= 0) return size;
+    CGFloat byCaret = ceilf(CGRectGetMaxY(end) + 8);
+    return byCaret > 20 ? MIN(size, byCaret) : size;
+}
+
 // Never scrolled past the end of the text.
 - (void)clampOffset {
-    CGFloat most = MAX(self.tv.contentSize.height - self.tv.bounds.size.height, 0);
+    CGFloat most = MAX([self contentHeight] - self.tv.bounds.size.height, 0);
     if (self.tv.contentOffset.y > most) self.tv.contentOffset = CGPointMake(0, most);
 }
 
@@ -835,8 +849,23 @@ static CGFloat emojiGlyphWidth(void) {
     }
 }
 
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (self.styled && !decelerate) [self settleOffset];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    if (self.styled) [self settleOffset];
+}
+
+// (Back from the empty space under formatted text, gently.)
+- (void)settleOffset {
+    CGFloat most = MAX([self contentHeight] - self.tv.bounds.size.height, 0);
+    if (self.tv.contentOffset.y > most) [self.tv setContentOffset:CGPointMake(0, most) animated:YES];
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (self.picFull.count) [self clipPictures];
+    if (self.styled && !scrollView.isDragging && !scrollView.isDecelerating) [self clampOffset];
 }
 
 - (void)insertEmoji:(NSString *)emoji custom:(NSDictionary *)item {
@@ -871,7 +900,7 @@ static CGFloat emojiGlyphWidth(void) {
 
 - (void)measureNow {
     self.hint.hidden = self.text.length > 0;
-    CGFloat content = self.text.length ? roundf(self.tv.contentSize.height) : 0;
+    CGFloat content = self.text.length ? roundf([self contentHeight]) : 0;
     CGFloat h = MIN(MAX(content - 6, kMinH), kMaxH);   // (the view's 8 + 8 around the text, 3 + 3 of them outside the box)
     if (h != self.preferredHeight) {
         self.preferredHeight = h;

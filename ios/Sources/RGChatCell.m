@@ -53,6 +53,36 @@ static NSArray *rangesFor(id given, NSString *text) {
     return [text isKindOfClass:[NSString class]] ? [RGTextView emojiIn:text] : @[];
 }
 
+// 1.20.3: a preview's formatting ({ t, o, l }, the server's) as spans of
+// plain:...: fonts for bold / italic / code (combined per character),
+// underline, strike and spoiler; offsets moved by `by`.
+static NSArray *formatSpans(id given, NSUInteger length, NSUInteger by) {
+    if (![given isKindOfClass:[NSArray class]] || ![given count] || !length) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    unsigned char *flags = calloc(length, 1);
+    for (NSDictionary *e in given) {
+        if (![e isKindOfClass:[NSDictionary class]]) continue;
+        NSString *t = RGStr(e[@"t"]);
+        NSInteger o = [e[@"o"] integerValue], l = [e[@"l"] integerValue];
+        if (o < 0 || l <= 0 || o >= (NSInteger)length) continue;
+        l = MIN(l, (NSInteger)length - o);
+        unsigned char f = [t isEqual:@"bold"] ? 1 : [t isEqual:@"italic"] ? 2 : [t isEqual:@"code"] ? 4 : 0;
+        if (f) { for (NSInteger i = o; i < o + l; i++) flags[i] |= f; continue; }
+        NSString *kind = [t isEqual:@"underline"] ? @"rg:underline" : [t isEqual:@"strike"] ? @"rg:strike" : [t isEqual:@"spoiler"] ? @"rg:spoiler" : nil;
+        if (kind) [out addObject:@[@(o + by), @(l), kind]];
+    }
+    for (NSUInteger i = 0; i < length; ) {
+        NSUInteger j = i + 1;
+        while (j < length && flags[j] == flags[i]) j++;
+        unsigned char f = flags[i];
+        NSString *font = (f & 4) ? ((f & 1) ? @"Courier-Bold" : @"Courier") : (f & 3) == 3 ? @"Helvetica-BoldOblique" : (f & 1) ? @"Helvetica-Bold" : (f & 2) ? @"Helvetica-Oblique" : nil;
+        if (font) [out insertObject:@[@(i + by), @(j - i), font] atIndex:0];
+        i = j;
+    }
+    free(flags);
+    return out;
+}
+
 @implementation RGChatCell
 
 + (UIImage *)clockImage {
@@ -306,7 +336,8 @@ static NSArray *rangesFor(id given, NSString *text) {
         NSString *head = RGL(@"Draft: ");
         NSString *word = [head stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         full = [head stringByAppendingString:draft];
-        spans = @[@[@0, @(word.length), [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]];
+        spans = [@[@[@0, @(word.length), [UIColor colorWithRed:0.86 green:0.24 blue:0.24 alpha:1]]]
+            arrayByAddingObjectsFromArray:formatSpans(RGDict(chat[@"format"])[@"draft"], draft.length, head.length)];
         ranges = shifted(rangesFor(emoji[@"draft"], draft), head.length);
     } else {
         NSString *lead = who.length ? [who stringByAppendingString:@": "] : @"";
@@ -317,6 +348,7 @@ static NSArray *rangesFor(id given, NSString *text) {
         NSMutableArray *sp = [NSMutableArray array];
         if (lead.length) [sp addObject:@[@0, @(lead.length), whoColor]];
         if (label > 0) [sp addObject:@[@(lead.length), @(label), kindColor]];
+        [sp addObjectsFromArray:formatSpans(RGDict(chat[@"format"])[@"preview"], text.length, lead.length)];
         spans = sp;
         NSMutableArray *r = [NSMutableArray arrayWithArray:shifted(rangesFor(emoji[@"who"], who), 0)];
         [r addObjectsFromArray:shifted(rangesFor(emoji[@"preview"], text), lead.length)];

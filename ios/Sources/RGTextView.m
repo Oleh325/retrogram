@@ -328,6 +328,12 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         id v = span[2];
         if ([v isKindOfClass:[UIColor class]]) {
             [s addAttribute:(NSString *)kCTForegroundColorAttributeName value:(__bridge id)((UIColor *)v).CGColor range:NSMakeRange(o, l)];
+        } else if ([v isEqual:@"rg:underline"]) {
+            [s addAttribute:(NSString *)kCTUnderlineStyleAttributeName value:@(kCTUnderlineStyleSingle) range:NSMakeRange(o, l)];
+        } else if ([v isEqual:@"rg:strike"]) {
+            [s addAttribute:RGStrike value:@YES range:NSMakeRange(o, l)];
+        } else if ([v isEqual:@"rg:spoiler"]) {
+            [s addAttribute:RGSpoiler value:@(o) range:NSMakeRange(o, l)];
         } else if ([v isKindOfClass:[NSString class]]) {
             CTFontRef f = CTFontCreateWithName((__bridge CFStringRef)v, size, NULL);
             [s addAttribute:(NSString *)kCTFontAttributeName value:(__bridge id)f range:NSMakeRange(o, l)];
@@ -335,6 +341,31 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
         }
     }
     return [self withEmoji:s emoji:emoji size:size];
+}
+
++ (void)drawDecorIn:(CTLineRef)line origin:(CGPoint)origin {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    if (!c) return;
+    for (id r in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef run = (__bridge CTRunRef)r;
+        NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(run);
+        BOOL strike = attrs[RGStrike] != nil, spoiler = attrs[RGSpoiler] != nil;
+        if (!strike && !spoiler) continue;
+        CFRange sr = CTRunGetStringRange(run);
+        CGFloat ascent = 0, descent = 0;
+        CGFloat w = CTRunGetTypographicBounds(run, CFRangeMake(0, 0), &ascent, &descent, NULL);
+        CGFloat x = CTLineGetOffsetForStringIndex(line, sr.location, NULL);
+        CGRect box = CGRectMake(origin.x + x, origin.y - ascent, w, ascent + descent);
+        if (strike) {
+            CGColorRef color = (__bridge CGColorRef)attrs[(NSString *)kCTForegroundColorAttributeName];
+            if (color) CGContextSetFillColorWithColor(c, color);
+            CGContextFillRect(c, CGRectMake(box.origin.x, roundf(origin.y - ascent * 0.33f), box.size.width, 1));
+        }
+        if (spoiler) {
+            CGContextSetFillColorWithColor(c, RGColor(0xb3bfcc, 0x3a4654).CGColor);
+            CGContextFillRect(c, CGRectInset(box, -1, 0));
+        }
+    }
 }
 
 + (NSArray *)emojiIn:(NSString *)text {

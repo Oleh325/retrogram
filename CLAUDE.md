@@ -1807,6 +1807,19 @@ their own session.
   UTF-16 offsets to positions; a picture's box is from the carets at
   both ends. Holding a custom emoji in the picker shows it big
   (`showPeek`, like stickers; the tap waits for the hold to fail).
+- **1.20.3 (formatting in the lists; app):** api.js `previewFormat(ft,
+  preview)` (bold / italic / underline / strike / code / spoiler moved
+  onto the folded preview by `foldIndex`, the text found in the preview
+  by its folded start; `previewSource(msg)` = the text or caption) ->
+  rows' `format` { preview, draft } (chat rows, topic rows). The app's
+  `formatSpans` (RGChatCell: fonts per character, then `rg:underline` /
+  `rg:strike` / `rg:spoiler` spans, which `[RGTextView plain:...spans:]`
+  takes) and `[RGTextView drawDecorIn:origin:]` (strike lines, spoilers
+  always covered) in RGRichLabel; queued rows and search notes drop it.
+  RGComposeBox `contentHeight`: with formatting, the caret at the text's
+  end (iOS 6 gave attributed text a content size taller than the text
+  after the first new line), used for the box's height and
+  `clampOffset` / `settleOffset`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

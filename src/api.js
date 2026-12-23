@@ -182,6 +182,60 @@ function previewEmoji(msg, preview, tg) {
   return withCustomEmoji(ranges, { entities: mapped }, tg);
 }
 
+// 1.20.3: where each character of a text lands once its spaces are folded
+// (runs of white space -> one space, trimmed): idx[i] for i in 0..length.
+function foldIndex(text) {
+  const idx = new Array(text.length + 1);
+  let out = 0, inRun = false, started = false;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) {
+      if (!started) { idx[i] = 0; continue; }
+      if (!inRun) { inRun = true; idx[i] = out; out++; } else idx[i] = out - 1;
+    } else {
+      inRun = false;
+      started = true;
+      idx[i] = out;
+      out++;
+    }
+  }
+  idx[text.length] = out;
+  return idx;
+}
+
+const PREVIEW_FORMATS = {
+  textEntityTypeBold: 'bold', textEntityTypeItalic: 'italic', textEntityTypeUnderline: 'underline',
+  textEntityTypeStrikethrough: 'strike', textEntityTypeSpoiler: 'spoiler', textEntityTypeCode: 'code',
+  textEntityTypePre: 'code', textEntityTypePreCode: 'code'
+};
+
+// 1.20.3: a list row's formatting, like Telegram's apps: the formatted
+// text's bold / italic / underline / strike / code / spoiler moved onto the
+// folded preview ([{ t, o, l }]); the text is found in the preview (after
+// a file's name, say) by its folded start. Empty when it isn't there.
+function previewFormat(ft, preview) {
+  if (!ft || !ft.text || !preview) return [];
+  const ents = (ft.entities || []).filter(function (e) { return e.type && PREVIEW_FORMATS[e.type._] && e.length > 0; });
+  if (!ents.length) return [];
+  const idx = foldIndex(ft.text);
+  const folded = ft.text.replace(/\s+/g, ' ').trim();
+  const base = preview.indexOf(folded.slice(0, Math.min(30, folded.length)));
+  if (base < 0) return [];
+  const out = [];
+  ents.slice(0, 100).forEach(function (e) {
+    const a = e.offset, b = Math.min(e.offset + e.length, ft.text.length);
+    if (a < 0 || a >= b) return;
+    const o = base + idx[a], end = Math.min(base + idx[b], preview.length);
+    if (end > o) out.push({ t: PREVIEW_FORMATS[e.type._], o: o, l: end - o });
+  });
+  return out;
+}
+
+// The formatted text a list row's preview comes from (a text, a caption).
+function previewSource(msg) {
+  const c = msg && msg.content;
+  return c ? (c._ === 'messageText' ? c.text : c.caption) || null : null;
+}
+
 // A message that is one custom emoji and nothing else: shown big and
 // moving (looping, like Telegram's), as the app's animoji; a tap opens
 // its pack. Null when its sticker isn't known yet (then it's inline).
@@ -824,6 +878,8 @@ function apiChat(tg, chat, key) {
     // ranges of the title / who / preview / draft (as on messages).
     label: label,
     emoji: { title: emojiRanges(title), who: emojiRanges(who), preview: msg && !draftText ? previewEmoji(msg, preview, tg) : emojiRanges(preview), draft: draftText ? previewEmoji({ content: { _: 'messageText', text: draft.ft } }, draftText, tg) : [] },
+    // 1.20.3: the preview's / draft's formatting ([{ t, o, l }])
+    format: { preview: msg && !draftText ? previewFormat(previewSource(msg), preview) : [], draft: draftText ? previewFormat(draft.ft, draftText) : [] },
     // 1.4.3: a forum's last message's topic (a line above the preview).
     topic: msg && tg.lastTopicName ? tg.lastTopicName(chat) : '',
     thumb: draft ? null : thumb,
@@ -906,6 +962,8 @@ module.exports = {
   reactionPic,
   withCustomEmoji,
   previewEmoji,
+  previewFormat,
+  previewSource,
   apiDraft,
   apiMember,
   apiMessage,

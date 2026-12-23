@@ -54,6 +54,9 @@
 // One CoreText line's emoji pictures, for other views drawing such text
 // (1.6.2, RGRichLabel); origin in view coordinates, y = the baseline.
 + (void)drawEmojiIn:(CTLineRef)line origin:(CGPoint)origin view:(UIView *)view;
+// 1.20.3: one line's strike lines and (always hidden) spoiler blocks, for
+// texts made by plain:...spans: with "rg:strike" / "rg:spoiler" spans.
++ (void)drawDecorIn:(CTLineRef)line origin:(CGPoint)origin;
 // Is there a link or a hidden spoiler at this point (so a tap is ours)?
 - (BOOL)isActiveAt:(CGPoint)point;
 // 1.13.0: lights up a piece of the text (a reply's quote jumped to), then

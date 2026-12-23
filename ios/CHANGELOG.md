@@ -3,6 +3,14 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.20.3
+
+- The chat list's and topic list's previews show the message's
+  formatting, like Telegram's apps: bold, italic, underline,
+  strikethrough, monospace, and spoilers as hidden blocks. Drafts too.
+- Fix: formatted text in the message box no longer leaves an empty space
+  under it (and scrolls into it) after the first new line.
+
 ## 1.20.2
 
 - Custom emoji show in the chat list's and topic list's previews.
