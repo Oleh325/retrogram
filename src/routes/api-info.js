@@ -6,7 +6,7 @@ const apiFileUrl = require('../views/avatar').fileUrl;
 const { UserError } = require('../telegram');
 const { emojiUrl } = require('../emoji');
 const { apiChatFor, apiTopics, app, describeError, idList, parseId } = require('./common');
-const { apiChat, apiMessage } = require('../api');
+const { apiChat, apiMessage, customEmojiUrl } = require('../api');
 
 // The emoji a message may get as a reaction: { reactions: [{ emoji, pic }] }.
 app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {
@@ -16,7 +16,15 @@ app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {
   if (!mid) return res.status(404).json({ error: 'missing', message: tr('No such message.') });
   const to = await c.tg.reactTarget(c.chat.id, mid);   // (1.17.0)
   const list = await c.tg.availableReactions(to.chatId, to.msgId).catch(function () { return []; });
-  res.json({ reactions: list.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }) });
+  // 1.20.1: custom emoji ones after them ({ emoji: 'custom:<id>', pic,
+  // custom }), and anyCustom: the grid may offer the account's packs.
+  const more = c.tg.availableCustom(to.chatId);
+  res.json({
+    reactions: list.map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }).concat(more.custom.map(function (id) {
+      return { emoji: 'custom:' + id, custom: id, pic: customEmojiUrl(id, false, 64) };
+    })),
+    anyCustom: more.any
+  });
 });
 
 // Scheduled messages: each as a message, dated by when it will be sent.

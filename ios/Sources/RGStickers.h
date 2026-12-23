@@ -28,6 +28,11 @@ typedef void (^RGStickerSend)(NSDictionary *fields);
 // (a short one over the keyboard while typing).
 @property (nonatomic, copy) void (^onSearching)(BOOL searching);
 @property (nonatomic, readonly) BOOL searching;
+// 1.20.1: an emoji picked in the Emoji tab: { e } (a regular one) or
+// { id, pic, emoji } (a custom one, Premium).
+@property (nonatomic, copy) void (^onEmoji)(NSDictionary *item);
+// The account's custom emoji as the Emoji tab last had them.
++ (NSArray *)keptCustomEmoji;
 - (void)opened;          // (re)loads the tabs and the shown tab
 - (void)endSearch;
 - (void)closed;          // stops the GIFs playing
@@ -36,6 +41,20 @@ typedef void (^RGStickerSend)(NSDictionary *fields);
 + (CGFloat)searchHeight;
 // The website's smiley for the button that opens it.
 + (UIImage *)smileyImage:(UIColor *)color;
+@end
+
+// 1.20.1: the panel's Emoji part, one tab at a time: Recently Used (on
+// the phone), the regular emoji by group, or (Telegram Premium) one of the
+// account's custom emoji packs.
+@interface RGEmojiPicker : UIView <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, copy) void (^onPick)(NSDictionary *item);
+@property (nonatomic, copy) void (^onLoaded)(void);   // a new answer (its packs: tabs)
+- (void)load;
+- (void)showPart:(NSString *)part;
+- (void)search:(NSString *)q;   // (empty: the part again)   // recent / regular / a custom pack's id
++ (NSArray *)keptPacks;
+- (void)refreshRecent;
++ (NSArray *)keptCustom;
 @end
 
 // A sticker pack (a tap on a sticker in a chat): its title, its stickers

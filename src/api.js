@@ -210,7 +210,9 @@ function apiEntities(ft) {
 const FORMAT_KINDS = {
   bold: 'textEntityTypeBold', italic: 'textEntityTypeItalic', underline: 'textEntityTypeUnderline',
   strike: 'textEntityTypeStrikethrough', spoiler: 'textEntityTypeSpoiler', code: 'textEntityTypeCode',
-  link: 'textEntityTypeTextUrl'
+  link: 'textEntityTypeTextUrl',
+  // 1.20.1: a custom emoji (Telegram Premium), { t: 'emoji', o, l, id }
+  emoji: 'textEntityTypeCustomEmoji'
 };
 function parseFormat(raw, text, lead) {
   if (typeof raw !== 'string' || !raw || raw.length > 20000) return [];
@@ -233,6 +235,11 @@ function parseFormat(raw, text, lead) {
       if (!/^https?:\/\/[^\/]/i.test(url)) return;
       type.url = url;
     }
+    if (e.t === 'emoji') {
+      const id = String(e.id || '');
+      if (!/^\d{1,20}$/.test(id) || id === '0') return;
+      type.custom_emoji_id = id;
+    }
     out.push({ _: 'textEntity', offset: o, length: l, type: type });
   });
   return out;
@@ -245,7 +252,8 @@ function formatOf(ft) {
   const kinds = {
     textEntityTypeBold: 'bold', textEntityTypeItalic: 'italic', textEntityTypeUnderline: 'underline',
     textEntityTypeStrikethrough: 'strike', textEntityTypeSpoiler: 'spoiler', textEntityTypeCode: 'code',
-    textEntityTypePre: 'code', textEntityTypePreCode: 'code', textEntityTypeTextUrl: 'link'
+    textEntityTypePre: 'code', textEntityTypePreCode: 'code', textEntityTypeTextUrl: 'link',
+    textEntityTypeCustomEmoji: 'emoji'
   };
   if (!ft || !ft.entities) return [];
   const len = (ft.text || '').length;
@@ -254,6 +262,11 @@ function formatOf(ft) {
   }).map(function (e) {
     const out = { t: kinds[e.type._], o: e.offset, l: e.length };
     if (e.type._ === 'textEntityTypeTextUrl') out.u = String(e.type.url || '');
+    // (1.20.1: a custom emoji keeps its id and picture while editing)
+    if (e.type._ === 'textEntityTypeCustomEmoji') {
+      out.id = String(e.type.custom_emoji_id);
+      out.pic = customEmojiUrl(out.id, false, 64);
+    }
     return out;
   });
 }
@@ -269,6 +282,13 @@ function apiLinkPreview(content) {
 // 1.11.0: with tg and the chat, a pill also names who left it (`who`:
 // [{ id, chat, photo, name, color }], Telegram's recent senders) when
 // there are fewer than 4 reactions in all, and always in private chats.
+// (1.20.1) A reaction key's picture: an emoji's, or a custom emoji's
+// ('custom:<id>').
+function reactionPic(key) {
+  const custom = /^custom:(\d{1,20})$/.exec(key || '');
+  return custom ? customEmojiUrl(custom[1], false, 64) : emojiUrl(key);
+}
+
 function apiReactions(m, tg, chat) {
   const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
   if (!list || !list.length) return [];
@@ -279,10 +299,16 @@ function apiReactions(m, tg, chat) {
   // (1.19.1: asked for when Telegram hasn't listed them yet)
   const asked = faces && chat && tg.reactorsOf ? tg.reactorsOf(chat.id, m) : null;
   return list.map(function (r) {
-    if (r.type._ === 'reactionTypeEmoji') {
-      const out = { emoji: r.type.emoji, pic: emojiUrl(r.type.emoji), count: r.total_count, chosen: !!r.is_chosen };
+    // (1.20.1: a custom emoji's pill is keyed 'custom:<id>', which /react
+    // takes back: tapping it adds the same, like Telegram's)
+    const custom = r.type._ === 'reactionTypeCustomEmoji' ? String(r.type.custom_emoji_id) : '';
+    if (r.type._ === 'reactionTypeEmoji' || custom) {
+      const key = custom ? 'custom:' + custom : r.type.emoji;
+      const out = custom
+        ? { emoji: key, custom: custom, pic: customEmojiUrl(custom, false, 64), count: r.total_count, chosen: !!r.is_chosen }
+        : { emoji: key, pic: emojiUrl(key), count: r.total_count, chosen: !!r.is_chosen };
       let senders = r.recent_sender_ids || [];
-      if (asked && asked[r.type.emoji] && asked[r.type.emoji].length > senders.length) senders = asked[r.type.emoji];
+      if (asked && asked[key] && asked[key].length > senders.length) senders = asked[key];
       // (A private chat may not list them: ours if chosen, the rest theirs.)
       if (faces && !senders.length && chat && chat.type && chat.type._ === 'chatTypePrivate' && tg.myUserId()) {
         const user = function (id) { return { _: 'messageSenderUser', user_id: id }; };
@@ -310,10 +336,6 @@ function apiReactions(m, tg, chat) {
         });
       }
       return out;
-    }
-    // 1.20.0: a custom emoji's own picture (tapping one comes in 1.20.1)
-    if (r.type._ === 'reactionTypeCustomEmoji') {
-      return { custom: String(r.type.custom_emoji_id), pic: customEmojiUrl(String(r.type.custom_emoji_id), false, 64), count: r.total_count, chosen: !!r.is_chosen };
     }
     return { other: r.type._ === 'reactionTypePaid' ? '⭐' : '◆', count: r.total_count };
   });
@@ -847,6 +869,7 @@ module.exports = {
   apiChat,
   apiGif,
   customEmojiUrl,
+  reactionPic,
   withCustomEmoji,
   apiMember,
   apiMessage,

@@ -129,6 +129,7 @@
 }
 
 - (void)jumpTo:(long long)messageId animated:(BOOL)animated {
+    self.rgHoldLine = NO;   // (1.20.1)
     NSInteger row = [self rowOf:messageId];
     if (row != NSNotFound && self.rgDayTarget == messageId) {
         // (1.10.3) A day's first message: its day line at the top.

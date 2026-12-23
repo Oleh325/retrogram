@@ -448,4 +448,43 @@ function allEmojiNames() {
     .map(function (f) { return f.slice(0, -4); }).sort();
 }
 
-module.exports = { emojify, emojiPng, emojiImage, emojiUrl, twemojiPng, emojiRanges, allEmojiNames, prepareApple, appleSource, applePng, isNewEmoji };
+// 1.20.1: the emoji picker's groups, Telegram's (Unicode's, with smileys
+// and people together, without the skin tone pieces): [{ key, emoji }],
+// only emoji we have a picture name for.
+let pickerCache = null;
+function pickerGroups() {
+  if (pickerCache) return pickerCache;
+  const groups = require('unicode-emoji-json/data-by-group.json');
+  const keys = { smileys_emotion: 'people', people_body: 'people', animals_nature: 'nature', food_drink: 'food',
+    travel_places: 'travel', activities: 'activity', objects: 'objects', symbols: 'symbols', flags: 'flags' };
+  const order = ['people', 'nature', 'food', 'activity', 'travel', 'objects', 'symbols', 'flags'];
+  const by = new Map(order.map(function (k) { return [k, []]; }));
+  groups.forEach(function (g) {
+    const key = keys[g.slug];
+    if (!key) return;
+    g.emojis.forEach(function (e) {
+      if (nameOf(codepoints(e.emoji))) by.get(key).push(e.emoji);
+    });
+  });
+  pickerCache = order.map(function (k) { return { key: k, emoji: by.get(k) }; });
+  return pickerCache;
+}
+
+// 1.20.1: the picker's emoji whose English name has words starting with
+// each word of the query (in the picker's order).
+function searchEmojiNames(q) {
+  const words = String(q || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return [];
+  const out = [];
+  pickerGroups().forEach(function (g) {
+    g.emoji.forEach(function (e) {
+      const info = byEmoji[e];
+      if (!info || !info.name) return;
+      const name = info.name.toLowerCase().split(/[^a-z0-9]+/);
+      if (words.every(function (w) { return name.some(function (n) { return n.indexOf(w) === 0; }); })) out.push(e);
+    });
+  });
+  return out;
+}
+
+module.exports = { pickerGroups, searchEmojiNames, emojify, emojiPng, emojiImage, emojiUrl, twemojiPng, emojiRanges, allEmojiNames, prepareApple, appleSource, applePng, isNewEmoji };

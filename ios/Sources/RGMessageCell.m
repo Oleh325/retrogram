@@ -340,13 +340,36 @@ static NSString *timeText(NSDictionary *m) {
 // The message's text with its formatting and its layout (0.5.5), made
 // once per row (rows are kept across refreshes while the message is the
 // same: CoreText measuring is the costly part).
+// 1.20.1: the server's emoji ranges; a message still being sent has none:
+// found in its text, with its custom emoji ({ t: emoji, id, pic }).
+static NSArray *shownEmoji(NSDictionary *m, NSString *text) {
+    if ([m[@"emoji"] isKindOfClass:[NSArray class]]) return m[@"emoji"];
+    if (!text.length) return nil;
+    NSMutableArray *custom = [NSMutableArray array];
+    for (NSDictionary *e in RGArr(m[@"entities"])) {
+        if (![e isKindOfClass:[NSDictionary class]] || ![e[@"t"] isEqual:@"emoji"] || !RGStrOrNil(e[@"pic"])) continue;
+        NSInteger o = [e[@"o"] integerValue], l = [e[@"l"] integerValue];
+        if (o < 0 || l <= 0 || o + l > (NSInteger)text.length) continue;
+        [custom addObject:@[@(o), @(l), e[@"pic"], @0, RGStr(e[@"id"]), @0]];
+    }
+    NSMutableArray *out = [NSMutableArray arrayWithArray:custom];
+    for (NSArray *r in [RGTextView emojiIn:text]) {
+        NSInteger o = [r[0] integerValue], end = o + [r[1] integerValue];
+        BOOL under = NO;
+        for (NSArray *c in custom) if (o < [c[0] integerValue] + [c[1] integerValue] && [c[0] integerValue] < end) under = YES;
+        if (!under) [out addObject:r];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSArray *x, NSArray *y) { return [x[0] compare:y[0]]; }];
+    return out;
+}
+
 static NSDictionary *textLayout(NSMutableDictionary *row, NSString *text, NSDictionary *m, CGFloat width) {
     NSDictionary *have = row[@"layout"];
     if (have && [row[@"layoutWidth"] floatValue] == width) return have;
     NSAttributedString *rich = row[@"rich"];
     if (!rich) {
         NSArray *entities = RGArr(m[@"entities"]);
-        rich = [RGTextView text:text entities:entities emoji:m[@"emoji"] font:textFont() color:RGSide([m[@"out"] boolValue], RGRoleText, 0x000000, 0xe8eaed, 0x000000, 0xe8eaed)];
+        rich = [RGTextView text:text entities:entities emoji:shownEmoji(m, text) font:textFont() color:RGSide([m[@"out"] boolValue], RGRoleText, 0x000000, 0xe8eaed, 0x000000, 0xe8eaed)];
         row[@"rich"] = rich;
     }
     NSDictionary *layout = [RGTextView layout:rich width:width];
@@ -1870,8 +1893,7 @@ static const NSInteger kPillIconTag = 90007, kPillCountTag = 90008, kPillFaceTag
         }
         // (The first on top, as Telegram stacks them.)
         for (NSInteger k = (NSInteger)faces.count - 1; k >= 0; k--) [b bringSubviewToFront:[b viewWithTag:kPillFaceTag + k]];
-        // (1.20.0: a custom emoji's pill shows its picture; taps come later)
-        b.userInteractionEnabled = !other && ![r[@"custom"] isKindOfClass:[NSString class]];
+        b.userInteractionEnabled = !other;
     }
 }
 

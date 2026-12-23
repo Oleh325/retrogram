@@ -7,6 +7,7 @@
 #import "RGImages.h"
 #import "RGTheme.h"
 #import "RGMedia.h"
+#import "RGEmojiLabel.h"
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -233,6 +234,293 @@ static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
     return l;
 }
 
+#pragma mark - the emoji tab (1.20.1)
+
+// A row of the emoji tab: up to 8 emoji (regular ones drawn by an
+// RGEmojiLabel: iOS 6's own, or the emoji pack's picture; custom ones as
+// their pictures), or a section's title.
+@interface RGEmojiRowCell : UITableViewCell
+@property (nonatomic, strong) NSMutableArray *rgLabels, *rgPics;
+@property (nonatomic, strong) UILabel *rgTitle;
+@property (nonatomic, strong) NSArray *rgItems;
+@end
+
+static const NSInteger kEmojiCols = 8;
+static const CGFloat kEmojiRowH = 40, kEmojiTitleH = 26, kEmojiPic = 28;
+
+@implementation RGEmojiRowCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuse {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuse])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.backgroundColor = [UIColor clearColor];
+        self.backgroundView = nil;
+        self.contentView.backgroundColor = [UIColor clearColor];
+        _rgLabels = [NSMutableArray array];
+        _rgPics = [NSMutableArray array];
+        for (NSInteger i = 0; i < kEmojiCols; i++) {
+            RGEmojiLabel *l = [[RGEmojiLabel alloc] init];
+            l.backgroundColor = [UIColor clearColor];
+            l.font = [UIFont systemFontOfSize:24];
+            l.textAlignment = NSTextAlignmentCenter;
+            l.userInteractionEnabled = NO;
+            [self.contentView addSubview:l];
+            [_rgLabels addObject:l];
+            UIImageView *v = [[UIImageView alloc] init];
+            v.contentMode = UIViewContentModeScaleAspectFit;
+            v.userInteractionEnabled = NO;
+            [self.contentView addSubview:v];
+            [_rgPics addObject:v];
+        }
+        _rgTitle = sectionLabel(@"", 320, 2);
+        _rgTitle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [self.contentView addSubview:_rgTitle];
+    }
+    return self;
+}
+
+- (void)showRow:(NSDictionary *)row width:(CGFloat)width {
+    NSString *title = RGStrOrNil(row[@"title"]);
+    self.rgTitle.hidden = !title;
+    self.rgTitle.text = title ?: @"";
+    self.rgTitle.frame = CGRectMake(10, 2, width - 20, 24);
+    NSArray *items = title ? @[] : RGArr(row[@"items"]);
+    self.rgItems = items;
+    CGFloat cw = floorf(width / kEmojiCols), left = floorf((width - cw * kEmojiCols) / 2);
+    for (NSInteger i = 0; i < kEmojiCols; i++) {
+        RGEmojiLabel *l = self.rgLabels[i];
+        UIImageView *v = self.rgPics[i];
+        NSDictionary *item = i < (NSInteger)items.count ? items[i] : nil;
+        CGRect cell = CGRectMake(left + i * cw, 0, cw, kEmojiRowH);
+        NSString *pic = RGStrOrNil(item[@"pic"]);
+        l.hidden = !item || pic != nil;
+        v.hidden = !pic;
+        if (!item) continue;
+        if (!pic) {
+            l.frame = cell;
+            l.text = RGStr(item[@"e"]);
+            continue;
+        }
+        v.frame = CGRectMake(roundf(cell.origin.x + (cw - kEmojiPic) / 2), roundf((kEmojiRowH - kEmojiPic) / 2), kEmojiPic, kEmojiPic);
+        CGSize size = CGSizeMake(kEmojiPic, kEmojiPic);
+        v.image = [RGImages cachedSticker:pic size:size];
+        if (!v.image) {
+            __weak RGEmojiRowCell *weakSelf = self;
+            __weak UIImageView *weakPic = v;
+            [RGImages sticker:pic size:size done:^(UIImage *image) {
+                RGEmojiRowCell *me = weakSelf;
+                if (!image || !me || i >= (NSInteger)me.rgItems.count || ![RGStr(me.rgItems[i][@"pic"]) isEqual:pic]) return;
+                weakPic.image = image;
+            }];
+        }
+    }
+}
+
+@end
+
+@interface RGEmojiPicker ()
+@property (nonatomic, strong) UITableView *rgTable;
+@property (nonatomic, strong) NSArray *rgRows;
+@property (nonatomic, strong) id rgAnswer;
+@property (nonatomic, assign) BOOL rgShownAnswer;
+@property (nonatomic, copy) NSString *rgPart;
+@property (nonatomic, copy) NSString *rgQuery;      // (a search: its answer's rows instead)
+@property (nonatomic, strong) NSDictionary *rgFound;
+@property (nonatomic, assign) NSInteger rgSearchSeq;
+@end
+
+@implementation RGEmojiPicker
+
+static NSString * const kEmojiRecentKey = @"RGEmojiRecent";
+
+- (id)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        UITableView *t = [[UITableView alloc] initWithFrame:self.bounds style:UITableViewStylePlain];
+        t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        t.backgroundColor = [UIColor clearColor];
+        t.backgroundView = nil;
+        t.separatorStyle = UITableViewCellSeparatorStyleNone;
+        t.allowsSelection = NO;
+        t.scrollsToTop = NO;
+        t.dataSource = self;
+        t.delegate = self;
+        [self addSubview:t];
+        self.rgTable = t;
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+        [t addGestureRecognizer:tap];
+    }
+    return self;
+}
+
++ (NSArray *)recent {
+    NSArray *kept = [[NSUserDefaults standardUserDefaults] arrayForKey:kEmojiRecentKey];
+    return [kept isKindOfClass:[NSArray class]] ? kept : @[];
+}
+
++ (void)noteRecent:(NSDictionary *)item {
+    NSMutableDictionary *keep = [NSMutableDictionary dictionary];
+    for (NSString *k in @[@"e", @"id", @"pic", @"emoji"]) if ([item[k] isKindOfClass:[NSString class]]) keep[k] = item[k];
+    if (!keep.count) return;
+    NSMutableArray *list = [NSMutableArray arrayWithObject:keep];
+    for (NSDictionary *was in [self recent]) {
+        if (![was isKindOfClass:[NSDictionary class]]) continue;
+        BOOL same = keep[@"id"] ? [was[@"id"] isEqual:keep[@"id"]] : (!was[@"id"] && [was[@"e"] isEqual:keep[@"e"]]);
+        if (!same) [list addObject:was];
+        if (list.count >= 24) break;
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:list forKey:kEmojiRecentKey];
+}
+
+// The account's custom emoji as the picker last had them (for the
+// reaction grid): [{ id, pic, emoji }].
++ (NSArray *)keptPacks {
+    NSDictionary *kept = keptList(@"emoji-picker");
+    if (![kept isKindOfClass:[NSDictionary class]]) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *p in RGArr(kept[@"packs"]))
+        if ([p isKindOfClass:[NSDictionary class]] && RGStrOrNil(p[@"id"]) && RGArr(p[@"items"]).count) [out addObject:p];
+    return out;
+}
+
+// What the picker shows (a tab of the panel's Emoji part): recent,
+// regular, or a custom pack's id.
+- (void)showPart:(NSString *)part {
+    if ([part isEqualToString:self.rgPart] && self.rgRows) return;
+    self.rgPart = part;
+    [self build];
+    [self.rgTable setContentOffset:CGPointZero animated:NO];
+}
+
+// A search (empty: the part again): /api/v1/emoji/search's regular and
+// custom emoji.
+- (void)search:(NSString *)q {
+    q = q ?: @"";
+    if ([q isEqualToString:self.rgQuery ?: @""]) return;
+    self.rgQuery = q.length ? q : nil;
+    NSInteger seq = ++self.rgSearchSeq;
+    if (!q.length) {
+        self.rgFound = nil;
+        [self build];
+        [self.rgTable setContentOffset:CGPointZero animated:NO];
+        return;
+    }
+    NSString *enc = CFBridgingRelease(CFURLCreateStringByAddingPercentEscapes(NULL, (__bridge CFStringRef)q, NULL, CFSTR(":/?#[]@!$&'()*+,;="), kCFStringEncodingUTF8));
+    __weak RGEmojiPicker *weakSelf = self;
+    [[RGAPI shared] get:[@"/api/v1/emoji/search?q=" stringByAppendingString:enc] done:^(NSInteger status, id json, NSString *error) {
+        RGEmojiPicker *me = weakSelf;
+        if (!me || seq != me.rgSearchSeq) return;
+        me.rgFound = [json isKindOfClass:[NSDictionary class]] ? json : @{ @"error": error ?: RGL(@"Search failed.") };
+        [me build];
+        [me.rgTable setContentOffset:CGPointZero animated:NO];
+    }];
+}
+
++ (NSArray *)keptCustom {
+    NSDictionary *kept = keptList(@"emoji-picker");
+    NSMutableArray *out = [NSMutableArray array];
+    if (![kept isKindOfClass:[NSDictionary class]]) return out;
+    for (NSDictionary *pack in RGArr(kept[@"packs"])) {
+        if (![pack isKindOfClass:[NSDictionary class]]) continue;
+        for (NSDictionary *item in RGArr(pack[@"items"])) if ([item isKindOfClass:[NSDictionary class]] && RGStrOrNil(item[@"id"])) [out addObject:item];
+    }
+    return out;
+}
+
+- (void)load {
+    id kept = keptList(@"emoji-picker");
+    if ([kept isKindOfClass:[NSDictionary class]] && ![kept isEqual:self.rgAnswer]) { self.rgAnswer = kept; [self build]; }
+    else if (!self.rgRows) [self build];
+    __weak RGEmojiPicker *weakSelf = self;
+    [[RGAPI shared] get:@"/api/v1/emoji/picker" done:^(NSInteger status, id json, NSString *error) {
+        RGEmojiPicker *me = weakSelf;
+        if (!me || ![json isKindOfClass:[NSDictionary class]] || ![json[@"categories"] isKindOfClass:[NSArray class]]) return;
+        keepList(@"emoji-picker", json, YES);
+        if ([json isEqual:me.rgAnswer]) return;
+        me.rgAnswer = json;
+        [me build];
+        if (me.onLoaded) me.onLoaded();
+    }];
+}
+
+// Rows: a title row, then rows of up to 8: Recently Used, or each group
+// of the regular emoji, or one custom emoji pack (Premium).
+- (void)build {
+    NSString *part = self.rgPart ?: @"regular";
+    NSMutableArray *rows = [NSMutableArray array];
+    void (^section)(NSString *, NSArray *) = ^(NSString *title, NSArray *items) {
+        if (!items.count) return;
+        if (title) [rows addObject:@{ @"title": title }];
+        for (NSUInteger i = 0; i < items.count; i += kEmojiCols)
+            [rows addObject:@{ @"items": [items subarrayWithRange:NSMakeRange(i, MIN((NSUInteger)kEmojiCols, items.count - i))] }];
+    };
+    if (self.rgQuery) {
+        // (Searched: the answer, or the old rows until it comes.)
+        NSDictionary *f = self.rgFound;
+        if (!f) return;
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSString *e in RGArr(f[@"emoji"])) if ([e isKindOfClass:[NSString class]]) [items addObject:@{ @"e": e }];
+        section(nil, items);
+        NSMutableArray *custom = [NSMutableArray array];
+        for (NSDictionary *item in RGArr(f[@"custom"])) if ([item isKindOfClass:[NSDictionary class]] && RGStrOrNil(item[@"id"])) [custom addObject:item];
+        section(items.count ? @"" : nil, custom);
+        if (!rows.count) [rows addObject:@{ @"title": RGStrOrNil(f[@"error"]) ?: [NSString stringWithFormat:RGL(@"Nothing found for “%@”."), self.rgQuery] }];
+        self.rgRows = rows;
+        [self.rgTable reloadData];
+        return;
+    }
+    if ([part isEqualToString:@"recent"]) section(RGL(@"Recently Used"), [RGEmojiPicker recent]);
+    NSDictionary *a = RGDict(self.rgAnswer);
+    for (NSDictionary *c in RGArr(a[@"categories"])) {
+        if (![c isKindOfClass:[NSDictionary class]] || ![part isEqualToString:@"regular"]) continue;
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSString *e in RGArr(c[@"emoji"])) if ([e isKindOfClass:[NSString class]]) [items addObject:@{ @"e": e }];
+        section(RGStr(c[@"title"]), items);
+    }
+    for (NSDictionary *p in RGArr(a[@"packs"])) {
+        if (![p isKindOfClass:[NSDictionary class]] || ![RGStr(p[@"id"]) isEqualToString:part]) continue;
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSDictionary *item in RGArr(p[@"items"])) if ([item isKindOfClass:[NSDictionary class]] && RGStrOrNil(item[@"id"])) [items addObject:item];
+        section(RGStr(p[@"title"]), items);
+    }
+    self.rgRows = rows;
+    [self.rgTable reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.rgRows.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)path {
+    return self.rgRows[path.row][@"title"] ? kEmojiTitleH : kEmojiRowH;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    RGEmojiRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"e"];
+    if (!cell) cell = [[RGEmojiRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"e"];
+    [cell showRow:self.rgRows[path.row] width:tableView.bounds.size.width];
+    return cell;
+}
+
+- (void)tapped:(UITapGestureRecognizer *)g {
+    CGPoint at = [g locationInView:self.rgTable];
+    NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:at];
+    if (!path || path.row >= (NSInteger)self.rgRows.count) return;
+    NSArray *items = RGArr(self.rgRows[path.row][@"items"]);
+    CGFloat width = self.rgTable.bounds.size.width, cw = floorf(width / kEmojiCols), left = floorf((width - cw * kEmojiCols) / 2);
+    NSInteger col = (NSInteger)floorf((at.x - left) / cw);
+    if (col < 0 || col >= (NSInteger)items.count) return;
+    NSDictionary *item = items[col];
+    [RGEmojiPicker noteRecent:item];
+    if (self.onPick) self.onPick(item);
+}
+
+// Shown again: Recently Used as it is now.
+- (void)refreshRecent {
+    if (self.rgRows && !self.rgQuery && [self.rgPart isEqualToString:@"recent"]) [self build];
+}
+
+@end
+
 #pragma mark - the panel
 
 @interface RGStickerPanel ()
@@ -245,7 +533,9 @@ static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
 @property (nonatomic, assign) CGFloat rgTabGrab, rgTabFinger;
 @property (nonatomic, assign) BOOL rgTabDragged;
 @property (nonatomic, strong) NSTimer *rgTabTimer;
-@property (nonatomic, copy) NSString *rgTab;            // recent / gifs / a set's id
+@property (nonatomic, copy) NSString *rgTab;            // recent / gifs / a set's id / emoji-recent / emoji / emoji:<pack>
+@property (nonatomic, strong) NSArray *rgTabKeys;       // (1.20.1) the shown part's tabs, by tag - 100
+@property (nonatomic, strong) UIView *rgParts;          // (1.20.1) Emoji / Stickers / GIFs
 @property (nonatomic, strong) NSMutableArray *rgItems;  // by button tag
 @property (nonatomic, strong) NSArray *rgSections;
 @property (nonatomic, copy) NSString *rgNext, *rgQuery, *rgEmpty;
@@ -255,6 +545,7 @@ static UILabel *sectionLabel(NSString *text, CGFloat width, CGFloat y) {
 @property (nonatomic, strong) NSDictionary *rgHeldGif;
 @property (nonatomic, strong) id rgShownList;           // the answer on screen
 @property (nonatomic, assign) BOOL rgOpen;
+@property (nonatomic, strong) RGEmojiPicker *rgEmoji;   // (1.20.1) the emoji tab
 @end
 
 @implementation RGStickerPanel
@@ -285,6 +576,7 @@ static int sharedTheme = -1;
 }
 
 + (CGFloat)height { return kPanelH; }
++ (NSArray *)keptCustomEmoji { return [RGEmojiPicker keptCustom]; }
 + (CGFloat)searchHeight { return kSearchPanelH; }
 
 // The website's smiley (icons.js): a circle, two eyes, a smile.
@@ -304,6 +596,33 @@ static int sharedTheme = -1;
     smile.lineWidth = 2;
     smile.lineCapStyle = kCGLineCapRound;
     [smile stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+// The Stickers part's button (1.20.1): a sticker with a peeled corner.
++ (UIImage *)stickerImage:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    [color setStroke];
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(14, 21)];
+    [p addLineToPoint:CGPointMake(7, 21)];
+    [p addArcWithCenter:CGPointMake(7, 17) radius:4 startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
+    [p addLineToPoint:CGPointMake(3, 7)];
+    [p addArcWithCenter:CGPointMake(7, 7) radius:4 startAngle:M_PI endAngle:3 * M_PI_2 clockwise:YES];
+    [p addLineToPoint:CGPointMake(17, 3)];
+    [p addArcWithCenter:CGPointMake(17, 7) radius:4 startAngle:3 * M_PI_2 endAngle:0 clockwise:YES];
+    [p addLineToPoint:CGPointMake(21, 14)];
+    [p addLineToPoint:CGPointMake(14, 21)];
+    [p moveToPoint:CGPointMake(14, 21)];
+    [p addLineToPoint:CGPointMake(14, 17)];
+    [p addArcWithCenter:CGPointMake(17, 17) radius:3 startAngle:M_PI endAngle:3 * M_PI_2 clockwise:YES];
+    [p addLineToPoint:CGPointMake(21, 14)];
+    p.lineWidth = 2;
+    p.lineCapStyle = kCGLineCapRound;
+    p.lineJoinStyle = kCGLineJoinRound;
+    [p stroke];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return image;
@@ -369,6 +688,30 @@ static int sharedTheme = -1;
         tabs.backgroundColor = RGColor(0xe9ecef, 0x161b21);
         [self addSubview:tabs];
         self.rgTabs = tabs;
+        // (1.20.1) The panel's parts, left of the tabs: Emoji, Stickers, GIFs.
+        UIView *parts = [[UIView alloc] init];
+        parts.backgroundColor = tabs.backgroundColor;
+        [self addSubview:parts];
+        self.rgParts = parts;
+        for (NSInteger i = 0; i < 3; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(4 + i * 40, 2, 38, kTabsH - 4);
+            b.tag = 10 + i;
+            b.layer.cornerRadius = 6;
+            UIColor *ink = RGColor(0x7d8c9b, 0x8b96a2);
+            if (i == 0) [b setImage:[RGStickerPanel smileyImage:ink] forState:UIControlStateNormal];
+            else if (i == 1) [b setImage:[RGStickerPanel stickerImage:ink] forState:UIControlStateNormal];
+            else {
+                [b setTitle:@"GIF" forState:UIControlStateNormal];
+                b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+                [b setTitleColor:ink forState:UIControlStateNormal];
+            }
+            [b addTarget:self action:@selector(partTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [parts addSubview:b];
+        }
+        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(125, 8, 1, kTabsH - 16)];
+        bar.backgroundColor = RGColor(0xc8ced4, 0x2a323c);
+        [parts addSubview:bar];
         self.rgItems = [NSMutableArray array];
         NSString *kept = [[NSUserDefaults standardUserDefaults] stringForKey:@"RGStickerTab"];
         self.rgTab = kept.length ? kept : @"recent";
@@ -394,16 +737,67 @@ static int sharedTheme = -1;
     CGRect b = self.bounds;
     BOOL tabs = !self.searching;
     self.rgTabs.hidden = !tabs;
-    self.rgTabs.frame = CGRectMake(0, b.size.height - kTabsH, b.size.width, kTabsH);
+    self.rgParts.hidden = !tabs;
+    self.rgParts.frame = CGRectMake(0, b.size.height - kTabsH, 126, kTabsH);
+    self.rgTabs.frame = CGRectMake(126, b.size.height - kTabsH, b.size.width - 126, kTabsH);
     self.rgGrid.frame = CGRectMake(0, kSearchRowH, b.size.width, b.size.height - kSearchRowH - (tabs ? kTabsH : 0));
+    self.rgEmoji.frame = self.rgGrid.frame;
+}
+
+// 1.20.1: the panel's part a tab belongs to: emoji, gifs or stickers.
+static NSString *partOf(NSString *tab) {
+    if ([tab hasPrefix:@"emoji"]) return @"emoji";
+    if ([tab isEqualToString:@"gifs"]) return @"gifs";
+    return @"stickers";
+}
+
+// The picker's part for an emoji tab.
+static NSString *emojiPartOf(NSString *tab) {
+    if ([tab isEqualToString:@"emoji-recent"]) return @"recent";
+    if ([tab hasPrefix:@"emoji:"]) return [tab substringFromIndex:6];
+    return @"regular";
+}
+
+// An Emoji tab, without a search: the picker in the grid's place.
+- (BOOL)showsEmoji {
+    return [partOf(self.rgTab) isEqualToString:@"emoji"];
+}
+
+- (void)partTapped:(UIButton *)b {
+    NSString *part = b.tag == 10 ? @"emoji" : b.tag == 12 ? @"gifs" : @"stickers";
+    if ([partOf(self.rgTab) isEqualToString:part]) return;
+    NSString *tab = [[NSUserDefaults standardUserDefaults] stringForKey:[@"RGStickerTab-" stringByAppendingString:part]];
+    if (![partOf(tab) isEqualToString:part])
+        tab = [part isEqualToString:@"gifs"] ? @"gifs" : [part isEqualToString:@"stickers"] ? @"recent" : ([RGEmojiPicker recent].count ? @"emoji-recent" : @"emoji");
+    [self chooseTab:tab];
+}
+
+- (void)showEmojiPicker {
+    BOOL on = [self showsEmoji];
+    if (on && !self.rgEmoji) {
+        self.rgEmoji = [[RGEmojiPicker alloc] initWithFrame:self.rgGrid.frame];
+        __weak RGStickerPanel *weakSelf = self;
+        self.rgEmoji.onPick = ^(NSDictionary *item) {
+            RGStickerPanel *me = weakSelf;
+            if (me.onEmoji) me.onEmoji(item);
+        };
+        // (New custom packs: new tabs.)
+        self.rgEmoji.onLoaded = ^{ [weakSelf showTabs]; };
+        [self addSubview:self.rgEmoji];
+    }
+    self.rgEmoji.hidden = !on;
+    self.rgGrid.hidden = on;
+    if (on) { [self.rgEmoji showPart:emojiPartOf(self.rgTab)]; [self.rgEmoji load]; [self.rgEmoji search:[self query]]; }
 }
 
 - (void)placeholder {
-    self.rgSearch.placeholder = [self.rgTab isEqualToString:@"gifs"] ? RGL(@"Search GIFs") : RGL(@"Search stickers");
+    NSString *part = partOf(self.rgTab);
+    self.rgSearch.placeholder = [part isEqualToString:@"gifs"] ? RGL(@"Search GIFs") : [part isEqualToString:@"emoji"] ? RGL(@"Search emoji") : RGL(@"Search stickers");
 }
 
 - (void)opened {
     self.rgOpen = YES;
+    [self.rgEmoji refreshRecent];
     [self loadTabs];
     [self loadGrid];
 }
@@ -448,36 +842,58 @@ static int sharedTheme = -1;
     [RGImages prioritize:urls];
 }
 
+// The shown part's tabs (1.20.1): Stickers = Recent + the packs, Emoji =
+// Recently Used + the regular emoji + the custom packs, GIFs = none.
 - (void)showTabs {
     if (self.rgTabOrder) return;   // (not while a pack's tab is dragged)
-    for (UIView *v in self.rgTabs.subviews) if (v.tag >= 100) [v removeFromSuperview];
-    NSMutableArray *keys = [NSMutableArray arrayWithObjects:@"recent", @"gifs", nil];
-    for (NSDictionary *set in self.rgSets) [keys addObject:RGStr(set[@"id"])];
+    for (UIView *v in self.rgTabs.subviews) if (v.tag >= 99) [v removeFromSuperview];
+    NSString *part = partOf(self.rgTab);
+    for (UIButton *p in self.rgParts.subviews) {
+        if (![p isKindOfClass:[UIButton class]]) continue;
+        BOOL on = (p.tag == 10 && [part isEqualToString:@"emoji"]) || (p.tag == 11 && [part isEqualToString:@"stickers"]) || (p.tag == 12 && [part isEqualToString:@"gifs"]);
+        p.backgroundColor = on ? RGColor(0xd2d8de, 0x2a323c) : [UIColor clearColor];
+    }
+    NSMutableArray *keys = [NSMutableArray array], *covers = [NSMutableArray array];
+    NSArray *emojiPacks = @[];
+    if ([part isEqualToString:@"stickers"]) {
+        [keys addObject:@"recent"]; [covers addObject:@""];
+        for (NSDictionary *set in self.rgSets) { [keys addObject:RGStr(set[@"id"])]; [covers addObject:RGStr(set[@"cover"])]; }
+    } else if ([part isEqualToString:@"emoji"]) {
+        [keys addObjectsFromArray:@[@"emoji-recent", @"emoji"]]; [covers addObjectsFromArray:@[@"", @""]];
+        emojiPacks = [RGEmojiPicker keptPacks];
+        for (NSDictionary *p in emojiPacks) {
+            [keys addObject:[@"emoji:" stringByAppendingString:RGStr(p[@"id"])]];
+            NSDictionary *first = RGArr(p[@"items"]).firstObject;
+            [covers addObject:RGStr([first isKindOfClass:[NSDictionary class]] ? first[@"pic"] : nil)];
+        }
+    }
+    self.rgTabKeys = keys;
     CGFloat x = 4, cw = 44;
     UIButton *shown = nil;
+    UIColor *ink = RGColor(0x7d8c9b, 0x8b96a2);
     for (NSUInteger i = 0; i < keys.count; i++) {
+        NSString *key = keys[i];
         UIButton *t = [UIButton buttonWithType:UIButtonTypeCustom];
         t.frame = CGRectMake(x, 2, cw, kTabsH - 4);
         t.tag = 100 + (NSInteger)i;
         t.layer.cornerRadius = 6;
-        BOOL on = [keys[i] isEqualToString:self.rgTab];
-        if (on) { t.backgroundColor = RGColor(0xd2d8de, 0x2a323c); shown = t; }
+        if ([key isEqualToString:self.rgTab]) { t.backgroundColor = RGColor(0xd2d8de, 0x2a323c); shown = t; }
         [t addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
-        if (i == 0) {
-            [t setImage:[RGStickerPanel clockImage:RGColor(0x7d8c9b, 0x8b96a2)] forState:UIControlStateNormal];
-        } else if (i == 1) {
-            [t setTitle:@"GIF" forState:UIControlStateNormal];
-            t.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-            [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
+        NSString *cover = covers[i];
+        if ([key isEqualToString:@"recent"] || [key isEqualToString:@"emoji-recent"]) {
+            [t setImage:[RGStickerPanel clockImage:ink] forState:UIControlStateNormal];
+        } else if ([key isEqualToString:@"emoji"]) {
+            [t setImage:[RGStickerPanel smileyImage:ink] forState:UIControlStateNormal];
         } else {
-            NSDictionary *set = self.rgSets[i - 2];
-            // Holding a pack's tab moves it (1.7.0).
-            UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(packTabHeld:)];
-            hold.minimumPressDuration = 0.35;
-            [t addGestureRecognizer:hold];
-            NSString *cover = RGStr(set[@"cover"]);
+            // Holding a sticker pack's tab moves it (1.7.0).
+            if ([part isEqualToString:@"stickers"]) {
+                UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(packTabHeld:)];
+                hold.minimumPressDuration = 0.35;
+                [t addGestureRecognizer:hold];
+            }
             if (cover.length) {
                 UIImageView *pic = [[UIImageView alloc] initWithFrame:CGRectMake(8, 4, 28, 28)];
+                pic.contentMode = UIViewContentModeScaleAspectFit;
                 pic.userInteractionEnabled = NO;
                 pic.image = [RGImages cachedSticker:cover size:pic.bounds.size];
                 if (!pic.image) {
@@ -486,9 +902,9 @@ static int sharedTheme = -1;
                 }
                 [t addSubview:pic];
             } else {
-                NSString *title = RGStr(set[@"title"]);
+                NSString *title = [part isEqualToString:@"stickers"] ? RGStr(self.rgSets[i - 1][@"title"]) : RGStr(emojiPacks[i - 2][@"title"]);
                 [t setTitle:title.length ? [title substringToIndex:1] : @"?" forState:UIControlStateNormal];
-                [t setTitleColor:RGColor(0x7d8c9b, 0x8b96a2) forState:UIControlStateNormal];
+                [t setTitleColor:ink forState:UIControlStateNormal];
             }
         }
         [self.rgTabs addSubview:t];
@@ -497,14 +913,16 @@ static int sharedTheme = -1;
     self.rgTabs.contentSize = CGSizeMake(x + 4, kTabsH);
     [self loadFirst];
     if (shown) [self.rgTabs scrollRectToVisible:CGRectInset(shown.frame, -20, 0) animated:NO];
-    // A remembered pack that's gone: back to Recent.
-    if (self.rgSets && ![keys containsObject:self.rgTab]) { self.rgTab = @"recent"; [self loadGrid]; [self showTabs]; }
+    // A remembered pack that's gone: back to the part's first tab.
+    if ([part isEqualToString:@"stickers"] && self.rgSets && ![keys containsObject:self.rgTab]) [self chooseTab:@"recent"];
+    else if ([self.rgTab hasPrefix:@"emoji:"] && keptList(@"emoji-picker") && ![keys containsObject:self.rgTab]) [self chooseTab:@"emoji"];
 }
 
 // A pack's tab, held and dragged sideways (1.7.0): the packs' order
 // (reorderInstalledStickerSets), like the chat list's folder tabs. Recent
 // and GIFs stay first; near the strip's edges it scrolls along.
 static const CGFloat kTabStep = 46;   // (a tab and its gap)
+static const NSInteger kFixedTabs = 1;   // (Recent, before the packs; 1.20.1)
 
 - (void)packTabHeld:(UILongPressGestureRecognizer *)g {
     UIButton *b = (UIButton *)g.view;
@@ -512,7 +930,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     CGFloat x = [g locationInView:tabs].x;
     if (g.state == UIGestureRecognizerStateBegan) {
         self.rgTabOrder = [NSMutableArray array];
-        for (UIView *v in tabs.subviews) if ([v isKindOfClass:[UIButton class]] && v.tag >= 102) [self.rgTabOrder addObject:v];
+        for (UIView *v in tabs.subviews) if ([v isKindOfClass:[UIButton class]] && v.tag >= 100 + kFixedTabs) [self.rgTabOrder addObject:v];
         [self.rgTabOrder sortUsingComparator:^NSComparisonResult(UIView *a, UIView *c) { return [@(a.frame.origin.x) compare:@(c.frame.origin.x)]; }];
         self.rgTabMoving = b;
         self.rgTabGrab = x - b.center.x;
@@ -549,7 +967,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 - (void)dragTabTo:(CGFloat)x {
     UIButton *b = self.rgTabMoving;
     if (!b) return;
-    CGFloat first = 4 + 2 * kTabStep + 22;   // (the first pack slot's middle)
+    CGFloat first = 4 + kFixedTabs * kTabStep + 22;   // (the first pack slot's middle, after Recent)
     CGFloat last = first + (self.rgTabOrder.count - 1) * kTabStep;
     CGFloat cx = MAX(first, MIN(last, x - self.rgTabGrab));
     if (!self.rgTabDragged && fabsf(cx - b.center.x) > 6) self.rgTabDragged = YES;
@@ -569,7 +987,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
     for (NSUInteger i = 0; i < self.rgTabOrder.count; i++) {
         UIView *v = self.rgTabOrder[i];
         if (v == moving) continue;
-        v.center = CGPointMake(4 + (2 + i) * kTabStep + 22, v.center.y);
+        v.center = CGPointMake(4 + (kFixedTabs + i) * kTabStep + 22, v.center.y);
     }
 }
 
@@ -592,7 +1010,7 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 - (void)savePackOrder:(NSArray *)order {
     NSMutableArray *sets = [NSMutableArray array];
     for (UIView *v in order) {
-        NSInteger i = v.tag - 102;
+        NSInteger i = v.tag - 100 - kFixedTabs;
         if (i >= 0 && i < (NSInteger)self.rgSets.count) [sets addObject:self.rgSets[i]];
     }
     if (sets.count != self.rgSets.count) { [self showTabs]; return; }
@@ -610,14 +1028,19 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 
 - (void)tabTapped:(UIButton *)t {
     NSInteger i = t.tag - 100;
-    NSString *key = i == 0 ? @"recent" : i == 1 ? @"gifs" : (i - 2 < (NSInteger)self.rgSets.count ? RGStr(self.rgSets[i - 2][@"id"]) : @"recent");
-    BOOL wasGifs = [self.rgTab isEqualToString:@"gifs"];
+    if (i < 0 || i >= (NSInteger)self.rgTabKeys.count) return;
+    [self chooseTab:self.rgTabKeys[i]];
+}
+
+- (void)chooseTab:(NSString *)key {
+    BOOL samePart = [partOf(self.rgTab) isEqualToString:partOf(key)];
     self.rgTab = key;
-    [[NSUserDefaults standardUserDefaults] setObject:key forKey:@"RGStickerTab"];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setObject:key forKey:@"RGStickerTab"];
+    [d setObject:key forKey:[@"RGStickerTab-" stringByAppendingString:partOf(key)]];
     self.rgEditing = NO;
-    // A search goes when switching between stickers and GIFs (they search
-    // different things).
-    if (wasGifs != [key isEqualToString:@"gifs"]) self.rgSearch.text = @"";
+    // A search goes with another part (they search different things).
+    if (!samePart) self.rgSearch.text = @"";
     [self placeholder];
     [self stopGifs];
     [self showTabs];
@@ -649,6 +1072,8 @@ static const CGFloat kTabStep = 46;   // (a tab and its gap)
 }
 
 - (void)loadGrid {
+    [self showEmojiPicker];
+    if ([self showsEmoji]) { ++self.rgSeq; [self stopGifs]; return; }
     NSInteger seq = ++self.rgSeq;
     self.rgLoadingMore = NO;
     NSString *path = [self listPath:nil];

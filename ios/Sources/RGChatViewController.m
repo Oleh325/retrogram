@@ -1146,6 +1146,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     [self placeButtons];
     [self layoutSuggestions];
     self.rgTable.frame = CGRectMake(0, top, b.size.width, b.size.height - bottom - bar - top);
+    [self holdLine];
 }
 
 - (void)messageCell:(RGMessageCell *)cell openPack:(NSString *)set {
@@ -1494,6 +1495,14 @@ static UIImage *keyPressedImage(UIColor *color) {
     for (NSUInteger i = 0; i < self.rgRows.count; i++) {
         if ([self.rgRows[i][@"unread"] boolValue]) { row = i; break; }
     }
+    if (row != NSNotFound) {
+        self.rgHoldLine = YES;
+        [self holdLine];
+        // (Layout settling after the first show moved it too.)
+        [self performSelector:@selector(holdLine) withObject:nil afterDelay:0.3];
+        [self performSelector:@selector(holdLine) withObject:nil afterDelay:1];
+        return YES;
+    }
     if (row == NSNotFound && [self isComments] && self.rgRoot.count && !self.rgHasOlder) row = 0;
     if (row == NSNotFound) return NO;
     [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:NO];
@@ -1545,6 +1554,7 @@ static UIImage *keyPressedImage(UIColor *color) {
             [self scrollToBottom:NO];
         }
         if (then) then(YES);
+        [self holdLine];
         [self performSelector:@selector(markSeen) withObject:nil afterDelay:0.3];
     };
     // The list moving: after it settles (whenSettled), not in between.
@@ -2191,7 +2201,27 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     return bottom >= t.contentSize.height - 40;
 }
 
+// 1.20.1: the chat opened at the "Unread messages" line keeps it at the
+// top of the list (under the pinned bar / strip: the table's top inset)
+// until the user scrolls or the chat is moved on purpose. Rows coming
+// above it, the older loader, a second answer and bars changing height
+// moved it, and the chat sometimes opened above the line.
+- (void)holdLine {
+    if (!self.rgHoldLine) return;
+    UITableView *t = self.rgTable;
+    if (t.isDragging || t.isDecelerating || t.isTracking) { self.rgHoldLine = NO; return; }
+    NSUInteger row = NSNotFound;
+    for (NSUInteger i = 0; i < self.rgRows.count; i++) if ([self.rgRows[i][@"unread"] boolValue]) { row = i; break; }
+    if (row == NSNotFound || (NSInteger)row >= [t numberOfRowsInSection:0]) return;
+    [t layoutIfNeeded];
+    CGFloat y = [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]].origin.y - t.contentInset.top;
+    CGFloat maxY = MAX(-t.contentInset.top, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height);
+    y = MAX(-t.contentInset.top, MIN(y, maxY));
+    if (fabsf(y - t.contentOffset.y) > 0.5f) t.contentOffset = CGPointMake(0, y);
+}
+
 - (void)scrollToBottom:(BOOL)animated {
+    self.rgHoldLine = NO;
     if (!self.rgRows.count) return;
     [self.rgTable scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:self.rgRows.count - 1 inSection:0]
                         atScrollPosition:UITableViewScrollPositionBottom animated:animated];
@@ -2203,6 +2233,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (scrollView != self.rgTable) return;   // (the @ suggestions)
     // The pinned bar follows where the user scrolls (1.2.0).
     if (scrollView.isDragging) self.rgPinLocked = NO;
+    if (scrollView.isDragging) self.rgHoldLine = NO;
     [self updatePin];
     if (scrollView.isDragging || scrollView.isDecelerating) [self updateFloatDate];
     // Scrolled to the latest by hand: the reply trail is done.
@@ -2321,7 +2352,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (void)messageCell:(RGMessageCell *)cell react:(NSString *)emoji message:(long long)messageId on:(BOOL)on {
-    [self react:@{ @"emoji": emoji } message:messageId on:on];
+    // (1.20.1: a custom emoji's pill, 'custom:<id>', with its picture)
+    if ([emoji hasPrefix:@"custom:"])
+        [self react:@{ @"emoji": emoji, @"pic": [NSString stringWithFormat:@"/api/v1/custom-emoji/%@?s=64", [emoji substringFromIndex:7]] } message:messageId on:on];
+    else [self react:@{ @"emoji": emoji } message:messageId on:on];
 }
 
 #pragma mark - table
@@ -2786,6 +2820,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
             t.tableHeaderView = nil;
             t.contentOffset = CGPointMake(0, MAX(-t.contentInset.top, y - h));   // (what's on screen stays put)
         }
+        [self holdLine];
         return;
     }
     if (t.tableHeaderView) return;
@@ -2799,6 +2834,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     CGFloat y = t.contentOffset.y;
     t.tableHeaderView = head;
     if (self.rgRows.count) t.contentOffset = CGPointMake(0, y + 56);
+    [self holdLine];
 }
 
 @end

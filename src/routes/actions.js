@@ -3,9 +3,8 @@
 const tr = require('../lang').t;
 const { pollData } = require('../views/poll');
 const apiFileUrl = require('../views/avatar').fileUrl;
-const { emojiUrl } = require('../emoji');
 const { apiChatFor, app, chatForAction, describeError, failAction, idList, parseId } = require('./common');
-const { formatOf, quoteLine } = require('../api');
+const { formatOf, quoteLine, reactionPic } = require('../api');
 
 // What the action sheet may offer for a message (JSON). For edit, the
 // current text; for reply, the sender and a line of the message.
@@ -89,7 +88,7 @@ app.get('/api/v1/chat/:id/msg/:mid/reactors', async function (req, res) {
         const a = c.tg.senderAccent(r.sender);
         return { id: s.user_id || s.chat_id || 0, chat: s._ === 'messageSenderChat', name: c.tg.senderName(r.sender),
           color: Number.isInteger(a) ? a : -1, photo: apiFileUrl(c.tg.senderPhoto(r.sender)),
-          emoji: r.emoji || '\u25c6', pic: r.emoji ? emojiUrl(r.emoji) : '', date: r.date };
+          emoji: r.emoji || '\u25c6', pic: r.emoji ? reactionPic(r.emoji) : '', date: r.date };
       }),
       next: got.next
     });

@@ -244,6 +244,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, assign) BOOL rgSearchLoading;
 @property (nonatomic, assign) NSInteger rgPinShown;
 @property (nonatomic, assign) BOOL rgPinLocked;
+@property (nonatomic, assign) BOOL rgHoldLine;   // (1.20.1) the unread line kept at the top until the user scrolls
 @property (nonatomic, strong) UILabel *rgPinTitle;
 // the message menu
 @property (nonatomic, strong) NSDictionary *rgSheetMsg;
@@ -363,6 +364,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (NSNumber *)mySenderId;
 - (BOOL)isAtBottom;
 - (void)scrollToBottom:(BOOL)animated;
+- (void)holdLine;
 - (void)olderIfWanted;
 - (void)loadOlder;
 - (void)openWaitingMenu;

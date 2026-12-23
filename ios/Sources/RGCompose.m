@@ -1,5 +1,7 @@
 #import "RGLang.h"
 #import "RGCompose.h"
+#import "RGImages.h"
+#import "RGTextView.h"
 #import "RGTheme.h"
 
 static const CGFloat kMinH = 30;    // one line (the box as it always was)
@@ -33,6 +35,8 @@ static const CGFloat kMaxH = 106;   // about 5 lines, then it scrolls
 @property (nonatomic, assign) NSRange linkRange;      // Create Link... is asking
 @property (nonatomic, assign) NSRange changeRange;    // the change iOS announced
 @property (nonatomic, copy) NSString *changeText;
+@property (nonatomic, strong) NSArray *pics;               // (1.20.1) { r, pic }: pictures over the text
+@property (nonatomic, strong) NSMutableArray *picViews, *picURLs;
 - (void)toggle:(NSString *)kind;
 - (void)plain;
 - (void)askLink;
@@ -225,6 +229,12 @@ static UIImage *fieldImage(void) {
         if (o < 0 || l <= 0 || o + l > (NSInteger)text.length) continue;
         NSMutableDictionary *m = [@{ @"t": e[@"t"], @"o": @(o), @"l": @(l) } mutableCopy];
         if ([e[@"u"] isKindOfClass:[NSString class]]) m[@"u"] = e[@"u"];
+        if ([e[@"t"] isEqual:@"emoji"]) {
+            // (1.20.1: a custom emoji, with its id and picture)
+            if (![e[@"id"] isKindOfClass:[NSString class]]) continue;
+            m[@"id"] = e[@"id"];
+            m[@"pic"] = [e[@"pic"] isKindOfClass:[NSString class]] ? e[@"pic"] : @"";
+        }
         [self.ents addObject:m];
     }
     [self normalize];
@@ -303,6 +313,21 @@ static UIImage *fieldImage(void) {
 #pragma mark - typing
 
 - (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
+    // (1.20.1) Deleting part of a custom emoji (its emoji's selector, or
+    // one half of it) deletes all of it.
+    if (!text.length && range.length) {
+        NSRange whole = range;
+        for (NSDictionary *e in self.ents) {
+            if (![e[@"t"] isEqual:@"emoji"]) continue;
+            NSRange er = NSMakeRange([e[@"o"] integerValue], [e[@"l"] integerValue]);
+            if (NSIntersectionRange(er, range).length && !NSEqualRanges(NSIntersectionRange(er, range), er)) whole = NSUnionRange(whole, er);
+        }
+        if (!NSEqualRanges(whole, range) && NSMaxRange(whole) <= self.text.length) {
+            [self replaceRange:whole withText:@""];
+            if (self.onChange) self.onChange();
+            return NO;
+        }
+    }
     self.changeRange = range;
     self.changeText = text;
     return YES;
@@ -354,6 +379,8 @@ static UIImage *fieldImage(void) {
         NSInteger s0 = [e[@"o"] integerValue], e0 = s0 + [e[@"l"] integerValue];
         NSInteger ns = s0 < (NSInteger)a ? s0 : s0 >= (NSInteger)b ? s0 + delta : (NSInteger)(a + n);
         NSInteger ne = e0 <= (NSInteger)a ? e0 : e0 >= (NSInteger)b ? e0 + delta : (NSInteger)a;
+        // (1.20.1: a custom emoji changed inside isn't one any more)
+        if ([e[@"t"] isEqual:@"emoji"] && ne - ns != e0 - s0) ne = ns;
         e[@"o"] = @(ns);
         e[@"l"] = @(ne - ns);
     }
@@ -380,7 +407,7 @@ static UIImage *fieldImage(void) {
     NSMutableArray *out = [NSMutableArray array];
     for (NSMutableDictionary *e in list) {
         NSMutableDictionary *prev = out.lastObject;
-        BOOL same = prev && [prev[@"t"] isEqual:e[@"t"]] && (![e[@"t"] isEqual:@"link"] || [prev[@"u"] isEqual:e[@"u"]]);
+        BOOL same = prev && [prev[@"t"] isEqual:e[@"t"]] && ![e[@"t"] isEqual:@"emoji"] && (![e[@"t"] isEqual:@"link"] || [prev[@"u"] isEqual:e[@"u"]]);
         NSInteger prevEnd = [prev[@"o"] integerValue] + [prev[@"l"] integerValue];
         if (same && [e[@"o"] integerValue] <= prevEnd) {
             NSInteger end = MAX(prevEnd, [e[@"o"] integerValue] + [e[@"l"] integerValue]);
@@ -436,7 +463,8 @@ static UIImage *fieldImage(void) {
     NSMutableArray *out = [NSMutableArray array];
     for (NSMutableDictionary *e in self.ents) {
         NSInteger o = [e[@"o"] integerValue], end = o + [e[@"l"] integerValue];
-        if ((kind && ![e[@"t"] isEqual:kind]) || end <= a || o >= b) { [out addObject:e]; continue; }
+        // (Regular keeps custom emoji: they're not formatting.)
+        if ((kind && ![e[@"t"] isEqual:kind]) || (!kind && [e[@"t"] isEqual:@"emoji"]) || end <= a || o >= b) { [out addObject:e]; continue; }
         if (o < a) {
             NSMutableDictionary *left = [e mutableCopy];
             left[@"l"] = @(a - o);
@@ -519,9 +547,11 @@ static UIImage *fieldImage(void) {
 // The text again with its formatting (also once more after the last
 // format went, to take the attributes off).
 - (void)render {
-    if (!self.ents.count && !self.styled) return;
     NSString *text = self.text;
     NSUInteger n = text.length;
+    NSArray *pics = [self picturesIn:text];
+    self.pics = pics;
+    if (!self.ents.count && !self.styled && !pics.count) return;
     NSRange sel = self.tv.selectedRange;
     CGPoint offset = self.tv.contentOffset;
     NSDictionary *base = [self baseAttributes];
@@ -558,12 +588,111 @@ static UIImage *fieldImage(void) {
         i = j;
     }
     free(flags);
+    // (1.20.1) Under a picture the character is drawn clear.
+    for (NSDictionary *p in pics) [s addAttribute:NSForegroundColorAttributeName value:[UIColor clearColor] range:[p[@"r"] rangeValue]];
     self.tv.attributedText = s;
     if (NSMaxRange(sel) <= n) self.tv.selectedRange = sel;
     self.tv.contentOffset = offset;
     // What's typed next is plain until the next redraw puts its format on.
     if ([self.tv respondsToSelector:@selector(setTypingAttributes:)]) self.tv.typingAttributes = base;
-    self.styled = self.ents.count > 0;
+    self.styled = self.ents.count > 0 || pics.count > 0;
+}
+
+// 1.20.1: what's shown as a picture: custom emoji, and emoji iOS 6 can't
+// draw (from the emoji pack, as in messages): [{ r, pic }].
+- (NSArray *)picturesIn:(NSString *)text {
+    if (!text.length) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *e in self.ents) {
+        if (![e[@"t"] isEqual:@"emoji"] || ![e[@"pic"] length]) continue;
+        NSInteger o = [e[@"o"] integerValue], l = [e[@"l"] integerValue];
+        if (o < 0 || l <= 0 || o + l > (NSInteger)text.length) continue;
+        [out addObject:@{ @"r": [NSValue valueWithRange:NSMakeRange(o, l)], @"pic": e[@"pic"] }];
+    }
+    NSArray *custom = [out copy];
+    for (NSArray *r in [RGTextView emojiIn:text]) {
+        if (r.count < 4 || ![r[2] isKindOfClass:[NSString class]]) continue;
+        if ([r[3] boolValue] && ![RGImages packHas:r[2]]) continue;   // (one iOS 6 has)
+        NSInteger o = [r[0] integerValue], end = o + [r[1] integerValue];
+        BOOL under = NO;
+        for (NSDictionary *c in custom) {
+            NSRange cr = [c[@"r"] rangeValue];
+            if (o < (NSInteger)NSMaxRange(cr) && (NSInteger)cr.location < end) under = YES;
+        }
+        if (!under) [out addObject:@{ @"r": [NSValue valueWithRange:NSMakeRange(o, end - o)], @"pic": r[2] }];
+    }
+    return out;
+}
+
+// The pictures over their characters (image views in the text view, so
+// they scroll with it), after the text is laid out.
+- (void)placePictures {
+    if (!self.picViews) { self.picViews = [NSMutableArray array]; self.picURLs = [NSMutableArray array]; }
+    NSUInteger used = 0, n = self.text.length;
+    CGFloat side = 20;
+    for (NSDictionary *p in self.pics) {
+        NSRange r = [p[@"r"] rangeValue];
+        if (NSMaxRange(r) > n) continue;
+        UITextPosition *a = [self.tv positionFromPosition:self.tv.beginningOfDocument offset:r.location];
+        UITextPosition *b = a ? [self.tv positionFromPosition:a offset:r.length] : nil;
+        UITextRange *range = a && b ? [self.tv textRangeFromPosition:a toPosition:b] : nil;
+        if (!range) continue;
+        // (The carets on both sides first: iOS 6 gave no first rect for
+        // the text's last characters, so an emoji at the end showed only
+        // once something followed it.)
+        CGRect ca = [self.tv caretRectForPosition:a], cb = [self.tv caretRectForPosition:b];
+        CGRect f = CGRectNull;
+        if (!CGRectIsNull(ca) && !CGRectIsNull(cb) && ca.size.height > 0 && fabsf(ca.origin.y - cb.origin.y) < 2 && cb.origin.x > ca.origin.x)
+            f = CGRectMake(ca.origin.x, ca.origin.y, cb.origin.x - ca.origin.x, ca.size.height);
+        else f = [self.tv firstRectForRange:range];
+        if (CGRectIsNull(f) || CGRectIsInfinite(f) || f.size.height <= 0) continue;
+        UIImageView *v;
+        if (used < self.picViews.count) v = self.picViews[used];
+        else {
+            v = [[UIImageView alloc] init];
+            v.userInteractionEnabled = NO;
+            v.contentMode = UIViewContentModeScaleAspectFit;
+            [self.picViews addObject:v];
+            [self.picURLs addObject:@""];
+        }
+        if (v.superview != self.tv) [self.tv addSubview:v];
+        v.hidden = NO;
+        v.frame = CGRectMake(roundf(f.origin.x + (f.size.width - side) / 2), roundf(f.origin.y + (f.size.height - side) / 2), side, side);
+        NSString *url = p[@"pic"];
+        if (![self.picURLs[used] isEqual:url]) {
+            self.picURLs[used] = url;
+            CGSize size = CGSizeMake(side, side);
+            v.image = [RGImages cachedSticker:url size:size];
+            if (!v.image) {
+                __weak UIImageView *weakView = v;
+                __weak RGComposeBox *weakSelf = self;
+                NSUInteger slot = used;
+                [RGImages sticker:url size:size done:^(UIImage *image) {
+                    RGComposeBox *me = weakSelf;
+                    if (!image || !me || slot >= me.picURLs.count || ![me.picURLs[slot] isEqual:url]) return;
+                    weakView.image = image;
+                }];
+            }
+        }
+        used++;
+    }
+    for (NSUInteger i = used; i < self.picViews.count; i++) [self.picViews[i] setHidden:YES];
+}
+
+- (void)insertEmoji:(NSString *)emoji custom:(NSDictionary *)item {
+    if (!emoji.length) return;
+    NSString *text = self.text;
+    NSRange r = self.tv.selectedRange;
+    if (r.location == NSNotFound || NSMaxRange(r) > text.length) r = NSMakeRange(text.length, 0);
+    [self replaceRange:r withText:emoji];
+    if (item && [item[@"id"] isKindOfClass:[NSString class]]) {
+        [self.ents addObject:[@{ @"t": @"emoji", @"o": @(r.location), @"l": @(emoji.length), @"id": item[@"id"],
+            @"pic": [item[@"pic"] isKindOfClass:[NSString class]] ? item[@"pic"] : @"" } mutableCopy]];
+        [self normalize];
+        [self render];
+        [self measure];
+    }
+    if (self.onChange) self.onChange();
 }
 
 // The height for the text: one line is 30 pt, at most about 5 lines.
@@ -573,6 +702,10 @@ static UIImage *fieldImage(void) {
 - (void)measure {
     [self measureNow];
     dispatch_async(dispatch_get_main_queue(), ^{ [self measureNow]; });
+    // (1.20.1: the text view lays a change out a moment later.)
+    if (self.pics.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.pics.count || self.picViews.count) [self placePictures];
+    });
 }
 
 - (void)measureNow {
@@ -585,6 +718,7 @@ static UIImage *fieldImage(void) {
         if (self.onHeight) self.onHeight();
     }
     [self placeContent];
+    if (self.pics.count || self.picViews.count) [self placePictures];
 }
 
 @end

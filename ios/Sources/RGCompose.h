@@ -34,6 +34,11 @@
 // A piece of the text replaced (an @ suggestion picked): the formatting
 // around it stays.
 - (void)replaceRange:(NSRange)range withText:(NSString *)text;
+// 1.20.1: an emoji put in at the caret (the emoji tab); with item (a
+// custom emoji: { id, pic }) it's kept as { t: emoji, o, l, id, pic } and
+// sent as Telegram's custom emoji. Emoji iOS 6 can't draw and custom ones
+// show as pictures over the text.
+- (void)insertEmoji:(NSString *)emoji custom:(NSDictionary *)item;
 // JSON for the send's `entities` field, or nil.
 + (NSString *)json:(NSArray *)entities;
 // For showing a message before the server has it: link -> url, as the

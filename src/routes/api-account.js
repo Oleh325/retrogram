@@ -161,8 +161,11 @@ function listChats(tg, n, key, unreadFirst) {
   const pinned = [], unread = [], rest = [];
   all.forEach(function (c) {
     if (tg.isPinnedIn(c, key)) pinned.push(c);
-    // (1.16.1: unread and unmuted, like Telegram's experimental option)
-    else if (((tg.listCounts(c).unread || 0) > 0 || c.is_marked_as_unread) && !tg.isMuted(c)) unread.push(c);
+    // (1.16.1: unread and unmuted, like Telegram's experimental option;
+    // 1.20.1: a muted one too while it has an unread mention or reaction
+    // to us)
+    else if ((((tg.listCounts(c).unread || 0) > 0 || c.is_marked_as_unread) && !tg.isMuted(c)) ||
+      tg.listCounts(c).mentions > 0 || tg.listCounts(c).reactions > 0) unread.push(c);
     else rest.push(c);
   });
   return pinned.concat(unread, rest).slice(0, n);

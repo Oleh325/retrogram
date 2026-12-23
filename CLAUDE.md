@@ -1704,6 +1704,53 @@ their own session.
   caption on another item than the last lost its formatting and emoji),
   and sets `photo` / `headId` only when the item has one (nil crashed
   after sending an album).
+- **1.20.1 (emoji picker, custom emoji sent; app):** `GET
+  /api/v1/emoji/picker` (api-custom-emoji.js: `categories` from
+  emoji.js `pickerGroups()` (unicode-emoji-json's groups, smileys and
+  people together, only emoji with a picture name; titles through
+  `tr()`), `premium`, `packs` = `tg.customEmojiPacks()`
+  (`getInstalledStickerSets` stickerTypeCustomEmoji, each set's stickers
+  kept 10 min in `customPacks`, their emoji noted in `customEmoji`),
+  items { id, pic, emoji, repaint }). The panel has three parts
+  (`rgParts`, buttons left of the tabs; `partOf(tab)`): Emoji (tabs
+  `emoji-recent`, `emoji`, `emoji:<pack id>`), Stickers (`recent` + the
+  packs; `kFixedTabs` before the draggable ones) and GIFs (no tabs); the
+  shown part's tabs are `rgTabKeys` (tag - 100), `chooseTab:` keeps the
+  tab per part (`RGStickerTab-<part>`) and clears a search across parts.
+  An Emoji tab without a search is `RGEmojiPicker` (RGStickers.m:
+  `showPart:` recent / regular / a pack id; a UITableView of title rows
+  and rows of 8, `RGEmojiRowCell`: RGEmojiLabel for regular emoji,
+  pictures for custom ones; Recently Used on the phone, `RGEmojiRecent`,
+  24; kept as `emoji-picker` like the panel's lists, `keptPacks` makes
+  the tabs, `onLoaded` redraws them; `search:` shows `GET
+  /api/v1/emoji/search?q=` = { emoji, custom }: `tg.searchEmojis`
+  (`searchEmojis`, the app's language + en) and emoji.js
+  `searchEmojiNames` (English name words), mapped onto the picker's
+  emoji; with Premium the packs' custom emoji whose `emoji` is among
+  them); a pick goes to `onEmoji` -> `[RGComposeBox insertEmoji:custom:]`. The
+  box keeps custom emoji as entities { t: emoji, o, l, id, pic } (never
+  merged, dropped when changed inside, kept by Regular) and shows them and
+  emoji iOS 6 can't draw (`picturesIn`: the same rule as messages) as
+  image views over clear characters (`placePictures`: the carets on both
+  sides (iOS 6 gave no `firstRectForRange` at the text's end), else
+  `firstRectForRange`; after each `measureNow` and 0.15 s later);
+  deleting part of a custom emoji deletes all of it
+  (`shouldChangeTextInRange`). `parseFormat` takes `emoji` (an id) ->
+  `textEntityTypeCustomEmoji`; `formatOf` gives them back (id, pic), and
+  the menu's `quickProps` takes them from the message's emoji ranges.
+  Messages still being sent get emoji ranges in the cell (`shownEmoji`).
+  Reactions: custom pills are keyed `emoji: 'custom:<id>'` (`reactionKey`
+  in telegram.js; faces and `fillReactors` too), `/react` and
+  `setReaction` take that key, `reactionPic`; `/msg/:mid/reactions`
+  adds the chat's custom ones and `anyCustom` (Premium, a chat allowing
+  any: `availableCustom`), and the app's grid then adds the picker's packs
+  (`withAnyCustom`, 150 at most). The panel opens while editing or
+  forwarding (stickers then refuse). `listChats`' unread-first puts a muted
+  chat with an unread mention or reaction among the unread. Fix: a chat
+  opened at the unread line holds it at the top (`rgHoldLine`,
+  `holdLine`: the row's y less the top inset, after every shown list,
+  the older loader, `layoutForKeyboard` and 0.3 / 1 s after placing)
+  until the user drags, `jumpTo:` or `scrollToBottom:`.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

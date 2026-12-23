@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const tr = require('../lang').t;
 const { app, cfg, media, readyClient } = require('./common');
+const { customEmojiUrl } = require('../api');
+const { pickerGroups, searchEmojiNames } = require('../emoji');
+const lang = require('../lang');
 
 // 1.20.0: Telegram's custom emoji as pictures, by the emoji's id: a PNG
 // (?s=64|128|300) or a looping GIF (&m=anim; a still emoji stays a PNG).
@@ -79,4 +82,80 @@ app.get('/api/v1/custom-emoji/:id/set', async function (req, res) {
   const set = st && st.set_id && String(st.set_id) !== '0' ? String(st.set_id) : '';
   if (!set) return res.status(404).json({ error: 'missing', message: tr('This sticker pack isn\'t available.') });
   res.json({ set: set });
+});
+
+// 1.20.1: the emoji picker (the sticker panel's Emoji tab): the regular
+// emoji by group, and with Telegram Premium the account's custom emoji
+// packs ({ id, pic, emoji, repaint } items: put in the box as pictures,
+// sent as custom emoji).
+const GROUP_TITLES = {
+  people: 'Smileys & People', nature: 'Animals & Nature', food: 'Food & Drink', activity: 'Activity',
+  travel: 'Travel & Places', objects: 'Objects', symbols: 'Symbols', flags: 'Flags'
+};
+app.get('/api/v1/emoji/picker', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  res.set('Cache-Control', 'no-store');
+  const me = tg.me();
+  const premium = !!(me && me.premium);
+  let packs = [];
+  if (premium) {
+    packs = (await tg.customEmojiPacks().catch(function () { return []; })).map(function (p) {
+      return {
+        id: p.id, title: p.title,
+        items: p.stickers.filter(function (st) { return st.full_type && st.full_type.custom_emoji_id; }).map(function (st) {
+          const cid = String(st.full_type.custom_emoji_id);
+          return { id: cid, pic: customEmojiUrl(cid, false, 64), emoji: st.emoji || '', repaint: !!st.full_type.needs_repainting };
+        })
+      };
+    });
+  }
+  res.json({
+    categories: pickerGroups().map(function (g) { return { key: g.key, title: tr(GROUP_TITLES[g.key]), emoji: g.emoji }; }),
+    premium: premium,
+    packs: packs
+  });
+});
+
+// 1.20.1: the Emoji part's search: regular emoji by Telegram's keywords
+// (the app's language and English) and their English names, and with
+// Premium the custom emoji of the account's packs standing for them.
+// { emoji: [...], custom: [{ id, pic, emoji, repaint }] }
+app.get('/api/v1/emoji/search', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  res.set('Cache-Control', 'no-store');
+  const q = String(req.query.q || '').trim().slice(0, 64);
+  if (!q) return res.json({ emoji: [], custom: [] });
+  const langs = [lang.current(), 'en'].filter(function (l, i, all) { return l && all.indexOf(l) === i; });
+  const keyed = await tg.searchEmojis(q, langs).catch(function () { return []; });
+  const known = new Set();
+  pickerGroups().forEach(function (g) { g.emoji.forEach(function (e) { known.add(e); }); });
+  const plain = function (e) { return e.replace(/\uFE0F/g, ''); };
+  const byPlain = new Map();
+  known.forEach(function (e) { byPlain.set(plain(e), e); });
+  const found = [];
+  const seen = new Set();
+  const add = function (e) {
+    const k = byPlain.get(plain(e));
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    found.push(k);
+  };
+  searchEmojiNames(q).forEach(add);
+  keyed.forEach(add);
+  const custom = [];
+  const me = tg.me();
+  if (me && me.premium && found.length) {
+    const wanted = new Set(found.map(plain));
+    const packs = await tg.customEmojiPacks().catch(function () { return []; });
+    packs.forEach(function (p) {
+      p.stickers.forEach(function (st) {
+        const cid = st.full_type && st.full_type.custom_emoji_id ? String(st.full_type.custom_emoji_id) : '';
+        if (!cid || custom.length >= 120 || !wanted.has(plain(st.emoji || ''))) return;
+        custom.push({ id: cid, pic: customEmojiUrl(cid, false, 64), emoji: st.emoji || '', repaint: !!st.full_type.needs_repainting });
+      });
+    });
+  }
+  res.json({ emoji: found.slice(0, 240), custom: custom });
 });

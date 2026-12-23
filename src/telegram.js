@@ -361,6 +361,7 @@ function create(cfg, dir) {
   // 1.20.0: custom emoji (id -> TDLib sticker, null = Telegram has none),
   // and the ids being asked for (id -> promise).
   const customEmoji = new Map();
+  const customPacks = new Map();   // (1.20.1) set id -> { at, pack }
   const customAsking = new Map();
   const bgSeen = new Map();
   let emojiThemes = new Map();
@@ -864,20 +865,38 @@ function create(cfg, dir) {
   // A history request; the messages' topics are noted (1.4.3).
   // getMessageAvailableReactions, kept per chat (1.10.4: also when it
   // answers after the menu stopped waiting).
+  // (1.20.1) A reaction's key, as the app's pills name it: the emoji, or
+  // 'custom:<id>' for a custom emoji ('' for others).
+  function reactionKey(type) {
+    if (!type) return '';
+    if (type._ === 'reactionTypeEmoji') return type.emoji;
+    if (type._ === 'reactionTypeCustomEmoji') return 'custom:' + type.custom_emoji_id;
+    return '';
+  }
+
   function fetchReactions(chatId, messageId) {
     const pending = reactionLists.get(chatId);
     if (pending && pending.job && Date.now() - pending.asked < 30000) return pending.job;
     const job = client.invoke({ _: 'getMessageAvailableReactions', chat_id: chatId, message_id: messageId, row_size: 6 }).then(function (r) {
-      const out = [];
+      const out = [], custom = [];
+      const me = users.get(myId);
+      const premium = !!(me && me.premium);
       [r.top_reactions, r.recent_reactions, r.popular_reactions].forEach(function (list) {
         (list || []).forEach(function (a) {
-          if (a.needs_premium || !a.type || a.type._ !== 'reactionTypeEmoji') return;
+          if (!a.type || (a.needs_premium && !premium)) return;
+          // (1.20.1: custom emoji ones too, kept apart for the app's grid)
+          if (a.type._ === 'reactionTypeCustomEmoji') {
+            const id = String(a.type.custom_emoji_id);
+            if (custom.indexOf(id) === -1) custom.push(id);
+            return;
+          }
+          if (a.needs_premium || a.type._ !== 'reactionTypeEmoji') return;
           if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
         });
       });
       const list = out.slice(0, 40);
-      if (list.length) {
-        reactionLists.set(chatId, { at: Date.now(), list: list });
+      if (list.length || custom.length) {
+        reactionLists.set(chatId, { at: Date.now(), list: list, custom: custom.slice(0, 40), any: !!r.allow_custom_emoji && premium });
         if (reactionLists.size > 100) reactionLists.delete(reactionLists.keys().next().value);
       } else {
         reactionLists.delete(chatId);
@@ -1383,7 +1402,7 @@ function create(cfg, dir) {
         reaction_type: null, offset: offset || '', limit: 50 });
       return {
         items: (r.reactions || []).map(function (a) {
-          return { sender: { sender_id: a.sender_id }, emoji: a.type && a.type._ === 'reactionTypeEmoji' ? a.type.emoji : '', date: a.date };
+          return { sender: { sender_id: a.sender_id }, emoji: reactionKey(a.type), date: a.date };
         }),
         next: r.next_offset || ''
       };
@@ -1414,6 +1433,45 @@ function create(cfg, dir) {
       }
       await Promise.all(waits);
     },
+    // 1.20.1: the account's custom emoji packs, for the picker (Premium):
+    // [{ id, title, stickers }], in the account's order. Each pack's
+    // stickers are kept 10 minutes; their custom emoji are noted, so
+    // pictures and sends know them.
+    async customEmojiPacks() {
+      const r = await client.invoke({ _: 'getInstalledStickerSets', sticker_type: { _: 'stickerTypeCustomEmoji' } });
+      const sets = (r.sets || []).filter(function (set) { return !set.is_archived; }).slice(0, 60);
+      const now = Date.now();
+      const out = [];
+      for (let i = 0; i < sets.length; i += 6) {
+        const part = await Promise.all(sets.slice(i, i + 6).map(async function (info) {
+          const id = String(info.id);
+          const kept = customPacks.get(id);
+          if (kept && now - kept.at < 600000) return kept.pack;
+          const set = await client.invoke({ _: 'getStickerSet', set_id: id }).catch(function () { return null; });
+          if (!set) return null;
+          const pack = { id: id, title: set.title, stickers: set.stickers || [] };
+          pack.stickers.forEach(function (st) {
+            const cid = st.full_type && st.full_type.custom_emoji_id ? String(st.full_type.custom_emoji_id) : '';
+            if (cid) customEmoji.set(cid, st);
+          });
+          customPacks.set(id, { at: now, pack: pack });
+          return pack;
+        }));
+        part.forEach(function (p) { if (p) out.push(p); });
+      }
+      return out;
+    },
+    // 1.20.1: emoji for words in the given languages (Telegram's keywords;
+    // nothing changes on Telegram).
+    async searchEmojis(text, langs) {
+      const r = await client.invoke({ _: 'searchEmojis', text: String(text).slice(0, 64), input_language_codes: langs });
+      const seen = new Set();
+      return ((r && r.emoji_keywords) || []).map(function (k) { return k.emoji; }).filter(function (e) {
+        if (!e || seen.has(e)) return false;
+        seen.add(e);
+        return true;
+      });
+    },
     // The kept sticker of a custom emoji (undefined: not asked yet).
     customEmojiSticker(id) {
       return customEmoji.get(String(id));
@@ -1441,7 +1499,7 @@ function create(cfg, dir) {
     // when they come); reactorsOf answers from what's kept.
     reactionSig(m) {
       const list = m.interaction_info && m.interaction_info.reactions && m.interaction_info.reactions.reactions;
-      return (list || []).map(function (r) { return (r.type.emoji || r.type._) + '=' + r.total_count; }).join(',');
+      return (list || []).map(function (r) { return (reactionKey(r.type) || r.type._) + '=' + r.total_count; }).join(',');
     },
     reactorsOf(chatId, m) {
       const kept = reactorsCache.get(chatId + ':' + m.id);
@@ -1460,7 +1518,7 @@ function create(cfg, dir) {
         const total = info.reactions.reduce(function (n, r) { return n + (r.total_count || 0); }, 0);
         if (total >= 4) continue;
         const missing = info.reactions.some(function (r) {
-          return r.type._ === 'reactionTypeEmoji' && (r.recent_sender_ids || []).length < r.total_count;
+          return reactionKey(r.type) && (r.recent_sender_ids || []).length < r.total_count;
         });
         if (!missing) continue;
         const key = chatId + ':' + m.id, sig = self.reactionSig(m);
@@ -1472,8 +1530,8 @@ function create(cfg, dir) {
           .then(function (r) {
             const byEmoji = {};
             (r.reactions || []).forEach(function (a) {
-              if (!a.type || a.type._ !== 'reactionTypeEmoji') return;
-              (byEmoji[a.type.emoji] = byEmoji[a.type.emoji] || []).push(a.sender_id);
+              const k = reactionKey(a.type);
+              if (k) (byEmoji[k] = byEmoji[k] || []).push(a.sender_id);
             });
             reactorsCache.set(key, { sig: sig, byEmoji: byEmoji });
             if (reactorsCache.size > 2000) reactorsCache.delete(reactorsCache.keys().next().value);
@@ -1952,6 +2010,24 @@ function create(cfg, dir) {
       return hit && hit.list ? hit.list : USUAL_REACTIONS;
     },
 
+    // 1.20.1: after availableReactions, the custom emoji a message may get
+    // (Telegram's suggestions) and whether any custom emoji may be picked
+    // (Premium, in a chat allowing all reactions): { custom: [ids], any }.
+    availableCustom(chatId) {
+      const chat = chats.get(chatId);
+      const allowed = chat && chat.available_reactions;
+      const me = users.get(myId);
+      if (allowed && allowed._ === 'chatAvailableReactionsSome') {
+        return {
+          custom: (allowed.reactions || []).filter(function (t) { return t && t._ === 'reactionTypeCustomEmoji'; })
+            .map(function (t) { return String(t.custom_emoji_id); }).slice(0, 40),
+          any: false
+        };
+      }
+      const hit = reactionLists.get(chatId);
+      return { custom: hit && hit.custom ? hit.custom : [], any: hit ? !!hit.any : !!(me && me.premium) };
+    },
+
     // Telegram's own picture of an emoji (0.9.2): the reaction's static icon
     // if it's a reaction, else the still frame of Telegram's animated emoji.
     // Resolves the downloaded file's path (WebP/JPEG/PNG), or null.
@@ -1976,9 +2052,11 @@ function create(cfg, dir) {
     },
 
     // Puts (on) or takes back (off) our reaction on a message.
+    // (1.20.1: 'custom:<id>' = a custom emoji, as the app's pills name it)
     async setReaction(chatId, messageId, emoji, on) {
       countAction();
-      const type = { _: 'reactionTypeEmoji', emoji: emoji };
+      const custom = /^custom:(\d{1,20})$/.exec(emoji);
+      const type = custom ? { _: 'reactionTypeCustomEmoji', custom_emoji_id: custom[1] } : { _: 'reactionTypeEmoji', emoji: emoji };
       if (on) {
         await client.invoke({ _: 'addMessageReaction', chat_id: chatId, message_id: messageId, reaction_type: type,
           is_big: false, update_recent_reactions: true });

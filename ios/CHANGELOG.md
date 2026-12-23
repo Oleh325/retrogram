@@ -3,6 +3,27 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.20.1
+
+- The sticker panel has three parts, switched at its bottom left: Emoji
+  (tabs: Recently Used, every emoji by group, also those iOS 6 lacks, as
+  pictures, and with Telegram Premium each of your custom emoji packs),
+  Stickers (Recent and your packs) and GIFs. A tap on an emoji puts it in
+  the message box. The Emoji part's search finds emoji by Telegram's
+  keywords (in the app's language and English) and English names, and
+  with Premium your custom emoji for them.
+- The message box shows emoji iOS 6 can't draw, and custom emoji, as
+  pictures (also at the end of the text); backspace takes a custom emoji
+  out whole; custom emoji are sent as Telegram's custom emoji (Premium),
+  and editing a message keeps them.
+- Custom emoji reactions can be tapped (adding the same one), and with
+  Premium the reaction grid offers your custom emoji too.
+- The sticker panel opens while editing or forwarding (for emoji).
+- A chat opened at the "Unread messages" line stays there while its
+  messages load (it sometimes ended up above the line).
+- With "unread unmuted chats first" on, a muted chat with an unread
+  mention or reaction to you goes up with the unread ones.
+
 ## 1.20.0
 
 - Custom emoji show as Telegram's pictures instead of plain emoji: in

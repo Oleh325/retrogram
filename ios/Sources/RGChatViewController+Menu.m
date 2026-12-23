@@ -1,8 +1,27 @@
+#import "RGStickers.h"
 #import "RGChatViewController+Private.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 
 // the message menu and polls (0.4.1, 1.9.0).
+// 1.20.1: a chat taking any custom emoji (anyCustom, with Premium): the
+// account's custom emoji (the picker's packs, as kept) after the chat's
+// list, for the reaction grid.
+static NSArray *withAnyCustom(NSArray *got, NSDictionary *json) {
+    if (!got || ![json[@"anyCustom"] boolValue]) return got;
+    NSMutableArray *out = [got mutableCopy];
+    NSMutableSet *have = [NSMutableSet set];
+    for (NSDictionary *r in got) if ([r isKindOfClass:[NSDictionary class]] && RGStrOrNil(r[@"emoji"])) [have addObject:r[@"emoji"]];
+    for (NSDictionary *item in [RGStickerPanel keptCustomEmoji]) {
+        NSString *key = [@"custom:" stringByAppendingString:RGStr(item[@"id"])];
+        if ([have containsObject:key]) continue;
+        [have addObject:key];
+        [out addObject:@{ @"emoji": key, @"custom": RGStr(item[@"id"]), @"pic": RGStr(item[@"pic"]) }];
+        if (out.count >= 150) break;
+    }
+    return out;
+}
+
 @implementation RGChatViewController (Menu)
 
 #pragma mark - the message menu (0.4.1)
@@ -229,7 +248,7 @@
         if (reacts && !kept) {
             long long reactId = [m[@"reactId"] longLongValue] ?: mid;
             [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", chatId, reactId] done:^(NSInteger status, id json, NSString *error) {
-                NSArray *got = RGArrOrNil(RGDict(json)[@"reactions"]);
+                NSArray *got = withAnyCustom(RGArrOrNil(RGDict(json)[@"reactions"]), RGDict(json));
                 if (got.count) [RGCache saveReactions:chatId list:got];
             }];
         }
@@ -278,6 +297,7 @@
     if (kept) { reactions = kept; ready(); }
     [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", chatId, reactId] done:^(NSInteger status, id json, NSString *error) {
         NSArray *got = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+        got = withAnyCustom(got, RGDict(json));
         if (got.count && ![got isEqual:kept]) [RGCache saveReactions:chatId list:got];
         if (kept) return;
         reactions = got;
@@ -313,6 +333,13 @@
         else if ([t isEqualToString:@"pre"]) [format addObject:@{ @"t": @"code", @"o": @(o), @"l": @(l) }];
         else if ([t isEqualToString:@"url"] && RGStr(e[@"u"]).length && ![RGStr(e[@"u"]) isEqualToString:[text substringWithRange:NSMakeRange(o, l)]])
             [format addObject:@{ @"t": @"link", @"o": @(o), @"l": @(l), @"u": RGStr(e[@"u"]) }];
+    }
+    // (1.20.1: its custom emoji, so editing keeps them)
+    for (NSArray *r in RGArr(m[@"emoji"])) {
+        if (![r isKindOfClass:[NSArray class]] || r.count < 6 || !RGStrOrNil(r[4])) continue;
+        NSInteger o = [r[0] integerValue], l = [r[1] integerValue];
+        if (l <= 0 || o < 0 || o + l > (NSInteger)text.length) continue;
+        [format addObject:@{ @"t": @"emoji", @"o": @(o), @"l": @(l), @"id": r[4], @"pic": RGStr(r[2]) }];
     }
     if (has(@"e")) p[@"entities"] = format;
     NSDictionary *poll = RGDict(m[@"poll"]);

@@ -202,7 +202,7 @@ app.post(['/chat/:id/react', '/api/v1/chat/:id/react'], async function (req, res
   if (!c) return;
   const mid = parseId(String(req.body.msg || ''));
   const emoji = String(req.body.emoji || '');
-  if (!mid || !emoji || emoji.length > 16) return failAction(req, res, tr('Not a reaction.'));
+  if (!mid || !emoji || (emoji.length > 16 && !/^custom:\d{1,20}$/.test(emoji))) return failAction(req, res, tr('Not a reaction.'));
   // (1.4.4: TDLib puts the reaction on the message at once; Telegram's
   // answer can take seconds when the session is busy. After half a second
   // the answer goes without it: a later failure only shows in the next

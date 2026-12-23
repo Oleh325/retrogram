@@ -12,15 +12,29 @@
         [self.rgInput becomeFirstResponder];
         return;
     }
-    if ([self.rgMode isEqualToString:@"edit"] || [self.rgMode isEqualToString:@"forward"]) {
-        [self tell:RGL(@"Stickers can't be sent while editing or forwarding.")];
-        return;
-    }
     // (One panel for all chats: it opens with what it showed last.)
     RGStickerPanel *panel = [RGStickerPanel shared];
     panel.chatId = self.rgChatId;
     __weak RGChatViewController *weakSelf = self;
-    panel.onSend = ^(NSDictionary *fields) { [weakSelf sendPicked:fields]; };
+    // (1.20.1: the panel opens while editing / forwarding too, for emoji;
+    // stickers and GIFs still can't be sent then.)
+    panel.onSend = ^(NSDictionary *fields) {
+        RGChatViewController *me = weakSelf;
+        if ([me.rgMode isEqualToString:@"edit"] || [me.rgMode isEqualToString:@"forward"]) {
+            [me tell:RGL(@"Stickers can't be sent while editing or forwarding.")];
+            return;
+        }
+        [me sendPicked:fields];
+    };
+    // (1.20.1) The Emoji tab: put in the box at the caret.
+    panel.onEmoji = ^(NSDictionary *item) {
+        RGChatViewController *me = weakSelf;
+        if (!me) return;
+        NSString *custom = RGStrOrNil(item[@"id"]);
+        NSString *text = custom ? (RGStr(item[@"emoji"]).length ? RGStr(item[@"emoji"]) : @"\u2B50") : RGStr(item[@"e"]);
+        [me.rgInput insertEmoji:text custom:custom ? item : nil];
+        [me updateSendLook];
+    };
     panel.onSearching = ^(BOOL searching) {
         RGChatViewController *me = weakSelf;
         if (!me || !me.rgStickersOpen) return;
