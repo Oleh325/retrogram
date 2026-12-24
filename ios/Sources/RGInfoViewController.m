@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGFiles.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 #import "RGInfoViewController.h"
@@ -1016,6 +1017,7 @@ static const NSInteger kGridColumns = 4;
     NSDictionary *item = self.rgItems[indexPath.row];
     if (self.rgSelecting) { [self toggle:[item[@"msg"][@"id"] longLongValue]]; return; }
     if (item[@"link"]) {
+        if ([RGLinks isTelegramLink:RGStr(item[@"link"][@"url"])]) { [RGLinks open:item[@"link"][@"url"] in:self.navigationController]; return; }
         NSURL *url = [NSURL URLWithString:RGStr(item[@"link"][@"url"])];
         NSString *scheme = url.scheme.lowercaseString;
         if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) [[UIApplication sharedApplication] openURL:url];

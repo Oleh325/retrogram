@@ -1,5 +1,6 @@
 #import "RGChatViewController+Private.h"
 #import "RGAlert.h"
+#import "RGFiles.h"
 #import "RGJSON.h"
 
 BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
@@ -2567,6 +2568,8 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         NSString *title = index >= 0 && index != sheet.cancelButtonIndex ? [sheet buttonTitleAtIndex:index] : @"";
         if ([title isEqualToString:RGL(@"Take Photo or Video")]) [self pickFrom:UIImagePickerControllerSourceTypeCamera];
         else if ([title isEqualToString:RGL(@"Choose Photo or Video")]) [self chooseExisting];
+        else if ([title isEqualToString:RGL(@"Music")]) [self chooseMusic];
+        else if ([title isEqualToString:RGL(@"File")]) [self chooseFiles];
         else if ([title isEqualToString:RGL(@"Poll")]) [self newPoll];
         else if ([title isEqualToString:RGL(@"Location")]) [self newLocation];
         else self.rgSwapTarget = 0;
@@ -2735,16 +2738,9 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value {
     if ([kind isEqualToString:@"url"]) {
         NSString *u = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        NSRegularExpression *tme = [NSRegularExpression regularExpressionWithPattern:
-            @"^(?:https?://)?(?:www\\.)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{3,32})(?:/(\\d+))?/?$"
-            options:NSRegularExpressionCaseInsensitive error:NULL];
-        NSTextCheckingResult *m = [tme firstMatchInString:u options:0 range:NSMakeRange(0, u.length)];
-        if (m) {
-            NSString *name = [u substringWithRange:[m rangeAtIndex:1]];
-            NSString *post = [m rangeAtIndex:2].location != NSNotFound ? [u substringWithRange:[m rangeAtIndex:2]] : nil;
-            [self openChatAt:[NSString stringWithFormat:@"/api/v1/resolve/%@%@", name, post ? [@"?post=" stringByAppendingString:post] : @""]];
-            return;
-        }
+        // (1.21.0: every Telegram link, read by TDLib: chats, posts,
+        // invites, sticker packs.)
+        if ([RGLinks isTelegramLink:u]) { [RGLinks open:u in:self.navigationController]; return; }
         if ([u rangeOfString:@"://"].location == NSNotFound) u = [@"http://" stringByAppendingString:u];
         NSURL *url = [NSURL URLWithString:u];
         if (url && ([url.scheme.lowercaseString isEqualToString:@"http"] || [url.scheme.lowercaseString isEqualToString:@"https"]))

@@ -117,6 +117,21 @@ function inputContent(it, cap) {
       caption: cap
     };
   }
+  if (it.kind === 'audio') {
+    // 1.21.0: a song, with its cover (when the file had one).
+    return {
+      _: 'inputMessageAudio',
+      audio: {
+        _: 'inputAudio',
+        audio: { _: 'inputFileLocal', path: it.path },
+        album_cover_thumbnail: it.thumb ? { _: 'inputThumbnail', thumbnail: { _: 'inputFileLocal', path: it.thumb }, width: it.thumbWidth, height: it.thumbHeight } : undefined,
+        duration: it.duration || 0,
+        title: it.title || '',
+        performer: it.performer || ''
+      },
+      caption: cap
+    };
+  }
   if (it.kind === 'voice') {
     // 1.12.0: recorded in the app.
     return {

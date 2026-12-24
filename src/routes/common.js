@@ -689,7 +689,7 @@ function receiveUploads(req, maxFiles) {
     const fields = {};
     const files = [];
     const saving = [];
-    const bb = Busboy({ headers: req.headers, defParamCharset: 'utf8', limits: { files: maxFiles, fields: 10, fieldSize: 8192, fileSize: cfg.sendVideoMaxMb * 1024 * 1024 } });
+    const bb = Busboy({ headers: req.headers, defParamCharset: 'utf8', limits: { files: maxFiles, fields: 12, fieldSize: 128 * 1024, fileSize: cfg.sendVideoMaxMb * 1024 * 1024 } });
     bb.on('field', function (name, value) {
       if (name === '_csrf' && value === req.rgSession.csrf) csrfOk = true;
       else fields[name] = value;
@@ -702,7 +702,9 @@ function receiveUploads(req, maxFiles) {
       // 1.12.0: record=voice|note (a field before the file): recorded in
       // the app, made a voice message (Ogg Opus) or a video message.
       const recorded = fields.record === 'voice' || fields.record === 'note' ? fields.record : '';
-      const kind = recorded || (asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '');
+      // 1.21.0: as_audio=1 (+ title, artist, duration): music, sent as a song.
+      const asAudio = fields.as_audio === '1';
+      const kind = recorded || (asAudio ? 'audio' : asFile ? 'file' : /^image\/(jpeg|png|gif)$/.test(type) ? 'photo' : /^video\//.test(type) ? 'video' : '');
       if (!csrfOk || !kind) {
         if (csrfOk && info.filename) files.push({ problem: tr('Only photos and videos can be sent.') });
         file.resume();
@@ -711,6 +713,7 @@ function receiveUploads(req, maxFiles) {
       const item = { path: path.join(dir, 'in-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), kind: kind, name: info.filename || '' };
       // 1.12.1: a video message's zoom steps (the app's pinch; checked in media.js).
       if (recorded === 'note' && typeof fields.zoom === 'string') item.zoom = fields.zoom;
+      if (asAudio) item.song = { title: fields.title, artist: fields.artist, duration: fields.duration, cover: fields.cover };
       files.push(item);
       const out = fs.createWriteStream(item.path, { mode: 0o600 });
       let size = 0;
@@ -718,7 +721,7 @@ function receiveUploads(req, maxFiles) {
         size += d.length;
         if (kind === 'photo' && size > SEND_PHOTO_MAX) item.problem = tr('That photo is too big (at most 10 MB).');
       });
-      file.on('limit', function () { item.problem = kind === 'file' ? tr('That file is too big (at most %ld MB).', cfg.sendVideoMaxMb) : tr('That video is too big (at most %ld MB).', cfg.sendVideoMaxMb); });
+      file.on('limit', function () { item.problem = kind === 'file' || kind === 'audio' ? tr('That file is too big (at most %ld MB).', cfg.sendVideoMaxMb) : tr('That video is too big (at most %ld MB).', cfg.sendVideoMaxMb); });
       saving.push(new Promise(function (done) {
         out.on('finish', done);
         out.on('error', function () { item.problem = tr('The upload failed. Try again.'); done(); });
@@ -746,8 +749,8 @@ async function processUploads(req, files) {
     for (const f of files) {
       if (f.problem) throw new UserError(f.problem);
       try {
-        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path, f.name, { zoom: f.zoom });
-        if (f.kind === 'file') f.handedOver = true;   // (moved, not copied)
+        const meta = await media.processUpload(req.rgSession.dir, f.kind, f.path, f.name, Object.assign({ zoom: f.zoom }, f.song || {}));
+        if (f.kind === 'file' || f.kind === 'audio') f.handedOver = true;   // (moved, not copied)
         if (meta.status === 'processing') f.handedOver = true;
         done.push(meta);
       } catch (err) {

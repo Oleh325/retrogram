@@ -73,7 +73,7 @@
     // 1.18.1: the group's rules, before anything goes (else Telegram's error
     // after the upload).
     for (NSDictionary *a in attachments) {
-        NSString *kind = self.rgAsFiles ? @"files" : [a[@"kind"] isEqualToString:@"video"] ? @"videos" : @"photos";
+        NSString *kind = [a[@"kind"] isEqual:@"audio"] ? @"music" : self.rgAsFiles || [a[@"asFile"] boolValue] ? @"files" : [a[@"kind"] isEqualToString:@"video"] ? @"videos" : @"photos";
         NSString *why = [self notAllowed:kind];
         if (why) { [self tell:why]; return; }
     }
@@ -120,7 +120,7 @@
     if (tokens.count && !when) {
         NSMutableArray *locals = [NSMutableArray array];
         for (NSDictionary *a in attachments) {
-            if ([a[@"asFile"] boolValue]) continue;   // (1.11.0: documents, not photos)
+            if ([a[@"asFile"] boolValue] || [a[@"kind"] isEqual:@"audio"]) continue;   // (1.11.0: documents, not photos)
             NSMutableDictionary *l = [@{ @"kind": a[@"kind"] ?: @"photo" } mutableCopy];
             if (a[@"local"]) l[@"local"] = a[@"local"];
             if (a[@"preview"]) l[@"preview"] = a[@"preview"];

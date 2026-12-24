@@ -3,6 +3,23 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.21.0
+
+- The paperclip's **Music**: songs from the phone's music library (up
+  to 10), sent as music with their title, artist and cover. Songs with
+  DRM, or not on the phone (iCloud), can't be sent.
+- The paperclip's **File**: files from Retrogram's own folder (put there
+  with iTunes File Sharing, or saved from chats) and, where the phone
+  lets the app read them (jailbroken phones), its other folders. Tick
+  up to 10, then Send. Photos and videos already attached become files.
+- **Open in Retrogram**: other apps (Mail, Safari...) can hand a file to
+  Retrogram, which asks which chat to send it to.
+- **Telegram links** open in Retrogram: invite links (with Join or
+  Request to Join), private groups' and channels' posts, sticker and
+  emoji packs, also from a bio or a shared link. A page with an "Open
+  in Telegram" button (tg:// links) opens Retrogram too.
+- The attachment row's "..." shows only when there's something to choose.
+
 ## 1.20.3
 
 - The chat list's and topic list's previews show the message's

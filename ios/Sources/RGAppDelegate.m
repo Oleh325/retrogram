@@ -1,6 +1,7 @@
 #import "RGLang.h"
 #import "RGJSON.h"
 #import "RGAppDelegate.h"
+#import "RGFiles.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import "RGGifViewer.h"
 #import "RGPhotoViewer.h"
@@ -360,6 +361,14 @@ static BOOL keepOutbox;
     // (A server just chosen at login may have a pack of its own.)
     [RGImages updateEmojiPack];
     [self showPreparing];
+    // (1.21.0: a file handed over by another app before the chats showed)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [RGFiles chatsShown:nav]; });
+}
+
+// 1.21.0: Open in Retrogram (Mail, Safari...): the file goes to a chat
+// picked next (Documents/Inbox holds it until it's moved to the outbox).
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url sourceApplication:(NSString *)source annotation:(id)annotation {
+    return [RGFiles openURL:url];
 }
 
 // While the chats show: when there's no emoji pack yet, or one is being

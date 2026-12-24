@@ -658,6 +658,60 @@ function createMedia(cfg) {
       fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
       return meta;
     }
+    if (kind === 'audio') {
+      // 1.21.0: music from the phone's library, kept byte for byte like a
+      // file (TDLib names it after the path), with its length, title and
+      // artist (the app's, else the file's tags) and its cover art (the
+      // file's picture, at most 320 px: Telegram's thumbnail).
+      const safe = fileName(name);
+      fs.mkdirSync(base + '.d', { mode: 0o700 });
+      const file = path.join(base + '.d', safe);
+      fs.renameSync(input, file);
+      const o = opts || {};
+      meta = { token: token, kind: 'audio', name: safe, size: fs.statSync(file).size,
+        duration: Math.max(0, Math.round(Number(o.duration) || 0)), title: tagText(o.title), performer: tagText(o.artist) };
+      if (await hasFfmpeg()) {
+        try {
+          const out = JSON.parse(await exec(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type:format=duration:format_tags=title,artist', '-of', 'json', file], 30000));
+          const f = out.format || {}, tags = f.tags || {};
+          if (!meta.duration) meta.duration = Math.round(Number(f.duration) || 0);
+          if (!meta.title) meta.title = tagText(tags.title || tags.TITLE);
+          if (!meta.performer) meta.performer = tagText(tags.artist || tags.ARTIST);
+          if ((out.streams || []).some(function (s) { return s.codec_type === 'video'; })) {
+            await exec(ffmpeg, ['-y', '-i', file, '-an', '-map', '0:v:0', '-frames:v', '1', base + '-art.png'], 30000);
+            const info = await sharp(base + '-art.png').resize(320, 320, { fit: 'inside', withoutEnlargement: true })
+              .jpeg({ quality: 85 }).toFile(base + '-thumb.jpg');
+            await sharp(base + '-thumb.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' }).jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
+            meta.cover = true;
+            meta.thumbWidth = info.width;
+            meta.thumbHeight = info.height;
+          }
+        } catch (err) {
+          // (No cover or tags: sent without them.)
+        } finally {
+          fs.rm(base + '-art.png', { force: true }, function () {});
+        }
+      }
+      // The app's cover (a base64 JPEG field: the phone's export leaves the
+      // file's artwork out), when the file had none.
+      if (!meta.cover && typeof o.cover === 'string' && o.cover.length && o.cover.length < 128 * 1024) {
+        try {
+          const img = Buffer.from(o.cover, 'base64');
+          const kind = await sharp(img).metadata();
+          if (kind.format !== 'jpeg' && kind.format !== 'png') throw new Error('not a picture');
+          const info = await sharp(img).rotate().resize(320, 320, { fit: 'inside', withoutEnlargement: true })
+            .jpeg({ quality: 85 }).toFile(base + '-thumb.jpg');
+          await sharp(base + '-thumb.jpg').resize(PREVIEW_SIDE, PREVIEW_SIDE, { fit: 'cover' }).jpeg({ quality: 75 }).toFile(base + '-preview.jpg');
+          meta.cover = true;
+          meta.thumbWidth = info.width;
+          meta.thumbHeight = info.height;
+        } catch (err) {
+          // (A bad picture: sent without a cover.)
+        }
+      }
+      fs.writeFileSync(base + '.json', JSON.stringify(meta), { mode: 0o600 });
+      return meta;
+    }
     if (kind === 'voice' || kind === 'note') {
       // 1.12.0: recorded in the app, prepared in the background like videos.
       if (!(await hasFfmpeg())) throw ownError('Recordings can\'t be sent from this server (ffmpeg isn\'t installed).');
@@ -693,6 +747,11 @@ function createMedia(cfg) {
     return meta;
   }
 
+  // A song's title or artist (1.21.0): one line, at most 256 characters.
+  function tagText(v) {
+    return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 256) : '';
+  }
+
   // A file's name as sent (1.11.0): no folders, no control characters,
   // at most 120 characters (its extension kept).
   function fileName(name) {
@@ -725,8 +784,8 @@ function createMedia(cfg) {
       }
       meta.progress = progress.get(token) || 0;
     }
-    meta.path = meta.kind === 'file' ? path.join(base + '.d', meta.name) : base + (meta.kind === 'photo' ? '.jpg' : meta.kind === 'voice' ? '.ogg' : '.mp4');
-    meta.thumb = meta.kind === 'video' || meta.kind === 'note' ? base + '-thumb.jpg' : null;
+    meta.path = meta.kind === 'file' || meta.kind === 'audio' ? path.join(base + '.d', meta.name) : base + (meta.kind === 'photo' ? '.jpg' : meta.kind === 'voice' ? '.ogg' : '.mp4');
+    meta.thumb = meta.kind === 'video' || meta.kind === 'note' || (meta.kind === 'audio' && meta.cover) ? base + '-thumb.jpg' : null;
     meta.preview = base + '-preview.jpg';
     if (meta.status === 'ready' && !fs.existsSync(meta.path)) return null;
     return meta;

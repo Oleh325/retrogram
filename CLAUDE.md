@@ -1820,6 +1820,43 @@ their own session.
   end (iOS 6 gave attributed text a content size taller than the text
   after the first new line), used for the box's height and
   `clampOffset` / `settleOffset`.
+- **1.21.0 (sending music and files, app):** uploads take `as_audio=1`
+  (+ `title`, `artist`, `duration`, fields before the file): kind
+  `audio`, kept byte for byte like a file (`outbox/<token>.d/<name>`),
+  `processUpload` fills in the length / tags from ffprobe and the cover
+  (the file's picture stream -> `-thumb.jpg`, at most 320 px; else the
+  app's `cover` field, a base64 JPEG: iOS's M4A export leaves the tags
+  and artwork out); sent as `inputMessageAudio` with an `inputAudio`
+  (this TDLib wraps it like `inputDocument`; `inputContent`); songs
+  group only with songs (`sendMedia`; `apart` works for them too). App:
+  `RGFiles.m`: `RGMusicPicker` (MPMediaPickerController, `export:to:`
+  = AVAssetExportSession AppleM4A with the asset's `commonMetadata`;
+  no `MPMediaItemPropertyAssetURL` or protected = can't send),
+  `RGFileBrowser` (the app's Documents, plus /var/mobile/Media and / when
+  listable; ticks shared through the pushed screens, `RGFilePick`),
+  `RGFiles` (`fileTile:` / `musicTile:` / `thumbOfImageFile:`, and
+  `openFile:` from the app delegate's `application:openURL:...`, kept
+  until `chatsShown:` (from `showChats`): RGForwardViewController titled
+  "Send to...", then the chat's `addFiles:moving:`). Info.plist's
+  `CFBundleDocumentTypes` (public.data / public.content, Alternate).
+  Attachments: songs are `kind: audio` (`title`, `artist`, `fileName`;
+  the strip says ♫ and the length; queued as a music row), browser files
+  `kind: file` with `asFile` and `fixed` (never turned into photos;
+  adding them turns attached photos into files); the outbox keeps
+  `title` / `artist` / `fixed`; `may:` checks `music` for songs.
+  The "..." shows only with a choice (`attachMoreChoices`). Telegram
+  links: `tg.linkTarget(url)` (TDLib's `getInternalLinkType`: public
+  chat, message (`getMessageLinkInfo`), invite (`checkChatInviteLink`,
+  noted in `offeredInvites`), sticker set (`searchStickerSet`), else a
+  web page) -> `GET /api/v1/link?url=` (a chat row + `msg`, `invite`,
+  `set` or `url`), `POST /api/v1/link/join` (`tg.joinByInvite`: only
+  offered links, an action; `requested` when it takes requests). App:
+  `RGLinks` (RGFiles.m: `isTelegramLink:`, `open:in:`), used by message,
+  info, scheduled and admin-log links; the `tg:` / `retrogram:` schemes
+  (`CFBundleURLTypes`) come in through `[RGFiles openURL:]`, kept until
+  the chats show. iOS 6 can't send other apps' http(s) t.me links here
+  (Universal Links are iOS 9), nor put the app in Photos' share sheet
+  (share extensions are iOS 8).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

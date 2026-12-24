@@ -1,4 +1,5 @@
 #import "RGManage.h"
+#import "RGFiles.h"
 #import "RGAppearance.h"
 #import "RGJSON.h"
 #import "RGLang.h"
@@ -1412,6 +1413,7 @@ static NSString *durationText(long seconds) {
         return;
     }
     if (![kind isEqualToString:@"url"]) return;
+    if ([RGLinks isTelegramLink:value]) { [RGLinks open:value in:self.navigationController]; return; }
     NSString *u = [value rangeOfString:@"://"].location == NSNotFound ? [@"http://" stringByAppendingString:value] : value;
     NSURL *url = [NSURL URLWithString:u];
     NSString *scheme = url.scheme.lowercaseString;

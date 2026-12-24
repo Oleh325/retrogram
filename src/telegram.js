@@ -1124,6 +1124,7 @@ function create(cfg, dir) {
   // basic group's all, a supergroup's 200 most recent. Kept 10 minutes.
   const memberLists = new Map();
   const offeredMembers = new Set();   // 1.10.7: who Add Members offered
+  const offeredInvites = new Set();   // 1.21.0: invite links linkTarget showed
   async function memberIds(chatId) {
     const hit = memberLists.get(chatId);
     if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ids;
@@ -2874,6 +2875,55 @@ function create(cfg, dir) {
       }
     },
 
+    // (1.21.0) Where a Telegram link (t.me, telegram.me, tg://) leads,
+    // read by TDLib itself: { chat, msg } / { invite: { link, title, about,
+    // join } } (a group or channel we're not in) / { set } (a sticker or
+    // emoji pack) / { url } (anything else, opened as a web page), or null.
+    async linkTarget(url) {
+      const type = await client.invoke({ _: 'getInternalLinkType', link: url }).catch(function () { return null; });
+      if (!type) return /^https?:\/\//i.test(url) ? { url: url } : null;
+      if (type._ === 'internalLinkTypePublicChat') {
+        const chat = await this.resolveUsername(type.chat_username);
+        return chat ? { chat: chat, msg: 0 } : null;
+      }
+      if (type._ === 'internalLinkTypeMessage') {
+        const info = await client.invoke({ _: 'getMessageLinkInfo', url: type.url }).catch(function () { return null; });
+        const chat = info && info.chat_id ? await this.loadChat(info.chat_id) : null;
+        return chat ? { chat: chat, msg: info.message ? info.message.id : 0 } : null;
+      }
+      if (type._ === 'internalLinkTypeChatInvite') {
+        const info = await client.invoke({ _: 'checkChatInviteLink', invite_link: type.invite_link }).catch(function () { return null; });
+        if (!info) return null;
+        // (Already in it: chat_id without a preview's limited access.)
+        const chat = info.chat_id && !info.accessible_for ? await this.loadChat(info.chat_id) : null;
+        if (chat) return { chat: chat, msg: 0 };
+        const channel = !!(info.type && info.type._ === 'inviteLinkChatTypeChannel');
+        offeredInvites.add(type.invite_link);
+        return { invite: { link: type.invite_link, title: info.title || '', channel: channel,
+          about: [members(info.member_count || 0, channel), String(info.description || '').slice(0, 300)].filter(Boolean).join('\n\n'),
+          request: !!info.creates_join_request } };
+      }
+      if (type._ === 'internalLinkTypeStickerSet') {
+        const set = await client.invoke({ _: 'searchStickerSet', name: type.sticker_set_name, ignore_cache: false }).catch(function () { return null; });
+        return set ? { set: String(set.id) } : null;
+      }
+      return /^https?:\/\//i.test(url) ? { url: url } : null;
+    },
+
+    // (1.21.0) Joins through an invite link linkTarget offered: the chat,
+    // or null when only a request to join was sent.
+    async joinByInvite(link) {
+      if (!offeredInvites.has(link)) throw new UserError(tr('This invite link isn\'t valid or has expired.'));
+      countAction();
+      try {
+        const chat = await client.invoke({ _: 'joinChatByInviteLink', invite_link: link });
+        return (await this.loadChat(chat.id)) || chat;
+      } catch (err) {
+        if (/INVITE_REQUEST_SENT/.test(err.message || '')) return null;
+        throw err;
+      }
+    },
+
     // The private chat with a user (created if needed), or null.
     async privateChat(userId) {
       try {
@@ -3382,8 +3432,11 @@ function create(cfg, dir) {
     async sendMedia(chatId, items, caption, replyToId, thread, sendAt, mentions, format, apart) {
       if (!items.length || items.length > 10) throw new UserError(tr('Send 1 to 10 photos or videos at a time.'));
       // (An album is all files or no files: Telegram's rule.)
-      if (items.length > 1 && items.some(function (it) { return it.kind === 'file'; }) && !items.every(function (it) { return it.kind === 'file'; }))
+      if (items.length > 1 && items.some(function (it) { return it.kind === 'file'; }) && !items.every(function (it) { return it.kind === 'file' || it.kind === 'audio'; }))
         throw new UserError(tr('Send files and photos separately.'));
+      // (1.21.0: songs group only with songs.)
+      if (items.length > 1 && items.some(function (it) { return it.kind === 'audio'; }) && !items.every(function (it) { return it.kind === 'audio'; }))
+        throw new UserError(tr('Send music separately from other files.'));
       if (items.length > 1 && items.some(function (it) { return it.kind === 'voice' || it.kind === 'note'; }))
         throw new UserError(tr('Send a recording on its own.'));
       if (caption && caption.length > CAPTION_MAX) throw new UserError(tr('A caption can be at most %ld characters.', CAPTION_MAX));
@@ -3402,7 +3455,7 @@ function create(cfg, dir) {
         const pending = await client.invoke(Object.assign({ _: 'sendMessage', input_message_content: contents[0] }, request));
         return [await waitForSent(pending.id)];
       }
-      if (apart && items.every(function (it) { return it.kind === 'file'; })) {
+      if (apart && items.every(function (it) { return it.kind === 'file' || it.kind === 'audio'; })) {
         const sent = [];
         for (let i = 0; i < contents.length; i++) {
           if (i) countSend();   // (each its own message)

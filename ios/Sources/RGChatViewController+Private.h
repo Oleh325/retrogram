@@ -459,10 +459,15 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (UIImage *)removeImage;
 + (UIImage *)moreDots;
 - (void)attachMoreTapped;
+- (NSArray *)attachMoreChoices;
 - (void)attachmentTapped:(UIButton *)b;
 - (void)setAsFiles:(BOOL)on;
 - (void)editAttachment:(NSMutableDictionary *)a;
 - (void)removeAttachment:(UIButton *)b;
+- (void)chooseMusic;
+- (void)addSong:(id)song;
+- (void)chooseFiles;
+- (void)addFiles:(NSArray *)paths moving:(BOOL)move;
 @end
 
 // info, senders and reactions from the bubbles (0.9.8) (RGChatViewController+Bubbles.m)

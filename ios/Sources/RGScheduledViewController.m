@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGFiles.h"
 #import "RGAppearance.h"
 #import "RGAlert.h"
 #import "RGScheduledViewController.h"
@@ -211,6 +212,7 @@ extern UIColor *RGChatBackground(void);
 
 - (void)messageCell:(RGMessageCell *)cell openLink:(NSString *)kind value:(NSString *)value {
     if (![kind isEqualToString:@"url"]) return;
+    if ([RGLinks isTelegramLink:value]) { [RGLinks open:value in:self.navigationController]; return; }
     NSString *u = [value rangeOfString:@"://"].location == NSNotFound ? [@"http://" stringByAppendingString:value] : value;
     NSURL *url = [NSURL URLWithString:u];
     NSString *scheme = url.scheme.lowercaseString;

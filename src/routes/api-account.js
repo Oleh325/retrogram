@@ -250,6 +250,35 @@ app.get('/api/v1/resolve/:username', async function (req, res) {
   res.json(row);
 });
 
+// 1.21.0: any Telegram link (t.me, telegram.me, tg://), read by TDLib:
+// a chat as a list row (+ msg), { invite }, { set } or { url }.
+app.get('/api/v1/link', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  res.set('Cache-Control', 'no-store');
+  const url = String(req.query.url || '').trim();
+  if (!url || url.length > 2048) return res.status(404).json({ error: 'missing', message: tr('This link doesn\'t work.') });
+  const target = await tg.linkTarget(url);
+  if (!target) return res.status(404).json({ error: 'missing', message: tr('This link doesn\'t work.') });
+  if (!target.chat) return res.json(target);
+  const row = apiChat(tg, target.chat);
+  if (target.msg) row.msg = target.msg;
+  res.json(row);
+});
+
+// Joining through an invite link GET /api/v1/link showed: the chat as a
+// list row, or { requested } (the group takes requests).
+app.post('/api/v1/link/join', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  try {
+    const chat = await tg.joinByInvite(String(req.body.link || ''));
+    res.json(chat ? apiChat(tg, chat) : { requested: true });
+  } catch (err) {
+    res.status(400).json({ error: 'telegram', message: describeError(err) });
+  }
+});
+
 // 1.13.0: a chat we know, as a list row (a reply's quote of a message
 // there opens it).
 app.get('/api/v1/chat-row/:id', async function (req, res) {
