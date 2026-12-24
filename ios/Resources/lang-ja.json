@@ -237,6 +237,7 @@
 "Couldn't reach the server. Try again.": "サーバーに接続できませんでした。もう一度お試しください。",
 "Couldn't react.": "反応できませんでした。",
 "Couldn't recognize the speech.": "音声を認識できませんでした。",
+"Couldn't save it.": "保存できませんでした。",
 "Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.": "保存できませんでした。Retrogramが写真にアクセスできない場合は、設定 > プライバシー > 写真 で許可してください。",
 "Couldn't save the photo: %@": "写真を保存できませんでした: %@",
 "Couldn't search.": "検索できませんでした。",

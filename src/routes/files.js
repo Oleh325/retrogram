@@ -67,7 +67,8 @@ async function mediaStateOf(req, tg, info) {
 
 // 1.21.1: a picture sent as a file (isImageFile), for the photo viewers:
 // downloaded through TDLib like /file, then served as a picture
-// (media.imagePicture). Kept a year only when ?u= is the file's.
+// (media.imagePicture; ?full=1, 1.21.2: at full size, for saving). Kept
+// a year only when ?u= is the file's.
 app.get('/media/:chat/:msg/image', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(409).end();
@@ -81,11 +82,38 @@ app.get('/media/:chat/:msg/image', async function (req, res) {
   if (!file || !file.local || !file.local.is_downloading_completed) return res.status(503).end();
   const input = path.resolve(file.local.path);
   if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
-  const pic = await media.imagePicture(req.rgSession.dir, file.remote.unique_id, input);
+  const pic = await media.imagePicture(req.rgSession.dir, file.remote.unique_id, input, req.query.full === '1');
   if (!pic) return res.status(415).end();
   res.set('Cache-Control', req.query.u && req.query.u === file.remote.unique_id ? 'private, max-age=31536000' : 'no-store');
   res.set('X-Content-Type-Options', 'nosniff');
   res.type(pic.type).sendFile(pic.path);
+});
+
+// 1.21.2: a song for saving on the phone: with its cover (Telegram keeps
+// it apart, as the song's thumbnail), title and artist inside
+// (media.songWithCover), else the file as it is. The song must be on the
+// server already (the app downloads it through /media first).
+app.get('/media/:chat/:msg/song', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const chatId = parseId(req.params.chat);
+  const msgId = parseId(req.params.msg);
+  if (chatId === null || !msgId || !tg.getChat(chatId)) return res.status(404).end();
+  const m = await tg.getMessage(chatId, msgId);
+  const info = m ? mediaFile(m.content) : null;
+  if (!info || info.kind !== 'audio') return res.status(404).end();
+  const file = await tg.getFile(info.file.id);
+  if (!file || !file.local || !file.local.is_downloading_completed) return res.status(503).end();
+  const input = path.resolve(file.local.path);
+  if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
+  let cover = info.cover ? await tg.downloadFile(info.cover.id) : null;
+  cover = cover && cover.local && cover.local.is_downloading_completed ? path.resolve(cover.local.path) : null;
+  if (cover && !cover.startsWith(req.rgSession.dir + path.sep)) cover = null;
+  const song = await media.songWithCover(req.rgSession.dir, file.remote.unique_id, input, cover, { title: info.song, artist: info.artist });
+  const h = song ? { type: song.type } : media.headersFor('audio', input, info.mime, info.name);
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.type(h.type).sendFile(song ? song.path : input);
 });
 
 app.get(['/media/:chat/:msg/state', '/api/v1/gif/:file/:uid/state'], async function (req, res) {

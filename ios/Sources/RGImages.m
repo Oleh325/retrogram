@@ -617,18 +617,54 @@ static UIImage *render(UIImage *image, CGSize size, BOOL circle, UIEdgeInsets co
     } done:done];
 }
 
+// (1.21.2) A full picture decoded at its own pixels (render() drew it at
+// the screen's scale: a 2560 px picture sent as a file took 80 MB and iOS
+// ended the app), at most kFullSide on its longer side: bigger ones are
+// shrunk by ImageIO while decoding, never decoded whole.
+static const CGFloat kFullSide = 2048;
+static UIImage *fullPicture(NSData *data) {
+    if (!data.length) return nil;
+    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!src) return nil;
+    NSDictionary *props = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
+    CGFloat w = [props[(__bridge id)kCGImagePropertyPixelWidth] floatValue], h = [props[(__bridge id)kCGImagePropertyPixelHeight] floatValue];
+    UIImage *out = nil;
+    if (MAX(w, h) > kFullSide) {
+        NSDictionary *opts = @{ (__bridge id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (__bridge id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+            (__bridge id)kCGImageSourceThumbnailMaxPixelSize: @(kFullSide) };
+        CGImageRef t = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+        if (t) { out = [UIImage imageWithCGImage:t]; CGImageRelease(t); }
+    }
+    CFRelease(src);
+    if (!out) out = [UIImage imageWithData:data];
+    if (!out || out.size.width < 1 || out.size.height < 1) return nil;
+    // (Decoded now, at scale 1: its own pixels.)
+    UIGraphicsBeginImageContextWithOptions(out.size, NO, 1);
+    [out drawInRect:CGRectMake(0, 0, out.size.width, out.size.height)];
+    UIImage *decoded = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return decoded;
+}
+
 + (void)full:(NSString *)url done:(RGImageDone)done {
     if (!url.length) { done(nil); return; }
     UIImage *have = [fulls objectForKey:url];
     if (have) { done(have); return; }
     [self data:url done:^(NSData *data) {
         // Decode now (UIImage decodes lazily, on the main thread, when drawn).
-        UIImage *image = [UIImage imageWithData:data];
-        image = image ? render(image, image.size, NO, UIEdgeInsetsZero) : nil;
+        UIImage *image = fullPicture(data);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (image) [fulls setObject:image forKey:url];
             done(image);
         });
+    }];
+}
+
++ (void)bytes:(NSString *)url done:(void (^)(NSData *data))done {
+    if (!url.length) { done(nil); return; }
+    [self data:url done:^(NSData *data) {
+        dispatch_async(dispatch_get_main_queue(), ^{ done(data); });
     }];
 }
 

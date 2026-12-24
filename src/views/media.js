@@ -70,13 +70,14 @@ function mediaFile(content) {
 }
 
 // 1.21.1: a picture sent as a file, shown in the photo viewer
-// (/media/<chat>/<msg>/image): JPEG, PNG, GIF or WebP, at most 10 MB.
+// (/media/<chat>/<msg>/image): JPEG, PNG, GIF, WebP or HEIC, at most 10 MB.
 const IMAGE_FILE_MAX = 10 * 1024 * 1024;
 function isImageFile(info) {
   if (!info || info.kind !== 'file') return false;
   const size = info.file.size || info.file.expected_size || 0;
   if (!size || size > IMAGE_FILE_MAX) return false;
-  return /^image\/(jpeg|png|gif|webp)$/i.test(String(info.mime || '')) || /\.(jpe?g|png|gif|webp)$/i.test(String(info.name || ''));
+  // (1.21.2: HEIC / HEIF too, iPhones' photos: made a JPEG by the server)
+  return /^image\/(jpeg|png|gif|webp|heic|heif)$/i.test(String(info.mime || '')) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(String(info.name || ''));
 }
 
 // Its picture's link, or ''.

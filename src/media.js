@@ -27,6 +27,7 @@ function ownError(message) {
 }
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { Worker } = require('node:worker_threads');
 const sharp = require('sharp');
 const lottie = require('./lottie');
 
@@ -97,12 +98,14 @@ function createMedia(cfg) {
   const failed = new Set(); // outputs whose conversion failed (reported once)
 
   // Runs a program; resolves with its stdout, rejects on failure.
-  function exec(program, args, timeoutMs) {
+  // formats: more demuxers for this run only (1.21.2: jpeg_pipe, one
+  // JPEG file: a song's cover).
+  function exec(program, args, timeoutMs, formats) {
     return new Promise(function (resolve, reject) {
       let out = '';
       let errTail = '';
       let child;
-      if (program === ffmpeg) args = ['-nostdin', '-format_whitelist', FORMAT_WHITELIST].concat(args);
+      if (program === ffmpeg) args = ['-nostdin', '-format_whitelist', FORMAT_WHITELIST + (formats ? ',' + formats : '')].concat(args);
       if (program === ffprobe) args = ['-format_whitelist', FORMAT_WHITELIST].concat(args);
       try {
         child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -320,7 +323,9 @@ function createMedia(cfg) {
   // bytes, not the name), else (WebP, bigger ones) an upright JPEG made by
   // sharp once (converted/<id>.image.jpg). { path, type }, or null.
   const IMAGE_SIDE = 2560;
-  async function imagePicture(sessionDir, uniqueId, input) {
+  // full (1.21.2, saving): JPEG / PNG at any size, and the others made a
+  // JPEG at full size (converted/<id>.image-full.jpg).
+  async function imagePicture(sessionDir, uniqueId, input, full) {
     const head = Buffer.alloc(12);
     let fd = null;
     try {
@@ -335,23 +340,98 @@ function createMedia(cfg) {
     const png = head.slice(0, 4).toString('hex') === '89504e47';
     const gif = head.slice(0, 4).toString('latin1') === 'GIF8';
     const webp = head.slice(0, 4).toString('latin1') === 'RIFF' && head.slice(8, 12).toString('latin1') === 'WEBP';
+    // (1.21.2: HEIC / HEIF, iPhones' photos: an ISO box file of those brands)
+    const heif = head.slice(4, 8).toString('latin1') === 'ftyp' && /^(heic|heix|heim|heis|hevc|hevx|mif1|msf1|avif)$/.test(head.slice(8, 12).toString('latin1'));
     if (gif) return { path: input, type: 'image/gif' };
-    if (!jpeg && !png && !webp) return null;
+    if (!jpeg && !png && !webp && !heif) return null;
     try {
+      if (heif) return await heifPicture(sessionDir, uniqueId, input, full);
       if (!webp) {
         const meta = await sharp(input).metadata();
-        if (meta.width <= IMAGE_SIDE && meta.height <= IMAGE_SIDE) return { path: input, type: jpeg ? 'image/jpeg' : 'image/png' };
+        if (full || (meta.width <= IMAGE_SIDE && meta.height <= IMAGE_SIDE)) return { path: input, type: jpeg ? 'image/jpeg' : 'image/png' };
       }
       const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
-      const out = path.join(sessionDir, 'converted', safe + '.image.jpg');
+      const out = path.join(sessionDir, 'converted', safe + (full ? '.image-full.jpg' : '.image.jpg'));
+      const side = full ? 16384 : IMAGE_SIDE;
       if (!fs.existsSync(out)) {
         fs.mkdirSync(path.dirname(out), { recursive: true });
         await sharp(input, { limitInputPixels: 100000000 }).rotate().flatten({ background: '#ffffff' })
-          .resize(IMAGE_SIDE, IMAGE_SIDE, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toFile(out + '.part');
+          .resize(side, side, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: full ? 92 : 88 }).toFile(out + '.part');
         fs.renameSync(out + '.part', out);
       }
       return { path: out, type: 'image/jpeg' };
     } catch (err) {
+      return null;
+    }
+  }
+
+  // An HEIC / HEIF picture as an upright JPEG (converted/<id>.image.jpg):
+  // decoded in a worker (src/heic-worker.js), one at a time.
+  let heifQueue = Promise.resolve();
+  async function heifPicture(sessionDir, uniqueId, input, full) {
+    const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+    const out = path.join(sessionDir, 'converted', safe + (full ? '.image-full.jpg' : '.image.jpg'));
+    const side = full ? 16384 : IMAGE_SIDE;
+    if (fs.existsSync(out)) return { path: out, type: 'image/jpeg' };
+    const turn = heifQueue.then(async function () {
+      if (fs.existsSync(out)) return;
+      const img = await new Promise(function (resolve, reject) {
+        const worker = new Worker(path.join(__dirname, 'heic-worker.js'), { workerData: fs.readFileSync(input), resourceLimits: { maxOldGenerationSizeMb: 512 } });
+        const timer = setTimeout(function () { worker.terminate(); reject(new Error('timeout')); }, 60000);
+        worker.once('message', function (msg) { clearTimeout(timer); worker.terminate(); if (msg.error) reject(new Error(msg.error)); else resolve(msg); });
+        worker.once('error', function (err) { clearTimeout(timer); reject(err); });
+      });
+      if (!(img.width > 0 && img.height > 0) || img.width * img.height > 100000000) throw new Error('bad size');
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      await sharp(Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength), { raw: { width: img.width, height: img.height, channels: 4 } })
+        .flatten({ background: '#ffffff' }).resize(side, side, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: full ? 92 : 88 }).toFile(out + '.part');
+      fs.renameSync(out + '.part', out);
+    });
+    heifQueue = turn.catch(function () {});
+    await turn;
+    return { path: out, type: 'image/jpeg' };
+  }
+
+  // 1.21.2: a song for saving on the phone, with Telegram's cover (its
+  // thumbnail: Telegram keeps it apart from the file) and the title and
+  // artist put inside: an MP3 (ID3v2.3 APIC) or M4A (covr), streams copied.
+  // { path, type } (converted/<id>.song.mp3|m4a), or null (another kind of
+  // file, no cover or no ffmpeg: the file as it is).
+  async function songWithCover(sessionDir, uniqueId, input, cover, tags) {
+    if (!cover || !(await hasFfmpeg())) return null;
+    const head = Buffer.alloc(12);
+    let fd = null;
+    try {
+      fd = fs.openSync(input, 'r');
+      fs.readSync(fd, head, 0, 12, 0);
+    } catch (err) {
+      return null;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
+    const mp3 = head.slice(0, 3).toString('latin1') === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0);
+    const m4a = head.slice(4, 8).toString('latin1') === 'ftyp';
+    if (!mp3 && !m4a) return null;
+    const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+    const out = path.join(sessionDir, 'converted', safe + '.song.' + (mp3 ? 'mp3' : 'm4a'));
+    const type = mp3 ? 'audio/mpeg' : 'audio/mp4';
+    if (fs.existsSync(out)) return { path: out, type: type };
+    const meta = [];
+    if (tags && tags.title) meta.push('-metadata', 'title=' + tagText(tags.title));
+    if (tags && tags.artist) meta.push('-metadata', 'artist=' + tagText(tags.artist));
+    const args = ['-y', '-i', input, '-f', 'jpeg_pipe', '-i', cover, '-map', '0:a', '-map', '1:v', '-c', 'copy'].concat(meta,
+      mp3 ? ['-id3v2_version', '3', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)', '-f', 'mp3']
+        : ['-disposition:v:0', 'attached_pic', '-f', 'ipod'],
+      [out + '.part']);
+    try {
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      await exec(ffmpeg, args, 120000, 'jpeg_pipe');
+      fs.renameSync(out + '.part', out);
+      return { path: out, type: type };
+    } catch (err) {
+      fs.rmSync(out + '.part', { force: true });
+      console.error('[media] cover not added:', err.message);
       return null;
     }
   }
@@ -1004,7 +1084,7 @@ function createMedia(cfg) {
     return ok ? out : null;
   }
 
-  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat, mapPicture, imagePicture };
+  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat, mapPicture, imagePicture, songWithCover };
 }
 
 module.exports = { createMedia };

@@ -72,7 +72,9 @@ static const CGFloat kGap = 20;   // between pages while swiping
     }
     NSString *src = RGStrOrNil(item[@"src"]);
     __weak RGZoomPage *weakSelf = self;
-    if (src.length && ![src isEqualToString:url] && [RGImages haveFile:src]) {
+    // (1.21.2: a picture file's preview is fetched too: often nothing
+    // else shows while the file comes)
+    if (src.length && ![src isEqualToString:url] && ([RGImages haveFile:src] || [item[@"thumbFirst"] boolValue])) {
         [RGImages full:src done:^(UIImage *image) {
             RGZoomPage *me = weakSelf;
             if (image && [me.rgURL isEqualToString:url] && !me.rgFull) [me setPicture:image];
@@ -117,8 +119,9 @@ static const CGFloat kGap = 20;   // between pages while swiping
 - (void)fit {
     UIImage *image = self.rgImage.image;
     self.zoomScale = 1;
-    if (!image) return;
+    if (!image || image.size.width < 1 || image.size.height < 1) return;
     CGSize box = self.bounds.size;
+    if (box.width < 1 || box.height < 1) return;
     CGFloat k = MIN(box.width / image.size.width, box.height / image.size.height);
     CGSize fitted = CGSizeMake(floorf(image.size.width * k), floorf(image.size.height * k));
     self.rgImage.frame = CGRectMake(0, 0, fitted.width, fitted.height);
@@ -134,10 +137,15 @@ static const CGFloat kGap = 20;   // between pages while swiping
     self.contentInset = UIEdgeInsetsMake(y, x, y, x);
 }
 
-- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.rgImage; }
+// (1.21.2) Nothing to zoom while no picture shows: zooming the empty,
+// zero-sized view made NaN sizes, and the app crashed.
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
+    return self.rgImage.image && self.rgImage.bounds.size.width >= 1 ? self.rgImage : nil;
+}
 - (void)scrollViewDidZoom:(UIScrollView *)scrollView { [self centerImage]; }
 
 - (void)doubleTap:(UITapGestureRecognizer *)tap {
+    if (!self.rgImage.image || self.rgImage.bounds.size.width < 1) return;
     if (self.zoomScale > 1.01) {
         [self setZoomScale:1 animated:YES];
         return;
@@ -210,7 +218,7 @@ static const CGFloat kGap = 20;   // between pages while swiping
 + (RGPhotoViewer *)imageFileViewer:(NSDictionary *)media {
     NSString *full = [media[@"image"] isKindOfClass:[NSString class]] ? media[@"image"] : nil;
     if (!full.length) return nil;
-    NSMutableDictionary *item = [@{ @"full": full } mutableCopy];
+    NSMutableDictionary *item = [@{ @"full": full, @"thumbFirst": @YES } mutableCopy];
     NSDictionary *pic = [media[@"pic"] isKindOfClass:[NSDictionary class]] ? media[@"pic"] : nil;
     if ([pic[@"src"] isKindOfClass:[NSString class]]) item[@"src"] = pic[@"src"];
     if ([pic[@"mini"] isKindOfClass:[NSString class]] && [pic[@"mini"] length]) item[@"mini"] = pic[@"mini"];

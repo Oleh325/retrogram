@@ -3,6 +3,34 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.21.2
+
+- Shared Media: Music and Voice rows are a round play button, on the
+  song's cover when it has one; video messages show their preview.
+- Files sent as a group can be selected one by one, like an album's
+  photos (hold or tap a file; each has its own check).
+- The quick reaction's double tap only counts when both taps land in
+  the same spot, and never from buttons: quick taps on different files
+  don't react any more.
+- HEIC pictures (iPhones' photos) sent as files open in the photo viewer.
+- Save Image saves the picture as it came instead of drawing it again
+  (that lost some quality); a picture sent as a file is saved as the
+  original file (HEIC and WebP as a full-size JPEG).
+- Select in a chat saves files, music and voice messages too (to the
+  save folder; pictures sent as files to the photos), like Shared Media.
+- Shared Media's lists show the chat's round checks while selecting.
+- Fixed: the app was closed by iOS (out of memory) when zooming a
+  picture sent as a file. Full pictures are now kept at their own size
+  (at most 2048 px), not doubled for the Retina screen.
+- A saved song has its cover, title and artist inside (Telegram keeps
+  the cover apart from the file, so saved songs had none).
+- Songs (MP3, M4A, AAC) picked with File, or opened in Retrogram from
+  another app, are sent as music with their cover and tags, not as
+  plain files.
+- Fixed: saving a file could fail with a note about photo access; a save
+  folder that refuses falls back to Retrogram's own, and a failure says
+  why.
+
 ## 1.21.1
 
 - Music shows its cover in the play button, cut round, with the download

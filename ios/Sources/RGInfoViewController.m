@@ -919,51 +919,74 @@ static const NSInteger kGridColumns = 4;
         cell.textLabel.text = name.length ? name : (RGStr(m[@"text"]).length ? m[@"text"] : RGL(@"File"));
     }
     cell.detailTextLabel.text = [self byLine:m];
-    // (1.21.1) Music: its cover, round; files: their preview, else the
-    // extension's page (like Telegram's lists).
-    BOOL music = [self.rgType isEqualToString:@"music"], files = [self.rgType isEqualToString:@"files"];
+    // (1.21.1) Files: their preview, else the extension's page. (1.21.2)
+    // Music and voice: a round play button, on the song's cover or the
+    // video message's preview when there is one (like Telegram's lists).
+    BOOL files = [self.rgType isEqualToString:@"files"];
+    BOOL round = [self.rgType isEqualToString:@"music"] || [self.rgType isEqualToString:@"voice"];
     cell.accessibilityValue = [m[@"id"] description];
-    cell.imageView.image = media && (music || files) ? [self pictureOf:media round:music cell:cell] : nil;
+    NSDictionary *pic = RGDict(media[@"pic"]);
+    if ([media[@"kind"] isEqual:@"note"]) {
+        NSDictionary *p = RGDict(m[@"photo"]);
+        pic = @{ @"src": RGStr(p[@"src"]), @"mini": RGStr(p[@"mini"]) };
+    }
+    cell.imageView.image = media && files ? [self pictureOf:media pic:pic round:NO cell:cell]
+        : media && round ? [self pictureOf:media pic:pic round:YES cell:cell] : nil;
     return cell;
 }
 
 // A row's picture: kept, else the blur (or the drawn stand-in) now and
-// the picture once it comes.
-- (UIImage *)pictureOf:(NSDictionary *)media round:(BOOL)round cell:(UITableViewCell *)cell {
-    NSDictionary *pic = RGDict(media[@"pic"]);
+// the picture once it comes. round: the play button on it.
+- (UIImage *)pictureOf:(NSDictionary *)media pic:(NSDictionary *)pic round:(BOOL)round cell:(UITableViewCell *)cell {
     NSString *src = RGStr(pic[@"src"]);
     CGSize size = CGSizeMake(40, 40);
     UIEdgeInsets corners = round ? UIEdgeInsetsMake(20, 20, 20, 20) : UIEdgeInsetsMake(6, 6, 6, 6);
-    UIImage *stand = round ? [RGSharedViewController roundNotes] : [RGFiles fileTile:RGStr(media[@"ext"]) side:40];
+    UIImage *stand = round ? [RGSharedViewController playOn:nil] : [RGFiles fileTile:RGStr(media[@"ext"]) side:40];
     if (!src.length) return stand;
     UIImage *have = round ? [RGImages cachedCircle:src side:40] : [RGImages cachedPhoto:src size:size corners:corners];
-    if (have) return have;
+    if (have) return round ? [RGSharedViewController playOn:have] : have;
     __weak UITableViewCell *weakCell = cell;
     NSString *mid = cell.accessibilityValue;
     RGImageDone done = ^(UIImage *image) {
         UITableViewCell *c = weakCell;
         if (!image || !c || ![c.accessibilityValue isEqualToString:mid]) return;
-        c.imageView.image = image;
+        c.imageView.image = round ? [RGSharedViewController playOn:image] : image;
     };
     if (round) [RGImages circle:src side:40 done:done];
     else [RGImages photo:src size:size corners:corners done:done];
     NSString *mini = RGStr(pic[@"mini"]);
-    return mini.length ? [RGImages mini:mini size:size corners:corners] : stand;
+    UIImage *blur = mini.length ? [RGImages mini:mini size:size corners:corners] : nil;
+    return blur ? (round ? [RGSharedViewController playOn:blur] : blur) : stand;
 }
 
-// A song without a cover: the two notes, round.
-+ (UIImage *)roundNotes {
-    static NSCache *cache;
-    if (!cache) cache = [[NSCache alloc] init];
+// (1.21.2) A round play button: on a picture (darkened under the
+// triangle), else in the app's blue.
++ (UIImage *)playOn:(UIImage *)picture {
+    static NSCache *plain;
+    if (!plain) plain = [[NSCache alloc] init];
     NSNumber *key = @(RGThemeIndex);   // (the app color's too)
-    UIImage *have = [cache objectForKey:key];
-    if (have) return have;
+    if (!picture && [plain objectForKey:key]) return [plain objectForKey:key];
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
-    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 40, 40)] addClip];
-    [[RGFiles musicTile:40] drawAtPoint:CGPointZero];
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect box = CGRectMake(0, 0, 40, 40);
+    [[UIBezierPath bezierPathWithOvalInRect:box] addClip];
+    if (picture) {
+        [picture drawInRect:box];
+        [[UIColor colorWithWhite:0 alpha:0.35f] setFill];
+    } else {
+        [RGColor(0x3a8bd6, 0x4a8fd0) setFill];
+    }
+    CGContextFillRect(c, box);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(15, 11)];
+    [p addLineToPoint:CGPointMake(30, 20)];
+    [p addLineToPoint:CGPointMake(15, 29)];
+    [p closePath];
+    [[UIColor whiteColor] setFill];
+    [p fill];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    [cache setObject:image forKey:key];
+    if (!picture) [plain setObject:image forKey:key];
     return image;
 }
 
@@ -1259,7 +1282,12 @@ static const NSInteger kGridColumns = 4;
     }
     NSIndexPath *p = [self.tableView indexPathForCell:cell];
     long long mid = p && p.row < (NSInteger)self.rgItems.count ? [self.rgItems[p.row][@"msg"][@"id"] longLongValue] : 0;
-    cell.accessoryType = self.rgSelecting && [self.rgSelected containsObject:@(mid)] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    // (1.21.2: the chat's round check, not iOS's checkmark)
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    if (!self.rgSelecting) { cell.accessoryView = nil; return; }
+    UIImageView *tick = [cell.accessoryView isKindOfClass:[UIImageView class]] ? (UIImageView *)cell.accessoryView : nil;
+    if (!tick) cell.accessoryView = tick = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 22, 22)];
+    tick.image = [RGMessageCell checkImage:[self.rgSelected containsObject:@(mid)] small:NO];
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {

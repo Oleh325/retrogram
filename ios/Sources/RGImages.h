@@ -49,6 +49,9 @@ extern NSString * const RGEmojiPackChanged;
 
 // The plain picture, decoded (for the viewer).
 + (void)full:(NSString *)url done:(RGImageDone)done;
+// 1.21.2: the file's bytes as they came (kept, else fetched), on the main
+// thread: saving a photo as it is.
++ (void)bytes:(NSString *)url done:(void (^)(NSData *data))done;
 
 // A picture that's already on the phone (1.1.18: a photo or video preview
 // just sent from here): url is served from this file, and kept on disk under

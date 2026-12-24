@@ -108,6 +108,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic, strong) NSArray *rgKeyButtons;     // what each button is
 @property (nonatomic, strong) id rgKeysUsed;             // a one-time keyboard pressed (its msg)
 @property (nonatomic, assign) NSTimeInterval rgDoubleTapAt;   // 1.10.5
+@property (nonatomic, weak) UITapGestureRecognizer *rgDoubleTap;   // 1.21.2
 @property (nonatomic, strong) NSDictionary *rgMenuWaiting;     // a tap's menu, waiting for a second tap   // 1.10.5: ids whose text shows
 @property (nonatomic, assign) long long rgCommentsPost;   // 1.14.1: whose comments were opened
 @property (nonatomic, strong) NSMutableDictionary *rgPendingReactions;   // 1.4.4   // the newest read here (1.4.4)
@@ -468,6 +469,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (void)addSong:(id)song;
 - (void)chooseFiles;
 - (void)addFiles:(NSArray *)paths moving:(BOOL)move;
+- (void)addSongFile:(NSString *)path moving:(BOOL)move;
 @end
 
 // info, senders and reactions from the bubbles (0.9.8) (RGChatViewController+Bubbles.m)

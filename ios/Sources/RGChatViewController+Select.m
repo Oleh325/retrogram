@@ -213,7 +213,8 @@
     for (NSDictionary *m in self.rgMessages) if ([m isKindOfClass:[NSDictionary class]] && m[@"id"]) byId[@([m[@"id"] longLongValue])] = m;
     NSMutableArray *items = [NSMutableArray array];
     for (NSNumber *n in [self.rgSelected.array sortedArrayUsingSelector:@selector(compare:)]) {
-        NSArray *one = byId[n] ? [RGSaver itemsOf:byId[n]] : nil;
+        // (1.21.2: files, music and voice too, like Shared Media's Select)
+        NSArray *one = byId[n] ? [RGSaver itemsWithFilesOf:byId[n]] : nil;
         if (!one.count) return nil;
         [items addObjectsFromArray:one];
     }

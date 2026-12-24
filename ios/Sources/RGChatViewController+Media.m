@@ -128,7 +128,11 @@
         return;
     }
     if ([title isEqualToString:RGL(@"Save Image")] && self.rgViewerImage) {
-        [RGSaver save:@[@{ @"image": self.rgViewerImage }]];   // (1.13.1: into the Telegram album too)
+        // (1.13.1: into the Telegram album too; 1.21.2: the file as it came,
+        // a picture sent as a file the original)
+        NSDictionary *it = self.rgViewerItem;
+        [RGSaver save:@[RGDict(it[@"imageFile"]) ? @{ @"imageFile": it[@"imageFile"] }
+            : RGStr(it[@"full"]).length ? @{ @"full": it[@"full"] } : @{ @"image": self.rgViewerImage }]];
     } else if ([title isEqualToString:RGL(@"Go to Message")]) {
         [self dismissViewControllerAnimated:YES completion:^{ [self jumpTo:mid animated:YES]; }];
     } else if ([title isEqualToString:RGL(@"Reply")]) {

@@ -3,6 +3,7 @@
 #import "RGJSON.h"
 #import "RGSaver.h"
 #import "RGImages.h"
+#import "RGAPI.h"
 #import "RGMedia.h"
 #import "RGAssetPicker.h"
 #import <AssetsLibrary/AssetsLibrary.h>
@@ -12,6 +13,8 @@
 @property (nonatomic, assign) NSInteger rgDone, rgFailed;
 @property (nonatomic, strong) id rgWait;
 @property (nonatomic, assign) NSInteger rgFiles, rgPhotos;
+@property (nonatomic, assign) NSInteger rgFileFailed;   // 1.21.2: failures that weren't the photos'
+@property (nonatomic, copy) NSString *rgReason;          // and why
 @property (nonatomic, copy) NSString *rgFileDir;   // where this batch's files went   // (1.16.1: what went where)
 @property (nonatomic, strong) ALAssetsGroup *rgAlbum;   // 1.13.1: "Telegram" in Photos (found per batch)
 @end
@@ -46,6 +49,8 @@ static NSString *const kAlbumName = @"Telegram";
     if (items.count) return items;
     NSDictionary *media = RGDict(m[@"media"]);
     NSString *kind = media[@"kind"];
+    // (1.21.2) A picture sent as a file: into the photos, as the original.
+    if ([kind isEqual:@"file"] && RGStr(media[@"image"]).length) return @[@{ @"imageFile": media }];
     if ([kind isEqual:@"voice"] || [kind isEqual:@"audio"] || [kind isEqual:@"file"]) {
         NSMutableDictionary *item = [@{ @"file": media } mutableCopy];
         if (m[@"date"]) item[@"date"] = m[@"date"];
@@ -100,7 +105,8 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
         return;
     }
     s.rgQueue = [items mutableCopy];
-    s.rgDone = s.rgFailed = s.rgFiles = s.rgPhotos = 0;
+    s.rgDone = s.rgFailed = s.rgFiles = s.rgPhotos = s.rgFileFailed = 0;
+    s.rgReason = nil;
     s.rgFileDir = nil;
     s.rgAlbum = nil;
     // (1.13.1) The album first: found, else made (it may have been
@@ -120,6 +126,8 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
         if (self.rgFiles && !self.rgPhotos) where = dir;
         else if (self.rgFiles) where = [NSString stringWithFormat:RGL(@"%@ and %@"), where, dir];
         NSString *text = !failed ? (n == 1 ? [NSString stringWithFormat:RGL(@"Saved to %@."), where] : [NSString stringWithFormat:RGL(@"All %ld saved to %@."), (long)n, where])
+            // (1.21.2: the photos' hint only when photos failed)
+            : !n && self.rgFileFailed == failed ? (self.rgReason.length ? self.rgReason : RGL(@"Couldn't save it."))
             : !n ? RGL(@"Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.")
             : [NSString stringWithFormat:RGL(@"%ld saved, %ld couldn't be."), (long)n, (long)failed];
         RGAlert(nil, text);
@@ -132,28 +140,57 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
         return;
     }
     if (item[@"full"]) {
-        [RGImages full:item[@"full"] done:^(UIImage *image) {
-            if (image) [self writeImage:image];
-            else { self.rgFailed++; [self saveNext]; }
-        }];
+        // (1.21.2: the bytes as they came: drawn again, a JPEG lost quality)
+        [RGImages bytes:item[@"full"] done:^(NSData *data) { [self writePicture:data]; }];
         return;
     }
     BOOL copy = item[@"file"] != nil;
-    NSDictionary *media = copy ? item[@"file"] : item[@"media"];
+    NSDictionary *media = copy ? item[@"file"] : item[@"imageFile"] ?: item[@"media"];
     RGMedia *rm = [RGMedia shared];
     NSString *file = [rm fileFor:media];
-    if (file) { if (copy) [self copyFile:file item:item]; else [self saveVideo:file]; return; }
-    [rm load:media byHand:NO];
+    if (file) { if (copy) [self copyOrSong:file item:item]; else if (item[@"imageFile"]) [self saveImageFile:file media:media]; else [self saveVideo:file]; return; }
+    // (1.21.2: by hand, so another screen showing doesn't drop it and a
+    // failure says why; notes are matched by key: the object is another
+    // string each time)
     __weak RGSaver *weakSelf = self;
-    self.rgWait = [[NSNotificationCenter defaultCenter] addObserverForName:RGMediaChanged object:[RGMedia keyOf:media] queue:nil usingBlock:^(NSNotification *note) {
+    NSString *key = [RGMedia keyOf:media];
+    self.rgWait = [[NSNotificationCenter defaultCenter] addObserverForName:RGMediaChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
         RGSaver *me = weakSelf;
+        if (![note.object isEqual:key]) return;
         NSString *have = [rm fileFor:media];
         if (!me || (!have && [rm isLoading:media])) return;
         [[NSNotificationCenter defaultCenter] removeObserver:me.rgWait];
         me.rgWait = nil;
-        if (have && copy) [me copyFile:have item:item];
+        if (have && copy) [me copyOrSong:have item:item];
+        else if (have && item[@"imageFile"]) [me saveImageFile:have media:media];
         else if (have) [me saveVideo:have];
-        else { me.rgFailed++; [me saveNext]; }
+        else { me.rgFailed++; if (copy) me.rgFileFailed++; [me saveNext]; }
+    }];
+    [rm load:media byHand:YES];
+}
+
+// (1.21.2) A song with a cover: the server's copy with the cover, title
+// and artist inside (Telegram keeps the cover apart, so the file alone
+// has none); the file as it is when that fails.
+- (void)copyOrSong:(NSString *)file item:(NSDictionary *)item {
+    NSDictionary *media = item[@"file"];
+    NSString *url = RGStr(media[@"url"]);
+    if (![media[@"kind"] isEqual:@"audio"] || !RGStr(media[@"cover"]).length || !url.length) { [self copyFile:file item:item]; return; }
+    NSURL *u = [NSURL URLWithString:[[[RGAPI shared] server] stringByAppendingFormat:@"%@/song", url]];
+    if (!u) { [self copyFile:file item:item]; return; }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:120];
+    __weak RGSaver *weakSelf = self;
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+        RGSaver *me = weakSelf;
+        if (!me) return;
+        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        NSString *type = http.MIMEType.lowercaseString;
+        NSString *ext = [type isEqualToString:@"audio/mpeg"] ? @"mp3" : [type isEqualToString:@"audio/mp4"] ? @"m4a" : nil;
+        if (error || http.statusCode != 200 || data.length < 1000 || !ext) { [me copyFile:file item:item]; return; }
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"song-%u.%@", arc4random(), ext]];
+        if (![data writeToFile:tmp atomically:YES]) { [me copyFile:file item:item]; return; }
+        [me copyFile:tmp item:item];
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
     }];
 }
 
@@ -190,8 +227,28 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
         if (name.pathExtension.length) alt = [alt stringByAppendingPathExtension:name.pathExtension];
         target = [dir stringByAppendingPathComponent:alt];
     }
-    if ([fm copyItemAtPath:file toPath:target error:NULL]) { self.rgDone++; self.rgFiles++; }
-    else self.rgFailed++;
+    NSError *error = nil;
+    BOOL ok = [fm copyItemAtPath:file toPath:target error:&error];
+    NSString *home = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    if (!ok && ![dir isEqualToString:home]) {
+        // (1.21.2) A folder that said it could be written to but refused
+        // (the sandbox): the app's own Documents instead.
+        [fm createDirectoryAtPath:home withIntermediateDirectories:YES attributes:nil error:NULL];
+        self.rgFileDir = home;
+        target = [home stringByAppendingPathComponent:name];
+        for (NSInteger n = 2; [fm fileExistsAtPath:target] && n < 1000; n++) {
+            NSString *alt = [NSString stringWithFormat:@"%@ (%ld)", [name stringByDeletingPathExtension], (long)n];
+            if (name.pathExtension.length) alt = [alt stringByAppendingPathExtension:name.pathExtension];
+            target = [home stringByAppendingPathComponent:alt];
+        }
+        ok = [fm copyItemAtPath:file toPath:target error:&error];
+    }
+    if (ok) { self.rgDone++; self.rgFiles++; }
+    else {
+        self.rgFailed++;
+        self.rgFileFailed++;
+        if (error.localizedDescription.length) self.rgReason = [NSString stringWithFormat:@"%@ (%@)", RGL(@"Couldn't save it."), error.localizedDescription];
+    }
     [self saveNext];
 }
 
@@ -229,6 +286,37 @@ static NSString *const kDefaultFolder = @"Documents";   // (1.16.1: the app's ow
             finish(group);
         }
     } failureBlock:^(NSError *error) { finish(nil); }];   // (no access: the alert at the end says so)
+}
+
+// (1.21.2) A picture's bytes as they are, when the Camera Roll takes
+// them (JPEG, PNG, GIF); else drawn again.
+static BOOL albumTakes(NSData *data) {
+    if (data.length < 8) return NO;
+    const unsigned char *b = data.bytes;
+    return (b[0] == 0xff && b[1] == 0xd8) || (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') || (b[0] == 'G' && b[1] == 'I' && b[2] == 'F');
+}
+
+- (void)writePicture:(NSData *)data {
+    if (albumTakes(data)) {
+        __weak RGSaver *weakSelf = self;
+        [[RGAssetPicker library] writeImageDataToSavedPhotosAlbum:data metadata:nil
+            completionBlock:^(NSURL *url, NSError *error) { [weakSelf saved:url error:error]; }];
+        return;
+    }
+    UIImage *image = data ? [UIImage imageWithData:data] : nil;
+    if (image) [self writeImage:image];
+    else { self.rgFailed++; [self saveNext]; }
+}
+
+// (1.21.2) A picture sent as a file: the file itself; one the Camera
+// Roll can't take (HEIC, WebP) as the server's full-size JPEG.
+- (void)saveImageFile:(NSString *)file media:(NSDictionary *)media {
+    NSData *data = [NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:NULL];
+    if (albumTakes(data)) { [self writePicture:data]; return; }
+    NSString *url = RGStr(media[@"image"]);
+    if (!url.length) { self.rgFailed++; [self saveNext]; return; }
+    url = [url stringByAppendingString:[url rangeOfString:@"?"].location == NSNotFound ? @"?full=1" : @"&full=1"];
+    [RGImages bytes:url done:^(NSData *jpeg) { [self writePicture:jpeg]; }];
 }
 
 - (void)writeImage:(UIImage *)image {

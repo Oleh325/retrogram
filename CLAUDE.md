@@ -1878,6 +1878,45 @@ their own session.
   `roundNotes`, `[RGFiles fileTile:]` without one; picture files open in
   the viewer), the website's Files list too (`.shared-icon.has-art`,
   info.js's `data-image`).
+- **1.21.2:** HEIC / HEIF pictures sent as files: `isImageFile` takes
+  them, `media.imagePicture` sniffs the ftyp brand and `heifPicture`
+  decodes in a worker (`src/heic-worker.js`, npm heic-decode = libheif as
+  WebAssembly, LGPL; ~2 s for 12 MP, one at a time, 60 s cap: never on
+  the main thread), then sharp. `/media/<chat>/<msg>/image?full=1`: the
+  full size (JPEG / PNG as they are, others a JPEG at quality 92).
+  App: `RGSaver` writes `full` items' bytes as they came (`[RGImages
+  bytes:]`, `writeImageDataToSavedPhotosAlbum`; drawing them again
+  re-encoded JPEGs) and `imageFile` items (the chat's viewer of a picture
+  file: its held item carries the media) from the original file
+  (`saveImageFile:media:`; HEIC / WebP through `?full=1`). The double tap
+  (`rgDoubleTap`) gets no touches on UIControls and needs both taps
+  within 12 pt (`_rgTapPoints`, `shouldReceiveTouch:`). Select picks a
+  group's files one by one: RGMessageCell `pickableParts` (album tiles,
+  or `mediaFrames` with `fileItems`, each's message from its `/media`
+  url) behind `tileMessageAt:` and the small checks. Shared Media:
+  `pictureOf:pic:round:cell:` + `playOn:` (a round play button on the
+  cover / a note's preview, else plain); its rows' ticks are the chat's
+  `checkImage:` as the `accessoryView`. The chat's Select saves through
+  `itemsWithFilesOf:` (files into the save folder), which gives a
+  picture file `{ imageFile }` (into the photos). `[RGImages full:]`
+  decodes at the picture's own pixels (`fullPicture`: ImageIO's
+  thumbnail for anything over 2048 px, then drawn at scale 1); with
+  `render()` at the screen's scale a 2560 px picture file took ~80 MB and
+  iOS killed the app (no crash report: a memory kill can't be caught).
+  RGZoomPage zooms nothing without a picture. RGSaver: media waits match
+  `RGMediaChanged` by key (the object is a new string each time) and
+  load `byHand`; a refused copy retries in Documents; file failures say
+  "Couldn't save it." (+ the reason), not the photos' hint. Saving a
+  song with a cover asks `GET /media/<chat>/<msg>/song` (files.js:
+  `media.songWithCover`, ffmpeg with streams copied, the cover read
+  with `jpeg_pipe` added to the whitelist for that run only (`exec`'s
+  `formats`): MP3 = ID3v2.3 APIC, M4A = `ipod` + `attached_pic`; in
+  `converted/<id>.song.*`; else the file as it is), `copyOrSong:item:`.
+  `addFiles:moving:` sends songs picked on their own (mp3 / m4a / aac,
+  nothing else attached) as music: `addSongFile:moving:` (tags, length
+  and artwork from AVURLAsset's `commonMetadata`; ID3 artwork is a
+  dictionary with `data` on iOS 6); the server reads them from the file
+  when missing (`processUpload`'s ffprobe, the picture stream).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

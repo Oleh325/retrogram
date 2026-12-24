@@ -1711,8 +1711,10 @@ static NSArray *idsOfMessage(NSDictionary *m) {
         if (animated) [UIView animateWithDuration:0.2 animations:^{ self.contentView.bounds = cb; }];
         else self.contentView.bounds = cb;
     }
-    // An album: each photo can be picked on its own too.
-    NSArray *tiles = can && ids.count > 1 && [row[@"tiles"] isKindOfClass:[NSArray class]] ? row[@"tiles"] : @[];
+    // An album: each photo can be picked on its own too (1.21.2: and each
+    // file of a group, its check at the row's right).
+    NSArray *tiles = can && ids.count > 1 ? pickableParts(row) : @[];
+    BOOL fileRows = tiles.count && ![row[@"tiles"] isKindOfClass:[NSArray class]];
     if (!self.rgTileChecks) self.rgTileChecks = [NSMutableArray array];
     while (self.rgTileChecks.count < tiles.count) {
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 20, 20)];
@@ -1722,25 +1724,45 @@ static NSArray *idsOfMessage(NSDictionary *m) {
     for (NSUInteger i = 0; i < self.rgTileChecks.count; i++) {
         UIImageView *v = self.rgTileChecks[i];
         NSDictionary *t = i < tiles.count ? tiles[i] : nil;
-        id msg = [t[@"photo"] isKindOfClass:[NSDictionary class]] ? t[@"photo"][@"msg"] : nil;
+        id msg = t[@"msg"];
         v.hidden = !msg;
         if (!msg) continue;
         CGRect f = [t[@"frame"] CGRectValue];
-        v.frame = CGRectMake(CGRectGetMaxX(f) - 24, f.origin.y + 4, 20, 20);
+        v.frame = fileRows ? CGRectMake(f.origin.x + 26, f.origin.y - 3, 20, 20)   // (on the preview's top-right corner)
+            : CGRectMake(CGRectGetMaxX(f) - 24, f.origin.y + 4, 20, 20);
         v.image = [RGMessageCell checkImage:[selected containsObject:@([msg longLongValue])] small:YES];
         [self.contentView bringSubviewToFront:v];
     }
 }
 
-// Which album photo (its message id) is at this point of the cell, or 0.
-- (long long)tileMessageAt:(CGPoint)point {
-    NSDictionary *row = self.rgRowShown;
-    if (![row[@"tiles"] isKindOfClass:[NSArray class]] || [row[@"tiles"] count] < 2) return 0;
-    CGPoint p = [self.contentView convertPoint:point fromView:self];
-    for (NSDictionary *t in row[@"tiles"]) {
-        if (!CGRectContainsPoint([t[@"frame"] CGRectValue], p)) continue;
-        return [t[@"photo"] isKindOfClass:[NSDictionary class]] ? [t[@"photo"][@"msg"] longLongValue] : 0;
+// The parts of a row that can be picked on their own: an album's photos,
+// and (1.21.2) a group's files: [{ frame, msg }].
+static NSArray *pickableParts(NSDictionary *row) {
+    NSMutableArray *parts = [NSMutableArray array];
+    if ([row[@"tiles"] isKindOfClass:[NSArray class]] && [row[@"tiles"] count] > 1) {
+        for (NSDictionary *t in row[@"tiles"]) {
+            id msg = [t[@"photo"] isKindOfClass:[NSDictionary class]] ? t[@"photo"][@"msg"] : nil;
+            if (msg) [parts addObject:@{ @"frame": t[@"frame"], @"msg": @([msg longLongValue]) }];
+        }
+        return parts;
     }
+    NSArray *frames = RGArrOrNil(row[@"mediaFrames"]);
+    NSArray *files = RGArrOrNil(RGDict(row[@"msg"])[@"fileItems"]);
+    if (frames.count < 2 || frames.count != files.count) return parts;
+    for (NSUInteger k = 0; k < files.count; k++) {
+        // (/media/<chat>/<msg>: the file's own message)
+        long long msg = [[RGStr(RGDict(files[k])[@"url"]) lastPathComponent] longLongValue];
+        if (msg) [parts addObject:@{ @"frame": frames[k], @"msg": @(msg) }];
+    }
+    return parts;
+}
+
+// Which album photo or grouped file (its message id) is at this point of
+// the cell, or 0.
+- (long long)tileMessageAt:(CGPoint)point {
+    CGPoint p = [self.contentView convertPoint:point fromView:self];
+    for (NSDictionary *t in pickableParts(self.rgRowShown))
+        if (CGRectContainsPoint([t[@"frame"] CGRectValue], p)) return [t[@"msg"] longLongValue];
     return 0;
 }
 

@@ -1,5 +1,6 @@
 #import "RGFiles.h"
 #import <MediaPlayer/MediaPlayer.h>
+#import <AVFoundation/AVFoundation.h>
 #import "RGChatViewController+Private.h"
 #import "RGJSON.h"
 
@@ -179,8 +180,7 @@ static NSString *base64Of(NSData *data) {
 // Files from the app's folder (and the phone's, where allowed).
 - (void)chooseFiles {
     if (![self canAttach]) return;
-    for (NSDictionary *a in self.rgAttachments)
-        if ([a[@"kind"] isEqual:@"audio"]) { [self tell:RGL(@"Send music separately from other files.")]; return; }
+    // (1.21.2: songs may be added to songs; addFiles: refuses a mix)
     [self.rgInput resignFirstResponder];
     [self closeStickers:NO];
     __weak RGChatViewController *weakSelf = self;
@@ -194,6 +194,16 @@ static NSString *base64Of(NSData *data) {
 // outbox's folder and sent as a file under its own name; photos and
 // videos already attached become files too (an album is all files or none).
 - (void)addFiles:(NSArray *)paths moving:(BOOL)move {
+    // (1.21.2) Songs (MP3 / M4A / AAC) picked on their own go as music,
+    // with their tags and cover, like the Music picker's: as files,
+    // Telegram showed them as plain file rows.
+    BOOL songs = paths.count > 0, others = NO;
+    for (NSString *p in paths) if (![@[@"mp3", @"m4a", @"aac"] containsObject:p.pathExtension.lowercaseString]) songs = NO;
+    for (NSDictionary *a in self.rgAttachments) if (![a[@"kind"] isEqual:@"audio"]) others = YES;
+    if (songs && !others && [self may:@"music"]) {
+        for (NSString *p in paths) [self addSongFile:p moving:move];
+        return;
+    }
     BOOL music = NO;
     for (NSDictionary *a in self.rgAttachments) if ([a[@"kind"] isEqual:@"audio"]) music = YES;
     if (music) { [self tell:RGL(@"Send music separately from other files.")]; return; }
@@ -231,6 +241,61 @@ static NSString *base64Of(NSData *data) {
         });
     }
     [self showAttachments];
+}
+
+// (1.21.2) A song file (from the browser, or another app): its title,
+// artist, length and cover read by AVFoundation; the server reads them
+// again from the file when they're missing.
+- (void)addSongFile:(NSString *)path moving:(BOOL)move {
+    if (self.rgAttachments.count >= kMaxAttachments) return;
+    NSString *name = path.lastPathComponent;
+    NSMutableDictionary *a = [@{ @"kind": @"audio", @"state": @"preparing", @"title": @"", @"artist": @"", @"duration": @0,
+        @"fileName": name, @"thumb": [RGFiles musicTile:112] } mutableCopy];
+    [self.rgAttachments addObject:a];
+    [self showAttachments];
+    dispatch_async([RGChatViewController prepQueue], ^{
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        NSString *file = [[RGOutbox folder] stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%.0f-%u.%@", [NSDate timeIntervalSinceReferenceDate] * 1000, arc4random(), name.pathExtension.lowercaseString]];
+        BOOL ok = move ? [fm moveItemAtPath:path toPath:file error:NULL] : NO;
+        if (!ok) ok = [fm linkItemAtPath:path toPath:file error:NULL] || [fm copyItemAtPath:path toPath:file error:NULL];
+        NSString *title = @"", *artist = @"";
+        UIImage *art = nil;
+        double duration = 0;
+        if (ok) {
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];
+            duration = CMTimeGetSeconds(asset.duration);
+            for (AVMetadataItem *item in asset.commonMetadata) {
+                if ([item.commonKey isEqualToString:AVMetadataCommonKeyTitle] && [item.stringValue length]) title = item.stringValue;
+                else if ([item.commonKey isEqualToString:AVMetadataCommonKeyArtist] && [item.stringValue length]) artist = item.stringValue;
+                else if ([item.commonKey isEqualToString:AVMetadataCommonKeyArtwork]) {
+                    // (iOS 6: NSData, or for ID3 a dictionary with its "data")
+                    id v = item.value;
+                    NSData *d = [v isKindOfClass:[NSData class]] ? v : [v isKindOfClass:[NSDictionary class]] ? v[@"data"] : nil;
+                    if ([d isKindOfClass:[NSData class]]) art = [UIImage imageWithData:d];
+                }
+            }
+        }
+        UIImage *thumb = art ? [RGChatViewController square:art side:112] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([self.rgAttachments indexOfObjectIdenticalTo:a] == NSNotFound) { if (ok) [fm removeItemAtPath:file error:NULL]; return; }
+            if (!ok) {
+                a[@"state"] = @"error";
+                a[@"hard"] = @YES;
+                a[@"error"] = RGL(@"This file couldn't be read.");
+                [self showAttachments];
+                return;
+            }
+            a[@"title"] = title;
+            a[@"artist"] = artist;
+            if (duration > 0 && !isnan(duration)) a[@"duration"] = @((long)duration);
+            if (thumb) a[@"thumb"] = thumb;
+            a[@"file"] = file;
+            a[@"state"] = @"uploading";
+            [self showAttachments];
+            [[RGOutbox shared] upload:a chat:self.rgChatId];
+        });
+    });
 }
 
 // The library item's own bytes, copied into the outbox's folder (a piece

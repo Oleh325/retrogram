@@ -138,7 +138,9 @@ BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
 }
 @end
 
-@implementation RGChatViewController
+@implementation RGChatViewController {
+    CGPoint _rgTapPoints[2];   // (1.21.2: the double tap's last two taps)
+}
 
 // Chats seen before (0.5.5): their last answer (newest messages) is kept on
 // disk (RGCache), so a chat opens on it at once, also offline, and then
@@ -338,6 +340,8 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     twice.numberOfTapsRequired = 2;
     twice.cancelsTouchesInView = NO;
     twice.delaysTouchesEnded = NO;   // (else every tap in the list ended late)
+    twice.delegate = self;   // (1.21.2: not on buttons, taps close together)
+    self.rgDoubleTap = twice;
     [t addGestureRecognizer:twice];
     // Holding a message starts selecting with it (1.6.0, like Telegram).
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(messageHeld:)];
@@ -2439,6 +2443,10 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)doubleTapped:(UITapGestureRecognizer *)g {
     NSString *emoji = [RGTheme quickReaction];
     if (!emoji.length || self.rgSelecting || self.rgPeek) return;
+    // (1.21.2) Both taps in one place: UIKit takes two taps up to ~45 pt
+    // apart (quick taps on two files' buttons reacted).
+    CGPoint a = _rgTapPoints[0], b = _rgTapPoints[1];
+    if (hypotf(a.x - b.x, a.y - b.y) > 12) return;
     NSIndexPath *path = [self.rgTable indexPathForRowAtPoint:[g locationInView:self.rgTable]];
     if (!path || path.row >= (NSInteger)self.rgRows.count) return;
     NSDictionary *m = self.rgRows[path.row][@"msg"];
@@ -2479,7 +2487,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     if (pictures) {
         long long mid = [[RGStr(media[@"url"]) lastPathComponent] longLongValue];
         __weak RGChatViewController *weakSelf = self;
-        if (mid) pictures.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *held) { [weakSelf viewer:v held:@{ @"id": @(mid) } image:held]; };
+        if (mid) pictures.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *held) { [weakSelf viewer:v held:@{ @"id": @(mid), @"imageFile": media } image:held]; };
         self.rgViewer = pictures;
         [self presentViewController:pictures animated:YES completion:nil];
         return;
@@ -2616,6 +2624,16 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     NSDictionary *q = [cell replyQuote];
     self.rgJumpQuote = q ? @{ @"id": @(messageId), @"text": q[@"text"], @"pos": q[@"pos"] } : nil;
     [self jumpTo:messageId];
+}
+
+// (1.21.2) The double tap: never from a button (download, play, a link's
+// control), and where each tap landed, for doubleTapped:.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if (g != self.rgDoubleTap) return YES;
+    for (UIView *v = touch.view; v && v != self.rgTable; v = v.superview) if ([v isKindOfClass:[UIControl class]]) return NO;
+    _rgTapPoints[0] = _rgTapPoints[1];
+    _rgTapPoints[1] = [touch locationInView:self.rgTable];
+    return YES;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {

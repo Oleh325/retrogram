@@ -256,6 +256,7 @@
 "Couldn't reach the server. Try again.": "Server nicht erreichbar. Versuche es erneut.",
 "Couldn't react.": "Reaktion fehlgeschlagen.",
 "Couldn't recognize the speech.": "Die Sprache konnte nicht erkannt werden.",
+"Couldn't save it.": "Speichern fehlgeschlagen.",
 "Couldn't save it. If Retrogram has no access to your photos, allow it in Settings > Privacy > Photos.": "Konnte nicht gespeichert werden. Wenn Retrogram keinen Zugriff auf deine Fotos hat, erlaube ihn unter Einstellungen > Datenschutz > Fotos.",
 "Couldn't save the photo: %@": "Das Bild konnte nicht gespeichert werden: %@",
 "Couldn't search.": "Suche fehlgeschlagen.",
