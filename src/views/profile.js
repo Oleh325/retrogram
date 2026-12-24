@@ -13,7 +13,7 @@
 
 const { html, csrfField, layout } = require('./html');
 const { avatar, savedMessagesAvatar, chatPhoto, fileUrl } = require('./avatar');
-const { mediaFile, duration, fileSize } = require('./media');
+const { mediaFile, duration, fileSize, imageFileUrl } = require('./media');
 const { dayLabel, timeOfDay } = require('./time');
 const icons = require('./icons');
 
@@ -216,8 +216,13 @@ function mediaItems(chat, type, messages, peers) {
       const info = mediaFile(m.content);
       if (!info) return '';
       const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(info.name || '') || [])[1] || 'file';
-      return html`<a href="/media/${chat.id}/${m.id}?page=1" target="_blank" class="item shared-row">
-  <span class="shared-icon file-ext">${ext.toUpperCase().slice(0, 4)}</span>
+      // (1.21.1: the file's preview when Telegram made one; a picture
+      // opens in the viewer, info.js)
+      const thumb = fileUrl(info.thumb);
+      const art = thumb ? 'background-image:url(' + thumb + ')' + (info.mini ? ',url(data:image/jpeg;base64,' + info.mini.data + ')' : '') : '';
+      const image = imageFileUrl(m, info);
+      return html`<a href="${image || '/media/' + chat.id + '/' + m.id + '?page=1'}" target="_blank" class="item shared-row"${image ? html` data-image="${image}"` : ''}>
+  <span class="shared-icon file-ext${thumb ? ' has-art' : ''}"${art ? html` style="${art}"` : ''}>${thumb ? '' : ext.toUpperCase().slice(0, 4)}</span>
   <span class="shared-title">${info.name}</span>
   <span class="shared-sub">${[from(m), fileSize(info.file.size || info.file.expected_size), dayLabel(m.date)].filter(Boolean).join(' · ')}</span>
 </a>`;

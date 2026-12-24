@@ -4838,3 +4838,47 @@ a.from {
 .spoiler .play-btn {
   visibility: hidden;
 }
+
+/* 1.21.1: a song's cover in its play button (cut round) and a file's
+   thumbnail instead of its colored square, darkened under the icons. */
+.player-btn.has-art,
+.doc-icon.has-art {
+  background-color: #7b8a99;
+  background-size: cover;
+  background-position: center;
+}
+
+.player-btn.has-art:before,
+.media-item:not([data-ready]) .doc-icon.has-art:before,
+.media-item.preparing .doc-icon.has-art:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.has-art .icon-download,
+.has-art .pct {
+  position: relative;
+}
+
+.doc-icon.has-art .doc-ext {
+  display: none;
+}
+
+/* (A picture sent as a file opens in the viewer at once: no arrow.) */
+.doc[data-image] .doc-icon.has-art:before,
+.doc[data-image] .has-art .icon-download {
+  display: none;
+}
+
+/* 1.21.1: a file's preview in the info's Files list */
+.shared-icon.has-art {
+  background-color: #7b8a99;
+  background-size: cover;
+  background-position: center;
+}

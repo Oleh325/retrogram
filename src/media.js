@@ -315,6 +315,47 @@ function createMedia(cfg) {
     return { converting: true };
   }
 
+  // 1.21.1: a picture sent as a file, for the photo viewers: a JPEG or
+  // PNG of at most IMAGE_SIDE and any GIF as it is (sniffed from the first
+  // bytes, not the name), else (WebP, bigger ones) an upright JPEG made by
+  // sharp once (converted/<id>.image.jpg). { path, type }, or null.
+  const IMAGE_SIDE = 2560;
+  async function imagePicture(sessionDir, uniqueId, input) {
+    const head = Buffer.alloc(12);
+    let fd = null;
+    try {
+      fd = fs.openSync(input, 'r');
+      fs.readSync(fd, head, 0, 12, 0);
+    } catch (err) {
+      return null;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
+    const jpeg = head[0] === 0xff && head[1] === 0xd8;
+    const png = head.slice(0, 4).toString('hex') === '89504e47';
+    const gif = head.slice(0, 4).toString('latin1') === 'GIF8';
+    const webp = head.slice(0, 4).toString('latin1') === 'RIFF' && head.slice(8, 12).toString('latin1') === 'WEBP';
+    if (gif) return { path: input, type: 'image/gif' };
+    if (!jpeg && !png && !webp) return null;
+    try {
+      if (!webp) {
+        const meta = await sharp(input).metadata();
+        if (meta.width <= IMAGE_SIDE && meta.height <= IMAGE_SIDE) return { path: input, type: jpeg ? 'image/jpeg' : 'image/png' };
+      }
+      const safe = String(uniqueId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+      const out = path.join(sessionDir, 'converted', safe + '.image.jpg');
+      if (!fs.existsSync(out)) {
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        await sharp(input, { limitInputPixels: 100000000 }).rotate().flatten({ background: '#ffffff' })
+          .resize(IMAGE_SIDE, IMAGE_SIDE, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toFile(out + '.part');
+        fs.renameSync(out + '.part', out);
+      }
+      return { path: out, type: 'image/jpeg' };
+    } catch (err) {
+      return null;
+    }
+  }
+
   // Waits (up to ms) for a conversion started by prepare() to finish.
   async function waitFor(sessionDir, uniqueId, kind, ms) {
     const output = outputPath(sessionDir, uniqueId, kind);
@@ -963,7 +1004,7 @@ function createMedia(cfg) {
     return ok ? out : null;
   }
 
-  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat, mapPicture };
+  return { KINDS, hasFfmpeg, prepare, waitFor, headersFor, cleanup, processUpload, upload, cleanOutbox, stickerImage, stickerFormat, mapPicture, imagePicture };
 }
 
 module.exports = { createMedia };

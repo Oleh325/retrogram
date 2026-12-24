@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.21.1
+
+- Music shows its cover in the play button, cut round, with the download
+  arrow or the play button over it.
+- Files show their preview (the small picture Telegram makes for
+  images, videos and PDFs) instead of the colored square.
+- A picture sent as a file (JPEG, PNG, GIF or WebP, up to 10 MB) opens
+  in the photo viewer (zoom, Save Image on hold) instead of the
+  document viewer. Big ones and WebP are made a JPEG by the server.
+- Shared Media's Music and Files lists (a chat's info) show the covers and
+  previews too, and pictures there open in the photo viewer.
+
 ## 1.21.0
 
 - The paperclip's **Music**: songs from the phone's music library (up

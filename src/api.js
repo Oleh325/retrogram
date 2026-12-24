@@ -10,7 +10,7 @@ const { mediaInfo } = require('./views/chat');
 const { pollData } = require('./views/poll');
 const apiFileUrl = require('./views/avatar').fileUrl;
 const { linkPreviewData } = require('./views/linkpreview');
-const { mediaFile } = require('./views/media');
+const { mediaFile, imageFileUrl } = require('./views/media');
 const { emojiUrl, emojiRanges } = require('./emoji');
 const { previewText, mediaPreview, contentText, serviceText, serviceOpts } = require('./views/content');
 // ---- app 0.5.5: search, links, join, mute ----
@@ -583,6 +583,17 @@ function canFlags(tg, chat, m, isChannel) {
     (p.can_get_viewers ? 'v' : '') + (p.can_be_edited && c._ === 'messagePoll' && c.poll && !c.poll.is_closed ? 's' : '');
 }
 
+// 1.21.1: a music or file row's picture (the cover, the file's
+// thumbnail): { src, mini, cached }, or undefined.
+function rowPicture(played) {
+  if (played.kind !== 'audio' && played.kind !== 'file') return undefined;
+  const file = played.kind === 'audio' ? played.cover : played.thumb;
+  const src = file ? apiFileUrl(file) : '';
+  if (!src) return undefined;
+  return { src: src, mini: played.mini && played.mini.data ? played.mini.data : '',
+    cached: !!(file.local && file.local.is_downloading_completed) };
+}
+
 function apiMessage(tg, chat, m, replies) {
   const isChannel = chat.type && chat.type._ === 'chatTypeSupergroup' && chat.type.is_channel;
   // (1.17.0) A reply in the Replies chat: the comment it copies, whose
@@ -650,6 +661,11 @@ function apiMessage(tg, chat, m, replies) {
     song: played.kind === 'audio' ? played.song : undefined,
     artist: played.kind === 'audio' ? played.artist : undefined,
     cover: played.kind === 'audio' && played.cover ? apiFileUrl(played.cover) || undefined : undefined,
+    // 1.21.1: the row's picture: a song's cover (in the play button), a
+    // file's thumbnail (instead of its extension's square): { src, mini }
+    pic: rowPicture(played),
+    // a picture sent as a file: opened in the photo viewer
+    image: played.kind === 'file' ? imageFileUrl(m, played) || undefined : undefined,
     ext: ((/\.([A-Za-z0-9]{1,5})$/.exec(fileName) || [])[1] || '').toLowerCase(),
     // app 0.8.2: a voice message's waveform, 0-31 each (Telegram packs
     // them as 5-bit values)

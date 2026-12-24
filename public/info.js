@@ -184,6 +184,19 @@
     v.play();
   }
 
+  // 1.21.1: a picture sent as a file opens in the viewer.
+  list.addEventListener('click', function (e) {
+    var el = e.target;
+    while (el && el !== list && !(el.getAttribute && el.getAttribute('data-image'))) {
+      el = el.parentNode;
+    }
+    if (!el || el === list) {
+      return;
+    }
+    e.preventDefault();
+    Retro.viewer({ src: el.getAttribute('data-image') });
+  }, false);
+
   list.addEventListener('click', function (e) {
     var el = e.target;
     while (el && el !== list && !(el.className && el.className.indexOf('shared-photo') !== -1)) {

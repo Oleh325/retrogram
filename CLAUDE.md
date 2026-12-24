@@ -1857,6 +1857,27 @@ their own session.
   the chats show. iOS 6 can't send other apps' http(s) t.me links here
   (Universal Links are iOS 9), nor put the app in Photos' share sheet
   (share extensions are iOS 8).
+- **1.21.1 (previews on files):** `mediaFile` gives music `mini`
+  (`album_cover_minithumbnail`) and documents `thumb` (a JPEG
+  `document.thumbnail`) / `mini`; apiMessage media's `pic` ({ src, mini,
+  cached }: `rowPicture`, the cover or the thumbnail) and `image` for a
+  picture sent as a file (`isImageFile`: JPEG / PNG / GIF / WebP by type
+  or name, at most 10 MB; `imageFileUrl` = `/media/<chat>/<msg>/image?u=`,
+  files.js: `tg.downloadFile`, then `media.imagePicture`: sniffed, GIFs and
+  JPEG / PNG up to 2560 px as they are, else an upright JPEG in
+  `converted/<id>.image.jpg`; a year's cache with a matching `u`). App:
+  RGMediaRow `rgPicture` under the icon (`showPicture`: a circle for
+  songs, 7 pt corners for files, the mini first), the icons drawn on a
+  dark veil (`iconImage:` key `veil`), a file that's here shows only its
+  picture; a picture file's tap calls `onOpen` with no file at once, and
+  `[RGPhotoViewer imageFileViewer:]` shows it (the chat's hold menu
+  through `viewer:held:` with the message's id). Website: `.has-art` on
+  `.player-btn` / `.doc-icon` (inline background, `:before` veil),
+  `data-image` -> `Retro.viewer`. Shared Media's Music and Files rows
+  have the same pictures (RGSharedViewController `pictureOf:round:cell:`,
+  `roundNotes`, `[RGFiles fileTile:]` without one; picture files open in
+  the viewer), the website's Files list too (`.shared-icon.has-art`,
+  info.js's `data-image`).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

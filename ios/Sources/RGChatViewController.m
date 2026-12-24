@@ -2473,6 +2473,18 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 - (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file {
     [self.rgInput resignFirstResponder];
     NSString *kind = media[@"kind"];
+    // (1.21.1) A picture sent as a file: the photo viewer (its hold: Save
+    // Image / Go to Message... of that message).
+    RGPhotoViewer *pictures = [kind isEqual:@"file"] ? [RGPhotoViewer imageFileViewer:media] : nil;
+    if (pictures) {
+        long long mid = [[RGStr(media[@"url"]) lastPathComponent] longLongValue];
+        __weak RGChatViewController *weakSelf = self;
+        if (mid) pictures.onHold = ^(RGPhotoViewer *v, NSDictionary *item, UIImage *held) { [weakSelf viewer:v held:@{ @"id": @(mid) } image:held]; };
+        self.rgViewer = pictures;
+        [self presentViewController:pictures animated:YES completion:nil];
+        return;
+    }
+    if (!file) return;
     if ([kind isEqual:@"file"]) { [self openDocument:file menu:NO]; return; }
     if ([kind isEqual:@"gif"]) {   // (bigger, still looping: like the website's viewer)
         [self presentViewController:[[RGGifViewer alloc] initWithFile:file] animated:YES completion:nil];

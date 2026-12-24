@@ -1422,6 +1422,8 @@ static NSString *durationText(long seconds) {
 
 - (void)messageCell:(RGMessageCell *)cell play:(NSDictionary *)media file:(NSString *)file {
     NSString *kind = media[@"kind"];
+    RGPhotoViewer *pictures = [kind isEqual:@"file"] ? [RGPhotoViewer imageFileViewer:media] : nil;   // (1.21.1)
+    if (pictures) { [self presentViewController:pictures animated:YES completion:nil]; return; }
     if (!file || !([kind isEqual:@"video"] || [kind isEqual:@"note"] || [kind isEqual:@"gif"])) return;
     if (![kind isEqual:@"gif"]) [[RGMedia shared] activate];
     [self presentMoviePlayerViewControllerAnimated:[[MPMoviePlayerViewController alloc] initWithContentURL:[NSURL fileURLWithPath:file]]];

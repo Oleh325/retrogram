@@ -54,15 +54,34 @@ function mediaFile(content) {
       const title = [au.performer, au.title].filter(Boolean).join(' – ') || au.file_name || tr('Audio');
       // (1.16.0: song, artist and the cover picture, for the lock screen.)
       return { kind: 'audio', file: au.audio, mime: au.mime_type, name: au.file_name, duration: au.duration, title: title,
-        song: au.title || '', artist: au.performer || '', cover: jpeg(au.album_cover_thumbnail) };
+        song: au.title || '', artist: au.performer || '', cover: jpeg(au.album_cover_thumbnail),
+        // (1.21.1: the cover in the play button, its blur first)
+        mini: au.album_cover_minithumbnail };
     }
     case 'messageDocument': {
       const d = content.document;
-      return d && d.document ? { kind: 'file', file: d.document, mime: d.mime_type, name: d.file_name || tr('File') } : null;
+      // (1.21.1: Telegram's thumbnail of the file, for its row)
+      return d && d.document ? { kind: 'file', file: d.document, mime: d.mime_type, name: d.file_name || tr('File'),
+        thumb: jpeg(d.thumbnail), mini: d.minithumbnail } : null;
     }
     default:
       return null;
   }
+}
+
+// 1.21.1: a picture sent as a file, shown in the photo viewer
+// (/media/<chat>/<msg>/image): JPEG, PNG, GIF or WebP, at most 10 MB.
+const IMAGE_FILE_MAX = 10 * 1024 * 1024;
+function isImageFile(info) {
+  if (!info || info.kind !== 'file') return false;
+  const size = info.file.size || info.file.expected_size || 0;
+  if (!size || size > IMAGE_FILE_MAX) return false;
+  return /^image\/(jpeg|png|gif|webp)$/i.test(String(info.mime || '')) || /\.(jpe?g|png|gif|webp)$/i.test(String(info.name || ''));
+}
+
+// Its picture's link, or ''.
+function imageFileUrl(m, info) {
+  return isImageFile(info) ? '/media/' + m.chat_id + '/' + m.id + '/image?u=' + encodeURIComponent((info.file.remote && info.file.remote.unique_id) || '') : '';
 }
 
 function isDownloaded(file) {
@@ -139,11 +158,14 @@ function noteBlock(m, info) {
 
 // Voice message or music: play/pause, the title, a progress bar (a tap
 // seeks) and the time.
+// 1.21.1: a song's cover as the button's background (cut round).
 function playerBlock(m, info) {
+  const cover = info.kind === 'audio' ? fileUrl(info.cover) : '';
+  const art = cover ? 'background-image:url(' + cover + ')' + (info.mini ? ',url(data:image/jpeg;base64,' + info.mini.data + ')' : '') : '';
   return {
     inline: true,
     markup: html`<div class="media-item player ${info.kind}"${attrs(m, info)}>
-<a class="player-btn" href="/media/${m.chat_id}/${m.id}?page=1">${icons.download}<span class="tri"></span><span class="bars"></span><span class="pct"></span></a>
+<a class="player-btn${cover ? ' has-art' : ''}" href="/media/${m.chat_id}/${m.id}?page=1"${art ? html` style="${art}"` : ''}>${icons.download}<span class="tri"></span><span class="bars"></span><span class="pct"></span></a>
 <span class="player-title">${info.title}</span>
 <span class="player-bar"><span class="player-fill"></span></span>
 <span class="player-time" data-duration="${duration(info.duration)}">${duration(info.duration)}</span>
@@ -154,12 +176,17 @@ function playerBlock(m, info) {
 // A file: an icon with its extension, the name, the size and type. A tap
 // downloads it to the server first, then opens it (iOS shows PDFs, Office
 // and iWork files, text...).
+// 1.21.1: Telegram's thumbnail of the file instead of the colored square;
+// a picture (isImageFile) opens in the viewer (data-image).
 function fileBlock(m, info) {
   const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(info.name || '') || [])[1] || '';
+  const thumb = fileUrl(info.thumb);
+  const art = thumb ? 'background-image:url(' + thumb + ')' + (info.mini ? ',url(data:image/jpeg;base64,' + info.mini.data + ')' : '') : '';
+  const image = imageFileUrl(m, info);
   return {
     inline: true,
-    markup: html`<a class="media-item doc" href="/media/${m.chat_id}/${m.id}?page=1" target="_blank"${attrs(m, info)}>
-<span class="doc-icon">${icons.download}<span class="doc-ext">${ext.toUpperCase().slice(0, 4) || 'FILE'}</span><span class="pct"></span></span>
+    markup: html`<a class="media-item doc" href="${image || '/media/' + m.chat_id + '/' + m.id + '?page=1'}" target="_blank"${attrs(m, info)}${image ? html` data-image="${image}"` : ''}>
+<span class="doc-icon${thumb ? ' has-art' : ''}"${art ? html` style="${art}"` : ''}>${icons.download}<span class="doc-ext">${ext.toUpperCase().slice(0, 4) || 'FILE'}</span><span class="pct"></span></span>
 <span class="doc-name">${info.name}</span>
 <span class="doc-size">${[fileSize(sizeOf(info.file)), ext.toUpperCase()].filter(Boolean).join(' · ')}</span>
 </a>`
@@ -177,4 +204,4 @@ function mediaBlock(m) {
   return fileBlock(m, info);
 }
 
-module.exports = { mediaFile, mediaBlock, duration, fileSize };
+module.exports = { mediaFile, mediaBlock, duration, fileSize, isImageFile, imageFileUrl };

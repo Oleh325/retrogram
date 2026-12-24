@@ -919,7 +919,52 @@ static const NSInteger kGridColumns = 4;
         cell.textLabel.text = name.length ? name : (RGStr(m[@"text"]).length ? m[@"text"] : RGL(@"File"));
     }
     cell.detailTextLabel.text = [self byLine:m];
+    // (1.21.1) Music: its cover, round; files: their preview, else the
+    // extension's page (like Telegram's lists).
+    BOOL music = [self.rgType isEqualToString:@"music"], files = [self.rgType isEqualToString:@"files"];
+    cell.accessibilityValue = [m[@"id"] description];
+    cell.imageView.image = media && (music || files) ? [self pictureOf:media round:music cell:cell] : nil;
     return cell;
+}
+
+// A row's picture: kept, else the blur (or the drawn stand-in) now and
+// the picture once it comes.
+- (UIImage *)pictureOf:(NSDictionary *)media round:(BOOL)round cell:(UITableViewCell *)cell {
+    NSDictionary *pic = RGDict(media[@"pic"]);
+    NSString *src = RGStr(pic[@"src"]);
+    CGSize size = CGSizeMake(40, 40);
+    UIEdgeInsets corners = round ? UIEdgeInsetsMake(20, 20, 20, 20) : UIEdgeInsetsMake(6, 6, 6, 6);
+    UIImage *stand = round ? [RGSharedViewController roundNotes] : [RGFiles fileTile:RGStr(media[@"ext"]) side:40];
+    if (!src.length) return stand;
+    UIImage *have = round ? [RGImages cachedCircle:src side:40] : [RGImages cachedPhoto:src size:size corners:corners];
+    if (have) return have;
+    __weak UITableViewCell *weakCell = cell;
+    NSString *mid = cell.accessibilityValue;
+    RGImageDone done = ^(UIImage *image) {
+        UITableViewCell *c = weakCell;
+        if (!image || !c || ![c.accessibilityValue isEqualToString:mid]) return;
+        c.imageView.image = image;
+    };
+    if (round) [RGImages circle:src side:40 done:done];
+    else [RGImages photo:src size:size corners:corners done:done];
+    NSString *mini = RGStr(pic[@"mini"]);
+    return mini.length ? [RGImages mini:mini size:size corners:corners] : stand;
+}
+
+// A song without a cover: the two notes, round.
++ (UIImage *)roundNotes {
+    static NSCache *cache;
+    if (!cache) cache = [[NSCache alloc] init];
+    NSNumber *key = @(RGThemeIndex);   // (the app color's too)
+    UIImage *have = [cache objectForKey:key];
+    if (have) return have;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 40, 40)] addClip];
+    [[RGFiles musicTile:40] drawAtPoint:CGPointZero];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [cache setObject:image forKey:key];
+    return image;
 }
 
 // A row of the grid: up to 4 tiles (photos, videos with their length).
@@ -1028,6 +1073,9 @@ static const NSInteger kGridColumns = 4;
         [[RGMedia shared] toggle:media];
         return;
     }
+    // (1.21.1) A picture sent as a file: the photo viewer.
+    RGPhotoViewer *pictures = [media[@"kind"] isEqual:@"file"] ? [RGPhotoViewer imageFileViewer:media] : nil;
+    if (pictures) { [self presentViewController:pictures animated:YES completion:nil]; return; }
     if ([self.rgType isEqualToString:@"voice"] && ([media[@"kind"] isEqual:@"voice"] || [media[@"kind"] isEqual:@"note"])) {
         // (1.16.1) Plays here; the newer ones (above it) follow.
         RGMedia *rm = [RGMedia shared];

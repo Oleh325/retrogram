@@ -207,6 +207,16 @@ static const CGFloat kGap = 20;   // between pages while swiping
     return self;
 }
 
++ (RGPhotoViewer *)imageFileViewer:(NSDictionary *)media {
+    NSString *full = [media[@"image"] isKindOfClass:[NSString class]] ? media[@"image"] : nil;
+    if (!full.length) return nil;
+    NSMutableDictionary *item = [@{ @"full": full } mutableCopy];
+    NSDictionary *pic = [media[@"pic"] isKindOfClass:[NSDictionary class]] ? media[@"pic"] : nil;
+    if ([pic[@"src"] isKindOfClass:[NSString class]]) item[@"src"] = pic[@"src"];
+    if ([pic[@"mini"] isKindOfClass:[NSString class]] && [pic[@"mini"] length]) item[@"mini"] = pic[@"mini"];
+    return [[RGPhotoViewer alloc] initWithItems:@[item] index:0];
+}
+
 + (void)showPhotosOfChat:(long long)chatId fallback:(NSDictionary *)fallback from:(UIViewController *)vc {
     static BOOL asking;
     if (asking) return;   // (a second tap while the list comes)

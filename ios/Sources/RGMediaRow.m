@@ -3,6 +3,7 @@
 #import "RGJSON.h"
 #import "RGMediaRow.h"
 #import "RGMedia.h"
+#import "RGImages.h"
 #import "RGTheme.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -94,6 +95,9 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
 @property (nonatomic, assign) BOOL rgOut, rgWantOpen;
 @property (nonatomic, assign) CGFloat rgRoom;
 @property (nonatomic, strong) UIImageView *rgIcon, *rgRing;
+// 1.21.1: a song's cover (round) or a file's thumbnail under the icon
+@property (nonatomic, strong) UIImageView *rgPicture;
+@property (nonatomic, copy) NSString *rgPictureURL;
 @property (nonatomic, strong) UILabel *rgExt, *rgTitle, *rgSub;
 @property (nonatomic, strong) RGSeekView *rgSeek;
 @property (nonatomic, strong) UIButton *rgText;   // 1.10.5: →A
@@ -115,6 +119,9 @@ typedef NS_ENUM(NSInteger, RGRowIcon) { RGIconPlay, RGIconPause, RGIconDownload,
 
 - (id)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
+        _rgPicture = [[UIImageView alloc] initWithFrame:CGRectMake(0, 2, 40, 40)];
+        _rgPicture.userInteractionEnabled = NO;
+        [self addSubview:_rgPicture];
         _rgIcon = [[UIImageView alloc] initWithFrame:CGRectMake(0, 2, 40, 40)];
         _rgRing = [[UIImageView alloc] initWithFrame:CGRectMake(0, 2, 40, 40)];
         _rgExt = [self label:[UIFont boldSystemFontOfSize:11]];
@@ -235,8 +242,38 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
         self.rgText = b;
     }
     if (voice) self.rgSeek.frame = CGRectMake(50, 2, MIN(w - 50 - (text ? 38 : 0), 150), 20);
+    [self showPicture];
     [[RGMedia shared] autoLoad:media];
     [self refresh];
+}
+
+// (1.21.1) The row's picture (`pic`: { src, mini }): a song's cover cut
+// round, a file's thumbnail with the square's corners; its blur first.
+- (BOOL)hasPicture {
+    NSString *kind = self.media[@"kind"];
+    return ([kind isEqual:@"audio"] || [kind isEqual:@"file"]) && RGStr(RGDict(self.media[@"pic"])[@"src"]).length;
+}
+
+- (void)showPicture {
+    NSDictionary *pic = [self hasPicture] ? RGDict(self.media[@"pic"]) : nil;
+    NSString *src = RGStr(pic[@"src"]);
+    BOOL round = [self.media[@"kind"] isEqual:@"audio"];
+    if (!src.length) { self.rgPicture.image = nil; self.rgPictureURL = nil; return; }
+    if ([src isEqualToString:self.rgPictureURL] && self.rgPicture.image) return;
+    self.rgPictureURL = src;
+    UIEdgeInsets corners = round ? UIEdgeInsetsMake(20, 20, 20, 20) : UIEdgeInsetsMake(7, 7, 7, 7);
+    CGSize size = CGSizeMake(40, 40);
+    UIImage *have = round ? [RGImages cachedCircle:src side:40] : [RGImages cachedPhoto:src size:size corners:corners];
+    if (have) { self.rgPicture.image = have; return; }
+    NSString *mini = RGStr(pic[@"mini"]);
+    self.rgPicture.image = mini.length ? [RGImages mini:mini size:size corners:corners] : nil;
+    __weak RGMediaRow *weakSelf = self;
+    RGImageDone done = ^(UIImage *image) {
+        RGMediaRow *me = weakSelf;
+        if (image && me && [me.rgPictureURL isEqualToString:src]) me.rgPicture.image = image;
+    };
+    if (round) [RGImages circle:src side:40 done:done];
+    else [RGImages photo:src size:size corners:corners done:done];
 }
 
 // Files, and videos / GIFs without a preview picture: loaded, then opened
@@ -274,7 +311,8 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
         int percent = (int)roundf(100 * [m progressOf:media]);
         sub = size.length && ![kind isEqual:@"voice"] ? [NSString stringWithFormat:RGL(@"%d%% of %@"), percent, size] : [NSString stringWithFormat:RGL(@"Loading... %d%%"), percent];
     } else if ([self isFile]) {
-        icon = here ? RGIconExt : RGIconDownload;
+        // (1.21.1: a picture opens in the viewer, without a download first)
+        icon = here || RGStr(media[@"image"]).length ? RGIconExt : RGIconDownload;
         NSString *ext = [media[@"ext"] isKindOfClass:[NSString class]] ? [media[@"ext"] uppercaseString] : @"";
         if (!ext.length && ![kind isEqual:@"file"]) ext = [kind isEqual:@"gif"] ? @"GIF" : @"MP4";
         sub = ext.length && size.length ? [NSString stringWithFormat:@"%@ %@", size, ext] : size;
@@ -324,8 +362,12 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
         CGFloat tw = ceilf([sub ?: @"" sizeWithFont:self.rgSub.font].width);
         self.rgUnheard.frame = CGRectMake(self.rgSub.frame.origin.x + tw + 5, self.rgSub.frame.origin.y + 5, 6, 6);
     }
-    self.rgIcon.image = [self iconImage:icon];
-    self.rgExt.hidden = icon != RGIconExt;
+    // (1.21.1) Over a picture: the icons on a dark veil; a file that's
+    // here shows just its picture.
+    BOOL picture = [self hasPicture];
+    self.rgPicture.hidden = !picture;
+    self.rgIcon.image = picture && icon == RGIconExt ? nil : [self iconImage:icon];
+    self.rgExt.hidden = icon != RGIconExt || picture;
     self.rgRing.hidden = icon != RGIconLoading;
     if (icon == RGIconLoading) [self spin];
     else [self.rgRing.layer removeAllAnimations];
@@ -363,6 +405,8 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     RGMedia *m = [RGMedia shared];
     if ([m isLoading:media]) { [m cancel:media]; return; }
     if ([self isFile]) {
+        // (1.21.1) A picture sent as a file: the photo viewer, no download.
+        if ([media[@"image"] isKindOfClass:[NSString class]] && [media[@"image"] length]) { if (self.onOpen) self.onOpen(media, nil); return; }
         NSString *file = [m fileFor:media];
         if (file) { if (self.onOpen) self.onOpen(media, file); return; }
         // (1.10.4: downloads only; a tap on it opens it, like Telegram.)
@@ -386,12 +430,13 @@ static UIImage *transcribeIcon(BOOL shown, UIColor *color) {
     static NSCache *cache;
     if (!cache) cache = [[NSCache alloc] init];
     BOOL square = [self isFile];
-    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d", (int)icon, (int)self.rgOut, (int)square, (int)RGThemeIndex];
+    BOOL veil = [self hasPicture];
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d", (int)icon, (int)self.rgOut, (int)square, (int)RGThemeIndex, (int)veil];
     UIImage *have = [cache objectForKey:key];
     if (have) return have;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
-    [[self tint] setFill];
+    [(veil ? [UIColor colorWithWhite:0 alpha:0.35f] : [self tint]) setFill];
     if (square) [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 40, 40) cornerRadius:7] fill];
     else CGContextFillEllipseInRect(c, CGRectMake(0, 0, 40, 40));
     [[UIColor whiteColor] setFill];

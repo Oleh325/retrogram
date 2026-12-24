@@ -17,6 +17,9 @@
 // channel's photo changes), newest first, from /api/v1/chat/:id/photos,
 // presented over vc; `fallback` ({ full, src }, may be nil) alone when the
 // list can't be had. Nothing shown when there's no picture at all.
+// 1.21.1: a picture sent as a file (media's `image`), alone, with the
+// row's thumbnail (`pic`) first.
++ (RGPhotoViewer *)imageFileViewer:(NSDictionary *)media;
 + (void)showPhotosOfChat:(long long)chatId fallback:(NSDictionary *)fallback from:(UIViewController *)vc;
 // A hold on the shown photo (0.6.2): its item and the full picture (nil
 // while it's still loading).

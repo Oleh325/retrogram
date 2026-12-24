@@ -1566,6 +1566,12 @@
       var url = el.getAttribute('data-media');
       var kind = el.getAttribute('data-kind');
       var ready = !!el.getAttribute('data-ready');
+      if (kind === 'file' && el.getAttribute('data-image')) {
+        // 1.21.1: a picture sent as a file: the viewer, like a photo.
+        e.preventDefault();
+        Retro.viewer({ src: el.getAttribute('data-image') });
+        return;
+      }
       if (kind === 'file') {
         // Ready: the link opens it (a new page, iOS's preview).
         if (!ready) {

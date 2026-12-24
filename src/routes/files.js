@@ -3,7 +3,7 @@
 const path = require('node:path');
 const tr = require('../lang').t;
 const { messagePage } = require('../views/message');
-const { mediaFile, fileSize } = require('../views/media');
+const { mediaFile, fileSize, isImageFile } = require('../views/media');
 const { app, cfg, media, parseId, readyClient, send } = require('./common');
 
 // A file of the visitor's own session, downloaded through TDLib if needed.
@@ -64,6 +64,29 @@ async function mediaStateOf(req, tg, info) {
   if (prepared.converting) return { state: 'converting', file: file, info: info };
   return { state: 'ready', path: prepared.path, file: file, info: info };
 }
+
+// 1.21.1: a picture sent as a file (isImageFile), for the photo viewers:
+// downloaded through TDLib like /file, then served as a picture
+// (media.imagePicture). Kept a year only when ?u= is the file's.
+app.get('/media/:chat/:msg/image', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(409).end();
+  const chatId = parseId(req.params.chat);
+  const msgId = parseId(req.params.msg);
+  if (chatId === null || !msgId || !tg.getChat(chatId)) return res.status(404).end();
+  const m = await tg.getMessage(chatId, msgId);
+  const info = m ? mediaFile(m.content) : null;
+  if (!isImageFile(info)) return res.status(404).end();
+  const file = await tg.downloadFile(info.file.id);
+  if (!file || !file.local || !file.local.is_downloading_completed) return res.status(503).end();
+  const input = path.resolve(file.local.path);
+  if (!input.startsWith(req.rgSession.dir + path.sep)) return res.status(404).end();
+  const pic = await media.imagePicture(req.rgSession.dir, file.remote.unique_id, input);
+  if (!pic) return res.status(415).end();
+  res.set('Cache-Control', req.query.u && req.query.u === file.remote.unique_id ? 'private, max-age=31536000' : 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.type(pic.type).sendFile(pic.path);
+});
 
 app.get(['/media/:chat/:msg/state', '/api/v1/gif/:file/:uid/state'], async function (req, res) {
   const tg = await readyClient(req);
