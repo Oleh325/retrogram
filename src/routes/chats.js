@@ -7,6 +7,7 @@ const { emojiImage } = require('../emoji');
 const { searchResults, messageRows, searchPage } = require('../views/search');
 const { CHATS_FIRST, CHATS_MAX, CHATS_PRELOAD, LIST_COOKIE, SEARCH_CHATS, SEARCH_MESSAGES, app, chatForAction, chatListOf, currentClient, describeError, failAction, gate, isXhr, parseId, readyClient, send } = require('./common');
 const { apiReactions } = require('../api');
+const { isTag } = require('../tgutil');
 const CHATS_MORE = 20;     // per batch when scrolling (small: quick to send and add)
 
 app.get('/chats', async function (req, res) {
@@ -276,19 +277,22 @@ app.get('/search', async function (req, res) {
   const query = String(req.query.q || '').replace(/^\s+|\s+$/g, '').slice(0, 100);
   const offset = String(req.query.offset || '');
   if (!query) return isXhr(req) ? send(res, '') : res.redirect(303, '/chats');
+  // 1.22.0: scope=public: public channels' posts with the hashtag.
+  const scope = req.query.scope === 'public' && isTag(query) ? 'public' : 'all';
   let found = { messages: [], nextOffset: '' };
   try {
-    found = await tg.searchMessages(query, offset, SEARCH_MESSAGES);
+    found = scope === 'public' ? await tg.searchPublicTag(query, offset, SEARCH_MESSAGES)
+      : await tg.searchMessages(query, offset, SEARCH_MESSAGES);
   } catch (err) {
-    console.error('[search] searchMessages failed:', err.message || err);
+    console.error('[search] search failed:', err.message || err);
   }
   const getChat = function (id) { return tg.getChat(id); };
   if (offset) {
     // "More results": just the next message rows.
-    return send(res, messageRows(found, query, tg, getChat).__raw);
+    return send(res, messageRows(found, query, tg, getChat, scope).__raw);
   }
-  const chats = await tg.searchChats(query, SEARCH_CHATS);
-  const results = searchResults(query, chats, found, tg, getChat);
+  const chats = scope === 'public' ? [] : await tg.searchChats(query, SEARCH_CHATS);
+  const results = searchResults(query, chats, found, tg, getChat, scope);
   if (isXhr(req)) return send(res, results.__raw);
   send(res, searchPage(res.locals.platform, query, results));
 });

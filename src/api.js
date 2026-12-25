@@ -126,8 +126,8 @@ const ENTITY_KINDS = {
   textEntityTypePreCode: 'pre', textEntityTypeSpoiler: 'spoiler', textEntityTypeBlockQuote: 'quote',
   textEntityTypeExpandableBlockQuote: 'quote', textEntityTypeUrl: 'url', textEntityTypeTextUrl: 'url',
   textEntityTypeEmailAddress: 'email', textEntityTypePhoneNumber: 'phone', textEntityTypeMention: 'mention',
-  textEntityTypeMentionName: 'mentionName', textEntityTypeHashtag: 'tag', textEntityTypeCashtag: 'tag',
-  textEntityTypeBotCommand: 'tag'
+  textEntityTypeMentionName: 'mentionName', textEntityTypeHashtag: 'hashtag', textEntityTypeCashtag: 'hashtag',
+  textEntityTypeBotCommand: 'command'
 };
 
 // 1.20.0: custom emoji. A picture by the emoji's id (the server makes it

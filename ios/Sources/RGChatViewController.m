@@ -2786,6 +2786,16 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
         [self openChatAt:[@"/api/v1/resolve/" stringByAppendingString:[value stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]]];
     } else if ([kind isEqualToString:@"user"]) {
         [self openChatAt:[@"/api/v1/user/" stringByAppendingString:value]];
+    } else if ([kind isEqualToString:@"command"]) {
+        // (1.22.0) A bot command: sent to the chat, like Telegram (only
+        // where we may write; through the outbox, like a bot key).
+        if (self.rgInput.hidden || self.rgSelecting) return;
+        [self queueItem:[@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
+            @"fields": @{ @"text": value }, @"attachments": @[] } mutableCopy]];
+    } else if ([kind isEqualToString:@"hashtag"]) {
+        // (1.22.0) The chat searched for it, with All Chats / Public Posts.
+        NSDictionary *chat = self.rgChatRow ?: @{ @"id": @(self.rgChatId), @"title": self.title ?: @"" };
+        [self.navigationController pushViewController:[[RGChatSearchViewController alloc] initWithChat:chat query:value] animated:YES];
     } else if ([kind isEqualToString:@"emoji"]) {
         // (1.20.0) A custom emoji: its pack.
         __weak RGChatViewController *weakSelf = self;

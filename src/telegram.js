@@ -394,6 +394,7 @@ function create(cfg, dir) {
 
       case 'updateNewChat':
         chats.set(u.chat.id, u.chat);
+        noteBoth(u.chat, 'updateNewChat');
         bump();
         break;
 
@@ -405,11 +406,12 @@ function create(cfg, dir) {
         patch(u.chat_id, function (c) {
           c.last_message = u.last_message;
           u.positions.forEach(function (p) { setPosition(c, p); });
+          noteBoth(c, 'updateChatLastMessage');
         });
         break;
 
       case 'updateChatPosition':
-        patch(u.chat_id, function (c) { setPosition(c, u.position); });
+        patch(u.chat_id, function (c) { setPosition(c, u.position); noteBoth(c, 'updateChatPosition'); });
         break;
 
       case 'updateChatReplyMarkup':
@@ -422,6 +424,7 @@ function create(cfg, dir) {
         patch(u.chat_id, function (c) {
           c.draft_message = u.draft_message || null;
           u.positions.forEach(function (p) { setPosition(c, p); });
+          noteBoth(c, 'updateChatDraftMessage');
         });
         break;
 
@@ -757,6 +760,27 @@ function create(cfg, dir) {
     bump();
   }
 
+  // 1.22.0: a chat's place in a list. A chat is in the main list or in
+  // the archive, never both (Telegram's apps agree); one that has both
+  // here counts as archived, and the first such case is logged with the
+  // update that made it (noteBoth), to find where the main place came from.
+  function placeIn(c, key) {
+    const ps = c.positions || [];
+    if (key === MAIN && ps.some(function (p) { return p.list._ === 'chatListArchive' && p.order !== '0'; })) return null;
+    return ps.find(function (p) { return listKey(p.list) === key && p.order !== '0'; }) || null;
+  }
+  let bothLogged = 0;
+  function noteBoth(c, via) {
+    if (bothLogged >= 5) return;
+    const ps = c.positions || [];
+    const main = ps.find(function (p) { return p.list._ === 'chatListMain'; });
+    const arch = ps.find(function (p) { return p.list._ === 'chatListArchive'; });
+    if (!main || !arch) return;
+    bothLogged++;
+    // check-server: ok (no ids or names: the update's kind and the orders' types)
+    console.warn('[lists] a chat is in both main and archive after ' + via + ' (main order ' + typeof main.order + ' ' + (main.order === '0' ? 'zero' : 'set') + ', archive order ' + typeof arch.order + ')');
+  }
+
   // Pinned chats of a list, in their order.
   function pinnedIds(key) {
     if (/^folder:\d+$/.test(key) && folderPins.has(Number(key.slice(7)))) {
@@ -764,8 +788,8 @@ function create(cfg, dir) {
     }
     const out = [];
     chats.forEach(function (c) {
-      const pos = (c.positions || []).find(function (p) { return listKey(p.list) === key && p.is_pinned; });
-      if (pos) out.push({ id: c.id, order: BigInt(pos.order) });
+      const pos = placeIn(c, key);
+      if (pos && pos.is_pinned) out.push({ id: c.id, order: BigInt(pos.order) });
     });
     out.sort(function (a, b) { return a.order < b.order ? 1 : a.order > b.order ? -1 : 0; });
     return out.map(function (x) { return x.id; });
@@ -774,7 +798,7 @@ function create(cfg, dir) {
   function listChatCount(key) {
     let n = 0;
     chats.forEach(function (c) {
-      if ((c.positions || []).some(function (p) { return listKey(p.list) === key; })) n++;
+      if (placeIn(c, key)) n++;
     });
     return n;
   }
@@ -1700,6 +1724,13 @@ function create(cfg, dir) {
       const messages = (r.messages || []).filter(function (m) { return !fromId || m.id < fromId; });
       const next = r.next_from_message_id || (messages.length >= 50 ? messages[messages.length - 1].id : 0);
       return { messages: messages, total: Math.max(r.total_count || 0, messages.length), next: messages.length ? next : 0 };
+    },
+
+    // 1.22.0: public channels' posts with a hashtag or cashtag
+    // (`searchPublicMessagesByTag`), like searchMessages' answer.
+    async searchPublicTag(tag, offset, limit) {
+      const r = await client.invoke({ _: 'searchPublicMessagesByTag', tag: tag, offset: offset || '', limit: limit });
+      return { messages: r.messages || [], nextOffset: r.next_offset || '', total: r.total_count };
     },
 
     async searchMessages(query, offset, limit) {
@@ -4041,7 +4072,7 @@ function create(cfg, dir) {
       const out = [];
       chats.forEach(function (c) {
         if (pins.indexOf(c.id) !== -1) return;
-        const pos = (c.positions || []).find(function (p) { return listKey(p.list) === key; });
+        const pos = placeIn(c, key);
         if (pos) out.push({ chat: c, order: BigInt(pos.order) });
       });
       out.sort(function (a, b) { return a.order < b.order ? 1 : a.order > b.order ? -1 : 0; });
@@ -4169,7 +4200,7 @@ function create(cfg, dir) {
       if (unreadChats.has(key)) return unreadChats.get(key);
       let n = 0;
       for (const c of chats.values()) {
-        if (!(c.positions || []).some(function (p) { return listKey(p.list) === key && p.order !== '0'; })) continue;
+        if (!placeIn(c, key)) continue;
         if ((c.unread_count > 0 || c.is_marked_as_unread) && !this.isMuted(c)) n++;
       }
       return n;
@@ -4455,7 +4486,7 @@ function create(cfg, dir) {
 
     // Whether a chat is in a list (e.g. 'chatListArchive', 'folder:3').
     isInList(chat, key) {
-      return (chat.positions || []).some(function (p) { return listKey(p.list) === key; });
+      return !!placeIn(chat, key);
     }
   };
 }

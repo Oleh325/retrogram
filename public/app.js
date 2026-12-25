@@ -2009,6 +2009,27 @@
     byId('attach').appendChild(filePicker(false));
   }
 
+  // 1.22.0: a tapped bot command (/start) is sent to the chat, like
+  // Telegram; what's typed stays in the box. Not while editing or
+  // forwarding, nor where the chat has no message box.
+  document.addEventListener('click', function (e) {
+    var a = e.target;
+    while (a && a.nodeType === 1 && !(a.classList && a.classList.contains('command'))) {
+      a = a.parentNode;
+    }
+    if (!a || a.nodeType !== 1) {
+      return;
+    }
+    e.preventDefault();
+    if (!form || !input || !form.onsubmit || byId('compose-edit').value || byId('compose-fwd-from').value) {
+      return;
+    }
+    var typed = input.value;
+    input.value = a.getAttribute('data-command') || '';
+    form.onsubmit();
+    input.value = typed;
+  }, false);
+
   if (stick && form && input) {
     var root = document.documentElement;
     input.onfocus = function () {

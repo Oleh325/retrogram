@@ -1472,6 +1472,32 @@ body.chat-page {
   color: #000;
 }
 
+/* 1.22.0: where else a hashtag is looked for */
+.list .search-scopes {
+  padding: 10px;
+  color: #8a96a3;
+  font-size: 14px;
+  text-align: center;
+  border-bottom: 1px solid #e3e6e9;
+}
+
+.list .search-scopes a {
+  color: #3a84cf;
+  text-decoration: none;
+}
+
+.list .search-scopes b {
+  color: #000;
+}
+
+.dark .list .search-scopes {
+  border-bottom-color: #2a323c;
+}
+
+.dark .list .search-scopes b {
+  color: #e8eaed;
+}
+
 /* ---- Sidebar (menu) ---- */
 
 .avatar.large {

@@ -516,6 +516,8 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
             else if ([t isEqualToString:@"phone"]) { kind = @"phone"; value = piece; }
             else if ([t isEqualToString:@"mention"]) { kind = @"mention"; value = [piece hasPrefix:@"@"] ? [piece substringFromIndex:1] : piece; }
             else if ([t isEqualToString:@"mentionName"]) { kind = @"user"; value = [e[@"user"] description]; }
+            else if ([t isEqualToString:@"hashtag"]) { kind = @"hashtag"; value = piece; }   // 1.22.0
+            else if ([t isEqualToString:@"command"]) { kind = @"command"; value = piece; }   // 1.22.0: /start
             if (kind && value.length) {
                 [s addAttribute:RGLinkKind value:kind range:r];
                 [s addAttribute:RGLinkValue value:value range:r];

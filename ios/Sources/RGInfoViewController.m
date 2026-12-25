@@ -1416,6 +1416,10 @@ static const NSInteger kGridColumns = 4;
 @property (nonatomic, assign) BOOL rgLoading;
 @property (nonatomic, strong) UIActivityIndicatorView *rgSpinner;
 @property (nonatomic, strong) UILabel *rgNote;              // No matches / the error
+@property (nonatomic, copy) NSString *rgStart;              // 1.22.0: the query it opened with
+@property (nonatomic, strong) UISegmentedControl *rgScopes; // This Chat / All Chats / Public Posts
+@property (nonatomic, assign) NSInteger rgScope;            // 0 / 1 / 2 (shown only for a hashtag)
+@property (nonatomic, copy) NSString *rgOffset;             // all chats' / public posts' next page
 @end
 
 @implementation RGChatSearchViewController
@@ -1427,6 +1431,41 @@ static const NSInteger kGridColumns = 4;
         self.title = RGL(@"Search");
     }
     return self;
+}
+
+- (id)initWithChat:(NSDictionary *)chat query:(NSString *)query {
+    if ((self = [self initWithChat:chat])) _rgStart = [query copy];
+    return self;
+}
+
+// (1.22.0) A hashtag or cashtag, as Telegram makes them: the server's isTag.
++ (BOOL)isTag:(NSString *)q {
+    if (q.length < 2 || q.length > 65) return NO;
+    unichar c = [q characterAtIndex:0];
+    if (c != '#' && c != '$') return NO;
+    NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@" \t\n#$@"];
+    return [[q substringFromIndex:1] rangeOfCharacterFromSet:bad].location == NSNotFound;
+}
+
+// The scopes under the box while the query is a tag (the header grows).
+- (void)showScopes {
+    BOOL on = [RGChatSearchViewController isTag:[self trimmed]];
+    if (!on) self.rgScope = 0;
+    UIView *head = self.tableView.tableHeaderView;
+    CGFloat h = on ? 44 + 40 : 44;
+    if (head.frame.size.height == h) return;
+    CGRect f = head.frame;
+    f.size.height = h;
+    head.frame = f;
+    self.rgScopes.hidden = !on;
+    self.rgScopes.selectedSegmentIndex = self.rgScope;
+    self.tableView.tableHeaderView = head;   // (set again: the table takes the new height)
+}
+
+- (void)scopeChanged:(UISegmentedControl *)control {
+    self.rgScope = control.selectedSegmentIndex;
+    [self.rgSearchBar resignFirstResponder];
+    [self search];
 }
 
 - (void)dealloc {
@@ -1446,8 +1485,29 @@ static const NSInteger kGridColumns = 4;
     bar.autocorrectionType = UITextAutocorrectionTypeNo;
     bar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     RGStyleSearchBar(bar);   // (1.6.1: the chat list's look)
-    self.tableView.tableHeaderView = bar;
+    UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    head.clipsToBounds = YES;
+    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [head addSubview:bar];
+    UISegmentedControl *scopes = [[UISegmentedControl alloc] initWithItems:@[ RGL(@"This Chat"), RGL(@"All Chats"), RGL(@"Public Posts") ]];
+    scopes.segmentedControlStyle = UISegmentedControlStyleBar;
+    scopes.frame = CGRectMake(8, 50, head.bounds.size.width - 16, 28);
+    scopes.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    scopes.selectedSegmentIndex = 0;
+    scopes.tintColor = RGColor(0x6f89a6, 0x2f3b48);
+    scopes.hidden = YES;
+    [scopes setTitleTextAttributes:@{ UITextAttributeFont: [UIFont boldSystemFontOfSize:12] } forState:UIControlStateNormal];
+    [scopes addTarget:self action:@selector(scopeChanged:) forControlEvents:UIControlEventValueChanged];
+    [head addSubview:scopes];
+    head.backgroundColor = RGColor(0xc9d1da, 0x151b21);
+    self.rgScopes = scopes;
+    self.tableView.tableHeaderView = head;
     self.rgSearchBar = bar;
+    if (self.rgStart.length) {
+        bar.text = self.rgStart;
+        [self showScopes];
+        [self search];
+    }
     UIView *foot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 60)];
     UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:
         [RGTheme dark] ? UIActivityIndicatorViewStyleWhite : UIActivityIndicatorViewStyleGray];
@@ -1479,6 +1539,7 @@ static const NSInteger kGridColumns = 4;
 
 // Searches 350 ms after the last key.
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    [self showScopes];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(search) object:nil];
     [self performSelector:@selector(search) withObject:nil afterDelay:0.35];
 }
@@ -1499,6 +1560,7 @@ static const NSInteger kGridColumns = 4;
     self.rgQuery = q;
     [self.rgResults removeAllObjects];
     self.rgNext = 0;
+    self.rgOffset = nil;
     self.rgTotal = 0;
     self.rgLoading = NO;
     self.rgNote.text = @"";
@@ -1517,6 +1579,8 @@ static const NSInteger kGridColumns = 4;
     q = [q stringByReplacingOccurrencesOfString:@"&" withString:@"%26"];
     q = [q stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
     q = [q stringByReplacingOccurrencesOfString:@"#" withString:@"%23"];
+    q = [q stringByReplacingOccurrencesOfString:@"$" withString:@"%24"];
+    if (self.rgScope) { [self loadEverywhere:q seq:seq]; return; }
     NSString *path = [NSString stringWithFormat:@"/api/v1/chat/%lld/search?q=%@%@", [self.rgChat[@"id"] longLongValue], q,
         self.rgNext ? [NSString stringWithFormat:@"&after=%lld", self.rgNext] : @""];
     __weak RGChatSearchViewController *weakSelf = self;
@@ -1538,11 +1602,48 @@ static const NSInteger kGridColumns = 4;
     }];
 }
 
+// (1.22.0) All chats (/api/v1/search) or public posts (scope=public):
+// chat rows with msg, shown as { id, date, who, text, chat }.
+- (void)loadEverywhere:(NSString *)q seq:(NSInteger)seq {
+    NSString *offset = [self.rgOffset ?: @"" stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    offset = [offset stringByReplacingOccurrencesOfString:@"&" withString:@"%26"];
+    offset = [offset stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
+    NSString *path = [NSString stringWithFormat:@"/api/v1/search?q=%@%@%@", q, self.rgScope == 2 ? @"&scope=public" : @"",
+        offset.length ? [@"&offset=" stringByAppendingString:offset] : @""];
+    __weak RGChatSearchViewController *weakSelf = self;
+    [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
+        RGChatSearchViewController *me = weakSelf;
+        if (!me || seq != me.rgSeq) return;
+        me.rgLoading = NO;
+        [me.rgSpinner stopAnimating];
+        NSArray *rows = RGArrOrNil(RGDict(json)[@"messages"]);
+        if (!rows) {
+            me.rgNote.text = error ?: RGL(@"Couldn't search.");
+            return;
+        }
+        for (NSDictionary *row in rows) {
+            if (![row isKindOfClass:[NSDictionary class]] || ![row[@"msg"] longLongValue]) continue;
+            NSString *who = RGStr(row[@"who"]), *text = RGStr(row[@"preview"]);
+            [me.rgResults addObject:@{ @"id": row[@"msg"], @"date": row[@"date"] ?: @0, @"who": RGStr(row[@"title"]),
+                @"text": who.length ? [NSString stringWithFormat:@"%@: %@", who, text] : text, @"chat": row }];
+        }
+        me.rgOffset = RGStr(RGDict(json)[@"next"]);
+        me.rgTotal = me.rgResults.count;
+        if (!me.rgResults.count) me.rgNote.text = [NSString stringWithFormat:RGL(@"Nothing found for “%@”."), me.rgQuery];
+        [me.tableView reloadData];
+    }];
+}
+
+- (BOOL)hasMore {
+    return self.rgScope ? self.rgOffset.length > 0 : self.rgNext != 0;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.rgResults.count;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (self.rgScope) return self.rgResults.count ? (self.rgScope == 2 ? RGL(@"Public Posts") : RGL(@"Messages")) : nil;
     return self.rgResults.count ? RGPlural(self.rgTotal, @"%ld message", @"%ld messages") : nil;
 }
 
@@ -1608,7 +1709,7 @@ static const NSInteger kGridColumns = 4;
     UILabel *when = (UILabel *)cell.accessoryView;
     when.textColor = RGColor(0x6d7884, 0x8b96a2);
     when.text = [RGFormat listTime:[r[@"date"] doubleValue]];
-    if (indexPath.row >= (NSInteger)self.rgResults.count - 10 && self.rgNext) [self load];
+    if (indexPath.row >= (NSInteger)self.rgResults.count - 10 && [self hasMore]) [self load];
     return cell;
 }
 
@@ -1618,6 +1719,14 @@ static const NSInteger kGridColumns = 4;
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self.rgSearchBar resignFirstResponder];
     long long msg = [self.rgResults[indexPath.row][@"id"] longLongValue];
+    NSDictionary *other = RGDict(self.rgResults[indexPath.row][@"chat"]);
+    if (other.count) {
+        // (1.22.0) Another chat's message: that chat, at it.
+        RGChatViewController *vc = [[RGChatViewController alloc] initWithChat:other];
+        [vc openAt:msg];
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
     NSMutableArray *ids = [NSMutableArray array];
     for (NSDictionary *r in self.rgResults) if (r[@"id"]) [ids addObject:r[@"id"]];
     NSDictionary *found = @{ @"ids": ids, @"total": @(self.rgTotal), @"next": @(self.rgNext) };

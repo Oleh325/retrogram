@@ -210,7 +210,14 @@ function sendTarget(chatId, replyToId, thread) {
   return request;
 }
 
+// 1.22.0: a hashtag or cashtag as Telegram makes them (# or $ and the
+// tag's own characters), the kind searchPublicMessagesByTag takes.
+function isTag(q) {
+  return /^[#$][^\s#$@]{1,64}$/.test(String(q || ''));
+}
+
 module.exports = {
+  isTag,
   limit,
   checkLength,
   topicIdOf,

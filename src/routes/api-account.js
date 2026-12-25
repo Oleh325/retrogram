@@ -7,6 +7,7 @@ const APP_VERSION = require('../version').VERSION;
 const { CHATS_FIRST, CHATS_MAX, CHATS_PRELOAD, CHAT_LIMIT, FRIENDLY_ERRORS, SEARCH_CHATS, SEARCH_MESSAGES, WAIT_PHONE, apiChatAnswer, apiChatFor, app, chatListOf, codeVia, currentClient, describeError, idList, parseId, readyClient, receiveSquarePhoto, sessions } = require('./common');
 const { apiChat, apiSearchChat, searchSnippet, wellFormed, withCustomEmoji } = require('../api');
 const { emojiRanges } = require('../emoji');
+const { isTag } = require('../tgutil');
 
 // ---- JSON API for the native app (app 0.0.1) -----------------------------
 // The app uses the same visitor session (the rg_sid cookie) and CSRF token
@@ -180,6 +181,8 @@ app.set('json replacer', function (key, value) {
 });
 
 // messages in all chats (30 a page; next = the offset of more).
+// 1.22.0: scope=public with a hashtag / cashtag: public channels' posts
+// with it (no chats).
 app.get('/api/v1/search', async function (req, res) {
   const tg = await readyClient(req);
   if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
@@ -187,16 +190,17 @@ app.get('/api/v1/search', async function (req, res) {
   const query = String(req.query.q || '').replace(/^\s+|\s+$/g, '').slice(0, 100);
   const offset = String(req.query.offset || '');
   if (!query) return res.json({ chats: [], messages: [], next: '' });
+  const pub = req.query.scope === 'public' && isTag(query);
   // Both at once (searchChatsOnServer and searchMessages can each take a
   // while). A failed message search is an error, not "no results".
   let failed = false;
   const both = await Promise.all([
-    tg.searchMessages(query, offset, SEARCH_MESSAGES).catch(function (err) {
-      console.error('[search] searchMessages failed:', err.message || err);
+    (pub ? tg.searchPublicTag(query, offset, SEARCH_MESSAGES) : tg.searchMessages(query, offset, SEARCH_MESSAGES)).catch(function (err) {
+      console.error('[search] message search failed:', err.message || err);
       failed = true;
       return { messages: [], nextOffset: '' };
     }),
-    offset ? Promise.resolve([]) : tg.searchChats(query, SEARCH_CHATS)
+    offset || pub ? Promise.resolve([]) : tg.searchChats(query, SEARCH_CHATS)
   ]);
   const found = both[0], chats = both[1];
   if (failed && !chats.length) return res.status(502).json({ error: 'search', message: tr('Search failed. Try again.') });

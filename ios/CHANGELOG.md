@@ -3,6 +3,16 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.22.0
+
+- Hashtags and cashtags (#tag, $BTC) in messages are tappable: they open
+  the chat's search with the tag, and This Chat / All Chats / Public
+  Posts choose where to look (Public Posts: posts of public channels
+  with the tag).
+- Bot commands (/start) in messages are tappable: a tap sends the
+  command to the chat.
+- Fixed: archived chats could show in All too.
+
 ## 1.21.2
 
 - Shared Media: Music and Voice rows are a round play button, on the

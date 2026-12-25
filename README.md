@@ -8,7 +8,7 @@ iPhone 5 is 32-bit. Retrogram is a **thin client**: a Node server runs
 Telegram's own library (TDLib) for each user, and the phone only receives
 light server-rendered HTML that works in Safari 6.
 
-**Current version: 1.21.2**
+**Current version: 1.22.0**
 
 ## Features
 
@@ -388,6 +388,7 @@ bugfixes and improvements. The version is shown in the menu (☰).
 | 1.21.0 | Sending music and files (app): the paperclip's Music sends songs from the iPod library (title, artist, cover), File sends files from the app's Documents folder (iTunes File Sharing, saved files) and, where the phone allows it, its other folders; "Open in Retrogram" from other apps sends a file to a chat you pick; Telegram links (invites, posts, sticker packs, tg:// links from other apps) open in the app |
 | 1.21.1 | Previews on files: file rows show the file's thumbnail, songs their cover in the play button (with the download / play icon over it), and a picture sent as a file (JPEG, PNG, GIF, WebP, up to 10 MB) opens in the photo viewer, also in Shared Media's lists; app and website |
 | 1.21.2 | Shared Media's music and voice rows are round play buttons (on the cover / the video message's preview); files of a group can be selected one by one; the double tap reacts only when both taps land together, never from buttons; HEIC pictures sent as files open in the viewer; Save Image keeps the picture as it came (the original file for pictures sent as files); Select saves files, music and voice messages too; saved songs carry their cover, title and artist |
+| 1.22.0 | Hashtags and cashtags are tappable: they search the chat for the tag, with All Chats and Public Posts (public channels' posts with it) as other scopes; on the website the chat's search page has the same three; bot commands (/start) are sent with a tap |
 | 1.18.1 | App: managing groups and channels, part 2 (invite links with limits, expiry and approval, who joined by each; recent actions; restricting one member; transferring ownership; discussion groups; converting to a supergroup); a supergroup shows its old basic group's messages (with replies and reactions); admin titles as colored pills on bubbles; restricted members don't get options they can't use; a bigger group photo circle; Add Members has its words; titles in member lists |
 | 1.18.0 | App: managing groups and channels, part 1 (picture, name, description, public or invite link, permissions and slow mode, admins and their rights (also viewing them; custom titles, shown in chats), removing members, removed users, join requests, history for new members, topics, signatures, saving content, reactions (all, none or chosen), auto-delete, deleting); new group photos under their service lines; the chat header's status line uses all the room |
 | 1.17.0 | The Replies chat: "View in chat" under each reply opens the comments at it; reactions go to the comment itself; Mute / Unmute instead of the message box; no "bot" in the header; its picture is a reply arrow on blue, like Telegram's; Saved Messages' bookmark is wider |

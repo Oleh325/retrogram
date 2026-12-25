@@ -15,7 +15,8 @@
 
 @protocol RGTextViewDelegate <NSObject>
 // kind: @"url" (value: the URL), @"email", @"phone", @"mention" (the
-// username without @) or @"user" (an id).
+// username without @), @"user" (an id) or @"hashtag" (1.22.0: the tag,
+// with its # or $) or @"command" (a bot command, /start).
 - (void)textView:(RGTextView *)view openLink:(NSString *)kind value:(NSString *)value;
 @end
 

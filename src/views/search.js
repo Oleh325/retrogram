@@ -10,8 +10,19 @@ const { previewText, mediaPreview } = require('./content');
 const { shortLabel } = require('./time');
 const { avatar, savedMessagesAvatar, chatPhoto } = require('./avatar');
 const { chatRow, searchBar } = require('./chats');
+const { isTag } = require('../tgutil');
 
 const SNIPPET = 90;
+
+// 1.22.0: where else a hashtag can be looked for: all chats, public posts.
+// scope: the one shown ('chat', 'all' or 'public').
+function tagScopes(query, scope, chatSearch) {
+  const q = encodeURIComponent(query);
+  const one = function (key, label, href) {
+    return key === scope ? html`<b>${label}</b>` : html`<a href="${href}">${label}</a>`;
+  };
+  return html`<li class="search-scopes">${chatSearch ? html`${one('chat', 'This chat', chatSearch)} · ` : ''}${one('all', 'All chats', '/search?q=' + q)} · ${one('public', 'Public posts', '/search?q=' + q + '&scope=public')}</li>`;
+}
 
 function messageLine(m) {
   const media = mediaPreview(m);
@@ -54,25 +65,26 @@ ${saved ? savedMessagesAvatar() : avatar(chat.title, chat.accent_color_id, chat.
 }
 
 // Rows for one page of message results, plus "More results" if there are more.
-function messageRows(found, query, peers, getChat) {
+function messageRows(found, query, peers, getChat, scope) {
   const rows = found.messages.map(function (m) {
     const chat = getChat(m.chat_id);
     return chat ? messageRow(m, chat, peers, query) : '';
   });
   const more = found.nextOffset
-    ? html`<li class="more-results"><a href="/search?q=${encodeURIComponent(query)}&amp;offset=${encodeURIComponent(found.nextOffset)}" data-offset="${found.nextOffset}">More results</a></li>`
+    ? html`<li class="more-results"><a href="/search?q=${encodeURIComponent(query)}${scope === 'public' ? '&scope=public' : ''}&amp;offset=${encodeURIComponent(found.nextOffset)}" data-offset="${found.nextOffset}">More results</a></li>`
     : '';
   return html`${rows}${more}`;
 }
 
 // The whole result list: chats, then messages.
-function searchResults(query, chats, found, peers, getChat) {
+function searchResults(query, chats, found, peers, getChat, scope) {
+  const scopes = isTag(query) ? tagScopes(query, scope || 'all') : '';
   if (!chats.length && !found.messages.length) {
-    return html`<li class="empty">Nothing found for “${query}”.</li>`;
+    return html`${scopes}<li class="empty">Nothing found for “${query}”.</li>`;
   }
-  return html`
+  return html`${scopes}
 ${chats.length ? html`<li class="section">Chats</li>${chats.map(function (c) { return chatRow(c, peers); })}` : ''}
-${found.messages.length ? html`<li class="section">Messages</li>${messageRows(found, query, peers, getChat)}` : ''}`;
+${found.messages.length ? html`<li class="section">${scope === 'public' ? 'Public posts' : 'Messages'}</li>${messageRows(found, query, peers, getChat, scope)}` : ''}`;
 }
 
 // The /search page, without JavaScript.
@@ -91,8 +103,9 @@ function searchPage(platform, query, resultsMarkup) {
 // The found messages of one chat: the sender's picture and name, when, and
 // the match in bold. base: the chat's link (with its topic / thread); a
 // row opens it at the message with ?q=, so the chat can step through.
-function chatResultRows(chat, found, query, peers, base, searchBase) {
-  if (!found.messages.length) return html`<li class="empty">${query ? html`Nothing found for “${query}”.` : 'Type to search the messages here.'}</li>`;
+function chatResultRows(chat, found, query, peers, base, searchBase, first) {
+  const scopes = first && isTag(query) ? tagScopes(query, 'chat', searchBase) : '';
+  if (!found.messages.length) return html`${scopes}<li class="empty">${query ? html`Nothing found for “${query}”.` : 'Type to search the messages here.'}</li>`;
   const join = base.indexOf('?') === -1 ? '?' : '&';
   const rows = found.messages.map(function (m) {
     const who = m.is_outgoing ? 'You' : peers.senderName(m);
@@ -108,7 +121,7 @@ ${avatar(who, peers.senderAccent(m), key, '', m.is_outgoing ? null : peers.sende
   const more = found.next
     ? html`<li class="more-results"><a href="${searchBase + '&after=' + found.next}" id="chat-search-more" data-after="${found.next}">More results</a></li>`
     : '';
-  return html`${rows}${more}`;
+  return html`${scopes}${rows}${more}`;
 }
 
 // The /chat/:id/search page: a search box (search as you type with

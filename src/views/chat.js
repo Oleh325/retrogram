@@ -451,7 +451,7 @@ ${groupAvatars && pos.last ? html`<a href="${senderInfo(m, pos.back)}" class="se
 ${fromLine ? html`<a href="${senderInfo(head, pos.back)}" class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</a>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${quote}
-${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted) : multiline(text)}${reactions || preview ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${preview}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
+${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted, { tagBase: '/chat/' + chat.id + '/search?q=' }) : multiline(text)}${reactions || preview ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${preview}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
 }

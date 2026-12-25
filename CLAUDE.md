@@ -1917,6 +1917,26 @@ their own session.
   and artwork from AVURLAsset's `commonMetadata`; ID3 artwork is a
   dictionary with `data` on iOS 6); the server reads them from the file
   when missing (`processUpload`'s ffprobe, the picture stream).
+- **1.22.0 (hashtags):** api.js gives hashtags and cashtags as `hashtag`
+  entities (bot commands stay `tag`); `isTag` (tgutil.js: # or $ and
+  1-64 characters without spaces / # / $ / @) and `tg.searchPublicTag`
+  (`searchPublicMessagesByTag`, searchMessages' answer); `/api/v1/search`
+  and the website's `/search` take `scope=public` with a tag (no chats).
+  The website's hashtags link to `/chat/<id>/search?q=` (`formatText(ft,
+  { tagBase })`, else `/search?q=`), and a tag's first page of results
+  starts with `tagScopes` (This chat · All chats · Public posts). App:
+  RGTextView's link kind `hashtag` -> `RGChatSearchViewController
+  initWithChat:query:` (`rgScopes`, shown while the query `isTag`;
+  `loadEverywhere:seq:` maps `/api/v1/search` rows to results with
+  `chat`, opened with `openAt:`). Bot commands are `command` entities: the
+  app's link kind `command` queues the text like a bot key (not without
+  the box or while selecting); the website's `a.command[data-command]`
+  is sent by app.js through the form's `onsubmit`, what's typed kept.
+  Chat places go through `placeIn(c, key)` (telegram.js): a chat with
+  an archive place is never in the main list (seen 2026-12-25: archived
+  chats also had a main place and showed in All, while Telegram's apps
+  kept them archived); `noteBoth` logs the first 5 such cases with the
+  update that made them.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

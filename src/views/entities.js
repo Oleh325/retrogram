@@ -29,7 +29,7 @@ function link(href, inner, external, cls) {
 }
 
 // Wraps already-escaped `inner` for one entity. `piece` is the entity's text.
-function wrap(e, inner, piece) {
+function wrap(e, inner, piece, opts) {
   const t = e.type;
   switch (t._) {
     case 'textEntityTypeBold': return '<b>' + inner + '</b>';
@@ -57,15 +57,21 @@ function wrap(e, inner, piece) {
       return /^[A-Za-z0-9_]{3,32}$/.test(name) ? link('/resolve/' + name, inner, false, 'mention') : inner;
     }
     case 'textEntityTypeMentionName': return link('/user/' + t.user_id, inner, false, 'mention');
+    // 1.22.0: a hashtag searches the chat for it (opts.tagBase), else all chats.
     case 'textEntityTypeHashtag':
     case 'textEntityTypeCashtag':
-    case 'textEntityTypeBotCommand': return '<span class="tag">' + inner + '</span>';
+      return link((opts.tagBase || '/search?q=') + encodeURIComponent(piece), inner, false, 'tag');
+    // 1.22.0: a bot command is sent to the chat on a tap (app.js); without
+    // JS it's text.
+    case 'textEntityTypeBotCommand': return '<a href="#" class="tag command" data-command="' + esc(piece) + '">' + inner + '</a>';
     default: return inner; // custom emoji etc.: the text itself is the fallback
   }
 }
 
-// formattedText -> raw HTML (line breaks as <br>).
-function formatText(ft) {
+// formattedText -> raw HTML (line breaks as <br>). opts.tagBase: where a
+// hashtag goes, its text appended (1.22.0).
+function formatText(ft, opts) {
+  opts = opts || {};
   const text = ft && ft.text ? ft.text : '';
   const entities = (ft && ft.entities || []).filter(function (e) {
     return e.length > 0 && e.offset >= 0 && e.offset + e.length <= text.length;
@@ -88,7 +94,7 @@ function formatText(ft) {
     let inner = plain(text.slice(a, b));
     for (let k = covering.length - 1; k >= 0; k--) {
       const e = covering[k];
-      inner = wrap(e, inner, text.slice(e.offset, e.offset + e.length));
+      inner = wrap(e, inner, text.slice(e.offset, e.offset + e.length), opts);
     }
     out += inner;
   }

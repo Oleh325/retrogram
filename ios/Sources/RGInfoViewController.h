@@ -19,6 +19,9 @@
 // the strip that steps through the matches. GET /api/v1/chat/:id/search.
 @interface RGChatSearchViewController : UITableViewController <UISearchBarDelegate>
 - (id)initWithChat:(NSDictionary *)chat;
+// 1.22.0: started with a query (a tapped hashtag); a hashtag or cashtag
+// also offers All Chats and Public Posts.
+- (id)initWithChat:(NSDictionary *)chat query:(NSString *)query;
 @end
 
 // Shared media of a chat (0.9.8): type photos (a grid of photos and

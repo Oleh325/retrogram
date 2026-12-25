@@ -66,7 +66,7 @@ app.get(['/chat/:id/search', '/api/v1/chat/:id/search'], async function (req, re
   if (req.query.json) return res.json({ ids: found.messages.map(function (m) { return m.id; }), total: found.total, next: found.next });
   const base = chatHref(chat, thread);
   const searchBase = '/chat/' + chat.id + '/search?q=' + encodeURIComponent(query) + (thread ? '&' + thread.query : '');
-  const rows = chatResultRows(chat, found, query, tg, base, searchBase);
+  const rows = chatResultRows(chat, found, query, tg, base, searchBase, !after);
   if (isXhr(req)) {
     res.set('X-Total', String(found.total));
     return send(res, rows.__raw);
