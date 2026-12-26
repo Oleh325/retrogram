@@ -1838,6 +1838,19 @@ static UIImage *keyPressedImage(UIColor *color) {
 // added or taken away above it move the offset along, so it doesn't slide
 // (a chat opened at its unread line from 30 kept messages ended up far
 // above it when the answer brought 70 more on top).
+// (1.22.1) The navigation stack for a chat opened from this one (a
+// forward's target): what's under `me`, `me` too when keep, then `next`.
+// Without `me` in it (gone meanwhile): the list, then `next`.
++ (NSArray *)stack:(UINavigationController *)n upTo:(UIViewController *)me keep:(BOOL)keep then:(UIViewController *)next {
+    NSArray *vcs = n.viewControllers;
+    NSUInteger i = me ? [vcs indexOfObjectIdenticalTo:me] : NSNotFound;
+    if (i == NSNotFound) return vcs.count ? @[vcs[0], next] : @[next];
+    NSMutableArray *out = [[vcs subarrayWithRange:NSMakeRange(0, keep ? i + 1 : i)] mutableCopy];
+    if (!out.count && vcs.count) [out addObject:vcs[0]];
+    [out addObject:next];
+    return out;
+}
+
 - (BOOL)swapRows:(NSMutableArray *)rows {
     UITableView *t = self.rgTable;
     NSArray *old = self.rgRows;
@@ -1862,6 +1875,19 @@ static UIImage *keyPressedImage(UIColor *color) {
         if (p.row >= (NSInteger)old.count) continue;
         NSDictionary *r = old[p.row];
         id same = [rows indexOfObjectIdenticalTo:r] != NSNotFound ? r : nil;
+        // (1.22.1) A message that changed (seen, read, a reaction) has a
+        // new row: the same message by its id. Only identical rows counted,
+        // and a chat opened at the unread line (every message on screen
+        // just seen) kept its offset while the rows above changed: it
+        // jumped up when scrolled.
+        if (!same && [r[@"kind"] isEqual:@"msg"]) {
+            id key = r[@"msg"][@"uid"] ?: r[@"msg"][@"id"];
+            for (NSDictionary *n in rows) {
+                if (![n[@"kind"] isEqual:@"msg"]) continue;
+                id nk = n[@"msg"][@"uid"] ?: n[@"msg"][@"id"];
+                if (key && [nk isEqual:key]) { same = n; break; }
+            }
+        }
         if (!same && ([r[@"kind"] isEqual:@"divider"] || [r[@"kind"] isEqual:@"day"])) {
             for (NSDictionary *n in rows)
                 if ([n[@"kind"] isEqual:r[@"kind"]] && [n[@"text"] isEqual:r[@"text"]]) { same = n; break; }

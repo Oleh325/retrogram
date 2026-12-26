@@ -213,10 +213,14 @@ static UIImage *moreArrow(void) {
 @interface RGReactionGrid ()
 @property (nonatomic, weak) RGOverlay *rgOverlay;
 @property (nonatomic, strong) NSArray *rgReactions;
+@property (nonatomic, strong) NSSet *rgChosen;
+@property (nonatomic, weak) UIScrollView *rgScroll;
 @property (nonatomic, copy) void (^rgReacted)(NSDictionary *reaction);
 @end
 
 @implementation RGReactionGrid
+
+static __weak RGReactionGrid *shownGrid;   // (1.22.1: updated in place)
 
 static const CGFloat kGridCell = 46, kGridCols = 6;
 
@@ -238,18 +242,38 @@ static const CGFloat kGridCell = 46, kGridCols = 6;
     grid.clipsToBounds = YES;
     [box addSubview:grid];
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:grid.bounds];
-    scroll.contentSize = CGSizeMake(grid.bounds.size.width, rows * kGridCell);
     [grid addSubview:scroll];
-    CGFloat left = floorf((grid.bounds.size.width - kGridCols * kGridCell) / 2);
+    grid.rgScroll = scroll;
+    grid.rgChosen = chosen;
+    [grid layButtons];
+    shownGrid = grid;
+    [o cancelAt:16 + gridH + 12];
+    [o open];
+}
+
+- (void)layButtons {
+    UIScrollView *scroll = self.rgScroll;
+    for (UIView *v in [scroll.subviews copy]) if ([v isKindOfClass:[UIButton class]]) [v removeFromSuperview];
+    NSArray *reactions = self.rgReactions;
+    NSInteger rows = (reactions.count + (NSInteger)kGridCols - 1) / (NSInteger)kGridCols;
+    scroll.contentSize = CGSizeMake(self.bounds.size.width, rows * kGridCell);
+    CGFloat left = floorf((self.bounds.size.width - kGridCols * kGridCell) / 2);
     for (NSUInteger i = 0; i < reactions.count; i++) {
         NSDictionary *r = reactions[i];
         CGRect f = CGRectMake(left + (i % (NSUInteger)kGridCols) * kGridCell, (i / (NSUInteger)kGridCols) * kGridCell, kGridCell, kGridCell);
-        UIButton *b = reactionButton(r, CGRectInset(f, 2, 2), [chosen containsObject:r[@"emoji"] ?: @""], grid, @selector(tapped:));
+        UIButton *b = reactionButton(r, CGRectInset(f, 2, 2), [self.rgChosen containsObject:r[@"emoji"] ?: @""], self, @selector(tapped:));
         b.tag = i;
         [scroll addSubview:b];
     }
-    [o cancelAt:16 + gridH + 12];
-    [o open];
+}
+
+// (1.22.1) The chat's own list, come while the grid shows: in place (the
+// grid's height stays; it scrolls).
++ (void)updateReactions:(NSArray *)reactions {
+    RGReactionGrid *g = shownGrid;
+    if (!g || !g.window || !reactions.count || [reactions isEqual:g.rgReactions]) return;
+    g.rgReactions = reactions;
+    [g layButtons];
 }
 
 - (void)tapped:(UIButton *)b {
@@ -320,11 +344,14 @@ static const CGFloat kGridCell = 46, kGridCols = 6;
 @property (nonatomic, strong) NSArray *rgReactions, *rgActions;
 @property (nonatomic, strong) NSSet *rgChosen;
 @property (nonatomic, weak) UIView *rgHost;
+@property (nonatomic, weak) UIImageView *rgBox;
 @property (nonatomic, copy) void (^rgPicked)(NSString *action);
 @property (nonatomic, copy) void (^rgReacted)(NSDictionary *reaction);
 @end
 
 @implementation RGMessageMenu
+
+static __weak RGMessageMenu *shownMenu;   // (1.22.1: updated in place)
 
 static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
 
@@ -378,30 +405,11 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
         UIImageView *box = [[UIImageView alloc] initWithFrame:CGRectMake(20, 0, w - 40, kRowH)];
         box.image = glossImage(RGGlossWhite);
         box.userInteractionEnabled = YES;
-        BOOL more = reactions.count > kShown;
-        NSUInteger n = MIN(reactions.count, (NSUInteger)kShown);
-        // Six cells and the arrow within the box (4 pt in from its ends).
-        CGFloat arrowW = more ? 30 : 0;
-        CGFloat cell = MIN(42, floorf((box.bounds.size.width - 8 - arrowW) / kShown));
-        CGFloat x = 4 + floorf((box.bounds.size.width - 8 - arrowW - n * cell) / 2);
-        for (NSUInteger i = 0; i < n; i++) {
-            NSDictionary *r = reactions[i];
-            UIButton *b = reactionButton(r, CGRectMake(x + i * cell, roundf((kRowH - cell) / 2), cell, cell), [chosen containsObject:r[@"emoji"] ?: @""], menu, @selector(reactTapped:));
-            b.tag = i;
-            [box addSubview:b];
-        }
-        if (more) {
-            UIButton *arrow = [UIButton buttonWithType:UIButtonTypeCustom];
-            arrow.frame = CGRectMake(box.bounds.size.width - arrowW - 4, 0, arrowW, kRowH);
-            arrow.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
-            arrow.accessibilityLabel = RGL(@"All reactions");
-            arrow.showsTouchWhenHighlighted = YES;
-            [arrow setImage:moreArrow() forState:UIControlStateNormal];
-            [arrow addTarget:menu action:@selector(moreTapped) forControlEvents:UIControlEventTouchUpInside];
-            [box addSubview:arrow];
-        }
+        menu.rgBox = box;
+        [menu layReactions];
         [list addSubview:box];
     }
+    shownMenu = menu;
     for (NSUInteger i = 0; i < all.count; i++) {
         BOOL red = destructive && i == all.count - 1;
         CGRect f = [frames[i] CGRectValue];
@@ -413,6 +421,46 @@ static const CGFloat kRowH = 48, kButtonH = 44, kGap = 9, kTop = 16, kShown = 6;
     }
     [o cancelAt:kTop + shownH + 16];
     [o open];
+}
+
+// The row's buttons: the first six (Telegram lists the most used first)
+// and > for all of them.
+- (void)layReactions {
+    UIImageView *box = self.rgBox;
+    for (UIView *v in [box.subviews copy]) [v removeFromSuperview];
+    NSArray *reactions = self.rgReactions;
+    BOOL more = reactions.count > kShown;
+    NSUInteger n = MIN(reactions.count, (NSUInteger)kShown);
+    // Six cells and the arrow within the box (4 pt in from its ends).
+    CGFloat arrowW = more ? 30 : 0;
+    CGFloat cell = MIN(42, floorf((box.bounds.size.width - 8 - arrowW) / kShown));
+    CGFloat x = 4 + floorf((box.bounds.size.width - 8 - arrowW - n * cell) / 2);
+    for (NSUInteger i = 0; i < n; i++) {
+        NSDictionary *r = reactions[i];
+        UIButton *b = reactionButton(r, CGRectMake(x + i * cell, roundf((kRowH - cell) / 2), cell, cell), [self.rgChosen containsObject:r[@"emoji"] ?: @""], self, @selector(reactTapped:));
+        b.tag = i;
+        [box addSubview:b];
+    }
+    if (more) {
+        UIButton *arrow = [UIButton buttonWithType:UIButtonTypeCustom];
+        arrow.frame = CGRectMake(box.bounds.size.width - arrowW - 4, 0, arrowW, kRowH);
+        arrow.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+        arrow.accessibilityLabel = RGL(@"All reactions");
+        arrow.showsTouchWhenHighlighted = YES;
+        [arrow setImage:moreArrow() forState:UIControlStateNormal];
+        [arrow addTarget:self action:@selector(moreTapped) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:arrow];
+    }
+}
+
+// (1.22.1) The chat's own list, come while the menu (or its grid) shows:
+// in place, so what was shown is what shows the next time.
++ (void)updateReactions:(NSArray *)reactions {
+    [RGReactionGrid updateReactions:reactions];
+    RGMessageMenu *m = shownMenu;
+    if (!m || !m.window || !m.rgBox || !reactions.count || [reactions isEqual:m.rgReactions]) return;
+    m.rgReactions = reactions;
+    [m layReactions];
 }
 
 - (void)reactTapped:(UIButton *)b {

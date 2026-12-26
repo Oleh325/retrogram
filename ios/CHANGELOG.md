@@ -3,6 +3,20 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.22.1
+
+- Fixed: a chat opened at the "Unread messages" line jumped up when
+  scrolled down (the list lost its place when the messages on screen
+  changed as they were read).
+- After forwarding, Back returns to the chat (and the message) the
+  forward came from, instead of the chat list; once the forward is sent,
+  that chat isn't selecting any more.
+- The reaction menu has all of Telegram's regular reactions (some were
+  left out), kept on the phone, so they're all there offline too; each
+  chat's list is refreshed whenever the menu opens, and an open menu or
+  grid takes it in place, so the next one looks the same.
+- Fixed: the gendered shrugs showed as "..." in the reaction list.
+
 ## 1.22.0
 
 - Hashtags and cashtags (#tag, $BTC) in messages are tappable: they open

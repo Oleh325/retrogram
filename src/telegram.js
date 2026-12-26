@@ -918,7 +918,9 @@ function create(cfg, dir) {
           if (out.indexOf(a.type.emoji) === -1) out.push(a.type.emoji);
         });
       });
-      const list = out.slice(0, 40);
+      // (1.22.1: all of them: Telegram has some 75 regular ones, and the
+      // first 40 left a different few out each time)
+      const list = out.slice(0, 150);
       if (list.length || custom.length) {
         reactionLists.set(chatId, { at: Date.now(), list: list, custom: custom.slice(0, 40), any: !!r.allow_custom_emoji && premium });
         if (reactionLists.size > 100) reactionLists.delete(reactionLists.keys().next().value);
@@ -2032,7 +2034,7 @@ function create(cfg, dir) {
       if (allowed && allowed._ === 'chatAvailableReactionsSome') {
         const some = (allowed.reactions || []).filter(function (t) { return t && t._ === 'reactionTypeEmoji'; }).map(function (t) { return t.emoji; });
         if (!hit) fetchReactions(chatId, messageId);
-        return some.slice(0, 40);
+        return some.slice(0, 150);
       }
       const job = hit && hit.job ? hit.job : fetchReactions(chatId, messageId);
       let timer = null;
@@ -2041,7 +2043,9 @@ function create(cfg, dir) {
         new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 1500); })
       ]).finally(function () { clearTimeout(timer); });
       if (list && list.length) return list;
-      return hit && hit.list ? hit.list : USUAL_REACTIONS;
+      if (hit && hit.list) return hit.list;
+      // (1.22.1: a chat allowing all of them: Telegram's whole list)
+      return allowed && allowed._ === 'chatAvailableReactionsAll' ? this.reactionChoices() : USUAL_REACTIONS;
     },
 
     // 1.20.1: after availableReactions, the custom emoji a message may get

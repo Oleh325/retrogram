@@ -1937,6 +1937,26 @@ their own session.
   chats also had a main place and showed in All, while Telegram's apps
   kept them archived); `noteBoth` logs the first 5 such cases with the
   update that made them.
+- **1.22.1:** `swapRows:` anchors on a visible message by its id
+  (`uid` / `id`) when its row was made anew: only identical rows
+  counted, and a chat opened at the unread line (everything on screen
+  just seen, so changed) kept its offset while rows above changed and
+  jumped. A forward's target goes over the source chat (`+[RGChatViewController
+  stack:upTo:keep:then:]`; Change Recipient replaces the old target,
+  Reply in Another Chat keeps the source). Reactions: no 40 cap
+  (`fetchReactions`, 150), a chat allowing all falls back to
+  `tg.reactionChoices()` (`updateActiveEmojiReactions`); `GET
+  /api/v1/reactions/default` ({ emoji }, quiet) -> `[RGTheme
+  updateDefaultReactions]` (on showing the chats and coming to the
+  foreground, 10 min apart) into Library/RGReactions.json, kept for good:
+  `quickReactionChoices` uses it, else the built-in 40; the menu asks a
+  chat's list every time (a kept one was never asked again), and
+  `[RGMessageMenu updateReactions:]` (also the open `RGReactionGrid`'s)
+  lays it in place when it comes while the menu shows. The default list
+  is { emoji, pic } (the server's `emojiUrl`: Telegram's 🤷‍♂ has no VS16,
+  a picture name built from its codepoints didn't exist: "..."); the pack
+  is also asked with VS16 after ♂ / ♀. A sent forward ends Select in the
+  source chat under it (Sending's success path).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

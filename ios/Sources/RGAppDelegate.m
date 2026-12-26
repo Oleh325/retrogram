@@ -360,6 +360,7 @@ static BOOL keepOutbox;
     [RGNowPlaying attach:nav];   // (1.8.0)
     // (A server just chosen at login may have a pack of its own.)
     [RGImages updateEmojiPack];
+    [RGTheme updateDefaultReactions];   // (1.22.1)
     [self showPreparing];
     // (1.21.0: a file handed over by another app before the chats showed)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [RGFiles chatsShown:nav]; });
@@ -390,6 +391,7 @@ static BOOL chatsShown, preparingShown;
 
 - (void)applicationWillEnterForeground:(UIApplication *)application {
     [RGImages updateEmojiPack];
+    [RGTheme updateDefaultReactions];
 }
 
 - (unsigned long long)clearKept {

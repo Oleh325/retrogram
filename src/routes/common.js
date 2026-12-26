@@ -499,7 +499,7 @@ const UPLOAD_KEEP_MS = 60 * 60 * 1000;
 // The visitor's logged-in client, or null.
 // (1.10.2) Asking makes us online, except for what the app asks by
 // itself (preloads, other accounts' counts, emoji).
-const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji|background\/|custom-emoji\/)|emoji\/)/;
+const QUIET_PATHS = /^\/(api\/v1\/(unread|preload|emoji|background\/|custom-emoji\/|reactions\/default)|emoji\/)/;
 async function readyClient(req) {
   const tg = await currentClient(req);
   if (!tg || !tg.isReady()) return null;

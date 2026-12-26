@@ -245,11 +245,14 @@ static NSArray *withAnyCustom(NSArray *got, NSDictionary *json) {
         long long chatId = self.rgChatId;
         NSArray *kept = reacts ? [RGCache reactions:chatId] : nil;
         [self showMenu:m props:quick reactions:reacts ? (kept ?: [RGTheme quickReactionChoices]) : @[] error:nil status:200];
-        if (reacts && !kept) {
+        // (1.22.1: asked every time, kept for next time when it differs: a
+        // kept list was never asked again, and a short one stayed short.)
+        if (reacts) {
             long long reactId = [m[@"reactId"] longLongValue] ?: mid;
             [[RGAPI shared] get:[NSString stringWithFormat:@"/api/v1/chat/%lld/msg/%lld/reactions", chatId, reactId] done:^(NSInteger status, id json, NSString *error) {
                 NSArray *got = withAnyCustom(RGArrOrNil(RGDict(json)[@"reactions"]), RGDict(json));
-                if (got.count) [RGCache saveReactions:chatId list:got];
+                if (got.count && ![got isEqual:kept]) [RGCache saveReactions:chatId list:got];
+                if (got.count) [RGMessageMenu updateReactions:got];
             }];
         }
         return;
@@ -299,8 +302,9 @@ static NSArray *withAnyCustom(NSArray *got, NSDictionary *json) {
         NSArray *got = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
         got = withAnyCustom(got, RGDict(json));
         if (got.count && ![got isEqual:kept]) [RGCache saveReactions:chatId list:got];
-        if (kept) return;
+        if (kept) { if (got.count) [RGMessageMenu updateReactions:got]; return; }
         reactions = got;
+        if (shown && got.count) [RGMessageMenu updateReactions:got];   // (1.22.1: the menu didn't wait)
         ready();
     }];
 }
@@ -505,14 +509,15 @@ static NSArray *withAnyCustom(NSArray *got, NSDictionary *json) {
     long long from = self.rgChatId;
     UINavigationController *nav = self.navigationController;
     __weak UINavigationController *weakNav = nav;
+    __weak RGChatViewController *weakSelf = self;
     picker.onPick = ^(NSDictionary *chat) {
         UINavigationController *n = weakNav;
         RGChatViewController *target = [[RGChatViewController alloc] initWithChat:chat];
         [target startForwardFrom:from ids:ids line:line];
         [n dismissViewControllerAnimated:YES completion:nil];
-        // The chat list, then the target chat (Back goes to the list).
-        NSArray *stack = n.viewControllers.count ? @[n.viewControllers[0], target] : @[target];
-        [n setViewControllers:stack animated:YES];
+        // (1.22.1) The target chat over this one: Back comes back here, at
+        // the message (it went to the chat list).
+        [n setViewControllers:[RGChatViewController stack:n upTo:weakSelf keep:YES then:target] animated:YES];
     };
     UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:picker];
     [self presentViewController:modal animated:YES completion:nil];

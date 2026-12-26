@@ -46,7 +46,8 @@
 // ❤ by default, like Telegram's).
 + (NSString *)quickReaction;
 + (void)setQuickReaction:(NSString *)emoji;
-+ (NSArray *)quickReactionChoices;   // [{ emoji, pic }] for its picker
++ (NSArray *)quickReactionChoices;   // [{ emoji, pic }] for its picker (1.22.1: all of Telegram's, kept)
++ (void)updateDefaultReactions;      // 1.22.1: asks the server for them (at most every 10 min)
 + (NSString *)swipeAction;
 + (void)setSwipeAction:(NSString *)action;
 + (NSArray *)swipeActions;            // [[key, title]] for Settings       // December or January (the setting shows only then)

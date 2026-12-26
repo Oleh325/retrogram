@@ -5,8 +5,18 @@ const profileViews = require('../views/profile');
 const apiFileUrl = require('../views/avatar').fileUrl;
 const { UserError } = require('../telegram');
 const { emojiUrl } = require('../emoji');
-const { apiChatFor, apiTopics, app, describeError, idList, parseId } = require('./common');
+const { apiChatFor, apiTopics, app, describeError, idList, parseId, readyClient } = require('./common');
 const { apiChat, apiMessage, customEmojiUrl } = require('../api');
+
+// 1.22.1: Telegram's regular reactions, in its order ({ reactions: [{
+// emoji, pic }] }), which the app keeps for good: its menu has them all
+// also offline.
+app.get('/api/v1/reactions/default', async function (req, res) {
+  const tg = await readyClient(req);
+  if (!tg) return res.status(401).json({ error: 'login', message: tr('Log in first.') });
+  res.set('Cache-Control', 'no-store');
+  res.json({ reactions: tg.reactionChoices().map(function (e) { return { emoji: e, pic: emojiUrl(e) }; }) });
+});
 
 // The emoji a message may get as a reaction: { reactions: [{ emoji, pic }] }.
 app.get('/api/v1/chat/:id/msg/:mid/reactions', async function (req, res) {

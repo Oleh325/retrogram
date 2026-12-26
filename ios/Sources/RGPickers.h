@@ -19,9 +19,12 @@
 // Reaction): reactions are { emoji, pic }, chosen marks emoji.
 @interface RGReactionGrid : UIView
 + (void)showIn:(UIView *)view reactions:(NSArray *)reactions chosen:(NSSet *)chosen reacted:(void (^)(NSDictionary *reaction))reacted;
++ (void)updateReactions:(NSArray *)reactions;
 @end
 
 @interface RGMessageMenu : UIView
 + (void)showIn:(UIView *)view reactions:(NSArray *)reactions chosen:(NSSet *)chosen actions:(NSArray *)actions
     destructive:(NSString *)destructive picked:(void (^)(NSString *action))picked reacted:(void (^)(NSDictionary *reaction))reacted;
+// 1.22.1: the chat's reactions, come while the menu or its grid is open.
++ (void)updateReactions:(NSArray *)reactions;
 @end

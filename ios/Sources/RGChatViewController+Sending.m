@@ -176,6 +176,13 @@
             RGAlert(nil, error ?: RGL(@"Couldn't send it."));
             return;
         }
+        // (1.22.1) Forwarded: the chat it came from (under this one) isn't
+        // selecting any more.
+        if (forward) {
+            for (UIViewController *vc in self.navigationController.viewControllers)
+                if ([vc isKindOfClass:[RGChatViewController class]] && vc != self && ((RGChatViewController *)vc).rgChatId == fwdFromBefore)
+                    [(RGChatViewController *)vc endSelecting];
+        }
         if (sentLocal) {
             if (!self.rgSentLocal) self.rgSentLocal = [NSMutableArray array];
             [self.rgSentLocal addObject:sentLocal];

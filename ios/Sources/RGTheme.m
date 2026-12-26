@@ -1,6 +1,8 @@
 #import "RGLang.h"
 #import "RGTheme.h"
 #import "RGTextView.h"
+#import "RGAPI.h"
+#import "RGJSON.h"
 
 static NSString * const RGDarkKey = @"RGDark";
 static NSString * const RGAutoKey = @"RGAutoDownload";
@@ -61,21 +63,80 @@ static const NSInteger kAppColorCount = sizeof(kAppColors) / sizeof(kAppColors[0
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
-// Telegram's usual free reactions (the server's USUAL_REACTIONS), with
-// their pictures' links (the emoji pack's names).
+// 1.22.1: Telegram's whole set of regular reactions, kept on the phone for
+// good (Library/RGReactions.json, the same for every account) from
+// /api/v1/reactions/default: the menu has them all also offline, and
+// before a chat's own list comes.
++ (NSString *)reactionsFile {
+    NSString *lib = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
+    return [lib stringByAppendingPathComponent:@"RGReactions.json"];
+}
+
+static NSArray *keptReactionEmoji(void) {
+    static NSArray *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSData *d = [NSData dataWithContentsOfFile:[RGTheme reactionsFile]];
+        id json = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+        if ([json isKindOfClass:[NSArray class]]) kept = json;
+    });
+    @synchronized ([RGTheme class]) { return kept; }
+}
+
+static NSArray *freshReactionEmoji;
+
++ (void)updateDefaultReactions {
+    static NSTimeInterval asked;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - asked < 600) return;
+    asked = now;
+    [[RGAPI shared] get:@"/api/v1/reactions/default" done:^(NSInteger status, id json, NSString *error) {
+        // ({ emoji, pic }: the server's picture link, which names the emoji
+        // in its full form: Telegram's 🤷‍♂ has no VS16, the picture has)
+        NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"reactions"] isKindOfClass:[NSArray class]] ? json[@"reactions"] : nil;
+        NSMutableArray *emoji = [NSMutableArray array];
+        for (NSDictionary *r in list) {
+            if (![r isKindOfClass:[NSDictionary class]]) continue;
+            NSString *e = RGStr(r[@"emoji"]), *pic = RGStr(r[@"pic"]);
+            if (e.length && e.length < 20 && [pic hasPrefix:@"/emoji/"]) [emoji addObject:@{ @"emoji": e, @"pic": pic }];
+        }
+        if (emoji.count < 20) { if (status != 200) asked = 0; return; }   // (asked again later)
+        if ([emoji isEqual:freshReactionEmoji ?: keptReactionEmoji()]) return;
+        @synchronized ([RGTheme class]) { freshReactionEmoji = emoji; }
+        NSData *d = [NSJSONSerialization dataWithJSONObject:emoji options:0 error:NULL];
+        [d writeToFile:[RGTheme reactionsFile] atomically:YES];
+    }];
+}
+
+// Telegram's regular reactions (kept: see above; else the server's
+// USUAL_REACTIONS), with their pictures' links (the emoji pack's names).
 + (NSArray *)quickReactionChoices {
-    NSArray *all = @[@"👍", @"👎", @"\u2764", @"🔥", @"🥰", @"👏", @"😁", @"🤔", @"🤯", @"😱", @"🤬", @"😢", @"🎉", @"🤩", @"🤮", @"💩",
+    NSArray *have;
+    @synchronized ([RGTheme class]) { have = freshReactionEmoji; }
+    if (!have) have = keptReactionEmoji();
+    NSArray *all = have.count >= 20 ? have : @[@"👍", @"👎", @"\u2764", @"🔥", @"🥰", @"👏", @"😁", @"🤔", @"🤯", @"😱", @"🤬", @"😢", @"🎉", @"🤩", @"🤮", @"💩",
         @"🙏", @"👌", @"🕊", @"🤡", @"🥱", @"🥴", @"😍", @"🐳", @"\u2764\u200d🔥", @"🌚", @"🌭", @"💯", @"🤣", @"\u26a1", @"🍌", @"🏆",
         @"💔", @"🤨", @"😐", @"🍓", @"🍾", @"💋", @"😈", @"😴"];
     NSMutableArray *out = [NSMutableArray array];
-    for (NSString *e in all) {
+    for (id item in all) {
+        // (1.22.1: kept ones carry the server's picture link)
+        NSString *e = [item isKindOfClass:[NSDictionary class]] ? RGStr(item[@"emoji"]) : RGStr(item);
+        NSString *serverPic = [item isKindOfClass:[NSDictionary class]] ? RGStrOrNil(item[@"pic"]) : nil;
+        if (!e.length) continue;
         // (Only a picture of the whole emoji: ❤‍🔥 found the plain ❤, 1.12.0.
-        // The pack names it with VS16 after the heart: asked that way too.)
+        // The pack names it with VS16 after the heart: asked that way too;
+        // 1.22.1: and after ♂ / ♀, which Telegram sends without it.)
         NSString *pic = nil;
-        for (NSString *form in @[e, [e stringByReplacingOccurrencesOfString:@"\u2764\u200d" withString:@"\u2764\ufe0f\u200d"]]) {
+        NSString *full = [e stringByReplacingOccurrencesOfString:@"\u2764\u200d" withString:@"\u2764\ufe0f\u200d"];
+        if ([full rangeOfString:@"\ufe0f"].location == NSNotFound) {
+            full = [full stringByReplacingOccurrencesOfString:@"\u2642" withString:@"\u2642\ufe0f"];
+            full = [full stringByReplacingOccurrencesOfString:@"\u2640" withString:@"\u2640\ufe0f"];
+        }
+        for (NSString *form in @[e, full]) {
             NSArray *found = [RGTextView emojiIn:form];
             if (found.count == 1 && [found[0][0] integerValue] == 0 && [found[0][1] integerValue] == (NSInteger)form.length) { pic = found[0][2]; break; }
         }
+        if (!pic) pic = serverPic;
         if (!pic) {   // (not in the pack: the server's picture by its name)
             NSMutableArray *hex = [NSMutableArray array];
             [e enumerateSubstringsInRange:NSMakeRange(0, e.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *ch, NSRange r, NSRange er, BOOL *stop) {

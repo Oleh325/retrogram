@@ -66,6 +66,7 @@ static const NSUInteger kMaxAttachments = 10;
 extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.4)
 
 @interface RGChatViewController () <RGNowPlayingHost, UIAlertViewDelegate, UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
++ (NSArray *)stack:(UINavigationController *)n upTo:(UIViewController *)me keep:(BOOL)keep then:(UIViewController *)next;   // 1.22.1
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /

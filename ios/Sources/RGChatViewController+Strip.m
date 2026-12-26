@@ -355,6 +355,9 @@
             if (quote) s[@"text"] = [NSString stringWithFormat:@"\u201c%@\u201d", stripText];
             shown = s;
         }
+        // (A reply started here: this chat stays under the new one; a
+        // forward's or another chat's reply being redirected: this one goes.)
+        BOOL keepThis = reply && !self.rgReplyChat;
         NSString *typed = self.rgInput.text;
         NSArray *typedFormat = [self.rgInput entities];
         UINavigationController *nav = self.navigationController;
@@ -373,8 +376,8 @@
             if (typed.length) [target takeText:typed entities:typedFormat];
             if (me) { [me setMode:nil]; [me.rgInput setText:@"" entities:nil]; [me updateSendLook]; }
             [n dismissViewControllerAnimated:YES completion:nil];
-            NSArray *stack = n.viewControllers.count ? @[n.viewControllers[0], target] : @[target];
-            [n setViewControllers:stack animated:YES];
+            // (1.22.1: Back goes to the chat the forward / reply came from.)
+            [n setViewControllers:[RGChatViewController stack:n upTo:me keep:keepThis then:target] animated:YES];
         };
         [self.rgInput resignFirstResponder];
         [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
