@@ -1,4 +1,5 @@
 #import "RGChatViewController+Private.h"
+#import "RGPerf.h"
 #import "RGAlert.h"
 #import "RGFiles.h"
 #import "RGJSON.h"
@@ -199,6 +200,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 }
 
 - (void)saveToCache {
+    RGPERF("chat.saveToCache");
     if (![self keepable] || self.rgAround) return;   // (only newest messages are kept)
     NSDictionary *answer = [self answerToKeep];
     if (!answer) return;
@@ -302,7 +304,10 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 - (void)loadView {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountGone) name:RGAccountChanged object:nil];
     // 1.19.0: the chat's own look (as kept) before anything is drawn.
-    if ([self keepable]) self.rgLook = RGDict([RGCache chat:self.rgChatId thread:self.rgThread][@"look"]);
+    // (1.22.2: read once here, kept for below: two reads of the same file
+    // took 20-100 ms of opening a chat.)
+    NSDictionary *kept = [self keepable] ? [RGCache chat:self.rgChatId thread:self.rgThread] : nil;
+    if ([self keepable]) self.rgLook = RGDict(kept[@"look"]);
     [RGAppearance useChatLook:self.rgLook];
     UIView *view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].applicationFrame];
     view.backgroundColor = RGChatBackground();
@@ -349,7 +354,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [t addGestureRecognizer:hold];
 
     // Seen before: its kept answer (and rows) instead of the loader.
-    self.rgCachedAnswer = [self keepable] ? [RGCache chat:self.rgChatId thread:self.rgThread] : nil;
+    self.rgCachedAnswer = kept;
     // Kept messages that end before the unread ones can't show the line:
     // the loader instead, and the chat opens at it with the answer.
     NSArray *keptMessages = self.rgCachedAnswer[@"messages"];
@@ -843,6 +848,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
 
 // Shows the ↓ button when the latest messages are out of view.
 - (void)updateJump {
+    RGPERF("chat.updateJump");
     BOOL show = self.rgLoaded && (![self isAtBottom] || self.rgAround || self.rgTrail.count);
     if (show == !self.rgJump.hidden) return;
     self.rgJump.hidden = !show;
@@ -1294,6 +1300,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 // older batches aren't cut off again, which kept jumps to old messages
 // from ever arriving). With a gap between them, only the answer.
 - (NSArray *)merge:(NSArray *)answer hasOlder:(BOOL *)hasOlder {
+    RGPERF("chat.merge");
     if (!answer.count || !self.rgMessages.count) return answer;
     long long oldest = [answer[0][@"id"] longLongValue];
     NSMutableArray *keep = [NSMutableArray array];
@@ -1309,6 +1316,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 }
 
 - (void)apply:(NSDictionary *)json {
+    RGPERF("chat.apply");
     BOOL first = !self.rgLoaded;
     // 1.19.0: the chat's own look changed (or came): rows are made anew.
     if (json[@"look"] && ![RGDict(json[@"look"]) ?: @{} isEqual:self.rgLook ?: @{}]) {
@@ -1426,7 +1434,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     self.rgHasOlder = hasOlder;
     [self matchSent:messages];
     [[RGOutbox shared] useSentFiles:messages chat:self.rgChatId];   // (1.3.1)
-    [self showMessages:messages anchored:NO then:^(BOOL shown) {
+    [self showMessages:messages anchored:NO quiet:!first then:^(BOOL shown) {
         if (!shown) return;
         BOOL placeNow = place && !self.rgPlaced;
         if (placeNow) self.rgPlaced = YES;
@@ -1524,6 +1532,15 @@ static UIImage *keyPressedImage(UIColor *color) {
 // newer call meanwhile wins: this one's rows are dropped (shown NO).
 // anchored: what's on screen stays put (rows were added above).
 - (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored then:(void (^)(BOOL shown))then {
+    [self showMessages:messages anchored:anchored quiet:NO then:then];
+}
+
+// quiet (1.22.2): a refresh from the server, nothing the user waits on:
+// even a few new rows are measured in the background (CoreText on the
+// main thread, every few seconds in a busy group, made scrolling stutter).
+// The user's own changes (sending, reacting) still show at once.
+- (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored quiet:(BOOL)quiet then:(void (^)(BOOL shown))then {
+    RGPERF("chat.showMessages");
     messages = [self withPendingReactions:messages];
     messages = [RGChatViewController withBigEmoji:messages];
     messages = [self withQueued:messages];
@@ -1567,7 +1584,8 @@ static UIImage *keyPressedImage(UIColor *color) {
         if ([self isMoving]) [self whenSettled:put];
         else put();
     };
-    if (todo <= 4) {
+    if (todo == 0 || (todo <= 4 && !(quiet && self.rgRows.count))) {
+        RGPERF("chat.measureMain");
         for (NSMutableDictionary *r in rows) [RGMessageCell prepare:r width:width];
         show();
         return;
@@ -1580,6 +1598,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     BOOL empty = !self.rgRows.count;
     __weak RGChatViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        RGPERF("chat.measure");
         for (NSUInteger i = 0; i < rows.count; i++) {
             if (!empty && seq != weakSelf.rgPrepSeq) {
                 dispatch_async(dispatch_get_main_queue(), ^{ if (then) then(NO); });
@@ -1659,6 +1678,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 // header (the table starts below the pinned / Now playing strips), unless
 // that day's own line is in view. It goes 1.2 s after the scrolling.
 - (void)updateFloatDate {
+    RGPERF("chat.floatDate");
     UITableView *t = self.rgTable;
     CGFloat top = t.contentOffset.y + t.contentInset.top;
     NSIndexPath *first = nil;
@@ -1759,6 +1779,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 // still. The chat list shows it at once (RGChatRead), and the server is
 // told through the outbox (also later, when it was read offline).
 - (void)readVisible {
+    RGPERF("chat.readVisible");
     if (self.rgPeek) return;   // (1.10.2: a peek reads nothing)
     if (!self.rgRows.count || self.rgSkeleton || !self.view.window) return;
     long long top = 0;
@@ -1811,6 +1832,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 }
 
 - (void)countJump {
+    RGPERF("chat.countJump");
     NSInteger n = [self unreadBelow];
     UIView *badge = [self.rgJump viewWithTag:8];
     badge.hidden = n <= 0;
@@ -1823,6 +1845,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 }
 
 - (void)runSettled {
+    RGPERF("chat.runSettled");
     if (!self.rgSettled.count || [self isMoving]) return;
     NSArray *blocks = self.rgSettled;
     self.rgSettled = nil;
@@ -1852,6 +1875,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 }
 
 - (BOOL)swapRows:(NSMutableArray *)rows {
+    RGPERF("chat.swapRows");
     UITableView *t = self.rgTable;
     NSArray *old = self.rgRows;
     // (The table must hold exactly the old rows, or an update would throw.)
@@ -1947,6 +1971,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 // state, the caption of whichever item has one, and albumItems = the
 // items' photos (each with its message id, for later releases).
 + (NSArray *)mergeAlbums:(NSArray *)messages {
+    RGPERF("chat.mergeAlbums");
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:messages.count];
     NSUInteger i = 0;
     while (i < messages.count) {
@@ -2123,6 +2148,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (NSMutableArray *)rowsOf:(NSArray *)messages unread:(long long)unreadAfter {
+    RGPERF("chat.rowsOf");
     messages = [RGChatViewController mergeAlbums:messages];
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:messages.count + 8];
     BOOL unreadPlaced = !unreadAfter;
@@ -2187,6 +2213,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // group) are the old ones, with their measured layout: a refresh then only
 // measures what's new or edited.
 - (NSMutableArray *)reuseRows:(NSMutableArray *)rows {
+    RGPERF("chat.reuseRows");
     // (1.19.0) Rows made in another look have its colors and sizes.
     NSString *look = [RGAppearance ident];
     BOOL sameLook = [self.rgRowsLook isEqualToString:look];
@@ -2238,6 +2265,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 // above it, the older loader, a second answer and bars changing height
 // moved it, and the chat sometimes opened above the line.
 - (void)holdLine {
+    RGPERF("chat.holdLine");
     if (!self.rgHoldLine) return;
     UITableView *t = self.rgTable;
     if (t.isDragging || t.isDecelerating || t.isTracking) { self.rgHoldLine = NO; return; }
@@ -2261,6 +2289,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 #pragma mark - older messages
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    RGPERF("chat.scroll");
     if (scrollView != self.rgTable) return;   // (the @ suggestions)
     // The pinned bar follows where the user scrolls (1.2.0).
     if (scrollView.isDragging) self.rgPinLocked = NO;
@@ -2402,6 +2431,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    RGPERF("chat.cell");
     if (tableView == self.rgSuggest) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"member"];
         if (!cell) {

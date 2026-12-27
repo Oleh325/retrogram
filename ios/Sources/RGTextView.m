@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGTextView.h"
 #import "RGTheme.h"
 #import "RGImages.h"
@@ -96,6 +97,7 @@ static NSTimer *emojiTimer;
 
 @implementation RGEmojiTick
 + (void)tick:(NSTimer *)timer {
+    RGPERF("emoji.tick");
     if (!playingPlaces) { [emojiTimer invalidate]; emojiTimer = nil; return; }
     for (UIView *h in [emojiHosts allObjects]) {
         RGEmojiPlay *st = objc_getAssociatedObject(h, @selector(emojiPlay));

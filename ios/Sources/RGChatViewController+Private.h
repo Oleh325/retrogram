@@ -67,6 +67,9 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 
 @interface RGChatViewController () <RGNowPlayingHost, UIAlertViewDelegate, UIDocumentInteractionControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 + (NSArray *)stack:(UINavigationController *)n upTo:(UIViewController *)me keep:(BOOL)keep then:(UIViewController *)next;   // 1.22.1
+- (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored quiet:(BOOL)quiet then:(void (^)(BOOL shown))then;   // 1.22.2
+@property (nonatomic) BOOL rgOutboxShowWaiting;   // 1.22.2: outbox changes, at most every 0.5 s
+@property (nonatomic) NSTimeInterval rgOutboxShownAt;
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /
@@ -414,6 +417,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 
 // sending, the outbox, sending later and drafts (RGChatViewController+Sending.m)
 @interface RGChatViewController (Sending)
+- (void)showOutboxChange;   // 1.22.2
 - (void)sendTouched;
 - (void)sendTapped;
 - (NSString *)typedText;

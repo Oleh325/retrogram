@@ -1,4 +1,5 @@
 #import "RGChatViewController+Private.h"
+#import "RGPerf.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 
@@ -267,6 +268,7 @@
 // The messages with this chat's queued ones at the end (each time: they
 // come and go as the outbox sends).
 - (NSArray *)withQueued:(NSArray *)messages {
+    RGPERF("chat.withQueued");
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:messages.count + 2];
     for (NSDictionary *m in messages) {
         if (m[@"uid"]) continue;
@@ -291,10 +293,26 @@
     return [n.userInfo[@"chat"] longLongValue] == self.rgChatId && [n.userInfo[@"thread"] ?: @"" isEqualToString:self.rgThread ?: @""];
 }
 
+// (1.22.2) At most every 0.5 s, measured in the background: an upload's
+// progress changes the waiting bubble many times a second, and each time
+// rebuilt and measured the whole list on the main thread (~50 ms each).
 - (void)outboxChanged:(NSNotification *)n {
     if ([n.userInfo[@"chat"] longLongValue] != self.rgChatId || !self.isViewLoaded) return;
+    if (self.rgOutboxShowWaiting) return;
+    NSTimeInterval wait = 0.5 - ([NSDate timeIntervalSinceReferenceDate] - self.rgOutboxShownAt);
+    if (wait > 0) {
+        self.rgOutboxShowWaiting = YES;
+        [self performSelector:@selector(showOutboxChange) withObject:nil afterDelay:wait inModes:@[NSRunLoopCommonModes]];
+        return;
+    }
+    [self showOutboxChange];
+}
+
+- (void)showOutboxChange {
+    self.rgOutboxShowWaiting = NO;
+    self.rgOutboxShownAt = [NSDate timeIntervalSinceReferenceDate];
     BOOL atBottom = [self isAtBottom];
-    [self showMessages:self.rgMessages anchored:NO then:^(BOOL shown) { if (shown && atBottom) [self scrollToBottom:NO]; }];
+    [self showMessages:self.rgMessages anchored:NO quiet:YES then:^(BOOL shown) { if (shown && atBottom) [self scrollToBottom:NO]; }];
 }
 
 // Sent: its answer is the chat's newest messages, with it among them.

@@ -16,6 +16,7 @@
 #import "RGFormat.h"
 #import "RGCache.h"
 #import "RGTheme.h"
+#import "RGPerf.h"
 #import "RGSettingsViewController.h"
 #import "RGImages.h"
 #import "RGMedia.h"
@@ -134,6 +135,7 @@ static BOOL keepOutbox;
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [RGCrash install];
+    [RGPerf start];   // (1.22.2: the performance log, when on)
     [RGMedia quietSession];   // (1.6.3: GIFs don't stop the phone's music)
     [RGOutbox shared];   // (1.3.0: what's waiting to be sent goes on)
     [[RGLiveLocation shared] resume];   // (1.15.0: live locations go on)

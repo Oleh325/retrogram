@@ -1,4 +1,5 @@
 #import "RGCache.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 #import "RGAccounts.h"
 
@@ -19,6 +20,7 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
 }
 
 + (NSDictionary *)read:(NSString *)name {
+    RGPERF("cache.read");
     // (Files are written atomically: a read gets the old or the new one,
     // without waiting behind queued writes.)
     NSData *data = [NSData dataWithContentsOfFile:[[self folder] stringByAppendingPathComponent:name]];
@@ -34,7 +36,13 @@ static const NSUInteger kMaxChats = 100;   // (1.4.3: topics are kept too)
         if (![NSJSONSerialization isValidJSONObject:json]) return;
         NSData *data = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
         [data writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES];
-        if (prune) [self prune:folder];
+        // (1.22.2: at most once a minute: listing and dating every kept
+        // file after each save kept the disk busy while images loaded.)
+        static NSTimeInterval prunedAt;
+        if (prune && [NSDate timeIntervalSinceReferenceDate] - prunedAt > 60) {
+            prunedAt = [NSDate timeIntervalSinceReferenceDate];
+            [self prune:folder];
+        }
     });
 }
 

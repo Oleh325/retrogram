@@ -1,4 +1,5 @@
 #import "RGChatViewController+Private.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 
 // the @ and ♥ buttons and @ suggestions (0.7.5).
@@ -99,6 +100,7 @@
 // Unread mentions of us and reactions to ours are read once they're on
 // screen (like the website's data-mention), not when the chat opens.
 - (void)markSeen {
+    RGPERF("chat.markSeen");
     if (self.rgPeek) return;
     if (!self.rgSeenSent) self.rgSeenSent = [NSMutableSet set];
     if (self.rgSkeleton || !self.view.window) return;

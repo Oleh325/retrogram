@@ -1957,6 +1957,29 @@ their own session.
   a picture name built from its codepoints didn't exist: "..."); the pack
   is also asked with VS16 after ♂ / ♀. A sent forward ends Select in the
   source chat under it (Sending's success path).
+- **1.22.2 (smoother, app):** `RGPerf` (RGPerf.m, Settings >
+  Experimental > Performance Log, `RGPerfLog`, kept across launches): a
+  main run loop observer notes passes over 50 ms with the `RGPERF("name")`
+  stages that ran in them (a scoped timer: `__attribute__((cleanup))`),
+  and each stage's count / total / longest, main thread and background
+  apart; each run is saved in Caches/perf when the app goes to the
+  background, and Send posts them all to `POST /api/v1/perf` (api-account.js:
+  60 KB, ASCII, kept in `data/perf/`, the newest 20; one a minute per
+  session). Only stage names and times go in. Settings' switch adds / removes
+  only the send row, after its action (reloading the section from the
+  switch's own action froze iOS 6). Found with it: server refreshes call
+  `showMessages:anchored:quiet:then:` (quiet: measured in the background
+  even for a few rows); `[RGFormat dayNumber:]` is arithmetic on the local
+  time (NSCalendar took most of `rowsOf`) and `dayLabel:` keeps each day's
+  label per thread; photo tiles' minithumbnails come from `[RGImages
+  mini:size:corners:done:]` (a serial queue; `cachedMini:`), blurred with
+  vImage (Accelerate: a bitmap a sixth of the tile, three box passes,
+  stretched at 1x; at the screen's scale on the main thread an album's row
+  took 400 ms); `outboxChanged:` redraws at most every 0.5 s (upload
+  progress rebuilt the list many times a second); `loadView` reads the
+  kept answer once; RGCache prunes at most once a minute. iOS killed the
+  app once for not resuming in time (`8badf00d`, 10 s of layout): rows
+  then took up to 0.4 s each.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

@@ -89,6 +89,9 @@ extern NSString * const RGEmojiPackChanged;
 
 // Telegram's minithumbnail (base64 JPEG, ~40 px) drawn at size, rounded.
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners;
+// 1.22.2: a minithumbnail already made, or made in the background.
++ (UIImage *)cachedMini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners;
++ (void)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners done:(void (^)(UIImage *image))done;
 // (1.13.0) What covers a spoiler photo / video until a tap: a dark wash
 // with specks, rounded like the tile (kept per size and corners).
 + (UIImage *)spoilerCover:(CGSize)size corners:(UIEdgeInsets)corners;

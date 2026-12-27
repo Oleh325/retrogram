@@ -12,6 +12,7 @@
 #import "RGFormat.h"
 #import "RGImages.h"
 #import "RGTheme.h"
+#import "RGPerf.h"
 #import "RGChatViewController.h"
 #import "RGStickerSetsViewController.h"
 #import "RGAppearanceViewController.h"
@@ -22,7 +23,7 @@ enum { kSaveFolderAlert = 93 };
 enum { kProfileSection, kThemeSection, kChatListSection, kMediaSection, kAdvancedSection, kExperimentalSection, kLogOutSection, kSections };
 
 @interface RGSettingsViewController ()
-@property (nonatomic, strong) UISwitch *rgAutoSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch, *rgEmojiSwitch;
+@property (nonatomic, strong) UISwitch *rgAutoSwitch, *rgGifSwitch, *rgNoteSwitch, *rgUnreadSwitch, *rgEmojiSwitch, *rgPerfSwitch;
 @end
 
 // 1.14.0: the app's language, a list with a checkmark (eight languages
@@ -139,6 +140,38 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     self.rgUnreadSwitch = [[UISwitch alloc] init];
     self.rgUnreadSwitch.on = [RGTheme unreadFirst];
     [self.rgUnreadSwitch addTarget:self action:@selector(unreadFirstChanged) forControlEvents:UIControlEventValueChanged];
+    self.rgPerfSwitch = [[UISwitch alloc] init];
+    self.rgPerfSwitch.on = [RGPerf on];
+    [self.rgPerfSwitch addTarget:self action:@selector(perfChanged) forControlEvents:UIControlEventValueChanged];
+}
+
+// 1.22.2: the performance log (RGPerf) on or off; the send row shows with it.
+// (Only the send row comes or goes, after the switch's own action: reloading
+// the section rebuilt the row whose switch was still sending it, and iOS 6
+// froze.)
+- (void)perfChanged {
+    BOOL on = self.rgPerfSwitch.on;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (on == [RGPerf on]) return;
+        [RGPerf setOn:on];
+        NSArray *row = @[[NSIndexPath indexPathForRow:2 inSection:kExperimentalSection]];
+        if (on) [self.tableView insertRowsAtIndexPaths:row withRowAnimation:UITableViewRowAnimationFade];
+        else [self.tableView deleteRowsAtIndexPaths:row withRowAnimation:UITableViewRowAnimationFade];
+    });
+}
+
+// Sent to the server, which keeps it for the developer (stage names and
+// times only).
+- (void)sendPerfLog {
+    NSString *report = [RGPerf report];
+    [[RGAPI shared] post:@"/api/v1/perf" fields:@{ @"report": report } done:^(NSInteger status, id json, NSString *error) {
+        if (status >= 200 && status < 300) {
+            [RGPerf forget];
+            RGAlert(nil, RGL(@"Sent. The log starts again."));
+        } else {
+            RGAlert(nil, error ?: RGL(@"Couldn't send it."));
+        }
+    }];
 }
 
 - (void)unreadFirstChanged {
@@ -174,7 +207,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
 #pragma mark - table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return kSections; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 7 : section == kChatListSection ? 2 : section == kExperimentalSection ? ([RGSettingsViewController experimental] ? 1 : 0) : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == kThemeSection ? [self themeRows] + 1 : section == kMediaSection ? 7 : section == kChatListSection ? 2 : section == kExperimentalSection ? ([RGSettingsViewController experimental] ? ([RGPerf on] ? 3 : 2) : 0) : 1; }
 
 // (1.16.1) Experimental options: shown after 7 taps on the version line.
 + (BOOL)experimental { return [[NSUserDefaults standardUserDefaults] boolForKey:@"RGExperimental"]; }
@@ -198,7 +231,7 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (section == kMediaSection)
         return RGL(@"Photos and media load by themselves as they come into view (videos and GIFs up to 10 MB, voice messages, music and files up to 1 MB). When off, they wait for a tap, to save data. Autoplay: GIFs and video messages play silently in chats; when off, they play when tapped. Animated emoji: custom emoji in messages move, a few on screen at a time. For this phone.");
     if (section == kExperimentalSection && [RGSettingsViewController experimental])
-        return RGL(@"Chats with unread messages that aren't muted come right after the pinned ones.");
+        return RGL(@"Chats with unread messages that aren't muted come right after the pinned ones. Performance log: notes what makes the app slow (how long each step takes, nothing about your chats), to send to the developer.");
     if (section == kAdvancedSection)
         return RGL(@"The Retrogram server this app uses. Changing it logs you out of this one and deletes what's kept from it.");
     if (section == kLogOutSection) {
@@ -222,9 +255,14 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
     if (indexPath.section == kProfileSection) return [self profileCell];
     if (indexPath.section == kExperimentalSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = RGL(@"Unread unmuted chats first");
         cell.textLabel.adjustsFontSizeToFitWidth = YES;
-        cell.accessoryView = self.rgUnreadSwitch;
+        if (indexPath.row == 2) {
+            cell.textLabel.text = RGL(@"Send Performance Log");
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
+            return cell;
+        }
+        cell.textLabel.text = indexPath.row == 0 ? RGL(@"Unread unmuted chats first") : RGL(@"Performance Log");
+        cell.accessoryView = indexPath.row == 0 ? self.rgUnreadSwitch : self.rgPerfSwitch;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
@@ -378,7 +416,8 @@ static NSString * const RGSettingsKey = @"RGLastSettings";
         sheet.tag = 72;
         [sheet showInView:self.view.window];
     } else if (indexPath.section == kExperimentalSection) {
-        return;   // (the switch)
+        if (indexPath.row == 2) [self sendPerfLog];
+        return;   // (else a switch)
     } else if (indexPath.section == kChatListSection) {
         // (1.7.1) What a swipe in the chat list does.
         UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:RGL(@"Swipe in the chat list") delegate:self

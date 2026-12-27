@@ -3,6 +3,18 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.22.2
+
+- Smoother: a busy chat no longer stutters while new messages, reactions
+  and read marks come in. New rows are measured in the background, the
+  date lines are worked out much faster, photo previews are made off the
+  main thread, opening a chat reads its saved copy once, and a photo or
+  video being sent redraws its progress at most twice a second.
+- Photo previews are a smooth blur, like Telegram's.
+- Settings > Experimental (7 taps on the version line) has a Performance
+  Log: it notes how long the app's steps take (nothing about your chats)
+  and sends it to the developer.
+
 ## 1.22.1
 
 - Fixed: a chat opened at the "Unread messages" line jumped up when

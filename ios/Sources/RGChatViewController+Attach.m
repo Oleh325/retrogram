@@ -1,4 +1,5 @@
 #import "RGFiles.h"
+#import "RGPerf.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import <AVFoundation/AVFoundation.h>
 #import "RGChatViewController+Private.h"
@@ -472,6 +473,7 @@ static NSString *base64Of(NSData *data) {
 // every answer while it's sending and once it's sent (the links change);
 // dropped when they're all sent, or after 10 minutes.
 - (void)matchSent:(NSArray *)messages {
+    RGPERF("chat.matchSent");
     if (!self.rgSentLocal.count) return;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     for (NSDictionary *p in [self.rgSentLocal copy]) {

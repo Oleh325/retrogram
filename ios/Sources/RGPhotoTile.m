@@ -1,4 +1,5 @@
 #import "RGPhotoTile.h"
+#import "RGPerf.h"
 #import "RGAppearance.h"
 #import "RGJSON.h"
 #import "RGNowPlaying.h"
@@ -158,7 +159,7 @@ static NSMutableSet *cancelledPhotos(void) {
     self.rgPlay.hidden = YES;
     if ([self covered]) {
         self.rgShown = NO;
-        self.image = [RGImages mini:photo[@"mini"] size:frame.size corners:corners] ?: [self blank:frame.size corners:corners];
+        [self showMini:photo size:frame.size corners:corners];
         self.rgLoader.rgState = RGLoaderHidden;
         if (!self.rgSpoiler) {
             self.rgSpoiler = [[UIImageView alloc] init];
@@ -181,7 +182,7 @@ static NSMutableSet *cancelledPhotos(void) {
         self.rgPlay.hidden = ![photo[@"video"] boolValue];
         return;
     }
-    self.image = [RGImages mini:photo[@"mini"] size:frame.size corners:corners] ?: [self blank:frame.size corners:corners];
+    [self showMini:photo size:frame.size corners:corners];
     if (!src.length) {           // a video without a preview picture
         self.rgLoader.rgState = RGLoaderHidden;
         self.rgPlay.hidden = ![photo[@"video"] boolValue];
@@ -206,6 +207,23 @@ static NSMutableSet *cancelledPhotos(void) {
     }
     self.rgLoader.rgState = known ? RGLoaderHidden : automatic ? RGLoaderLoading : RGLoaderDownload;
     if (known || automatic) [self load];
+}
+
+// (1.22.2) The blurry minithumbnail if it's made, else the gray box and
+// the minithumbnail once it's made in the background (made at once, an
+// album's took up to 400 ms of the main thread when its row showed), unless
+// the tile shows something else by then.
+- (void)showMini:(NSDictionary *)photo size:(CGSize)size corners:(UIEdgeInsets)corners {
+    NSString *mini = RGStrOrNil(photo[@"mini"]);
+    UIImage *have = [RGImages cachedMini:mini size:size corners:corners];
+    self.image = have ?: [self blank:size corners:corners];
+    if (have || !mini.length) return;
+    __weak RGPhotoTile *weakSelf = self;
+    [RGImages mini:mini size:size corners:corners done:^(UIImage *image) {
+        RGPhotoTile *me = weakSelf;
+        if (!image || !me || me.photo != photo || me.rgShown || !CGSizeEqualToSize(me.frame.size, size)) return;
+        me.image = image;
+    }];
 }
 
 // A gray box while there's nothing to show (one per size and corners).
@@ -336,6 +354,7 @@ static NSMutableSet *cancelledPhotos(void) {
 
 // The loader, the play mark and the corner label for the media's state.
 - (void)refreshMedia {
+    RGPERF("tile.refreshMedia");
     NSDictionary *media = self.media;
     if (!media) {
         // (A photo waiting to be sent, 1.3.1: its upload's percentage.)

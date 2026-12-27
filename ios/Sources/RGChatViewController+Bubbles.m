@@ -1,4 +1,5 @@
 #import "RGChatViewController+Private.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 
 // info, senders and reactions from the bubbles (0.9.8).
@@ -92,6 +93,7 @@ static void putOurFace(NSMutableDictionary *pill, BOOL on, BOOL faces) {
 }
 
 - (NSArray *)withPendingReactions:(NSArray *)messages {
+    RGPERF("chat.pendingReactions");
     if (!self.rgPendingReactions.count) return messages;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     NSMutableDictionary *byMessage = [NSMutableDictionary dictionary];

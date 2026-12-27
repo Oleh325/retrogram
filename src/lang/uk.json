@@ -263,6 +263,7 @@
 "Comments aren't available for this post.": "Коментарі до цього допису недоступні.",
 "Contact": "Контакт",
 "Couldn’t recognize the speech.": "Не вдалося розпізнати мову.",
+"Couldn’t send it.": "Не вдалося надіслати.",
 "Data from \"%@\" sent to the bot": "Дані з «%@» надіслано боту",
 "Data received from \"%@\"": "Отримано дані з «%@»",
 "Declined call": "Відхилений виклик",

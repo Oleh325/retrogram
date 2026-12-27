@@ -236,6 +236,7 @@
 "Comments aren't available for this post.": "Kommentarer er ikke tilgjengelige for dette innlegget.",
 "Contact": "Kontakt",
 "Couldn’t recognize the speech.": "Kunne ikke gjenkjenne talen.",
+"Couldn’t send it.": "Kunne ikke sende den.",
 "Data from \"%@\" sent to the bot": "Data fra «%@» sendt til roboten",
 "Data received from \"%@\"": "Data mottatt fra «%@»",
 "Declined call": "Avvist anrop",

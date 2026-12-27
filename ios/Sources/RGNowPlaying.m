@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 #import "RGNowPlaying.h"
 #import "RGPlayer.h"
@@ -202,6 +203,7 @@ static char kInsetKey;   // on a scroll view: the room it was given
 // from playing), after a second off screen (no flicker while the list
 // follows), and its circle is a small mask (100 pt).
 - (void)placeCircle {
+    RGPERF("nowPlaying.circle");
     NSDictionary *media = [RGMedia shared].currentMedia;
     AVPlayer *player = [media[@"kind"] isEqual:@"note"] ? [[RGMedia shared] videoPlayerFor:media] : nil;
     BOOL want = player && self.rgShown && self.superview && ![self tileOnScreen];

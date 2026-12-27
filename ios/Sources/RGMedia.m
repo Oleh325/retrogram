@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 #import "RGMedia.h"
@@ -1087,6 +1088,7 @@ static NSMutableSet *heardKeys;
 }
 
 - (void)ticked {
+    RGPERF("media.tick");
     if (self.playerKey) [self changed:self.playerKey];
 }
 

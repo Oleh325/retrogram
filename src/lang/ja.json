@@ -221,6 +221,7 @@
 "Comments aren't available for this post.": "この投稿へのコメントは利用できません。",
 "Contact": "連絡先",
 "Couldn’t recognize the speech.": "音声を認識できませんでした。",
+"Couldn’t send it.": "送信できませんでした。",
 "Data from \"%@\" sent to the bot": "「%@」のデータをボットに送信しました",
 "Data received from \"%@\"": "「%@」からデータを受信しました",
 "Declined call": "拒否した通話",

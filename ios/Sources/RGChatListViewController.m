@@ -1,3 +1,4 @@
+#import "RGPerf.h"
 #import "RGLang.h"
 #import "RGEmojiLabel.h"
 #import "RGAlert.h"
@@ -676,6 +677,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)showList:(NSDictionary *)json {
+    RGPERF("list.showList");
     [self.refreshControl endRefreshing];   // (1.10.4: once the list is new)
     NSArray *chats = RGArr(json[@"chats"]);
     [self takeLists:json];
@@ -709,6 +711,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // the top and at the bottom), the part between is replaced with no
 // animation, and kept rows whose chat changed are redrawn in place.
 - (void)swapChats:(NSArray *)chats {
+    RGPERF("list.swapChats");
     UITableView *t = self.tableView;
     NSArray *old = self.rgChats;
     // (The table must hold exactly the old rows, or an update would throw.)
@@ -760,6 +763,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    RGPERF("list.scroll");
     if (scrollView != self.tableView) return;   // (the search results)
     if (scrollView.isDragging) [self unlightRow];   // (a scroll, not a tap: 1.14.1)
     [self placeHeader];
@@ -858,6 +862,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
         [self searchMore];
         return [self statusCell:tableView text:RGL(@"Loading more...") spinning:YES];
     }
+    RGPERF("list.cell");
     RGChatCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chat"];
     if (!cell) cell = [[RGChatCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chat"];
     NSDictionary *chat = [self chatAt:indexPath in:tableView];
@@ -915,6 +920,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 // isn't the one kept (RGCache), 10 a request, one request at a time, and
 // no more often than every 10 s. Nothing is marked read.
 - (void)preload {
+    RGPERF("list.preload");
     if (self.rgPreloading || [NSDate timeIntervalSinceReferenceDate] - self.rgPreloadedAt < 3) return;
     if (self.tableView.isDragging || self.tableView.isDecelerating) return;   // (asked again at the stop)
     // The chats on screen first, then the top 15 and the pinned ones.
@@ -985,6 +991,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // The answer's folders (tabs) and Archived Chats summary.
 - (void)takeLists:(NSDictionary *)json {
+    RGPERF("list.takeLists");
     if (self.rgArchiveScreen || self.rgTabOrder) return;   // (not while a tab is dragged)
     NSArray *folders = RGArr(json[@"folders"]);
     self.rgArchive = RGDict(json[@"archive"]);
@@ -1027,6 +1034,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 }
 
 - (NSArray *)withQueued:(NSArray *)chats {
+    RGPERF("list.withQueued");
     NSDictionary *latest = [[RGOutbox shared] latestByChat];
     NSDictionary *reads = [[RGOutbox shared] readUpTo];
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:chats.count];
@@ -1073,6 +1081,7 @@ enum { kStatusSection, kChatsSection, kMessagesSection, kMoreSection };
 
 // All's chats with the Archived Chats row on top (unless it's hidden).
 - (NSArray *)withArchiveRow:(NSArray *)chats {
+    RGPERF("list.withArchiveRow");
     chats = [self withQueued:chats];
     if (self.rgList || !self.rgArchive || [RGChatListViewController archiveHidden]) return chats;
     NSDictionary *a = self.rgArchive;

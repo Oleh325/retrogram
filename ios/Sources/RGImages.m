@@ -1,4 +1,6 @@
 #import "RGLang.h"
+#import <Accelerate/Accelerate.h>
+#import "RGPerf.h"
 #import "RGImages.h"
 #import "RGAPI.h"
 #import <ImageIO/ImageIO.h>
@@ -675,8 +677,10 @@ static UIImage *fullPicture(NSData *data) {
     UIImage *have = [drawn objectForKey:key];
     if (have) { done(have); return; }
     [self data:url done:^(NSData *data) {
-        UIImage *image = data ? make([UIImage imageWithData:data]) : nil;
+        UIImage *image = nil;
+        { RGPERF("images.draw"); image = data ? make([UIImage imageWithData:data]) : nil; }
         dispatch_async(dispatch_get_main_queue(), ^{
+            RGPERF("images.done");
             if (image) [drawn setObject:image forKey:key];
             done(image);
         });
@@ -788,15 +792,85 @@ static UIImage *fitted(UIImage *image, CGSize size, CGFloat scale) {
     return out;
 }
 
++ (NSString *)miniKey:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners {
+    return [NSString stringWithFormat:@"m%.0fx%.0f|%.0f,%.0f,%.0f,%.0f|%lu|%lu", size.width, size.height, corners.top, corners.left, corners.bottom, corners.right,
+        (unsigned long)base64.hash, (unsigned long)base64.length];
+}
+
+// (1.22.2) A minithumbnail (a few dozen pixels) blurred smoothly, like
+// Telegram's: drawn into a small bitmap (about a sixth of the tile), box-
+// blurred three times with vImage (close to a Gaussian), then stretched to
+// the tile at 1x (a blur needs no Retina pixels). Made in the background:
+// at the screen's scale on the main thread an album's took up to 400 ms.
+static UIImage *miniPicture(NSString *base64, CGSize size, UIEdgeInsets corners) {
+    UIImage *small = [UIImage imageWithData:[RGImages decodeBase64:base64]];
+    if (!small || size.width < 1 || size.height < 1 || small.size.width < 1 || small.size.height < 1) return nil;
+    size_t w = MAX(8, (size_t)ceilf(size.width / 6)), h = MAX(8, (size_t)ceilf(size.height / 6));
+    size_t row = w * 4;
+    void *bytes = calloc(row * h, 1), *spare = calloc(row * h, 1);
+    if (!bytes || !spare) { free(bytes); free(spare); return nil; }
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bc = CGBitmapContextCreate(bytes, w, h, 8, row, rgb, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(rgb);
+    if (!bc) { free(bytes); free(spare); return nil; }
+    CGContextSetInterpolationQuality(bc, kCGInterpolationHigh);
+    CGSize s = small.size;
+    CGFloat fill = MAX(w / s.width, h / s.height);
+    CGContextDrawImage(bc, CGRectMake((w - s.width * fill) / 2, (h - s.height * fill) / 2, s.width * fill, s.height * fill), small.CGImage);
+    vImage_Buffer a = { bytes, h, w, row }, b = { spare, h, w, row };
+    uint32_t k = (uint32_t)MAX(3, MIN(w, h) / 6) | 1;
+    for (int pass = 0; pass < 3; pass++) {
+        vImageBoxConvolve_ARGB8888(&a, &b, NULL, 0, 0, k, k, NULL, kvImageEdgeExtend);
+        vImageBoxConvolve_ARGB8888(&b, &a, NULL, 0, 0, k, k, NULL, kvImageEdgeExtend);
+    }
+    CGImageRef blurred = CGBitmapContextCreateImage(bc);
+    CGContextRelease(bc);
+    free(bytes);
+    free(spare);
+    if (!blurred) return nil;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 1);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    roundedPath(c, CGRectMake(0, 0, size.width, size.height), corners);
+    CGContextClip(c);
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    [[UIImage imageWithCGImage:blurred] drawInRect:CGRectMake(0, 0, size.width, size.height)];
+    CGImageRelease(blurred);
+    UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return out;
+}
+
 + (UIImage *)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners {
     if (!base64.length) return nil;
-    NSString *key = [NSString stringWithFormat:@"m%.0fx%.0f|%lu|%lu", size.width, size.height, (unsigned long)base64.hash, (unsigned long)base64.length];
+    NSString *key = [self miniKey:base64 size:size corners:corners];
     UIImage *have = [drawn objectForKey:key];
     if (have) return have;
-    NSData *data = [self decodeBase64:base64];
-    UIImage *image = render([UIImage imageWithData:data], size, NO, corners);
+    RGPERF("images.miniMain");
+    UIImage *image = miniPicture(base64, size, corners);
     if (image) [drawn setObject:image forKey:key];
     return image;
+}
+
++ (UIImage *)cachedMini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners {
+    return base64.length ? [drawn objectForKey:[self miniKey:base64 size:size corners:corners]] : nil;
+}
+
+// The same, made in the background; done on the main thread (nil: none).
++ (void)mini:(NSString *)base64 size:(CGSize)size corners:(UIEdgeInsets)corners done:(RGImageDone)done {
+    UIImage *have = [self cachedMini:base64 size:size corners:corners];
+    if (have || !base64.length) { done(have); return; }
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("retrogram.mini", DISPATCH_QUEUE_SERIAL); });
+    NSString *key = [self miniKey:base64 size:size corners:corners];
+    dispatch_async(q, ^{
+        UIImage *image = nil;
+        { RGPERF("images.mini"); image = miniPicture(base64, size, corners); }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (image) [drawn setObject:image forKey:key];
+            done(image);
+        });
+    });
 }
 
 + (CGSize)miniSize:(NSString *)base64 {

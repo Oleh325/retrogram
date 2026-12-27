@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 #import "RGMessageCell.h"
 #import "RGAppearance.h"
@@ -811,6 +812,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
 
 + (CGFloat)prepare:(NSMutableDictionary *)row width:(CGFloat)width {
     if (row[@"height"] && [row[@"width"] floatValue] == width) return [row[@"height"] floatValue];
+    RGPERF("row.measure");
     CGFloat height = [self prepareBody:row width:width];
     NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
     // 1.10.5: a video message's transcript, in a bubble of its own under
@@ -1360,6 +1362,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
 }
 
 - (void)showRow:(NSDictionary *)row {
+    RGPERF("chat.cellShow");
     self.rgRowShown = row;
     // (1.19.0) Opaque in a plain background's color (cheaper to scroll),
     // clear over a picture.
@@ -1375,10 +1378,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     for (UIView *v in self.rgMoreRows) v.hidden = YES;
     self.rgPoll.hidden = YES;
     self.rgComments.hidden = YES;
-    [self showButtons:row[@"buttonFrames"]];
-    [self showNoteText:row];
-    [self showFailed:row];
-    [self showLink:row];
+    { RGPERF("cell.extras"); [self showButtons:row[@"buttonFrames"]]; [self showNoteText:row]; [self showFailed:row]; [self showLink:row]; }
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;
@@ -1448,6 +1448,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         [self.rgPoll showPoll:m[@"poll"] message:[m[@"id"] longLongValue] out:out];
     }
     if (row[@"mediaFrame"]) {
+        RGPERF("cell.media");
         NSArray *frames = row[@"mediaFrames"] ?: @[row[@"mediaFrame"]];
         NSArray *list = rowMediaList(m);
         for (NSUInteger k = 0; k < frames.count && k < list.count; k++) {
@@ -1465,6 +1466,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         self.rgTail.hidden = NO;
     }
     if (row[@"avatarFrame"]) {
+        RGPERF("cell.avatar");
         self.rgAvatar.frame = [row[@"avatarFrame"] CGRectValue];
         self.rgAvatar.hidden = NO;
         // Letters, then the profile photo over them once it's here.
@@ -1482,9 +1484,9 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         }
     }
     // (What's around them, for a playing video's corners: 1.1.18.)
-    if (row[@"tiles"]) [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] || [row[@"looseNote"] boolValue] ? RGChatBackground()
-        : RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36)];
-    if (row[@"stickerFrame"]) [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]];
+    if (row[@"tiles"]) { RGPERF("cell.tiles"); [self showTiles:row[@"tiles"] around:[row[@"bare"] boolValue] || [row[@"looseNote"] boolValue] ? RGChatBackground()
+        : RGSide(out, RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36)]; }
+    if (row[@"stickerFrame"]) { RGPERF("cell.sticker"); [self showSticker:m[@"sticker"] frame:[row[@"stickerFrame"] CGRectValue]]; }
     else if (self.rgStickerURL) {
         self.rgStickerURL = nil;
         [self.rgSticker stopAnimating];
@@ -1493,6 +1495,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     }
     NSDictionary *reply = replyOf(m);
     if (reply && row[@"quoteFrame"]) {
+        RGPERF("cell.quote");
         CGRect qf = [row[@"quoteFrame"] CGRectValue];
         self.rgQuote.frame = qf;
         self.rgQuote.hidden = NO;
@@ -1526,6 +1529,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         UIColor *back = RGSide([m[@"out"] boolValue], RGRoleFill, 0xe3fbcd, 0x2c4a33, 0xffffff, 0x232c36);
         [RGMessageCell setBack:back of:self.rgText];
         self.rgText.quoteColor = RGSide([m[@"out"] boolValue], RGRoleAccent, 0x4fae4e, 0x8fc58a, 0x2481cc, 0x6fb0f0);
+        RGPERF("cell.text");
         [self.rgText setText:row[@"rich"] layout:row[@"layout"]];
     }
     [self showLive:row];
@@ -1617,7 +1621,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             [self.contentView bringSubviewToFront:self.rgFwdTap];
         }
     }
-    if (row[@"pillFrames"]) [self showPills:reactionsOf(m) frames:row[@"pillFrames"] out:out];
+    if (row[@"pillFrames"]) { RGPERF("cell.pills"); [self showPills:reactionsOf(m) frames:row[@"pillFrames"] out:out]; }
 }
 
 #pragma mark - select mode (1.6.0)

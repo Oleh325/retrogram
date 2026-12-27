@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGAPI.h"
 
 NSString * const RGServerKey = @"RGServer";
@@ -173,8 +174,10 @@ static NSString *zoneHeader(void) {
     if (!background) { background = [[NSOperationQueue alloc] init]; background.maxConcurrentOperationCount = 2; }
     [NSURLConnection sendAsynchronousRequest:req queue:background
                            completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
-        id parsed = data.length && !error ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        id parsed = nil;
+        { RGPERF("api.parse"); parsed = data.length && !error ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil; }
         dispatch_async(dispatch_get_main_queue(), ^{
+            RGPERF("api.done");
             [self finish:response data:data error:error json:parsed done:done];
         });
     }];

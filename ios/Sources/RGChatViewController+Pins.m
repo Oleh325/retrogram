@@ -1,4 +1,5 @@
 #import "RGChatViewController+Private.h"
+#import "RGPerf.h"
 #import "RGAlert.h"
 #import "RGJSON.h"
 
@@ -23,6 +24,7 @@
 // message), the latest at the bottom of a live chat; not while stepping
 // after a tap.
 - (void)updatePin {
+    RGPERF("chat.updatePin");
     if (self.rgPins.count < 2 || self.rgPinLocked || self.rgPinned.hidden) return;
     if (!self.rgAround && [self isAtBottom]) { if (self.rgPinShown) [self showPin:0]; return; }
     UITableView *t = self.rgTable;

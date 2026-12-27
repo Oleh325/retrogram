@@ -1,10 +1,12 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const QRCode = require('qrcode');
 const tr = require('../lang').t;
 const apiFileUrl = require('../views/avatar').fileUrl;
 const APP_VERSION = require('../version').VERSION;
-const { CHATS_FIRST, CHATS_MAX, CHATS_PRELOAD, CHAT_LIMIT, FRIENDLY_ERRORS, SEARCH_CHATS, SEARCH_MESSAGES, WAIT_PHONE, apiChatAnswer, apiChatFor, app, chatListOf, codeVia, currentClient, describeError, idList, parseId, readyClient, receiveSquarePhoto, sessions } = require('./common');
+const { CHATS_FIRST, CHATS_MAX, CHATS_PRELOAD, CHAT_LIMIT, FRIENDLY_ERRORS, cfg, SEARCH_CHATS, SEARCH_MESSAGES, WAIT_PHONE, apiChatAnswer, apiChatFor, app, chatListOf, codeVia, currentClient, describeError, idList, parseId, readyClient, receiveSquarePhoto, sessions } = require('./common');
 const { apiChat, apiSearchChat, searchSnippet, wellFormed, withCustomEmoji } = require('../api');
 const { emojiRanges } = require('../emoji');
 const { isTag } = require('../tgutil');
@@ -471,4 +473,32 @@ app.post('/api/v1/crash', function (req, res) {
   const text = String(req.body.report || '').slice(0, 8192).replace(/[^\x20-\x7e\n]/g, '?');
   console.log('[app crash report]\n' + text + '\n[end of report]');   // check-server: ok (the app's call stack, sent by the user's choice)
   res.json({ ok: true });
+});
+
+// 1.22.2: the app's performance log (Settings > Experimental), sent by the
+// user's choice: stage names and times, nothing about chats. Kept as a file
+// in data/perf/ (the newest 20) for the developer; one a minute per
+// session, 30 an hour in all (shared with crash reports' clock).
+const perfReports = new Map(); // session key -> last time
+app.post('/api/v1/perf', function (req, res) {
+  const last = perfReports.get(req.rgSession.key) || 0;
+  while (crashTimes.length && Date.now() - crashTimes[0] > 3600 * 1000) crashTimes.shift();
+  if (Date.now() - last < 60000 || crashTimes.length >= 30) return res.status(429).json({ error: 'later', message: tr('Try again in a minute.') });
+  crashTimes.push(Date.now());
+  perfReports.set(req.rgSession.key, Date.now());
+  if (perfReports.size > 500) perfReports.forEach(function (t, k) { if (Date.now() - t > 60000) perfReports.delete(k); });
+  const text = String(req.body.report || '').slice(0, 60000).replace(/[^\x20-\x7e\n]/g, '?');
+  const dir = path.join(cfg.dataDir, 'perf');
+  fs.mkdir(dir, { recursive: true }, function (err) {
+    if (err) return res.status(500).json({ error: 'failed', message: tr('Couldn\u2019t send it.') });
+    const name = new Date().toISOString().replace(/[:.]/g, '-') + '.txt';
+    fs.writeFile(path.join(dir, name), text, function (err2) {
+      if (err2) return res.status(500).json({ error: 'failed', message: tr('Couldn\u2019t send it.') });
+      fs.readdir(dir, function (err3, names) {
+        if (!err3) names.filter(function (n) { return /\.txt$/.test(n); }).sort().slice(0, -20).forEach(function (n) { fs.unlink(path.join(dir, n), function () {}); });
+      });
+      console.log('[perf] an app performance log was saved in data/perf/');
+      res.json({ ok: true });
+    });
+  });
 });

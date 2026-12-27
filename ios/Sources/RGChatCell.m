@@ -1,4 +1,5 @@
 #import "RGLang.h"
+#import "RGPerf.h"
 #import "RGJSON.h"
 #import "RGChatCell.h"
 #import "RGTheme.h"
@@ -255,6 +256,7 @@ static NSArray *formatSpans(id given, NSUInteger length, NSUInteger by) {
 }
 
 - (void)showChat:(NSDictionary *)chat {
+    RGPERF("list.cellShow");
     long long chatId = [chat[@"id"] longLongValue];
     NSString *title = chat[@"title"];
     if (![title isKindOfClass:[NSString class]]) title = @"";

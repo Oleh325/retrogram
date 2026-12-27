@@ -236,6 +236,7 @@
 "Comments aren't available for this post.": "Kommentare sind für diesen Beitrag nicht verfügbar.",
 "Contact": "Kontakt",
 "Couldn’t recognize the speech.": "Die Sprache konnte nicht erkannt werden.",
+"Couldn’t send it.": "Konnte nicht gesendet werden.",
 "Data from \"%@\" sent to the bot": "Daten von „%@“ an den Bot gesendet",
 "Data received from \"%@\"": "Daten von „%@“ empfangen",
 "Declined call": "Abgelehnter Anruf",

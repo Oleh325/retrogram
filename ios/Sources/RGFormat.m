@@ -111,10 +111,24 @@ static long long sRepliesId = 1271266957;
     return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
 }
 
+// (1.22.2) Asked for every message of every list shown: plain arithmetic
+// on the local time (the zone's offset at that moment, so daylight saving
+// counts) instead of NSCalendar, which took most of building a chat's rows
+// on the 4S. yyyymmdd on the Gregorian calendar (only compared, and its
+// year with the year's).
 + (NSInteger)dayNumber:(NSTimeInterval)unix {
-    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit
-        fromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
-    return c.year * 10000 + c.month * 100 + c.day;
+    long long t = (long long)floor(unix);
+    t += [[NSTimeZone defaultTimeZone] secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+    long long z = (t >= 0 ? t / 86400 : (t - 86399) / 86400) + 719468;   // days from 0000-03-01
+    long long era = (z >= 0 ? z : z - 146096) / 146097;
+    long long doe = z - era * 146097;
+    long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long long mp = (5 * doy + 2) / 153;
+    long long d = doy - (153 * mp + 2) / 5 + 1;
+    long long m = mp < 10 ? mp + 3 : mp - 9;
+    long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+    return (NSInteger)(y * 10000 + m * 100 + d);
 }
 
 + (NSString *)dayLabel:(NSTimeInterval)unix {
@@ -134,11 +148,25 @@ static long long sRepliesId = 1271266957;
     }
     NSDateFormatter *thisYear = local[@"RGDayThis"], *otherYear = local[@"RGDayOther"];
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    NSInteger day = [self dayNumber:unix];
-    if (day == [self dayNumber:now]) return RGL(@"Today");
-    if (day == [self dayNumber:now - 86400]) return RGL(@"Yesterday");
-    NSDate *date = [NSDate dateWithTimeIntervalSince1970:unix];
-    return day / 10000 == [self dayNumber:now] / 10000 ? [thisYear stringFromDate:date] : [otherYear stringFromDate:date];
+    NSInteger day = [self dayNumber:unix], today = [self dayNumber:now];
+    // (1.22.2) Each day's label is made once (a channel has a line per
+    // post), until the day or the language changes.
+    NSMutableDictionary *labels = local[@"RGDayLabels"];
+    if (!labels || ![labels[@"today"] isEqual:@(today)] || ![labels[@"code"] isEqual:code]) {
+        labels = [@{ @"today": @(today), @"code": code ?: @"" } mutableCopy];
+        local[@"RGDayLabels"] = labels;
+    }
+    NSString *had = labels[@(day)];
+    if (had) return had;
+    NSString *label;
+    if (day == today) label = RGL(@"Today");
+    else if (day == [self dayNumber:now - 86400]) label = RGL(@"Yesterday");
+    else {
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:unix];
+        label = day / 10000 == today / 10000 ? [thisYear stringFromDate:date] : [otherYear stringFromDate:date];
+    }
+    if (label) labels[@(day)] = label;
+    return label;
 }
 
 // Read ticks like the website's (and Telegram's): each an "L" of 1.5 pt
