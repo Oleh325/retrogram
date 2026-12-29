@@ -3,6 +3,21 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.22.3
+
+- Bot menu: in a chat with a bot, and in groups whose bots have
+  commands, a round ≡ button at the left of the bar lists the commands
+  with what they do. Typing "/" at the start of the box suggests them
+  too. A tap sends the command; holding one puts it in the box.
+- A bot's own menu button that opens a web app says Retrogram can't show
+  it.
+- A bot's buttons over the box hide while the keyboard is open.
+- Messages deleted on another device no longer stay in the chat: the
+  ones on screen are checked again, and one Telegram says is gone is
+  dropped at once.
+- A message that disappears while on screen fades out, and the messages
+  around it slide together.
+
 ## 1.22.2
 
 - Smoother: a busy chat no longer stutters while new messages, reactions

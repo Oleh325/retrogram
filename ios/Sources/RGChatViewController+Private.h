@@ -70,6 +70,15 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (void)showMessages:(NSArray *)messages anchored:(BOOL)anchored quiet:(BOOL)quiet then:(void (^)(BOOL shown))then;   // 1.22.2
 @property (nonatomic) BOOL rgOutboxShowWaiting;   // 1.22.2: outbox changes, at most every 0.5 s
 @property (nonatomic) NSTimeInterval rgOutboxShownAt;
+// 1.22.3: the chat's bot commands ({ command, description, bot }), a bot's
+// web app menu button ({ text }), the Menu button left of the paperclip and
+// how far it moves the paperclip and the box
+@property (nonatomic, strong) NSArray *rgCommands;
+@property (nonatomic, strong) NSDictionary *rgBotMenu;
+@property (nonatomic, strong) UIButton *rgMenuButton;
+@property (nonatomic) CGFloat rgMenuShift;
+@property (nonatomic) BOOL rgCommandsAsked;
+@property (nonatomic) NSTimeInterval rgShownCheckedAt;   // 1.22.3: checkShown:
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /
@@ -361,6 +370,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (void)countJump;
 - (void)runSettled;
 - (BOOL)swapRows:(NSMutableArray *)rows;
+- (void)vanish:(NSArray *)pictures wasAt:(NSDictionary *)wasAt;
 - (NSMutableArray *)rowsFor:(NSArray *)messages;
 - (NSDictionary *)withTranscript:(NSDictionary *)m;
 - (void)transcribe:(NSDictionary *)m show:(BOOL)show;
@@ -406,6 +416,10 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 - (void)showSuggestions:(NSArray *)list;
 - (void)layoutSuggestions;
 - (void)pickSuggestion:(NSDictionary *)member;
+- (void)loadCommands;   // 1.22.3: the bot menu
+- (void)layoutMenuButton;
+- (void)menuTapped;
+- (void)suggestHeld:(UILongPressGestureRecognizer *)g;
 @end
 
 // the sticker panel (1.1.17) (RGChatViewController+Stickers.m)
@@ -533,6 +547,9 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @interface RGChatViewController (Menu)
 - (NSString *)idsOf:(NSDictionary *)m;
 - (void)recheck:(long long)mid;
+- (void)checkShown:(BOOL)now;
+- (void)messageGone:(NSNotification *)note;
+- (void)refreshIds:(NSArray *)ids;
 - (void)recheckNow:(NSNumber *)target;
 - (void)pollRequest:(long long)mid action:(NSString *)action fields:(NSDictionary *)fields failure:(NSString *)failure;
 - (void)showPollResults:(NSDictionary *)m;

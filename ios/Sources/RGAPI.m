@@ -2,6 +2,7 @@
 #import "RGPerf.h"
 #import "RGAPI.h"
 
+NSString * const RGMessageGone = @"RGMessageGone";
 NSString * const RGServerKey = @"RGServer";
 // (No default since 1.4.4: everyone runs their own server, or uses one
 // they were given; the login screen asks for it.)
@@ -204,6 +205,8 @@ static NSString *zoneHeader(void) {
             NSString *token = json[@"csrf"];
             if ([token isKindOfClass:[NSString class]]) self.csrf = token;
             if ([json[@"message"] isKindOfClass:[NSString class]]) message = json[@"message"];
+            if (status >= 400 && [json[@"error"] isEqual:@"gone"])
+                [[NSNotificationCenter defaultCenter] postNotificationName:RGMessageGone object:nil userInfo:@{ @"path": response.URL.path ?: @"" }];
         }
         if (status >= 400 && !message) {
             message = status == 503 ? RGL(@"The server is busy. Try again in a minute.")

@@ -1980,6 +1980,27 @@ their own session.
   kept answer once; RGCache prunes at most once a minute. iOS killed the
   app once for not resuming in time (`8badf00d`, 10 s of layout): rows
   then took up to 0.4 s each.
+- **1.22.3 (bot menu, deleted messages):** `tg.mayHaveBots(chat)` ->
+  chat answers' `bots`; `GET /api/v1/chat/:id/commands` (`tg.botCommands`:
+  a bot's `bot_info` commands + `menu_button`, a group's `bot_commands`,
+  `/cmd@bot` when several bots; kept 10 min in `botCommandCache`, dropped
+  on full info updates). App (RGChatViewController+Mentions.m):
+  `loadCommands`, `rgMenuButton` (`[RGFormat roundButtonWith:@"menu"]`,
+  `layoutMenuButton` shifts the paperclip and box by `rgMenuShift`),
+  `menuTapped` (a web app menu: an alert), "/" in `inputChanged` filters
+  `rgCommands` into `rgSuggest`; `pickSuggestion:` sends a command through
+  the outbox, `suggestHeld:` puts it in the box. `showsKeys` is NO while
+  `rgKeyboard` > 0. Deleted messages: telegram.js's `client.invoke`
+  wrapper notes `MESSAGE_ID_INVALID` on a request with `chat_id` +
+  `message_id` (`noteGone`, `gone.json` in the session folder, 2000);
+  `historyInvoke`, `messagesById` and `getMessage` leave them out;
+  `failAction` answers the API `error: 'gone'`, and RGAPI posts
+  `RGMessageGone` (the chat: `checkShown:YES` + a load). `checkShown:`
+  (from `scrollQuiet`, 20 s apart) asks `/messages?ids=` for the rows on
+  screen (`refreshIds:`). `swapRows:` pictures visible messages missing
+  from the new rows and `vanish:wasAt:` fades them while the remaining
+  cells slide from their old places (transforms reset after; only when
+  the anchor survived and at most 12 go).
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

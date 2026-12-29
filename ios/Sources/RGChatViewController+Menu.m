@@ -62,6 +62,40 @@ static NSArray *withAnyCustom(NSArray *got, NSDictionary *json) {
             if (other && other != mid) [ids addObject:@(other)];
         }
     }
+    [self refreshIds:ids];
+}
+
+// 1.22.3: the messages on screen, asked again when the list settles (at
+// most every 20 s; at once after an answer said one is gone): a message
+// deleted elsewhere (Telegram's servers told us, or TDLib learned it
+// after this list came) goes from the screen.
+- (void)checkShown:(BOOL)now {
+    if (self.rgPeek || !self.view.window) return;
+    NSTimeInterval t = [NSDate timeIntervalSinceReferenceDate];
+    if (!now && t - self.rgShownCheckedAt < 20) return;
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSIndexPath *p in [self.rgTable indexPathsForVisibleRows]) {
+        if (p.row >= (NSInteger)self.rgRows.count) continue;
+        NSDictionary *m = self.rgRows[p.row][@"msg"];
+        if (![m isKindOfClass:[NSDictionary class]] || m[@"uid"] || [m[@"state"] isEqual:@"sending"]) continue;
+        NSArray *all = RGArr(m[@"ids"]).count ? RGArr(m[@"ids"]) : (m[@"id"] ? @[m[@"id"]] : @[]);
+        for (id one in all) if ([one longLongValue] > 0 && ids.count < 60) [ids addObject:@([one longLongValue])];
+    }
+    if (!ids.count) return;
+    self.rgShownCheckedAt = t;
+    [self refreshIds:ids];
+}
+
+- (void)messageGone:(NSNotification *)note {
+    NSString *path = RGStr(note.userInfo[@"path"]);
+    NSString *mine = [NSString stringWithFormat:@"/api/v1/chat/%lld/", self.rgChatId];
+    if (![path hasPrefix:mine]) return;
+    [self checkShown:YES];
+    [self load:YES];
+}
+
+// Asks for these messages again: changed ones are replaced, gone ones go.
+- (void)refreshIds:(NSArray *)ids {
     NSString *path = [self path:[@"/messages?ids=" stringByAppendingString:[ids componentsJoinedByString:@","]]];
     __weak RGChatViewController *weakSelf = self;
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {

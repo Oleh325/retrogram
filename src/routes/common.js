@@ -75,6 +75,7 @@ function currentClient(req) {
 }
 
 const FRIENDLY_ERRORS = {
+  MESSAGE_ID_INVALID: 'This message was deleted.',   // (1.22.3: the app then drops it)
   PHONE_NUMBER_INVALID: 'That phone number is not valid.',
   PHONE_NUMBER_BANNED: 'This phone number is banned from Telegram.',
   PHONE_CODE_INVALID: 'Wrong code. Try again.',
@@ -359,6 +360,8 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     muted: !!tg.isMuted(chat),
     // 1.9.0: a poll may be sent here (the paperclip's Poll)
     polls: tg.canSendPoll(chat),
+    // 1.22.3: the app asks /commands for the box's bot menu
+    bots: tg.mayHaveBots(chat) || undefined,
     channel: isChannelChat(chat),
     hasOlder: !since && !fromStart && messages.length >= limit,
     // app 0.9.8: the chat's draft (not in topics or comments) and how many
@@ -779,7 +782,10 @@ function readyUploads(items) {
 // An action's error (400): plain text for the page's scripts, JSON for the
 // app's /api/v1 paths (app 0.7.5), so it can say what went wrong.
 function failAction(req, res, message) {
-  if (req.path.indexOf('/api/v1/') === 0) return res.status(400).json({ error: 'telegram', message: message });
+  if (req.path.indexOf('/api/v1/') === 0) {
+    const gone = message === tr('This message was deleted.') || /MESSAGE_ID_INVALID/.test(String(message));
+    return res.status(400).json({ error: gone ? 'gone' : 'telegram', message: gone ? tr('This message was deleted.') : message });
+  }
   return res.status(400).type('text/plain').send(message);
 }
 

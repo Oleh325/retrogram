@@ -264,6 +264,7 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
         // 1.3.0: sending goes through the outbox.
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(outboxChanged:) name:RGOutboxChanged object:nil];
+        [nc addObserver:self selector:@selector(messageGone:) name:RGMessageGone object:nil];   // (1.22.3)
         [nc addObserver:self selector:@selector(outboxSent:) name:RGOutboxSent object:nil];
         [nc addObserver:self selector:@selector(outboxFailed:) name:RGOutboxFailed object:nil];
         [nc addObserver:self selector:@selector(attachmentChanged:) name:RGAttachmentChanged object:nil];
@@ -434,6 +435,18 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     [clip addTarget:self action:@selector(attachTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:clip];
     self.rgAttachButton = clip;
+    // 1.22.3: a bot's commands: a round button like Send's, with "≡"
+    // (Telegram's), at the bar's left.
+    UIButton *menu = [UIButton buttonWithType:UIButtonTypeCustom];
+    menu.frame = CGRectMake(4, 5, 34, 34);
+    menu.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+    menu.accessibilityLabel = RGL(@"Menu");
+    [menu setImage:[RGFormat roundButtonWith:@"menu"] forState:UIControlStateNormal];
+    menu.adjustsImageWhenHighlighted = YES;
+    menu.hidden = YES;
+    [menu addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:menu];
+    self.rgMenuButton = menu;
 
     // Picked photos and videos (0.9.8): a row of small pictures over the box.
     UIScrollView *attach = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, kAttachHeight)];
@@ -712,6 +725,9 @@ static const NSUInteger kMemoryChats = 8, kCachedMessages = 100;
     suggest.separatorColor = RGColor(0xe1e6ea, 0x2a323c);
     [view addSubview:suggest];
     self.rgSuggest = suggest;
+    // (1.22.3: holding a command puts it in the box instead of sending it.)
+    UILongPressGestureRecognizer *suggestHold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(suggestHeld:)];
+    [suggest addGestureRecognizer:suggestHold];
     __weak RGChatViewController *weakInputSelf = self;
     input.onChange = ^{ [weakInputSelf inputChanged]; };
     input.onHeight = ^{ [weakInputSelf inputResized]; };
@@ -1006,6 +1022,7 @@ static UIImage *keyPressedImage(UIColor *color) {
 - (BOOL)showsKeys {
     NSArray *rows = RGArrOrNil(self.rgBotKeys[@"rows"]);
     if (!rows.count || self.rgInput.hidden || self.rgThread.length) return NO;
+    if (self.rgKeyboard > 0) return NO;   // (1.22.3: away while the keyboard is up, back when it closes)
     return !([self.rgBotKeys[@"oneTime"] boolValue] && [self.rgBotKeys[@"msg"] isEqual:self.rgKeysUsed]);
 }
 
@@ -1274,6 +1291,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     if (block) [self.rgInput resignFirstResponder];
     self.rgSendLook = nil;
     [self updateSendLook];
+    [self layoutMenuButton];
 }
 
 // 1.18.1: what a restricted member (or the group's rules) allows: the
@@ -1325,6 +1343,7 @@ static UIImage *keyPressedImage(UIColor *color) {
         @synchronized (self.rgMeasured) { [self.rgMeasured removeAllObjects]; }
     }
     if (json[@"polls"]) self.rgPolls = [json[@"polls"] boolValue];
+    if ([json[@"bots"] boolValue] && !self.rgCommandsAsked) [self loadCommands];   // (1.22.3)
     if (json[@"channel"]) self.rgChannel = [json[@"channel"] boolValue];
     // The server's first answer (kept ones have no version) decides where
     // the chat opens: at the "Unread messages" line, the post atop its
@@ -1773,6 +1792,7 @@ static UIImage *keyPressedImage(UIColor *color) {
     [self runSettled];
     [self markSeen];
     [self readVisible];
+    [self checkShown:NO];
 }
 
 // Read (1.4.4): up to the newest message on screen, once the list is
@@ -1921,6 +1941,45 @@ static UIImage *keyPressedImage(UIColor *color) {
         anchorY = [t rectForRowAtIndexPath:p].origin.y - t.contentOffset.y;
         break;
     }
+    // 1.22.3: messages on screen that are gone from the new rows (deleted,
+    // here or anywhere) fade out where they were, and the rows around them
+    // slide into place: their places on screen before, by message.
+    NSMutableArray *vanished = [NSMutableArray array];
+    NSMutableDictionary *wasAt = [NSMutableDictionary dictionary];
+    if (self.view.window && !self.rgSelecting) {
+        NSMutableSet *kept = [NSMutableSet set];
+        for (NSUInteger i = top; i < rows.count - bottom; i++) {
+            NSDictionary *m = rows[i][@"msg"];
+            if (![m isKindOfClass:[NSDictionary class]]) continue;
+            if (m[@"uid"]) [kept addObject:m[@"uid"]];
+            if (m[@"id"]) [kept addObject:m[@"id"]];
+            for (id one in RGArr(m[@"ids"])) [kept addObject:one];
+        }
+        for (NSIndexPath *p in [t indexPathsForVisibleRows]) {
+            if (p.row < (NSInteger)top || p.row >= (NSInteger)(old.count - bottom)) continue;
+            NSDictionary *m = old[p.row][@"msg"];
+            if (![m isKindOfClass:[NSDictionary class]]) continue;
+            CGRect r = [t rectForRowAtIndexPath:p];
+            r.origin.y -= t.contentOffset.y;
+            id key = m[@"uid"] ?: m[@"id"];
+            if (key) wasAt[key] = [NSValue valueWithCGRect:r];
+            if (m[@"uid"] || [m[@"state"] isEqual:@"sending"]) continue;   // (a sent one comes back with its real id)
+            BOOL any = [kept containsObject:m[@"id"] ?: @0];
+            for (id one in RGArr(m[@"ids"])) if ([kept containsObject:one]) any = YES;
+            if (any) continue;
+            UITableViewCell *cell = [t cellForRowAtIndexPath:p];
+            if (!cell || r.size.height < 1) continue;
+            UIGraphicsBeginImageContextWithOptions(r.size, NO, 0);
+            [cell.layer renderInContext:UIGraphicsGetCurrentContext()];
+            UIImage *picture = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            UIImageView *v = [[UIImageView alloc] initWithImage:picture];
+            v.frame = r;
+            v.userInteractionEnabled = NO;
+            [vanished addObject:v];
+        }
+    }
+    for (UITableViewCell *c in [t visibleCells]) c.transform = CGAffineTransformIdentity;
     NSMutableArray *gone = [NSMutableArray array], *added = [NSMutableArray array];
     for (NSUInteger i = top; i < old.count - bottom; i++) [gone addObject:[NSIndexPath indexPathForRow:i inSection:0]];
     for (NSUInteger i = top; i < rows.count - bottom; i++) [added addObject:[NSIndexPath indexPathForRow:i inSection:0]];
@@ -1957,11 +2016,51 @@ static UIImage *keyPressedImage(UIColor *color) {
     [t endUpdates];
     [UIView setAnimationsEnabled:YES];
     NSUInteger now = match ? [rows indexOfObjectIdenticalTo:match] : NSNotFound;
-    if (now == NSNotFound) return NO;
-    CGFloat y = [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:now inSection:0]].origin.y - anchorY;
-    y = MAX(-t.contentInset.top, MIN(y, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height));
-    if (fabsf(y - t.contentOffset.y) > 0.5f) t.contentOffset = CGPointMake(0, y);
-    return YES;
+    if (now != NSNotFound) {
+        CGFloat y = [t rectForRowAtIndexPath:[NSIndexPath indexPathForRow:now inSection:0]].origin.y - anchorY;
+        y = MAX(-t.contentInset.top, MIN(y, t.contentSize.height + t.contentInset.bottom - t.bounds.size.height));
+        if (fabsf(y - t.contentOffset.y) > 0.5f) t.contentOffset = CGPointMake(0, y);
+    }
+    // (Only when some of the screen stayed: a whole new list, like a jump
+    // to the latest page, isn't a deletion.)
+    if (vanished.count && vanished.count <= 12 && now != NSNotFound) [self vanish:vanished wasAt:wasAt];
+    return now != NSNotFound;
+}
+
+// 1.22.3: the pictures of deleted messages fade and shrink where they were;
+// the rows still on screen start where they were and slide to their places.
+- (void)vanish:(NSArray *)pictures wasAt:(NSDictionary *)wasAt {
+    UITableView *t = self.rgTable;
+    for (UIImageView *v in pictures) {
+        CGRect r = v.frame;
+        r.origin.y += t.contentOffset.y;
+        v.frame = r;
+        [t addSubview:v];
+    }
+    NSMutableArray *moved = [NSMutableArray array];
+    for (NSIndexPath *p in [t indexPathsForVisibleRows]) {
+        if (p.row >= (NSInteger)self.rgRows.count) continue;
+        NSDictionary *m = self.rgRows[p.row][@"msg"];
+        id key = [m isKindOfClass:[NSDictionary class]] ? (m[@"uid"] ?: m[@"id"]) : nil;
+        NSValue *was = key ? wasAt[key] : nil;
+        UITableViewCell *cell = [t cellForRowAtIndexPath:p];
+        if (!was || !cell) continue;
+        CGFloat dy = was.CGRectValue.origin.y - ([t rectForRowAtIndexPath:p].origin.y - t.contentOffset.y);
+        if (fabsf(dy) < 0.5f || fabsf(dy) > t.bounds.size.height) continue;
+        cell.transform = CGAffineTransformMakeTranslation(0, dy);
+        [moved addObject:cell];
+    }
+    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+        for (UIImageView *v in pictures) {
+            v.alpha = 0;
+            v.transform = CGAffineTransformMakeScale(0.85f, 0.85f);
+        }
+        for (UITableViewCell *c in moved) c.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL done) {
+        for (UIImageView *v in pictures) [v removeFromSuperview];
+        // (No transform left: each keeps a layer of its own.)
+        for (UITableViewCell *c in moved) c.transform = CGAffineTransformIdentity;
+    }];
 }
 
 // Messages to rows: a date line where the day changes, groups (same sender,
@@ -2432,6 +2531,25 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     RGPERF("chat.cell");
+    if (tableView == self.rgSuggest && self.rgSuggestions[indexPath.row][@"command"]) {
+        // (1.22.3) A bot command: "/name" and what it does.
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"command"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"command"];
+            cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:14];
+            cell.textLabel.textColor = RGColor(0x000000, 0xe8eaed);
+            cell.detailTextLabel.textColor = RGColor(0x6d7884, 0x8b96a2);
+            UIView *back = [[UIView alloc] init];
+            back.backgroundColor = RGColor(0xffffff, 0x1b2128);
+            cell.backgroundView = back;
+            cell.textLabel.backgroundColor = cell.detailTextLabel.backgroundColor = [UIColor clearColor];
+        }
+        NSDictionary *c = self.rgSuggestions[indexPath.row];
+        cell.textLabel.text = [@"/" stringByAppendingString:RGStr(c[@"command"])];
+        cell.detailTextLabel.text = RGStr(c[@"description"]);
+        return cell;
+    }
     if (tableView == self.rgSuggest) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"member"];
         if (!cell) {
@@ -2454,6 +2572,7 @@ static NSArray *shiftRanges(id list, NSUInteger by) {
     RGMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"];
     if (!cell) cell = [[RGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
     cell.rgDelegate = self;
+    cell.transform = CGAffineTransformIdentity;   // (1.22.3: never a slide of vanish: left over)
     NSMutableDictionary *row = self.rgRows[indexPath.row];
     [RGMessageCell prepare:row width:tableView.bounds.size.width];
     [cell showRow:row];

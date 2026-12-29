@@ -104,6 +104,15 @@ app.post('/api/v1/chat/:id/button', async function (req, res) {
   }
 });
 
+// 1.22.3: the chat's bot commands, for the box's Menu button and "/"
+// suggestions (tg.botCommands): { commands: [{ command, description, bot }],
+// menu: { text } | null }.
+app.get('/api/v1/chat/:id/commands', async function (req, res) {
+  const c = await apiChatFor(req, res);
+  if (!c) return;
+  res.json(c.tg.mayHaveBots(c.chat) ? await c.tg.botCommands(c.chat) : { commands: [], menu: null });
+});
+
 // 1.10.5: transcribe a voice / video message (Premium, or Telegram's
 // free weekly tries); the text comes with the next poll.
 app.post('/api/v1/chat/:id/transcribe', async function (req, res) {

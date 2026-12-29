@@ -4,6 +4,7 @@
 // cookie, kept by iOS's shared cookie storage (it lasts a year), and POSTs
 // carry the CSRF token from the last state answer.
 
+extern NSString * const RGMessageGone;    // 1.22.3: an answer said a message is gone (userInfo: path)
 extern NSString * const RGServerKey;     // NSUserDefaults: the server's base URL
 extern NSString * const RGDefaultServer;
 

@@ -1,6 +1,7 @@
 #import "RGChatViewController+Private.h"
 #import "RGPerf.h"
 #import "RGJSON.h"
+#import "RGAlert.h"
 
 // the @ and ♥ buttons and @ suggestions (0.7.5).
 @implementation RGChatViewController (Mentions)
@@ -159,6 +160,18 @@
     NSString *text = self.rgInput.text ?: @"";
     if (!text.length) [self.rgMentionIds removeAllObjects];
     [self typingAction:text];
+    // 1.22.3: "/" and the start of a command, alone in the box: the bots'
+    // commands that start so (from the chat's list, at once).
+    if (self.rgCommands.count && [text hasPrefix:@"/"] && [text rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location == NSNotFound) {
+        self.rgSuggestSeq++;
+        NSString *typed = [text substringFromIndex:1];
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSDictionary *c in self.rgCommands)
+            if (!typed.length || [RGStr(c[@"command"]) rangeOfString:typed options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) [found addObject:c];
+        self.rgSuggestRange = NSMakeRange(0, text.length);
+        [self showSuggestions:found];
+        return;
+    }
     // (1.4.0: any letters, so "@Богд" asks too: names match on the server.)
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\s)@([^\\s@]{0,32})$" options:0 error:NULL];
     NSTextCheckingResult *m = self.rgGroup ? [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] : nil;
@@ -191,6 +204,18 @@
 }
 
 - (void)pickSuggestion:(NSDictionary *)member {
+    // (1.22.3) A command is sent (like Telegram), through the outbox like a
+    // bot key; "/..." typed for it goes from the box.
+    if (member[@"command"]) {
+        NSString *command = [@"/" stringByAppendingString:RGStr(member[@"command"])];
+        if ([(self.rgInput.text ?: @"") hasPrefix:@"/"]) [self.rgInput setText:@"" entities:nil];
+        self.rgSuggestSeq++;
+        [self showSuggestions:nil];
+        [self queueItem:[@{ @"chat": @(self.rgChatId), @"thread": self.rgThread ?: @"", @"path": @"/send",
+            @"fields": @{ @"text": command }, @"attachments": @[] } mutableCopy]];
+        [self inputChanged];
+        return;
+    }
     NSString *text = self.rgInput.text ?: @"";
     NSRange r = self.rgSuggestRange;
     if (NSMaxRange(r) > text.length) return;
@@ -206,6 +231,67 @@
     }
     self.rgSuggestSeq++;
     [self showSuggestions:nil];
+}
+
+#pragma mark - bot menu (1.22.3)
+
+// The chat's bots' commands (once per screen; the server keeps them 10 min).
+- (void)loadCommands {
+    self.rgCommandsAsked = YES;
+    __weak RGChatViewController *weakSelf = self;
+    [[RGAPI shared] get:[self path:@"/commands"] done:^(NSInteger status, id json, NSString *error) {
+        RGChatViewController *me = weakSelf;
+        NSDictionary *d = RGDict(json);
+        if (!me || !d) { me.rgCommandsAsked = NO; return; }
+        NSMutableArray *list = [NSMutableArray array];
+        for (id c in RGArr(d[@"commands"])) if ([c isKindOfClass:[NSDictionary class]] && RGStr(c[@"command"]).length) [list addObject:c];
+        me.rgCommands = list;
+        me.rgBotMenu = RGDict(d[@"menu"]);
+        [me layoutMenuButton];
+    }];
+}
+
+// Shown when the chat's bots have commands (or a bot has a menu button)
+// and there's a box; the paperclip and the box move right for it.
+- (void)layoutMenuButton {
+    BOOL show = !self.rgInput.hidden && !self.rgPeek && (self.rgCommands.count || self.rgBotMenu);
+    self.rgMenuButton.hidden = !show;
+    CGFloat shift = show ? 36 : 0;
+    CGFloat delta = shift - self.rgMenuShift;
+    if (fabsf(delta) < 0.5f) return;
+    self.rgMenuShift = shift;
+    CGRect cf = self.rgAttachButton.frame;
+    cf.origin.x += delta;
+    self.rgAttachButton.frame = cf;
+    CGRect f = self.rgInput.frame;
+    f.origin.x += delta;
+    f.size.width -= delta;
+    self.rgInput.frame = f;
+}
+
+// A bot's web app button can't open here; else the commands (again: away).
+- (void)menuTapped {
+    if (self.rgBotMenu) {
+        RGAlert(RGStr(self.rgBotMenu[@"text"]), RGL(@"This button opens a web app, which Retrogram can't show."));
+        return;
+    }
+    if (!self.rgSuggest.hidden && [self.rgSuggestions.firstObject objectForKey:@"command"]) { [self showSuggestions:nil]; return; }
+    self.rgSuggestSeq++;
+    self.rgSuggestRange = NSMakeRange(0, 0);
+    [self showSuggestions:self.rgCommands];
+}
+
+// Holding a command: "/name " in the box, to add to before sending.
+- (void)suggestHeld:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *p = [self.rgSuggest indexPathForRowAtPoint:[g locationInView:self.rgSuggest]];
+    NSDictionary *c = p && p.row < (NSInteger)self.rgSuggestions.count ? self.rgSuggestions[p.row] : nil;
+    if (!c[@"command"]) return;
+    self.rgSuggestSeq++;
+    [self showSuggestions:nil];
+    [self.rgInput setText:[NSString stringWithFormat:@"/%@ ", RGStr(c[@"command"])] entities:nil];
+    [self.rgInput becomeFirstResponder];
+    [self inputChanged];
 }
 
 @end

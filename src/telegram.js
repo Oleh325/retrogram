@@ -13,6 +13,7 @@
 const os = require('node:os');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const fs = require('node:fs');
 const EventEmitter = require('node:events');
 const tdl = require('tdl');
 const { dayLabel, timeOfDay } = require('./views/time');
@@ -98,6 +99,7 @@ function create(cfg, dir) {
   let myId = 0; // the logged-in user's id (for Saved Messages)
   let bioMax = 70; // bio length limit for this account (option bio_length_max)
   const keyboards = new Map(); // 1.10.5: chat id -> the message with the bot keyboard shown, or null
+  const botCommandCache = new Map(); // 1.22.3: chat id -> { at, value } (tg.botCommands)
   let speechTrial = null; // 1.10.5: updateSpeechRecognitionTrial (transcribing without Premium)
   const messageVersions = new Map(); // chat id -> version of its messages
   let version = nextVersion(); // version of the chat list
@@ -185,11 +187,22 @@ function create(cfg, dir) {
   // server (a logout in 1.7.2): make it reject, so their handlers take it.
   const rawInvoke = client.invoke.bind(client);
   client.invoke = function (request) {
+    let p;
     try {
-      return rawInvoke(request);
+      p = rawInvoke(request);
     } catch (err) {
       return Promise.reject(err);
     }
+    // 1.22.3: Telegram says a message TDLib still keeps doesn't exist
+    // (deleted on another device while TDLib missed it): noted, and left
+    // out of everything from now on (noteGone).
+    if (request && request.chat_id && request.message_id && request._ !== 'editMessageLiveLocation') {
+      p = p.catch(function (err) {
+        if (/MESSAGE_ID_INVALID/.test(String((err && err.message) || ''))) noteGone(request.chat_id, request.message_id);
+        throw err;
+      });
+    }
+    return p;
   };
 
   client.on('error', function (err) {
@@ -227,6 +240,21 @@ function create(cfg, dir) {
 
   function bump() {
     version = nextVersion();
+  }
+
+  // 1.22.3: messages Telegram's servers say are gone but TDLib still has
+  // ("chat:id", kept in the session folder, the newest 2000).
+  const goneFile = path.join(dir, 'gone.json');
+  const gone = new Set();
+  try { JSON.parse(fs.readFileSync(goneFile, 'utf8')).forEach(function (k) { gone.add(String(k)); }); } catch (e) { /* none yet */ }
+  function isGone(chatId, id) { return gone.size > 0 && gone.has(chatId + ':' + id); }
+  function noteGone(chatId, id) {
+    const key = chatId + ':' + id;
+    if (gone.has(key)) return;
+    gone.add(key);
+    while (gone.size > 2000) gone.delete(gone.values().next().value);
+    fs.writeFile(goneFile, JSON.stringify(Array.from(gone)), { mode: 0o600 }, function () {});
+    bumpMessages(chatId);
   }
 
   function bumpMessages(chatId) {
@@ -412,6 +440,15 @@ function create(cfg, dir) {
 
       case 'updateChatPosition':
         patch(u.chat_id, function (c) { setPosition(c, u.position); noteBoth(c, 'updateChatPosition'); });
+        break;
+
+      // 1.22.3: a bot's or a group's commands may have changed.
+      case 'updateUserFullInfo':
+        botCommandCache.delete(u.user_id);
+        break;
+      case 'updateSupergroupFullInfo':
+      case 'updateBasicGroupFullInfo':
+        botCommandCache.clear();
         break;
 
       case 'updateChatReplyMarkup':
@@ -940,6 +977,7 @@ function create(cfg, dir) {
 
   async function historyInvoke(chatId, thread, from, offset, limit) {
     const r = await client.invoke(historyRequest(chatId, thread, from, offset, limit));
+    if (gone.size && r.messages) r.messages = r.messages.filter(function (m) { return !m || !isGone(m.chat_id, m.id); });
     noteTopics(chatId, r.messages);
     return r;
   }
@@ -3128,7 +3166,7 @@ function create(cfg, dir) {
     async messagesById(chatId, ids) {
       const r = await client.invoke({ _: 'getMessages', chat_id: chatId, message_ids: ids });
       return ids.map(function (id, i) {
-        const m = (r.messages || [])[i] || null;
+        const m = isGone(chatId, id) ? null : (r.messages || [])[i] || null;
         if (m) notePoll(chatId, m);
         return m;
       });
@@ -3137,6 +3175,7 @@ function create(cfg, dir) {
     // One message, or null if it's not available.
     async getMessage(chatId, messageId) {
       try {
+        if (isGone(chatId, messageId)) return null;
         const m = await client.invoke({ _: 'getMessage', chat_id: chatId, message_id: messageId });
         notePoll(chatId, m);
         return m;
@@ -4133,6 +4172,62 @@ function create(cfg, dir) {
     // and the sender sees it).
     // 1.10.5: the reply keyboard a bot shows in this chat: { msg, rows:
     // [[{ text, kind: 'text' | 'other' }]], placeholder, oneTime }, or null.
+    // 1.22.3: may this chat have bot commands (a bot's private chat, or a
+    // group: its bots')? The app then asks botCommands.
+    mayHaveBots(chat) {
+      const t = chat.type || {};
+      if (t._ === 'chatTypePrivate') { const u = users.get(t.user_id); return !!(u && u.isBot); }
+      return t._ === 'chatTypeBasicGroup' || (t._ === 'chatTypeSupergroup' && !t.is_channel);
+    },
+
+    // 1.22.3: the commands the chat's bots offer, for the box's menu and
+    // "/" suggestions: { commands: [{ command, description, bot }], menu }.
+    // A bot's private chat: its bot_info (menu = its menu button's text
+    // when it opens a web app instead of the list); a group: each bot's
+    // list (a command is named /cmd@bot when there are several bots). Kept
+    // 10 minutes, dropped on full info updates.
+    async botCommands(chat) {
+      const had = botCommandCache.get(chat.id);
+      if (had && Date.now() - had.at < 600000) return had.value;
+      const t = chat.type || {};
+      let lists = [], menu = null;
+      if (t._ === 'chatTypePrivate') {
+        const u = users.get(t.user_id);
+        if (u && u.isBot) {
+          const full = await client.invoke({ _: 'getUserFullInfo', user_id: t.user_id }).catch(function () { return null; });
+          const info = full && full.bot_info;
+          if (info) {
+            lists = [{ bot_user_id: t.user_id, commands: info.commands || [] }];
+            if (info.menu_button && info.menu_button.text) menu = { text: String(info.menu_button.text).slice(0, 64) };
+          }
+        }
+      } else if (t._ === 'chatTypeSupergroup' && !t.is_channel) {
+        const full = await client.invoke({ _: 'getSupergroupFullInfo', supergroup_id: t.supergroup_id }).catch(function () { return null; });
+        lists = (full && full.bot_commands) || [];
+      } else if (t._ === 'chatTypeBasicGroup') {
+        const full = await client.invoke({ _: 'getBasicGroupFullInfo', basic_group_id: t.basic_group_id }).catch(function () { return null; });
+        lists = (full && full.bot_commands) || [];
+      }
+      const several = lists.filter(function (l) { return l.commands && l.commands.length; }).length > 1;
+      const commands = [];
+      lists.forEach(function (l) {
+        const u = users.get(l.bot_user_id);
+        const name = u && u.username ? u.username : '';
+        (l.commands || []).forEach(function (c) {
+          if (commands.length >= 200 || !c.command) return;
+          commands.push({
+            command: String(c.command).slice(0, 64) + (several && name ? '@' + name : ''),
+            description: String(c.description || '').slice(0, 256),
+            bot: u ? u.name : ''
+          });
+        });
+      });
+      const value = { commands: commands, menu: menu };
+      botCommandCache.set(chat.id, { at: Date.now(), value: value });
+      if (botCommandCache.size > 300) botCommandCache.delete(botCommandCache.keys().next().value);
+      return value;
+    },
+
     async replyKeyboard(chat) {
       let m = keyboards.get(chat.id);
       if (m === undefined) {

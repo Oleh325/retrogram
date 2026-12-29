@@ -414,6 +414,7 @@
 "This link name is taken.": "使用中もしくは設定できないリンクです。",
 "This link name isn't valid: 5-32 letters, numbers and underscores.": "このリンク名は無効です：5〜32文字の英数字とアンダースコア。",
 "This message isn’t available.": "このメッセージは利用できません。",
+"This message was deleted.": "このメッセージは削除されました。",
 "This person is in too many groups and channels.": "この人は参加しているグループとチャンネルが多すぎます。",
 "This person isn't available.": "この人は利用できません。",
 "This phone number is banned from Telegram.": "この電話番号はTelegramで利用停止されています。",

@@ -387,6 +387,10 @@ static void drawGradient(CGContextRef c, CGRect r, NSArray *colors, const CGFloa
         for (int i = 2; i < 12; i += 2) CGContextAddLineToPoint(c, pts[i], pts[i + 1]);
         CGContextClosePath(c);
         CGContextFillPath(c);
+    } else if ([name isEqualToString:@"menu"]) {
+        // 1.22.3, viewBox 24: a bot's menu, three rounded lines (Telegram's)
+        CGContextScaleCTM(c, side / 24, side / 24);
+        for (int i = 0; i < 3; i++) [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(4, 5.5f + i * 5.5f, 16, 2.2f) cornerRadius:1.1f] fill];
     } else if ([name isEqualToString:@"mic"]) {
         // 1.12.0, viewBox 24: a capsule, its stand (stroke 1.8)
         CGContextScaleCTM(c, side / 24, side / 24);
