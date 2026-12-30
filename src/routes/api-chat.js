@@ -16,6 +16,13 @@ app.get('/api/v1/chat/:id', async function (req, res) {
   if (!c) return;
   const since = req.query.since ? parseId(String(req.query.since)) : null;
   const thread = await threadOf(req.query, c.tg, c.chat);
+  // 1.22.4: ?at=<id>: the first answer of a chat opened at a message
+  // brings the messages around it (no version: the page isn't live).
+  const at = req.query.at ? parseId(String(req.query.at)) : null;
+  if (at && !since) {
+    res.json(await apiChatData(c.tg, c.chat, null, CHAT_PAGE, false, null, thread, at));
+    return;
+  }
   await apiChatAnswer(res, c.tg, c.chat, since, req.query.v ? String(req.query.v) : '', apiCount(req, CHAT_PAGE, 150), thread);
 });
 
@@ -107,7 +114,7 @@ app.get('/api/v1/chat/:id/around', async function (req, res) {
   const at = parseId(String(req.query.at || ''));
   if (!at) return res.status(400).json({ error: 'at', message: tr('Which message?') });
   const thread = await threadOf(req.query, c.tg, c.chat, true);
-  const page = await c.tg.getHistoryAround(c.chat.id, at, thread).catch(function () { return []; });
+  const page = await c.tg.historyAroundLoaded(c.chat.id, at, thread).catch(function () { return []; });   // (1.22.4)
   const replies = await c.tg.replyTargets(c.chat.id, page);
   await c.tg.loadProps(page);   // (1.18.3)
   const last = c.chat.last_message;

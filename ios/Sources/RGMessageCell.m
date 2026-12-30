@@ -283,6 +283,9 @@ static UIColor *rgb(unsigned c) {
 @property (nonatomic, strong) RGTextView *rgText;
 @property (nonatomic, strong) UILabel *rgTime;
 @property (nonatomic, strong) UIImageView *rgTicks;
+@property (nonatomic, strong) UIView *rgSelectTint;  // 1.22.4: a selected row's tint, like Telegram's
+@property (nonatomic, strong) UIImageView *rgEye;      // 1.22.4: a channel post's views
+@property (nonatomic, strong) UIButton *rgGoTo;        // 1.22.4: Saved Messages: open where a forward came from
 @property (nonatomic, strong) UILabel *rgPill;   // date lines and service messages
 @property (nonatomic, strong) UIImageView *rgPillBack;
 @property (nonatomic, strong) UIButton *rgComments;   // "N comments" (0.7.5)
@@ -327,9 +330,23 @@ static UIColor *rgb(unsigned c) {
 
 // The time line in a bubble: "14:05", "edited 14:05", plus the clock or
 // "!" for ours while sending / failed (sent ones get drawn ticks).
+// (1.22.4) Room for a post's eye at the start of its time line: plain
+// spaces (iOS 6's labels drew an em space narrower than CoreText measures
+// it, and counts of 10 and more ran under the eye). showViews puts the
+// eye where the label really draws them.
+static NSString * const kEyeRoom = @"      ";
+
 static NSString *timeText(NSDictionary *m) {
-    NSString *t = [RGFormat timeOfDay:[m[@"date"] doubleValue]];
+    // (1.22.4) In Saved Messages a forward shows when it was first sent,
+    // in full like Telegram's: "Dec 14 at 11:01".
+    double fwd = [m[@"fwdDate"] doubleValue];
+    NSString *t = fwd > 0 ? [RGFormat mediumDate:fwd] : [RGFormat timeOfDay:[m[@"date"] doubleValue]];
     if ([m[@"edited"] boolValue]) t = [@"edited " stringByAppendingString:t];
+    // (1.22.4) A post's author, then (before it) its views: the eye's
+    // room and the count.
+    NSString *sign = RGStrOrNil(m[@"sign"]);
+    if (sign.length) t = [NSString stringWithFormat:@"%@, %@", sign, t];
+    if ([m[@"views"] longLongValue] > 0) t = [NSString stringWithFormat:@"%@%@  %@", kEyeRoom, [RGFormat viewCount:[m[@"views"] longLongValue]], t];
     if ([m[@"out"] boolValue]) {
         NSString *state = m[@"state"];
         if ([state isEqualToString:@"sending"]) t = [t stringByAppendingString:@" ◷"];
@@ -655,6 +672,10 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
         row[@"textFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY, ceilf(textSize.width), textH)];
         CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
         BOOL beside = (single && oneLine.width + 8 + timeW <= inner) || (lastW >= 0 && lastW + 8 + timeW <= inner);
+        // (1.22.4) A caption whose last line is quoted: the time under the
+        // quote's block, as after text (captions are laid out here).
+        CGFloat quoteEnd = [layout[@"quoteEnd"] floatValue];
+        if (quoteEnd > 0) beside = NO;
         if (live) {
             row[@"liveFrame"] = [NSValue valueWithCGRect:CGRectMake(x + kPadX, y + kPadY + textH, inner - kLiveRing - 8, 16)];
             CGFloat blockH = textH + 16;
@@ -663,9 +684,9 @@ static CGFloat preparePhoto(NSMutableDictionary *row, NSDictionary *m, CGFloat w
             beside = NO;
         }
         if (reacts) {
-            y += kPadY + textH;   // (the time goes with the pills)
+            y += kPadY + (quoteEnd > 0 ? MAX(textH, quoteEnd + 4) : textH);   // (the time goes with the pills)
         } else {
-            y += kPadY + textH + (beside ? 0 : 14) + kPadY;
+            y += kPadY + (quoteEnd > 0 ? MAX(textH, quoteEnd) + 18 : textH + (beside ? 0 : 14)) + kPadY;
             row[@"timeFrame"] = [NSValue valueWithCGRect:CGRectMake(x + bw - kPadX - timeW, y - kTimeUp, timeW, 13)];
         }
     } else if (reacts && !bareNote) {
@@ -922,10 +943,26 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
         CGFloat bw, bh, textW = ceilf(textSize.width), textH = ceilf(textSize.height);
         CGFloat lastW = single ? -1 : [layout[@"lastW"] floatValue];
         NSArray *reacts = reactionsOf(m);
+        // (1.22.4) Text whose last line is in a quote (an empty line after
+        // it counts: Telegram's often end so): the time on a line of its
+        // own, under the quote's block (beside, its bar and tint ran behind
+        // the time).
+        CGFloat quoteEnd = [layout[@"quoteEnd"] floatValue];
+        if (quoteEnd <= 0) {
+            // (Also from the entities: a quote reaching the text's end.)
+            NSUInteger textEnd = [text stringByTrimmingCharactersInSet:[RGTextView blankSet]].length;
+            for (NSDictionary *e in RGArr(m[@"entities"]))
+                if ([e isKindOfClass:[NSDictionary class]] && [e[@"t"] isEqual:@"quote"] && [e[@"o"] integerValue] + [e[@"l"] integerValue] >= (NSInteger)textEnd) quoteEnd = textH + 3;
+        }
+        BOOL endsInQuote = quoteEnd > 0;
         if (reacts) {
-            // Reactions (0.9.8): the time goes with the pills below.
+            // Reactions (0.9.8): the time goes with the pills below (under
+            // a quote's block when the text ends with one).
             bw = textW;
-            bh = textH;
+            bh = endsInQuote ? MAX(textH, quoteEnd) + 4 : textH;
+        } else if (endsInQuote) {
+            bw = MAX(textW, ceilf(timeSize.width));
+            bh = MAX(textH, quoteEnd) + 18;
         } else if (single && oneLine.width + 8 + timeSize.width <= inner) {
             // The time fits beside the text, on the same line.
             bw = ceilf(oneLine.width) + 8 + ceilf(timeSize.width);
@@ -995,6 +1032,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
             NSMutableArray *frames = [NSMutableArray array];
             CGFloat rowsH = placePills(reacts, pin, frames, &lastEnd);
             pillsBeside = lastEnd + 8 + timeSize.width <= pin;
+            if (!frames.count) pillsBeside = NO;   // (1.22.4: no pills drawn: the time on its own line)
             pillFrames = frames;
             bw = pin + 2 * kPadX;
             row[@"pillsTop"] = @(bh - kPadY + 4);   // (from the bubble's top)
@@ -1315,6 +1353,121 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     [self.contentView bringSubviewToFront:self.rgFailed];
 }
 
+// 1.22.4: the eye before a channel post's view count (its room is the
+// time text's first spaces: timeText).
+static UIImage *eyeImage(UIColor *color) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(13, 9), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [color setStroke];
+    [color setFill];
+    CGContextSetLineWidth(c, 1.2f);
+    CGContextMoveToPoint(c, 0.8f, 4.5f);
+    CGContextAddQuadCurveToPoint(c, 6.5f, -1.8f, 12.2f, 4.5f);
+    CGContextAddQuadCurveToPoint(c, 6.5f, 10.8f, 0.8f, 4.5f);
+    CGContextClosePath(c);
+    CGContextStrokePath(c);
+    CGContextFillEllipseInRect(c, CGRectMake(4.6f, 2.6f, 3.8f, 3.8f));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)showViews:(NSDictionary *)m color:(UIColor *)color {
+    if ([m[@"views"] longLongValue] <= 0) return;
+    static NSMutableDictionary *eyes;
+    if (!eyes) eyes = [NSMutableDictionary dictionary];
+    UIImage *eye = eyes[color];
+    if (!eye) { eye = eyeImage(color); eyes[color] = eye; }
+    if (!self.rgEye) {
+        self.rgEye = [[UIImageView alloc] init];
+        [self.contentView addSubview:self.rgEye];
+    }
+    [self.contentView bringSubviewToFront:self.rgEye];
+    self.rgEye.image = eye;
+    // Where the label really draws: its text as UIKit measures it, kept
+    // right-aligned to the frame's end (the frame came from CoreText).
+    CGRect tf = self.rgTime.frame;
+    CGFloat full = ceilf([self.rgTime.text sizeWithFont:self.rgTime.font].width);   // (main thread: shown)
+    if (full > tf.size.width) {
+        tf = CGRectMake(CGRectGetMaxX(tf) - full, tf.origin.y, full, tf.size.height);
+        self.rgTime.frame = tf;
+    }
+    CGFloat room = [kEyeRoom sizeWithFont:self.rgTime.font].width;   // (main thread: shown)
+    self.rgEye.frame = CGRectMake(tf.origin.x + MAX(0, roundf(room - 13 - 5)), tf.origin.y + roundf((tf.size.height - 9) / 2), 13, 9);
+    self.rgEye.hidden = NO;
+}
+
+// 1.22.4: a round button beside a forward in Saved Messages (a white chat
+// bubble with an arrow in it, like Telegram's) opening the chat it came
+// from at the message; under a video message's →A, which moves up.
+static UIImage *goToImage(void) {
+    static UIImage *image;
+    if (image) return image;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 30), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    [[UIColor colorWithWhite:0 alpha:0.3f] setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(0, 0, 30, 30));
+    CGContextBeginTransparencyLayer(c, NULL);
+    [[UIColor whiteColor] setFill];
+    UIBezierPath *b = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(7, 8, 16, 12) cornerRadius:4];
+    [b fill];
+    UIBezierPath *tail = [UIBezierPath bezierPath];
+    [tail moveToPoint:CGPointMake(10, 19)];
+    [tail addLineToPoint:CGPointMake(9, 23.5f)];
+    [tail addLineToPoint:CGPointMake(14.5f, 19)];
+    [tail closePath];
+    [tail fill];
+    // (The arrow is cut out: the circle shows through it.)
+    CGContextSetBlendMode(c, kCGBlendModeClear);
+    CGContextSetLineWidth(c, 1.6f);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+    CGContextMoveToPoint(c, 10.5f, 14); CGContextAddLineToPoint(c, 19, 14);
+    CGContextMoveToPoint(c, 16, 11); CGContextAddLineToPoint(c, 19, 14); CGContextAddLineToPoint(c, 16, 17);
+    CGContextStrokePath(c);
+    CGContextEndTransparencyLayer(c);
+    image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)showGoTo:(NSDictionary *)row {
+    NSDictionary *m = [row[@"kind"] isEqualToString:@"msg"] ? row[@"msg"] : nil;
+    NSDictionary *go = RGDict(m[@"goTo"]);
+    if (![go[@"chat"] longLongValue] || ![go[@"msg"] longLongValue]) { self.rgGoTo.hidden = YES; return; }
+    CGRect around = CGRectNull;
+    CGRect bubble = row[@"bubble"] ? [row[@"bubble"] CGRectValue] : CGRectZero;
+    if (bubble.size.width > 0) around = bubble;
+    for (NSDictionary *t in RGArr(row[@"tiles"])) around = CGRectUnion(around, [t[@"frame"] CGRectValue]);
+    if (row[@"stickerFrame"]) around = CGRectUnion(around, [row[@"stickerFrame"] CGRectValue]);
+    if (CGRectIsNull(around)) { self.rgGoTo.hidden = YES; return; }
+    if (!self.rgGoTo) {
+        self.rgGoTo = [UIButton buttonWithType:UIButtonTypeCustom];
+        [self.rgGoTo setImage:goToImage() forState:UIControlStateNormal];
+        self.rgGoTo.accessibilityLabel = RGL(@"Go to Message");
+        [self.rgGoTo addTarget:self action:@selector(goToTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    [self.contentView addSubview:self.rgGoTo];
+    BOOL out = [m[@"out"] boolValue];
+    CGFloat x = out ? around.origin.x - 38 : CGRectGetMaxX(around) + 8;
+    CGFloat y = CGRectGetMaxY(around) - 30;
+    if (self.rgNoteText) {
+        // (A video message's →A goes above it, as in Telegram.)
+        CGRect nf = self.rgNoteText.frame;
+        x = nf.origin.x;
+        y = CGRectGetMaxY(nf) - 30;
+        self.rgNoteText.frame = CGRectMake(nf.origin.x, y - 6 - nf.size.height, nf.size.width, nf.size.height);
+    }
+    self.rgGoTo.frame = CGRectMake(x, y, 30, 30);
+    self.rgGoTo.hidden = NO;
+}
+
+- (void)goToTapped {
+    NSDictionary *go = RGDict(self.rgMessage[@"goTo"]);
+    if (go && [self.rgDelegate respondsToSelector:@selector(messageCell:openReply:)])
+        [self.rgDelegate messageCell:self openReply:@{ @"chat": go[@"chat"] ?: @0, @"msg": go[@"msg"] ?: @0 }];
+}
+
 - (void)noteTextTapped {
     if ([self.rgDelegate respondsToSelector:@selector(messageCell:transcribe:)]) [self.rgDelegate messageCell:self transcribe:self.rgMessage];
 }
@@ -1378,7 +1531,8 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     for (UIView *v in self.rgMoreRows) v.hidden = YES;
     self.rgPoll.hidden = YES;
     self.rgComments.hidden = YES;
-    { RGPERF("cell.extras"); [self showButtons:row[@"buttonFrames"]]; [self showNoteText:row]; [self showFailed:row]; [self showLink:row]; }
+    { RGPERF("cell.extras"); [self showButtons:row[@"buttonFrames"]]; [self showNoteText:row]; [self showGoTo:row]; [self showFailed:row]; [self showLink:row]; }
+    self.rgEye.hidden = YES;
     self.rgNameTap.hidden = YES;
     self.rgFwdTap.hidden = YES;
     self.rgSticker.hidden = YES;
@@ -1560,6 +1714,7 @@ static const CGFloat kButtonH = 34, kButtonGap = 3;
     } else {
         self.rgTime.frame = tf;
     }
+    [self showViews:m color:timeColor];
     if (row[@"commentsFrame"]) {
         CGRect cf = [row[@"commentsFrame"] CGRectValue];
         self.rgComments.frame = cf;
@@ -1700,6 +1855,18 @@ static NSArray *idsOfMessage(NSDictionary *m) {
     BOOL all = can;
     for (NSNumber *n in ids) if (![selected containsObject:n]) all = NO;
     self.rgCheck.hidden = !can;
+    // (1.22.4) The whole row tinted while it's selected.
+    if (all && !self.rgSelectTint) {
+        self.rgSelectTint = [[UIView alloc] initWithFrame:self.bounds];
+        self.rgSelectTint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.rgSelectTint.userInteractionEnabled = NO;
+        [self insertSubview:self.rgSelectTint aboveSubview:self.contentView];
+    }
+    if (self.rgSelectTint) {
+        self.rgSelectTint.frame = self.bounds;
+        self.rgSelectTint.backgroundColor = [RGColor(0x3a84cf, 0x6fb0f0) colorWithAlphaComponent:[RGTheme dark] ? 0.16f : 0.12f];
+        self.rgSelectTint.hidden = !all;
+    }
     if (can) {
         [self bringSubviewToFront:self.rgCheck];
         self.rgCheck.image = [RGMessageCell checkImage:all small:NO];

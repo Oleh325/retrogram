@@ -260,7 +260,7 @@ async function apiChatAnswer(res, tg, chat, since, v, limit, thread, extra) {
 // all from `since`). peek (app 0.5.6's preload): nothing is marked read and
 // the chat isn't opened.
 // thread (app 0.7.5): a topic or a post's comments (threadOf), or null.
-async function apiChatData(tg, chat, since, limit, peek, version, thread) {
+async function apiChatData(tg, chat, since, limit, peek, version, thread, around) {
   thread = thread || null;
   // The unread line's place, before this answer marks the messages read
   // (read afterwards, the count was already 0: the line never showed).
@@ -276,7 +276,10 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     const got = await tg.getHistoryAfter(chat.id, thread.root, Math.min(limit, CHAT_PAGE), thread).catch(function () { return null; });
     if (got && got.hasMore) fromStart = got.messages;
   }
-  const messages = fromStart ? fromStart : since
+  // 1.22.4: opened at a message (around): the messages around it, so the
+  // chat shows there at once (the app then pages both ways).
+  const aroundPage = around && !since && !peek ? await tg.historyAroundLoaded(chat.id, around, thread).catch(function () { return []; }) : null;
+  const messages = aroundPage ? aroundPage : fromStart ? fromStart : since
     ? await tg.getHistorySince(chat.id, since, LIVE_MAX, thread)
     : await tg.getHistory(chat.id, 0, limit, thread).catch(function () { return []; });
   // (1.4.4) Nothing came for a chat or topic that has messages (Telegram
@@ -335,7 +338,7 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     rootReactions: rootReactions,
     // 1.14.1: comments start from the first one when there are more than
     // a page (like the website): newer ones load while scrolling down.
-    hasNewer: !!fromStart,
+    hasNewer: aroundPage ? (thread ? aroundPage.length > 0 : !!(aroundPage.length && chat.last_message && aroundPage[aroundPage.length - 1].id < chat.last_message.id)) : !!fromStart,
     mentions: counts.mentions,
     reactions: counts.reactions,
     // Where the "Unread messages" line goes: after this message (0: none).
@@ -363,7 +366,9 @@ async function apiChatData(tg, chat, since, limit, peek, version, thread) {
     // 1.22.3: the app asks /commands for the box's bot menu
     bots: tg.mayHaveBots(chat) || undefined,
     channel: isChannelChat(chat),
-    hasOlder: !since && !fromStart && messages.length >= limit,
+    hasOlder: aroundPage ? aroundPage.length > 0 : !since && !fromStart && messages.length >= limit,
+    // 1.22.4: a page around a message (around: its id; hasNewer above)
+    around: aroundPage ? around : undefined,
     // app 0.9.8: the chat's draft (not in topics or comments) and how many
     // messages wait to be sent later
     draft: thread ? null : apiDraft(tg.draftOf(chat)),

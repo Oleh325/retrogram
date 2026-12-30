@@ -2001,6 +2001,24 @@ their own session.
   from the new rows and `vanish:wasAt:` fades them while the remaining
   cells slide from their old places (transforms reset after; only when
   the anchor survived and at most 12 go).
+- **1.22.4 (message details):** RGTextView `layout:` gives `quoteEnd`
+  (the block's bottom when the last line with something to see is
+  quoted; `blankSet` = white space + invisible fillers, also trimmed from
+  text ends) -> the time on its own line under it, in the text path and
+  in `preparePhoto`'s caption path (captions are laid out there: that's
+  where the bug was). apiMessage: `views` (channels and forwards from
+  them), `sign` (`postSignature`), in Saved Messages `fwdDate` and `goTo`
+  (`forwardSource`: the saved source, else the origin channel post). App
+  `timeText`: `[RGFormat mediumDate:]` (MMMd(y) + "%@ at %@"), `kEyeRoom`
+  spaces with `rgEye` laid where UIKit draws them; `rgGoTo` (`showGoTo:`,
+  `messageCell:openReply:`), `rgSelectTint`. The website shows views
+  (`viewCount`, `icons.eye`). `GET /api/v1/chat/:id?at=` (`apiChatData`'s
+  `around`: `tg.historyAroundLoaded`, which fetches the message first;
+  `/around` too) answers `around` + `hasNewer`; the app's first `load:`
+  asks it when `rgOpenAt` isn't loaded; empty first answers are asked
+  again at most 8 times (`rgEmptyTries`). `tg.unreadChatCount` counts
+  forums by `listCounts` and loads a list's chats when Telegram's count
+  (less read forums) is higher.
 - An observer added in `init` must not be removed in `viewWillDisappear`
   (remove only the names `viewWillAppear` adds): the photo picker makes
   the chat disappear, and 1.4.3's upload percentages never came back.

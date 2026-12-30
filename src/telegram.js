@@ -99,6 +99,7 @@ function create(cfg, dir) {
   let myId = 0; // the logged-in user's id (for Saved Messages)
   let bioMax = 70; // bio length limit for this account (option bio_length_max)
   const keyboards = new Map(); // 1.10.5: chat id -> the message with the bot keyboard shown, or null
+  const unreadLoading = new Map(); // 1.22.4: list key -> when its unloaded unread chats were last loaded
   const botCommandCache = new Map(); // 1.22.3: chat id -> { at, value } (tg.botCommands)
   let speechTrial = null; // 1.10.5: updateSpeechRecognitionTrial (transcribing without Premium)
   const messageVersions = new Map(); // chat id -> version of its messages
@@ -4098,6 +4099,20 @@ function create(cfg, dir) {
       return first && first.date < end ? first.id : 0;
     },
 
+    // 1.22.4: around a message, which is fetched first when TDLib doesn't
+    // have it yet (its history around an unknown message came back empty:
+    // a chat opened from a saved forward waited for good).
+    async historyAroundLoaded(chatId, messageId, thread) {
+      let page = await this.getHistoryAround(chatId, messageId, thread);
+      if (!page.some(function (m) { return m.id === messageId; })) {
+        await this.getMessage(chatId, messageId);
+        page = await this.getHistoryAround(chatId, messageId, thread);
+        // (TDLib fills history in parts: once more when it gave few.)
+        if (page.length < 5) page = await this.getHistoryAround(chatId, messageId, thread);
+      }
+      return page;
+    },
+
     async getHistoryAround(chatId, messageId, thread) {
       const r = await historyInvoke(chatId, thread, messageId, -Math.floor(AROUND_LIMIT / 2), AROUND_LIMIT);
       const page = r.messages.slice();
@@ -4295,14 +4310,29 @@ function create(cfg, dir) {
       return unreadChats.has(key);
     },
 
+    // Unread unmuted chats of a list (folder tabs, the app's badge).
+    // 1.22.4: a forum counts by its topics (tg.listCounts, as the list's
+    // badges do): Telegram doesn't lower a forum's own count as its topics
+    // are read, so its count (updateUnreadChatCount) took read forums in.
+    // Chats it counts that aren't loaded yet are loaded meanwhile, then
+    // counted here.
     unreadChatCount(key) {
-      if (unreadChats.has(key)) return unreadChats.get(key);
-      let n = 0;
+      let n = 0, readForums = 0;
       for (const c of chats.values()) {
-        if (!placeIn(c, key)) continue;
-        if ((c.unread_count > 0 || c.is_marked_as_unread) && !this.isMuted(c)) n++;
+        if (!placeIn(c, key) || this.isMuted(c)) continue;
+        const own = c.unread_count > 0 || c.is_marked_as_unread;
+        const shown = c.is_marked_as_unread || this.listCounts(c).unread > 0;
+        if (shown) n++;
+        else if (own) readForums++;
       }
-      return n;
+      if (!unreadChats.has(key) || allLoaded.has(key)) return n;
+      const told = Math.max(0, unreadChats.get(key) - readForums);
+      if (told > n && Date.now() - (unreadLoading.get(key) || 0) > 60000) {
+        unreadLoading.set(key, Date.now());
+        const self = this;
+        self.ensureChats(listChatCount(key) + 100, key).then(function () { bump(); }).catch(function () {});
+      }
+      return Math.max(n, told);
     },
 
     // Read (everything, and not marked unread any more) or marked unread

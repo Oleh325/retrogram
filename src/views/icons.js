@@ -57,4 +57,7 @@ const heart = svg('0 0 16 16', '<path fill="currentColor" d="M8 14s-5.5-3.4-5.5-
 const chevronUp = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5.5 15l6.5-6.5 6.5 6.5"/>', 'icon-chevron');
 const chevronDown = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5.5 9l6.5 6.5 6.5-6.5"/>', 'icon-chevron');
 
-module.exports = { sticker, send, pin, pinList, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart, chevronUp, chevronDown };
+// An eye (1.22.4): a channel post's views, before its time.
+const eye = svg('0 0 24 24', '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M1.8 12C4.3 7.4 7.9 5.2 12 5.2s7.7 2.2 10.2 6.8c-2.5 4.6-6.1 6.8-10.2 6.8S4.3 16.6 1.8 12z"/><circle fill="currentColor" cx="12" cy="12" r="3.3"/>', 'icon-eye');
+
+module.exports = { eye, sticker, send, pin, pinList, mute, bookmark, download, comment, lock, clip, camera, mic, clock, heart, chevronUp, chevronDown };

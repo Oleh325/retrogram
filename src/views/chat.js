@@ -336,8 +336,9 @@ function replyQuote(m, chat, peers, replies) {
 // Width the time (and "edited", ticks) takes in the bubble's corner, in px
 // at 11px Helvetica, plus a gap. The text ends with a spacer this wide.
 // noTicks: Saved Messages and channels (no read ticks there).
-function metaWidth(edited, m, noTicks, chat) {
+function metaWidth(edited, m, noTicks, chat, views) {
   let w = 28; // "12:34"
+  if (views) w += 14 + views.length * 6 + 4; // the eye, "1.2K "
   if (edited) w += 36; // "edited "
   const sign = signature(m);
   if (sign) w += Array.from(sign).length * 6 + 6; // "Name " (about 6 px a character)
@@ -346,6 +347,17 @@ function metaWidth(edited, m, noTicks, chat) {
     else w += m.id <= (chat.last_read_outbox_message_id || 0) ? 18 : 14;
   }
   return w + 6;
+}
+
+// 1.22.4: a channel post's views, shortened like Telegram's (1.2K, 12K,
+// 3.4M), or '' when Telegram doesn't count them.
+function viewCount(m, channel) {
+  const n = channel && m.interaction_info ? m.interaction_info.view_count || 0 : 0;
+  if (n <= 0) return '';
+  const short = function (v, unit) { return (v < 10 ? (Math.floor(v * 10) / 10).toString() : String(Math.floor(v))) + unit; };
+  if (n < 1000) return String(n);
+  if (n < 1000000) return short(n / 1000, 'K');
+  return short(n / 1000000, 'M');
 }
 
 // A channel post's author signature (channels that sign posts), shortened.
@@ -420,7 +432,8 @@ function bubble(unit, chat, peers, pos) {
   // A photo bubble is as wide as the photo, so captions wrap under it.
   const comments = pos.comments ? commentsBar(chat, unit) : pos.viewReply ? viewReplyBar(chat, unit) : '';
   const edited = unit.msgs.some(function (x) { return x.edit_date; });
-  const metaW = metaWidth(edited, m, noTicks, chat);
+  const views = viewCount(m, pos.channel);
+  const metaW = metaWidth(edited, m, noTicks, chat, views);
   // Reactions: a row of pills at the bottom of the bubble, leaving room on
   // the right for the time (which then sits on the row instead of the text).
   const reactions = reactionsRow(unit, metaW);
@@ -451,7 +464,7 @@ ${groupAvatars && pos.last ? html`<a href="${senderInfo(m, pos.back)}" class="se
 ${fromLine ? html`<a href="${senderInfo(head, pos.back)}" class="from n${colorIndex(peers.senderAccent(head), senderKey(head))}">${peers.senderName(head)}</a>` : ''}
 ${head.forward_info ? html`<span class="fwd">Forwarded from ${fwd ? html`<b>${fwd}</b>` : 'a hidden user'}</span>` : ''}
 ${quote}
-${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted, { tagBase: '/chat/' + chat.id + '/search?q=' }) : multiline(text)}${reactions || preview ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${preview}${reactions}<span class="meta">${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
+${media ? media.markup : ''}${inline}${text ? html`<span class="text">${formatted ? formatText(formatted, { tagBase: '/chat/' + chat.id + '/search?q=' }) : multiline(text)}${reactions || preview ? '' : html`<span class="meta-space" style="width:${metaW}px"></span>`}</span>` : ''}${preview}${reactions}<span class="meta">${views ? html`<span class="views">${icons.eye}${views}</span> ` : ''}${sign ? html`<span class="sign">${sign}</span> ` : ''}${edited ? 'edited ' : ''}${timeOfDay(m.date)}${status(chat, m, noTicks)}</span>${comments}
 </div>
 </li>`;
 }

@@ -7,6 +7,10 @@
 + (UIImage *)avatarForTitle:(NSString *)title colorId:(NSInteger)colorId chatId:(long long)chatId saved:(BOOL)saved side:(CGFloat)side;
 + (NSString *)listTime:(NSTimeInterval)unix; // 14:05 today, Mon this week, 12.03.25 older
 + (UIImage *)badgeImageWithColor:(UIColor *)color; // a stretchable pill
++ (NSString *)shortDate:(NSTimeInterval)unix;  // 12.03.25 (1.22.4; any thread)
++ (NSString *)mediumDate:(NSTimeInterval)unix;  // Dec 14 at 11:01 (1.22.4, Telegram's; any thread)
++ (NSInteger)yearOf:(NSTimeInterval)unix;     // the local year
++ (NSString *)viewCount:(long long)n;          // 1.2K, 12K, 3.4M (1.22.4)
 + (NSString *)timeOfDay:(NSTimeInterval)unix;  // 14:05 (or 2:05 PM, as the phone is set)
 + (NSString *)dayLabel:(NSTimeInterval)unix;   // Today, Yesterday, 3 December (2024)
 + (NSInteger)dayNumber:(NSTimeInterval)unix;   // the local day, to compare days

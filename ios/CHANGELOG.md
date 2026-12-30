@@ -3,6 +3,23 @@
 Each version's section becomes its GitHub release notes
 (`.github/workflows/app-release.yml`). Newest first.
 
+## 1.22.4
+
+- A message or caption that ends with a quote has its time under the
+  quote, no longer inside it.
+- Channel posts, and posts forwarded from channels, show their views
+  (an eye and the count) and the author's name before the time.
+- Saved Messages: forwards show when the original was sent ("Dec 14 at
+  11:01"), and a round button beside them opens the chat they came from
+  at that message (under a video message's →A).
+- Selected messages are tinted, like Telegram's.
+- A chat opened at a message (from a saved forward, a reply, a pin or a
+  search) shows that message right away, then loads older and newer ones
+  as you scroll; it no longer can wait behind the loader for good.
+- Folder tabs count unread forums by their topics, so read forums no
+  longer count, and chats Telegram counts that weren't loaded yet are
+  loaded.
+
 ## 1.22.3
 
 - Bot menu: in a chat with a bot, and in groups whose bots have

@@ -97,6 +97,50 @@ static long long sRepliesId = 1271266957;
     return [image stretchableImageWithLeftCapWidth:10 topCapHeight:10]; // (no tiling: see RGFormat.h)
 }
 
++ (NSString *)shortDate:(NSTimeInterval)unix {
+    // (Per thread, like timeOfDay: rows are measured in the background.)
+    NSMutableDictionary *local = [NSThread currentThread].threadDictionary;
+    NSDateFormatter *f = local[@"RGShortDate"];
+    if (!f) {
+        f = [[NSDateFormatter alloc] init];
+        f.dateFormat = @"dd.MM.yy";
+        local[@"RGShortDate"] = f;
+    }
+    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+}
+
++ (NSString *)mediumDate:(NSTimeInterval)unix {
+    // Month and day in the app's language (the year too when it isn't
+    // this one), then Telegram's "%@ at %@" with the time: "Dec 14 at
+    // 11:01", "12月25日 11:29 AM". One formatter per thread and language.
+    NSString *code = [RGLang current] ?: @"";
+    BOOL thisYear = [RGFormat yearOf:unix] == [RGFormat yearOf:[[NSDate date] timeIntervalSince1970]];
+    NSString *key = [NSString stringWithFormat:@"RGMediumDate-%@-%d", code, thisYear];
+    NSMutableDictionary *local = [NSThread currentThread].threadDictionary;
+    NSDateFormatter *f = local[key];
+    if (!f) {
+        f = [[NSDateFormatter alloc] init];
+        f.locale = [RGLang locale];
+        f.dateFormat = [NSDateFormatter dateFormatFromTemplate:thisYear ? @"MMMd" : @"MMMdy" options:0 locale:f.locale];
+        local[key] = f;
+    }
+    NSString *day = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+    return [NSString stringWithFormat:RGL(@"%@ at %@"), day, [self timeOfDay:unix]];
+}
+
+// The local year (dayNumber is yyyymmdd).
++ (NSInteger)yearOf:(NSTimeInterval)unix {
+    return [self dayNumber:unix] / 10000;
+}
+
++ (NSString *)viewCount:(long long)n {
+    if (n < 1000) return [NSString stringWithFormat:@"%lld", n];
+    double v = n < 1000000 ? n / 1000.0 : n / 1000000.0;
+    NSString *unit = n < 1000000 ? @"K" : @"M";
+    if (v < 10) return [NSString stringWithFormat:@"%.1f%@", floor(v * 10) / 10, unit];
+    return [NSString stringWithFormat:@"%lld%@", (long long)floor(v), unit];
+}
+
 + (NSString *)timeOfDay:(NSTimeInterval)unix {
     // One formatter per thread: messages are measured in the background
     // too (0.5.6), and iOS 6's NSDateFormatter isn't thread-safe.

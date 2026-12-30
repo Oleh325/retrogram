@@ -1222,6 +1222,10 @@ static UIImage *keyPressedImage(UIColor *color) {
     NSMutableArray *query = [NSMutableArray array];
     NSString *since = [self sinceQuery];
     if (since.length) [query addObject:since]; else [query addObject:@"n=100"];
+    // 1.22.4: opened at a message that isn't here yet: the first answer
+    // brings the messages around it (then older / newer while scrolling).
+    long long aroundAt = !self.rgLoaded && !since.length && self.rgOpenAt && [self rowOf:self.rgOpenAt] == NSNotFound ? self.rgOpenAt : 0;
+    if (aroundAt) [query addObject:[NSString stringWithFormat:@"at=%lld", aroundAt]];
     if (!force && self.rgVersion) [query addObject:[@"v=" stringByAppendingString:self.rgVersion]];
     NSString *path = [self path:query.count ? [@"?" stringByAppendingString:[query componentsJoinedByString:@"&"]] : @""];
     [[RGAPI shared] get:path done:^(NSInteger status, id json, NSString *error) {
@@ -1249,10 +1253,28 @@ static UIImage *keyPressedImage(UIColor *color) {
         }
         // (A page around a message came meanwhile: it isn't replaced.)
         if (self.rgAround || self.rgLoadingAround) return;
+        if (aroundAt && [json[@"around"] longLongValue] == aroundAt) {
+            BOOL there = NO;
+            for (NSDictionary *m in RGArr(json[@"messages"])) if ([m[@"id"] longLongValue] == aroundAt) there = YES;
+            if (!there) {
+                // (Not available: the chat as usual, and a word why.)
+                self.rgOpenAt = 0;
+                if (self.rgSkeleton) [self dropSkeleton];
+                RGAlert(nil, RGL(@"That message isn't available any more."));
+                [self load:YES];
+                return;
+            }
+            self.rgAround = [json[@"hasNewer"] boolValue];
+            self.rgOlderLoaded = YES;
+            [self apply:json];
+            return;
+        }
         // (1.4.4: no messages and no version: Telegram didn't give them
         // this time. Nothing shown yet: the loader stays, asked again.)
         NSArray *got = RGArr(json[@"messages"]);
-        if (!got.count && ![json[@"version"] isKindOfClass:[NSString class]] && !self.rgMessages.count && self.rgSkeleton) {
+        // (1.22.4: 8 times at most, then the chat as it is: a chat Telegram
+        // never gave messages for stayed behind the loader for good.)
+        if (!got.count && ![json[@"version"] isKindOfClass:[NSString class]] && !self.rgMessages.count && self.rgSkeleton && self.rgEmptyTries++ < 8) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 if (self.view.window) [self load:YES];
             });

@@ -798,6 +798,14 @@ body.chat-page {
   color: #5fa958;
 }
 
+/* 1.22.4: a channel post's views: an eye and the count before the time */
+.bubble .meta .views .icon-eye {
+  width: 13px;
+  height: 13px;
+  vertical-align: -3px;
+  margin-right: 2px;
+}
+
 .messages .day,
 .messages .service,
 .messages .empty {

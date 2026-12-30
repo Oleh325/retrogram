@@ -79,6 +79,7 @@ extern BOOL rgPremium;   // the account has Premium (from the chat answers, 1.4.
 @property (nonatomic) CGFloat rgMenuShift;
 @property (nonatomic) BOOL rgCommandsAsked;
 @property (nonatomic) NSTimeInterval rgShownCheckedAt;   // 1.22.3: checkShown:
+@property (nonatomic) NSInteger rgEmptyTries;   // 1.22.4: empty first answers asked again
 // 0.9.8: the reply trail (messages jumped from: ↓ goes back along it)
 @property (nonatomic, strong) NSMutableArray *rgTrail;
 // 0.9.8: photos and videos to send: { thumb, kind, state (uploading /

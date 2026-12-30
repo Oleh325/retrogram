@@ -461,12 +461,25 @@ static CTFontRef ctFont(UIFont *font, BOOL bold, BOOL italic, BOOL mono) {
     return s;
 }
 
++ (NSCharacterSet *)blankSet {
+    static NSCharacterSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *s = [[NSCharacterSet whitespaceAndNewlineCharacterSet] mutableCopy];
+        // (Posts often end with invisible fillers: on a line of their own,
+        // the time went beside that empty line, into a quote's block.)
+        [s addCharactersInString:@"\u200B\u200C\u200D\u200E\u200F\u2060\u2061\u2062\u2063\u2064\uFEFF\u2800\u3164\u115F\u1160\uFFA0\u00AD\u034F\u180E"];
+        set = [s copy];
+    });
+    return set;
+}
+
 + (NSAttributedString *)text:(NSString *)text entities:(NSArray *)entities font:(UIFont *)font color:(UIColor *)color {
     text = text ?: @"";
     // Trailing spaces and line breaks (common in channel posts) would add
     // an empty line under the text.
     NSUInteger end = text.length;
-    NSCharacterSet *blank = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *blank = [self blankSet];
     while (end > 0 && [blank characterIsMember:[text characterAtIndex:end - 1]]) end--;
     if (end < text.length && end > 0) text = [text substringToIndex:end];
     NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text];
@@ -559,7 +572,7 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
     CFRelease(fs);
     CFArrayRef lines = CTFrameGetLines(frame);
     CFIndex n = CFArrayGetCount(lines);
-    CGFloat lastW = -1, single = -1;
+    CGFloat lastW = -1, single = -1, quoteEnd = -1;
     // The width from the lines themselves, indents included: the suggested
     // size leaves out a quote's indent, which cut its last letters (0.6.2).
     if (n > 0) {
@@ -583,6 +596,28 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
         CTFrameGetLineOrigins(frame, CFRangeMake(n - 1, 1), &origin);
         lastW = ceilf(origin.x + CTLineGetTypographicBounds(line, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(line));
         if (n == 1) single = lastW;
+        // (1.22.4) The last line with something to see quoted: where its
+        // block ends (drawQuotes: the line's descent + 2), so the time can
+        // go under it. (Lines of only blanks after it don't count.)
+        NSCharacterSet *blank = [self blankSet];
+        for (CFIndex i = n - 1; i >= 0; i--) {
+            CTLineRef ln = CFArrayGetValueAtIndex(lines, i);
+            CFRange r = CTLineGetStringRange(ln);
+            NSString *piece = r.location + r.length <= (CFIndex)text.length ? [text.string substringWithRange:NSMakeRange(r.location, r.length)] : @"";
+            if (![piece stringByTrimmingCharactersInSet:blank].length) continue;
+            CGPoint at;
+            CTFrameGetLineOrigins(frame, CFRangeMake(i, 1), &at);
+            CFArrayRef runs = CTLineGetGlyphRuns(ln);
+            for (CFIndex k = 0; k < CFArrayGetCount(runs); k++) {
+                NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(CFArrayGetValueAtIndex(runs, k));
+                if (!attrs[RGQuote]) continue;
+                CGFloat descent = 0;
+                CTLineGetTypographicBounds(ln, NULL, &descent, NULL);
+                quoteEnd = ceilf(kPathH - at.y + descent + 2);
+                break;
+            }
+            break;
+        }
     }
     // Strike, spoiler or quote: drawn over / under the text (else skipped).
     __block BOOL decor = NO;
@@ -590,7 +625,7 @@ static const CGFloat kPathH = 30000;   // the frame's path: far taller than any 
         if (attrs[RGStrike] || attrs[RGSpoiler] || attrs[RGQuote]) { decor = YES; *stop = YES; }
     }];
     return @{ @"size": [NSValue valueWithCGSize:CGSizeMake(ceilf(size.width), ceilf(size.height) + 1)],
-              @"single": @(single), @"lastW": @(lastW), @"decor": @(decor),
+              @"single": @(single), @"lastW": @(lastW), @"decor": @(decor), @"quoteEnd": @(quoteEnd),
               @"frame": (__bridge_transfer id)frame };
 }
 

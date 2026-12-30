@@ -448,6 +448,32 @@ function isChannelChat(chat) {
 }
 
 // Who a forwarded message came from, for the app's tap on the name.
+// 1.22.4: forwarded from a channel's post?
+function fromChannel(m) {
+  return !!(m.forward_info && m.forward_info.origin && m.forward_info.origin._ === 'messageOriginChannel');
+}
+
+// 1.22.4: the author's signature shown with a post's time: a channel's
+// own post, or in Saved Messages a forward from a channel. Shortened.
+function postSignature(m, isChannel, saved) {
+  let s = '';
+  if (isChannel) s = m.author_signature || '';
+  else if (saved && fromChannel(m)) s = m.forward_info.origin.author_signature || '';
+  s = String(s).trim();
+  if (!s) return undefined;
+  return Array.from(s).length > 24 ? Array.from(s).slice(0, 23).join('') + '\u2026' : s;
+}
+
+// 1.22.4: { chat, msg } of where a saved forward came from, or undefined.
+function forwardSource(f) {
+  if (!f) return undefined;
+  const src = f.source;
+  if (src && src.chat_id && src.message_id) return { chat: src.chat_id, msg: src.message_id };
+  const o = f.origin;
+  if (o && o._ === 'messageOriginChannel' && o.chat_id && o.message_id) return { chat: o.chat_id, msg: o.message_id };
+  return undefined;
+}
+
 function fwdOrigin(o) {
   if (!o) return { id: 0, chat: false };
   if (o._ === 'messageOriginUser') return { id: o.sender_user_id, chat: false };
@@ -718,6 +744,16 @@ function apiMessage(tg, chat, m, replies) {
     // (its info: a person's id, or a chat's with fwdChat; 0 = hidden)
     fwdId: m.forward_info ? fwdOrigin(m.forward_info.origin).id : undefined,
     fwdChat: m.forward_info ? fwdOrigin(m.forward_info.origin).chat : undefined,
+    // 1.22.4: in Saved Messages, the original message's date and where it
+    // can be opened (the source the forward was saved from, else the
+    // channel post it came from)
+    fwdDate: m.forward_info && m.forward_info.date && tg.isSavedMessages(chat) ? m.forward_info.date : undefined,
+    goTo: tg.isSavedMessages(chat) ? forwardSource(m.forward_info) : undefined,
+    // 1.22.4: views of a channel post, also of one forwarded from a
+    // channel (Telegram shows them there too), and the post's signature
+    // (in Saved Messages from the forward's origin)
+    views: (isChannel || fromChannel(m)) && m.interaction_info && m.interaction_info.view_count > 0 ? m.interaction_info.view_count : undefined,
+    sign: postSignature(m, isChannel, tg.isSavedMessages(chat)),
     senderColor: (function (a) { return Number.isInteger(a) && a >= 0 && a <= 6 ? a : -1; })(tg.senderAccent(m)),
     // 1.18.0: beside the name in groups: an admin's custom title (or
     // "owner" / "admin"), else the member's tag.

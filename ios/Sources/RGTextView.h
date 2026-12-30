@@ -51,6 +51,9 @@
 // whole points), single (one line's width, else -1), lastW (the last
 // line's width), decor, and frame (CoreText's, which the view draws).
 + (NSDictionary *)layout:(NSAttributedString *)text width:(CGFloat)width;
+// 1.22.4: what a text's end is trimmed of: white space and the invisible
+// fillers posts end with (zero-width ones, U+2800, U+3164...).
++ (NSCharacterSet *)blankSet;
 - (void)setText:(NSAttributedString *)text layout:(NSDictionary *)layout;
 // One CoreText line's emoji pictures, for other views drawing such text
 // (1.6.2, RGRichLabel); origin in view coordinates, y = the baseline.
